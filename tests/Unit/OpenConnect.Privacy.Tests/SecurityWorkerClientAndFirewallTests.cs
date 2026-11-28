@@ -243,7 +243,7 @@ public sealed class SecurityWorkerClientAndFirewallTests
 
         var firewall = new PrivacyFirewall(Microsoft.Extensions.Options.Options.Create(new PrivacyOptions()), new Policy.PolicyEngine());
         var gate = new ModalityEgressGate(firewall);
-        Assert.True(gate.EvaluateRedactedImage(ok, CreateContext(), FirewallMode.StrictLocal).Allowed);
+        Assert.False(gate.EvaluateRedactedImage(ok, CreateContext(), FirewallMode.StrictLocal).Allowed);
         Assert.False(gate.EvaluateRedactedImage(badBounds, CreateContext(), FirewallMode.StrictLocal).Allowed);
     }
 

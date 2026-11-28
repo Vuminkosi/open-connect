@@ -37,17 +37,19 @@ public sealed class ModalityEgressGateTests
         Assert.Equal("unredacted_media_remote_egress_forbidden", decision.Reason);
     }
 
-    [Fact]
-    public void VerifiedRedactedImageAllowedForRemoteEgress()
+    [Theory]
+    [InlineData(ContentModality.Image)]
+    [InlineData(ContentModality.Document)]
+    public void CallerRedactionAssertionDoesNotAuthorizeRemoteMediaEgress(ContentModality modality)
     {
         var firewall = new PrivacyFirewall(Options.Create(new PrivacyOptions { Enabled = true, Mode = FirewallMode.StrictLocal }), new PolicyEngine());
         var gate = new ModalityEgressGate(firewall);
 
-        var request = new ModalityEgressRequest(ContentModality.Image, ExternalContext, HasVerifiedLocalRedaction: true);
+        var request = new ModalityEgressRequest(modality, ExternalContext, HasVerifiedLocalRedaction: true);
         var decision = gate.EvaluateModality(request, FirewallMode.StrictLocal);
 
-        Assert.True(decision.Allowed);
-        Assert.Equal("modality_egress_allowed", decision.Reason);
+        Assert.False(decision.Allowed);
+        Assert.Equal("unredacted_media_remote_egress_forbidden", decision.Reason);
     }
 
     [Fact]

@@ -18,7 +18,7 @@ public enum ContentModality
 /// <summary>Describes a modality-specific egress request.</summary>
 /// <param name="Modality">The content modality.</param>
 /// <param name="Context">Egress context.</param>
-/// <param name="HasVerifiedLocalRedaction">Whether local pixel/audio redaction has been verified.</param>
+/// <param name="HasVerifiedLocalRedaction">Legacy caller assertion; it does not authorize remote media egress.</param>
 public sealed record ModalityEgressRequest(ContentModality Modality, EgressContext Context, bool HasVerifiedLocalRedaction = false);
 
 /// <summary>
@@ -63,10 +63,10 @@ public sealed class ModalityEgressGate(IPrivacyFirewall firewall)
                 "raw_audio_remote_egress_forbidden");
         }
 
-        // Image / document boundary: external egress requires verified local redaction
+        // A caller assertion cannot bind inspection to the bytes sent by a transport.
+        // Deny remote media until a host-owned delivery path enforces that binding.
         if ((request.Modality == ContentModality.Image || request.Modality == ContentModality.Document) &&
-            request.Context.Destination == EgressDestination.ExternalModel &&
-            !request.HasVerifiedLocalRedaction)
+            request.Context.Destination == EgressDestination.ExternalModel)
         {
             return new EgressDecision(
                 false,
@@ -79,7 +79,7 @@ public sealed class ModalityEgressGate(IPrivacyFirewall firewall)
         return new EgressDecision(true, null, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "modality_egress_allowed");
     }
 
-    /// <summary>Evaluates image egress using a verified host-owned <see cref="Image.ImageRedactionResult"/>.</summary>
+    /// <summary>Evaluates image egress; a redaction result alone does not authorize remote delivery.</summary>
     public EgressDecision EvaluateRedactedImage(Image.ImageRedactionResult redactionResult, EgressContext context, FirewallMode mode)
     {
         ArgumentNullException.ThrowIfNull(redactionResult);
