@@ -25,6 +25,7 @@ public static class CloudSecurityCoverageClassifier
     public const string CloudOnly = "cloud_only";
     public const string PartialHostCoverage = "partial_host_coverage";
     public const string FullHostCoverage = "full_host_coverage";
+    public const string UnknownCoverage = "unknown_coverage";
 
     public static CloudSecurityCoverage Classify(
         long cloudEvidenceCount,
@@ -43,6 +44,11 @@ public static class CloudSecurityCoverageClassifier
         else if (cloudEvidenceCount > 0 && hostEvidenceCount == 0)
         {
             status = CloudOnly;
+        }
+        else if (cloudEvidenceCount > 0 && correlatedTraceCount == 0 && cloudTracesMissingHostReceipt == 0)
+        {
+            // Missing trace IDs / unknown denominators cannot prove full host coverage.
+            status = UnknownCoverage;
         }
         else if (cloudTracesMissingHostReceipt == 0)
         {
@@ -71,9 +77,11 @@ public static class CloudSecurityCoverageClassifier
         ArgumentNullException.ThrowIfNull(hostTraceIds);
 
         var distinctCloudTraces = new HashSet<string>(StringComparer.Ordinal);
+        long uncorrelatableCloud = 0;
         foreach (var traceId in cloudTraceIds)
         {
-            if (!string.IsNullOrWhiteSpace(traceId)) distinctCloudTraces.Add(traceId);
+            if (string.IsNullOrWhiteSpace(traceId)) uncorrelatableCloud++;
+            else distinctCloudTraces.Add(traceId);
         }
 
         var distinctHostTraces = new HashSet<string>(StringComparer.Ordinal);
@@ -90,7 +98,12 @@ public static class CloudSecurityCoverageClassifier
             else missing++;
         }
 
-        return Classify(cloudEvidenceCount, hostEvidenceCount, correlated, missing);
+        var result = Classify(cloudEvidenceCount, hostEvidenceCount, correlated, missing);
+        if (uncorrelatableCloud > 0 && result.CoverageStatus == FullHostCoverage)
+        {
+            return result with { CoverageStatus = UnknownCoverage };
+        }
+        return result;
     }
 }
 

@@ -392,6 +392,17 @@ public sealed class SecurityWorkerClientAndFirewallTests
         Assert.True(retry.Recorded);
         Assert.True(retry.Deduplicated);
 
+        // Conflicting payload with same (TenantId, ApplicationId, EventId) must return digest_conflict.
+        var conflicting = SecurityEvidenceEvent.Create(
+            eventId, "req-1", "tenant-a", "app-1", DateTimeOffset.UtcNow,
+            "malware", "upload-release", "clamav", "1.4.2", "pol-1",
+            SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Allow, SecurityEnforcementOutcome.Executed,
+            "tampered_replay");
+        var conflictResult = await sink.RecordAsync(conflicting);
+        Assert.False(conflictResult.Recorded);
+        Assert.False(conflictResult.Deduplicated);
+        Assert.Equal("digest_conflict", conflictResult.ReasonCode);
+
         // Same eventId under another tenant is stored independently and isolated on Query.
         var evB = SecurityEvidenceEvent.Create(
             eventId, "req-1", "tenant-b", "app-1", DateTimeOffset.UtcNow,

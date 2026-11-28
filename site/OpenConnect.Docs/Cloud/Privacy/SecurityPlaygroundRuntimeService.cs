@@ -111,23 +111,26 @@ public sealed class SecurityPlaygroundRuntimeService
     private readonly RulesSecurityDetector _rulesDetector = new();
     private readonly HostImageRedactor _imageRedactor = new();
     private readonly HttpClient _probeClient;
+    private readonly HttpMessageHandler _innerProbeHandler;
 
     public SecurityPlaygroundRuntimeService(
         ICloudSecurityEvidenceStore evidenceStore,
         IConfiguration configuration,
         TimeProvider clock,
-        ISecurityWorkerClient? workerClient = null)
+        ISecurityWorkerClient? workerClient = null,
+        HttpMessageHandler? probeHandler = null)
     {
         _evidenceStore = evidenceStore;
         _configuration = configuration;
         _clock = clock;
         _workerClient = workerClient;
-        _probeClient = new HttpClient(new SocketsHttpHandler
+        _innerProbeHandler = probeHandler ?? new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(5),
-        })
+        };
+        _probeClient = new HttpClient(_innerProbeHandler, disposeHandler: probeHandler is null)
         {
             Timeout = TimeSpan.FromSeconds(10),
         };
@@ -580,6 +583,15 @@ public sealed class SecurityPlaygroundRuntimeService
             using var resp = await _probeClient.SendAsync(req, cancellationToken);
             statusCode = (int)resp.StatusCode;
         }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            sw.Stop();
+            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "waf", "gateway-ingress",
+                "owasp-crs", "4.x", SecurityInspectionStatus.Failed, SecurityEvidenceDecision.Unavailable,
+                SecurityEnforcementOutcome.Unknown, "waf_probe_timeout", null, sw.ElapsedMilliseconds, cancellationToken);
+            return new(true, requestLabel, null, false, hitsBefore, null, "failed", "waf_probe_timeout",
+                sw.ElapsedMilliseconds, eventId, traceId);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             sw.Stop();
@@ -594,6 +606,16 @@ public sealed class SecurityPlaygroundRuntimeService
         sw.Stop();
 
         var blocked = statusCode is 403 or 406 or 429;
+        var succeeded = statusCode is >= 200 and <= 299;
+        if (!blocked && !succeeded)
+        {
+            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "waf", "gateway-ingress",
+                "owasp-crs", "4.x", SecurityInspectionStatus.Failed, SecurityEvidenceDecision.Unavailable,
+                SecurityEnforcementOutcome.Unknown, "waf_probe_http_error", null, sw.ElapsedMilliseconds, cancellationToken);
+            return new(true, requestLabel, statusCode, false, hitsBefore, hitsAfter,
+                "failed", "waf_probe_http_error", sw.ElapsedMilliseconds, eventId, traceId);
+        }
+
         var counts = blocked ? new Dictionary<string, int>(StringComparer.Ordinal) { ["WAF_CRS_BLOCK"] = 1 } : null;
         var decision = blocked ? SecurityEvidenceDecision.Block : SecurityEvidenceDecision.Allow;
         var outcome = blocked ? SecurityEnforcementOutcome.Prevented : SecurityEnforcementOutcome.Executed;
@@ -617,24 +639,10 @@ public sealed class SecurityPlaygroundRuntimeService
         var requestId = Guid.NewGuid().ToString("D");
         var traceId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
 
-        if (useDeniedTarget)
-        {
-            // Default-deny pre-connection check against cloud metadata SSRF destination: never opens a socket.
-            var deniedUri = new Uri("http://169.254.169.254/latest/meta-data/");
-            var denialReason = EvaluatePreConnectionDenial(deniedUri, approvedBase: null) ?? "destination_not_allowlisted";
-            sw.Stop();
-
-            var counts = new Dictionary<string, int>(StringComparer.Ordinal) { ["DENIED_DESTINATION"] = 1 };
-            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
-                "host-service-fencing", "1.0.0", SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Block,
-                SecurityEnforcementOutcome.Prevented, denialReason, counts, sw.ElapsedMilliseconds, cancellationToken);
-
-            return new("Denied metadata/SSRF destination", deniedUri.Host, false, "block", "prevented",
-                denialReason, null, 0, sw.ElapsedMilliseconds, eventId, traceId);
-        }
-
         var approvedRaw = _configuration["OpenConnect:SecurityPlayground:ApprovedServiceBaseUrl"];
-        if (!Uri.TryCreate(approvedRaw, UriKind.Absolute, out var approvedBase))
+        Uri? approvedBase = Uri.TryCreate(approvedRaw, UriKind.Absolute, out var parsedApproved) ? parsedApproved : null;
+
+        if (!useDeniedTarget && approvedBase is null)
         {
             sw.Stop();
             await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
@@ -644,27 +652,53 @@ public sealed class SecurityPlaygroundRuntimeService
                 "approved_service_not_configured", null, null, sw.ElapsedMilliseconds, eventId, traceId);
         }
 
-        var targetUri = new Uri(approvedBase, "/api/fencing-demo/approved");
-        var preCheckDenial = EvaluatePreConnectionDenial(targetUri, approvedBase);
-        if (preCheckDenial is not null)
+        var targetLabel = useDeniedTarget ? "Denied metadata/SSRF destination" : "Registered approved service";
+        var targetUri = useDeniedTarget
+            ? new Uri("http://169.254.169.254/latest/meta-data/")
+            : new Uri(approvedBase!, "/api/fencing-demo/approved");
+
+        // Route EVERY fencing probe through the fenced DelegatingHandler so DNS/metadata/redirect denials
+        // occur strictly BEFORE any socket opens.
+        using var fencedHandler = new PlaygroundFencedHttpMessageHandler(
+            useDeniedTarget ? null : approvedBase,
+            _innerProbeHandler);
+        using var fencedClient = new HttpClient(fencedHandler, disposeHandler: false)
         {
-            sw.Stop();
-            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
-                "host-service-fencing", "1.0.0", SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Block,
-                SecurityEnforcementOutcome.Prevented, preCheckDenial, null, sw.ElapsedMilliseconds, cancellationToken);
-            return new("Registered approved service", targetUri.Host, false, "block", "prevented",
-                preCheckDenial, null, null, sw.ElapsedMilliseconds, eventId, traceId);
-        }
+            Timeout = _probeClient.Timeout,
+        };
 
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, targetUri);
             req.Headers.TryAddWithoutValidation("X-Correlation-Id", traceId);
-            using var resp = await _probeClient.SendAsync(req, cancellationToken);
-            long? hitCount = null;
-            if (resp.IsSuccessStatusCode)
+            req.Headers.TryAddWithoutValidation("X-OpenConnect-Tenant-Id", tenantId.ToString("D"));
+            using var resp = await fencedClient.SendAsync(req, cancellationToken);
+
+            var statusInt = (int)resp.StatusCode;
+            if (statusInt is >= 300 and <= 399)
             {
-                using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+                sw.Stop();
+                var counts = new Dictionary<string, int>(StringComparer.Ordinal) { ["DENIED_REDIRECT"] = 1 };
+                await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
+                    "host-service-fencing", "1.0.0", SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Block,
+                    SecurityEnforcementOutcome.Prevented, "redirect_blocked", counts, sw.ElapsedMilliseconds, cancellationToken);
+                return new(targetLabel, targetUri.Host, false, "block", "prevented",
+                    "redirect_blocked", statusInt, 0, sw.ElapsedMilliseconds, eventId, traceId);
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                sw.Stop();
+                await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
+                    "host-service-fencing", "1.0.0", SecurityInspectionStatus.Failed, SecurityEvidenceDecision.Unavailable,
+                    SecurityEnforcementOutcome.Unknown, "approved_service_http_error", null, sw.ElapsedMilliseconds, cancellationToken);
+                return new(targetLabel, targetUri.Host, false, "unavailable", "failed",
+                    "approved_service_http_error", statusInt, null, sw.ElapsedMilliseconds, eventId, traceId);
+            }
+
+            long? hitCount = null;
+            using (var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken))
+            {
                 if (doc.RootElement.TryGetProperty("hitCount", out var hc) && hc.TryGetInt64(out var parsed))
                     hitCount = parsed;
             }
@@ -674,8 +708,28 @@ public sealed class SecurityPlaygroundRuntimeService
                 "host-service-fencing", "1.0.0", SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Allow,
                 SecurityEnforcementOutcome.Executed, "fenced_service_allowed", null, sw.ElapsedMilliseconds, cancellationToken);
 
-            return new("Registered approved service", targetUri.Host, true, "allow", "executed",
-                "fenced_service_allowed", (int)resp.StatusCode, hitCount, sw.ElapsedMilliseconds, eventId, traceId);
+            return new(targetLabel, targetUri.Host, true, "allow", "executed",
+                "fenced_service_allowed", statusInt, hitCount, sw.ElapsedMilliseconds, eventId, traceId);
+        }
+        catch (PlaygroundFencingDeniedException denied)
+        {
+            sw.Stop();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal) { ["DENIED_DESTINATION"] = 1 };
+            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
+                "host-service-fencing", "1.0.0", SecurityInspectionStatus.Completed, SecurityEvidenceDecision.Block,
+                SecurityEnforcementOutcome.Prevented, denied.ReasonCode, counts, sw.ElapsedMilliseconds, cancellationToken);
+
+            return new(targetLabel, targetUri.Host, false, "block", "prevented",
+                denied.ReasonCode, null, 0, sw.ElapsedMilliseconds, eventId, traceId);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            sw.Stop();
+            await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
+                "host-service-fencing", "1.0.0", SecurityInspectionStatus.Failed, SecurityEvidenceDecision.Unavailable,
+                SecurityEnforcementOutcome.Unknown, "approved_service_timeout", null, sw.ElapsedMilliseconds, cancellationToken);
+            return new(targetLabel, targetUri.Host, false, "unavailable", "failed",
+                "approved_service_timeout", null, null, sw.ElapsedMilliseconds, eventId, traceId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -683,8 +737,31 @@ public sealed class SecurityPlaygroundRuntimeService
             await RecordEvidenceAsync(tenantId, eventId, requestId, traceId, "service-fencing", "http-egress",
                 "host-service-fencing", "1.0.0", SecurityInspectionStatus.Unavailable, SecurityEvidenceDecision.Unavailable,
                 SecurityEnforcementOutcome.Unknown, "approved_service_unreachable", null, sw.ElapsedMilliseconds, cancellationToken);
-            return new("Registered approved service", targetUri.Host, false, "unavailable", "unknown",
+            return new(targetLabel, targetUri.Host, false, "unavailable", "unknown",
                 "approved_service_unreachable", null, null, sw.ElapsedMilliseconds, eventId, traceId);
+        }
+    }
+
+    private sealed class PlaygroundFencingDeniedException(string reasonCode) : InvalidOperationException(reasonCode)
+    {
+        public string ReasonCode { get; } = reasonCode;
+    }
+
+    private sealed class PlaygroundFencedHttpMessageHandler(Uri? approvedBase, HttpMessageHandler innerHandler)
+        : DelegatingHandler(innerHandler)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var target = request.RequestUri ?? throw new PlaygroundFencingDeniedException("missing_request_uri");
+            var denial = EvaluatePreConnectionDenial(target, approvedBase);
+            if (denial is not null)
+                throw new PlaygroundFencingDeniedException(denial);
+            return base.SendAsync(request, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            // Never dispose shared inner probe handler.
         }
     }
 

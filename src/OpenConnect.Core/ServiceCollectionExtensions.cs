@@ -172,7 +172,11 @@ public static class ServiceCollectionExtensions
         var options = new SecurityWorkerOptions();
         configure?.Invoke(options);
         ValidateWorkerEngineAndTransport(OpenConnectWorkerKind.Security, options.Engine, options.Environment, options.Endpoint, options.RequireAuthenticatedTransport);
-        services.AddOptions<SecurityWorkerOptions>().Configure(o => configure?.Invoke(o)).ValidateOnStart();
+        services.AddOptions<SecurityWorkerOptions>()
+            .Configure(o => configure?.Invoke(o))
+            .Validate(o => !HasMissingRequiredSecurityCapabilities(o, out _),
+                $"{ErrorCodes.CapabilityUnavailable}: One or more RequiredCapabilities are unknown or disabled in SecurityWorkerOptions.")
+            .ValidateOnStart();
         services.AddOptions<OpenConnectOptions>().Configure(core =>
         {
             core.Privacy.Rules.Enabled = options.Rules.Enabled;
@@ -200,6 +204,11 @@ public static class ServiceCollectionExtensions
             core.Privacy.Limits.MaxResponseBytes = options.Limits.MaxResponseBytes;
             core.Privacy.Limits.MaxConcurrentRequests = options.Limits.MaxConcurrentRequests;
             core.Privacy.Limits.RequestTimeout = options.Limits.RequestTimeout;
+            foreach (var cap in options.RequiredCapabilities)
+            {
+                if (TryMapSecurityCoverage(cap, out var coverage))
+                    core.Privacy.RequiredCoverage.Add(coverage);
+            }
         });
 
         var capabilities = new HashSet<string>(StringComparer.Ordinal);
@@ -218,6 +227,9 @@ public static class ServiceCollectionExtensions
         { capabilities.Add("security.yunet"); modalities.Add("image"); }
         if (options.Malware.Enabled)
         { capabilities.Add("security.malware"); modalities.Add("file"); }
+
+        // Wire actual host security enforcement (client, SecurityWorkerDetector, redactor, prompt guard, evidence pipeline).
+        WireSecurityWorkerEnforcement(services, options);
 
         // Endpoint configuration alone is NEVER treated as Ready; require verified runtime capability state.
         var readiness = capabilities.Count == 0
@@ -648,6 +660,157 @@ public static class ServiceCollectionExtensions
         var actionType = typeof(Action<>).MakeGenericType(privacyOptionsType);
         var configureDelegate = System.Linq.Expressions.Expression.Lambda(actionType, body, param).Compile();
         method.Invoke(null, [services, configureDelegate]);
+    }
+
+    private static void WireSecurityWorkerEnforcement(IServiceCollection services, SecurityWorkerOptions options)
+    {
+        var hasMissingRequired = HasMissingRequiredSecurityCapabilities(options, out var requiredDetectorIds);
+        var textDetectors = new List<string>();
+        var requiredTextDetectors = new HashSet<string>(StringComparer.Ordinal);
+
+        if (options.Rules.Enabled)
+        {
+            textDetectors.Add("rules");
+            if (options.Required || requiredDetectorIds.Contains("rules"))
+                requiredTextDetectors.Add("rules");
+        }
+        if (options.Gliner.Enabled)
+        {
+            textDetectors.Add("gliner-pii");
+            if (options.Required || requiredDetectorIds.Contains("gliner-pii"))
+                requiredTextDetectors.Add("gliner-pii");
+        }
+        foreach (var req in requiredDetectorIds)
+        {
+            if (req is "rules" or "gliner-pii")
+            {
+                requiredTextDetectors.Add(req);
+                if (!textDetectors.Contains(req, StringComparer.Ordinal))
+                    textDetectors.Add(req);
+            }
+        }
+
+        var privacyExtType = Type.GetType("OpenConnect.Privacy.PrivacyServiceCollectionExtensions, OpenConnect.Privacy", throwOnError: false);
+        var wireMethod = privacyExtType?.GetMethod("EnsureSecurityWorkerEnforcement", BindingFlags.NonPublic | BindingFlags.Static);
+        wireMethod?.Invoke(null, [
+            services,
+            options.Endpoint,
+            options.RequireAuthenticatedTransport,
+            options.AllowInsecureLoopbackHttpInDevelopment,
+            options.BearerToken,
+            options.Limits.MaxTextBytes,
+            options.Limits.MaxImageBytes,
+            options.Limits.MaxFileBytes,
+            options.Limits.MaxResponseBytes,
+            options.Limits.MaxConcurrentRequests,
+            options.Limits.RequestTimeout,
+            options.ImageRedaction.MaxImageBytes,
+            options.ImageRedaction.MaxImageMegapixels,
+            options.ImageRedaction.RegionPaddingPixels,
+            textDetectors,
+            requiredTextDetectors,
+            hasMissingRequired
+        ]);
+
+        var promptEnabled =
+            options.PromptInjection.Enabled ||
+            options.Deberta.Enabled ||
+            options.Qwen3Guard.Enabled ||
+            requiredDetectorIds.Contains("deberta-injection") ||
+            requiredDetectorIds.Contains("qwen3guard");
+
+        if (promptEnabled)
+        {
+            var promptOptionsType = Type.GetType("OpenConnect.Agents.Execution.PromptInjectionGuardOptions, OpenConnect.Agents", throwOnError: false);
+            if (promptOptionsType is not null)
+            {
+                var detectorId = options.Deberta.Enabled || requiredDetectorIds.Contains("deberta-injection")
+                    ? "deberta-injection"
+                    : "qwen3guard";
+                var required = options.Required || requiredDetectorIds.Contains(detectorId);
+                var instance = Activator.CreateInstance(
+                    promptOptionsType,
+                    true,
+                    required,
+                    options.PromptInjection.Threshold,
+                    options.PromptInjection.Action,
+                    options.PromptInjection.MarkUntrustedContent,
+                    detectorId,
+                    "1",
+                    "openconnect-agent",
+                    options.Limits.MaxTextBytes);
+                if (instance is not null)
+                {
+                    services.Replace(ServiceDescriptor.Singleton(promptOptionsType, instance));
+                }
+            }
+        }
+    }
+
+    private static bool HasMissingRequiredSecurityCapabilities(SecurityWorkerOptions options, out HashSet<string> requiredDetectorIds)
+    {
+        requiredDetectorIds = new HashSet<string>(StringComparer.Ordinal);
+        var missing = false;
+        foreach (var raw in options.RequiredCapabilities)
+        {
+            if (!TryNormalizeSecurityDetectorId(raw, out var detectorId))
+            {
+                missing = true;
+                continue;
+            }
+            requiredDetectorIds.Add(detectorId);
+            var enabled = detectorId switch
+            {
+                "rules" => options.Rules.Enabled,
+                "gliner-pii" => options.Gliner.Enabled,
+                "deberta-injection" => options.Deberta.Enabled,
+                "qwen3guard" => options.Qwen3Guard.Enabled,
+                "paddle-ocr" => options.PaddleOcr.Enabled,
+                "yunet" => options.YuNet.Enabled,
+                "malware" => options.Malware.Enabled,
+                _ => false
+            };
+            if (!enabled)
+                missing = true;
+        }
+        return missing;
+    }
+
+    private static bool TryNormalizeSecurityDetectorId(string? raw, out string detectorId)
+    {
+        detectorId = (raw ?? string.Empty).Trim() switch
+        {
+            "security.rules" or "rules" => "rules",
+            "security.gliner-pii" or "gliner-pii" => "gliner-pii",
+            "security.deberta-injection" or "deberta-injection" => "deberta-injection",
+            "security.qwen3-guard" or "qwen3guard" => "qwen3guard",
+            "security.paddle-ocr" or "paddle-ocr" => "paddle-ocr",
+            "security.yunet" or "yunet" => "yunet",
+            "security.malware" or "malware" => "malware",
+            _ => string.Empty
+        };
+        return detectorId.Length > 0;
+    }
+
+    private static bool TryMapSecurityCoverage(string? raw, out SecurityCoverage coverage)
+    {
+        if (!TryNormalizeSecurityDetectorId(raw, out var detectorId))
+        {
+            coverage = default;
+            return false;
+        }
+        coverage = detectorId switch
+        {
+            "rules" => SecurityCoverage.StructuredPii,
+            "gliner-pii" => SecurityCoverage.SemanticPii,
+            "deberta-injection" => SecurityCoverage.PromptInjection,
+            "qwen3guard" => SecurityCoverage.ContentSafety,
+            "paddle-ocr" => SecurityCoverage.ImageText,
+            "yunet" => SecurityCoverage.FaceDetection,
+            "malware" => SecurityCoverage.Malware,
+            _ => default
+        };
+        return true;
     }
 
     private static void ThrowOnConflictingRepeatRegistration(IServiceCollection services, Action<OpenConnectOptions>? configure)
