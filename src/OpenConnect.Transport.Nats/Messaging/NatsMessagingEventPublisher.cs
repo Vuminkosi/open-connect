@@ -27,6 +27,7 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
     private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
     private static readonly TimeSpan DedupRetention = TimeSpan.FromHours(1);
     private readonly IJetStreamPublisher _publisher;
+    private readonly INatsCorePublisher? _livePublisher;
     private readonly int _maxEventBytes;
     private readonly int _dedupCapacity;
     private readonly string? _liveGatewayId;
@@ -52,6 +53,32 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         _maxEventBytes = maxEventBytes;
         _dedupCapacity = dedupCapacity;
         _liveGatewayId = liveGatewayId;
+    }
+
+    /// <summary>Creates a publisher with separate durable and live transports and default limits.</summary>
+    public NatsMessagingEventPublisher(IJetStreamPublisher publisher, INatsCorePublisher livePublisher)
+        : this(publisher, livePublisher, 64 * 1024, 4096, null)
+    {
+    }
+
+    /// <summary>Creates a publisher with a default live gateway and separate durable and live transports.</summary>
+    public NatsMessagingEventPublisher(IJetStreamPublisher publisher, INatsCorePublisher livePublisher, string liveGatewayId)
+        : this(publisher, livePublisher, 64 * 1024, 4096, liveGatewayId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(liveGatewayId);
+    }
+
+    /// <summary>Creates a publisher with a separate Core NATS transport for ephemeral live events.</summary>
+    private NatsMessagingEventPublisher(
+        IJetStreamPublisher publisher,
+        INatsCorePublisher livePublisher,
+        int maxEventBytes,
+        int dedupCapacity,
+        string? liveGatewayId)
+        : this(publisher, maxEventBytes, dedupCapacity, liveGatewayId)
+    {
+        ArgumentNullException.ThrowIfNull(livePublisher);
+        _livePublisher = livePublisher;
     }
 
     public async ValueTask<bool> DispatchAsync(
@@ -97,6 +124,9 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         CancellationToken cancellationToken)
     {
         MessagingNatsSubjects.ValidateSubject(subject);
+        var isLive = subject.StartsWith(MessagingNatsSubjects.LiveSubjectPrefix + ".", StringComparison.Ordinal);
+        if (isLive && _livePublisher is null)
+            throw new InvalidOperationException("Core NATS live publication is not configured.");
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
         try
@@ -124,7 +154,10 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
 
             try
             {
-                await _publisher.PublishAsync(subject, bytes, envelope.EventId, cancellationToken).ConfigureAwait(false);
+                if (isLive)
+                    await _livePublisher!.PublishAsync(subject, bytes, cancellationToken).ConfigureAwait(false);
+                else
+                    await _publisher.PublishAsync(subject, bytes, envelope.EventId, cancellationToken).ConfigureAwait(false);
                 lock (_dedupLock)
                 {
                     var expires = DateTimeOffset.UtcNow + DedupRetention;

@@ -80,11 +80,17 @@ public sealed class MessagingNatsRoutingTests
         Assert.False(await publisher.DispatchAsync(env1));
         Assert.Equal(2, broker.Published.Count);
 
-        var livePublisher = new NatsMessagingEventPublisher(broker);
+        var liveBroker = new RecordingCoreBroker();
+        var livePublisher = new NatsMessagingEventPublisher(broker, liveBroker);
         var liveEnv = MakeEnvelope("evt-live-1", conversationId: null);
         Assert.True(await livePublisher.PublishLiveAsync(liveEnv, "gw-01"));
         Assert.True(await livePublisher.PublishLiveAsync(liveEnv, "gw-02"));
-        Assert.Equal($"oc.v1.messaging.live.{Tenant.Value}.gw-02", broker.Published[^1].Subject);
+        Assert.Equal($"oc.v1.messaging.live.{Tenant.Value}.gw-02", liveBroker.Published[^1].Subject);
+        Assert.Equal(2, broker.Published.Count);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishLiveAsync(liveEnv, "gw-01").AsTask());
+        var gatewayPublisher = new NatsMessagingEventPublisher(broker, liveBroker, "gw-default");
+        Assert.True(await gatewayPublisher.DispatchAsync(liveEnv));
+        Assert.Equal($"oc.v1.messaging.live.{Tenant.Value}.gw-default", liveBroker.Published[^1].Subject);
     }
 
     [Fact]
@@ -177,6 +183,16 @@ public sealed class MessagingNatsRoutingTests
             Cursor: "cur-1",
             OccurredAt: DateTimeOffset.UtcNow,
             PayloadJson: payloadJson);
+
+    private sealed class RecordingCoreBroker : INatsCorePublisher
+    {
+        public List<(string Subject, byte[] Payload)> Published { get; } = [];
+        public ValueTask PublishAsync(string subject, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+        {
+            Published.Add((subject, payload.ToArray()));
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class RecordingBroker : IJetStreamPublisher
     {

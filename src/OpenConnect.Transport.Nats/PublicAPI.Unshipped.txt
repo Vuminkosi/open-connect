@@ -26,9 +26,16 @@ OpenConnect.Transport.Nats.IJetStreamPublisher.PublishAsync(string! subject, Sys
 OpenConnect.Transport.Nats.IOutboxRelaySource
 OpenConnect.Transport.Nats.IOutboxRelaySource.GetPendingAsync(int limit, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.OutboxEntry!>!>!
 OpenConnect.Transport.Nats.IOutboxRelaySource.MarkDeliveredAsync(System.Guid entryId, System.Guid leaseId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+OpenConnect.Transport.Nats.Messaging.INatsCorePublisher
+OpenConnect.Transport.Nats.Messaging.INatsCorePublisher.PublishAsync(string! subject, System.ReadOnlyMemory<byte> payload, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 OpenConnect.Transport.Nats.Messaging.MessagingNatsSubjects
+OpenConnect.Transport.Nats.Messaging.NatsCorePublisher
+OpenConnect.Transport.Nats.Messaging.NatsCorePublisher.NatsCorePublisher(NATS.Client.Core.NatsConnection! connection) -> void
+OpenConnect.Transport.Nats.Messaging.NatsCorePublisher.PublishAsync(string! subject, System.ReadOnlyMemory<byte> payload, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher
 OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher.DispatchAsync(OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher.NatsMessagingEventPublisher(OpenConnect.Transport.Nats.IJetStreamPublisher! publisher, OpenConnect.Transport.Nats.Messaging.INatsCorePublisher! livePublisher) -> void
+OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher.NatsMessagingEventPublisher(OpenConnect.Transport.Nats.IJetStreamPublisher! publisher, OpenConnect.Transport.Nats.Messaging.INatsCorePublisher! livePublisher, string! liveGatewayId) -> void
 OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher.NatsMessagingEventPublisher(OpenConnect.Transport.Nats.IJetStreamPublisher! publisher, int maxEventBytes = 65536, int dedupCapacity = 4096, string? liveGatewayId = null) -> void
 OpenConnect.Transport.Nats.Messaging.NatsMessagingEventPublisher.PublishLiveAsync(OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, string! gatewayId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Transport.Nats.NatsPublisher
