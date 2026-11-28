@@ -58,10 +58,8 @@ def _capabilities() -> list[str]:
         "voice.endpoint.evaluate",
     ]
     if settings.fake_engine:
-        # Deterministic fake chunks exist only when the fake engine is on.
+        # Deterministic fake chunks exist only when the fake engine is explicitly enabled.
         capabilities.append("voice.fake-chunks")
-    if not settings.orchestration_only:
-        capabilities.append("voice.local-vad")
     return capabilities
 
 
@@ -85,6 +83,8 @@ def ready() -> dict[str, object]:
     return {
         "status": "ready",
         "mode": settings.mode,
+        "role": "advisory-observation",
+        "synthesisSupported": bool(settings.fake_engine),
         "engine": _engine_label(),
         "capabilities": _capabilities(),
         "device": info.effective,
@@ -115,6 +115,8 @@ def capabilities() -> dict[str, object]:
     return {
         "schemaVersion": "openconnect.v1",
         "worker": "realtime-voice",
+        "role": "advisory-observation",
+        "synthesisSupported": bool(settings.fake_engine),
         "engine": _engine_label(),
         "engineVersion": engine_module.FakeVoiceEngine.version,
         "mode": settings.mode,

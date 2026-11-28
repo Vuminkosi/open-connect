@@ -71,11 +71,20 @@ def live() -> dict[str, str]:
 def ready() -> dict[str, object]:
     try:
         synth_engine.ready()
+    except OverloadError as exc:
+        raise HTTPException(status_code=503, detail="overloaded") from exc
     except ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail="model_unavailable") from exc
+    cloud_active = False
+    try:
+        cloud_active = configured_client() is not None
+    except Exception:
+        cloud_active = True
     return {
         "status": "ready",
         "modelReady": True,
+        "mode": "cloud-buffered" if cloud_active else "local-streaming",
+        "maxPendingStreams": settings.max_pending_streams,
         "defaultVoice": settings.default_voice,
         "capabilities": _advertised_capabilities(),
         "device": "cpu",
@@ -433,6 +442,8 @@ def run_synthesis(request: ExecuteRequest) -> dict[str, object]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OverloadError as exc:
+        raise HTTPException(status_code=503, detail="overloaded") from exc
     except ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail="model_unavailable") from exc
     except IdempotencyConflict as exc:

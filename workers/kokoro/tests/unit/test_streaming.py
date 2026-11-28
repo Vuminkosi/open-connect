@@ -620,3 +620,52 @@ def test_synthesize_stream_async_cancel_under_full_backpressure_queue_never_hang
 
     result = asyncio.run(asyncio.wait_for(run(), timeout=3.0))
     assert len(result) == 1
+
+
+def test_buffered_synthesize_shares_bounded_admission_slot_with_streaming(monkeypatch, tmp_path: Path) -> None:
+    """V3: buffered /internal/v1/execute must share the bounded admission slot and return 503 on overload."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_pipeline(text: str, voice: str, speed: float):
+        started.set()
+        release.wait(timeout=3.0)
+        yield _FakeResult(np.full(240, 0.1, dtype=np.float32))
+
+    engine = _make_engine(
+        tmp_path,
+        slow_pipeline,
+        max_pending_streams=1,
+        inference_wait_timeout_seconds=0.1,
+    )
+    _configure_auth(monkeypatch, engine)
+
+    # Occupy the single bounded slot with an active stream.
+    stream = engine.synthesize_stream("holding slot", voice_id="af_heart", locale="en-US")
+    holder = threading.Thread(target=lambda: list(stream), daemon=True)
+    holder.start()
+    assert started.wait(timeout=2.0)
+
+    try:
+        client = TestClient(app_module.app)
+        resp = client.post(
+            "/internal/v1/execute",
+            headers=AUTH,
+            json={
+                "schemaVersion": "openconnect.v1",
+                "taskId": "11111111-2222-3333-4444-555555555555",
+                "kind": "speech.synthesize",
+                "payload": {
+                    "schemaVersion": "openconnect.v1",
+                    "text": "blocked by slot",
+                    "voiceId": "af_heart",
+                    "locale": "en-US",
+                    "format": "wav",
+                },
+            },
+        )
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == "overloaded"
+    finally:
+        release.set()
+        holder.join(timeout=3.0)

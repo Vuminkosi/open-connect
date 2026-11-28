@@ -300,7 +300,9 @@ class KokoroEngine:
                         raise IdempotencyConflict("idempotency key already used")
                     self._idempotency.move_to_end(idempotency_key)
                     return dict(cached["response"]), True  # type: ignore[arg-type]
-        with self._inference_lock:
+        if not self._acquire_stream_slot(cancel_event=None):
+            raise OverloadError("synthesis cancelled")
+        try:
             self.ready()
             import torch
             chunks: list[np.ndarray] = []
@@ -316,6 +318,8 @@ class KokoroEngine:
                     if sample_count > MAX_SAMPLES:
                         raise ValueError(f"speech duration exceeds {MAX_DURATION_SECONDS} seconds")
                     chunks.append(chunk)
+        finally:
+            self._release_stream_slot()
         if not chunks:
             raise ModelUnavailable("Kokoro produced no audio")
         samples = np.concatenate(chunks).astype(np.float32, copy=False)
