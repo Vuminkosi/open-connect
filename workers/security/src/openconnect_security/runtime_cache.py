@@ -81,6 +81,14 @@ class RuntimeModelAsset(BaseModel):
     kind: str = Field(default="weights", min_length=1, max_length=64)
 
 
+def _has_unusable_assets(manifest: RuntimeModelManifest) -> bool:
+    empty_sha256 = hashlib.sha256(b"").hexdigest()
+    return any(
+        asset.sizeBytes <= 0 or asset.sha256.lower() in {empty_sha256, "0" * 64}
+        for asset in manifest.assets
+    )
+
+
 class RuntimeModelManifest(BaseModel):
     """Canonical immutable runtime model manifest."""
 
@@ -472,6 +480,12 @@ class RuntimeModelCacheManager:
     ) -> CacheProvisionResult:
         """Verify an existing cached revision on disk without network or writes."""
         fingerprint = compute_manifest_fingerprint(manifest)
+        if _has_unusable_assets(manifest):
+            return CacheProvisionResult(
+                ready=False, status="unavailable", reason="invalid_model_manifest", fingerprint=fingerprint,
+                model_id=manifest.modelId, revision=manifest.immutableRevision, revision_dir=None,
+                downloads_attempted=0, cache_hit=False, license_approved=False,
+            )
         approved = is_license_approved(
             manifest.license,
             license_accepted=license_accepted,
@@ -689,6 +703,14 @@ class RuntimeModelCacheManager:
                 downloads_attempted=0,
                 cache_hit=False,
                 license_approved=False,
+            )
+
+        if _has_unusable_assets(manifest):
+            return CacheProvisionResult(
+                ready=False, status="unavailable", reason="invalid_model_manifest",
+                fingerprint=compute_manifest_fingerprint(manifest), model_id=manifest.modelId,
+                revision=manifest.immutableRevision, revision_dir=None, downloads_attempted=0,
+                cache_hit=False, license_approved=False,
             )
 
         fingerprint = compute_manifest_fingerprint(manifest)
