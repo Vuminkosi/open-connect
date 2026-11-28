@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Agents.Execution;
 
 namespace OpenConnect.Hosting.AspNetCore.Execution;
@@ -8,6 +10,7 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
 {
     private readonly IHostTaskAgentExecutionFactory _factory;
     private readonly InMemorySessionStore? _sessions;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     /// <summary>Creates an executor that requires an explicit trusted host execution factory.</summary>
     /// <remarks>This compatibility constructor does not publish response events. Supply a session store to publish them.</remarks>
@@ -18,6 +21,13 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
     public MafHostTaskExecutor(IHostTaskAgentExecutionFactory factory, InMemorySessionStore sessions)
         : this(factory) => _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
 
+    internal MafHostTaskExecutor(IHostTaskAgentExecutionFactory factory, InMemorySessionStore? sessions, IServiceScopeFactory? scopeFactory)
+        : this(factory)
+    {
+        _sessions = sessions;
+        _scopeFactory = scopeFactory;
+    }
+
     /// <inheritdoc />
     public async Task ExecuteAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
@@ -26,7 +36,18 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
         if (_sessions is not null)
         {
             var session = _sessions.Get(task.SessionId.Value);
-            if (session is null || session.TenantId != task.TenantId || session.PrincipalId != task.PrincipalId)
+            var matched = session is not null && session.TenantId == task.TenantId && session.PrincipalId == task.PrincipalId;
+            if (!matched && _scopeFactory is not null)
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var durableSessions = scope.ServiceProvider.GetService<ISessionStore>();
+                if (durableSessions is not null)
+                {
+                    var durable = await durableSessions.GetAsync(task.SessionId, task.TenantId, task.PrincipalId, cancellationToken).ConfigureAwait(false);
+                    matched = durable is not null && durable.TenantId == task.TenantId && durable.PrincipalId == task.PrincipalId;
+                }
+            }
+            if (!matched)
                 throw new UnauthorizedAccessException("The task session does not match the accepted scope.");
         }
         var execution = await _factory.CreateAsync(task, cancellationToken).ConfigureAwait(false)

@@ -24,11 +24,12 @@ public static class HostTaskExecutionServiceCollectionExtensions
         services.EnsureHostPrivacyServices();
         services.AddOpenConnectRulesDetector();
         services.AddSingleton(options);
-        services.AddSingleton<InMemoryTaskStore>();
-        services.AddSingleton<ITaskLifecycleStore>(provider => provider.GetRequiredService<InMemoryTaskStore>());
-        services.AddSingleton<InMemorySessionStore>();
+        services.TryAddSingleton<InMemoryTaskStore>();
+        services.TryAddSingleton<ITaskLifecycleStore>(provider => provider.GetRequiredService<InMemoryTaskStore>());
+        services.TryAddSingleton<InMemorySessionStore>();
         services.TryAddSingleton<IClientInteractionBroker>(provider => new ScreenedClientInteractionBroker(
-            provider.GetRequiredService<InMemorySessionStore>(), provider.GetService<IEgressGate>()));
+            provider.GetRequiredService<InMemorySessionStore>(),
+            provider.GetService<IEgressGate>()));
         services.AddSingleton<ExecutionQueue>();
         services.AddSingleton<ExecutionRuntimeState>();
         services.AddSingleton<DurableToolExecutionTracker>();

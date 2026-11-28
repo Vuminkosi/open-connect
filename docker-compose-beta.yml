@@ -442,11 +442,11 @@ services:
       OpenConnect__Cloud__GatewayTrust__ClientCertificateSha256__0: ${CLOUD_GATEWAY_TRUST_CERT_SHA256:?CLOUD_GATEWAY_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
       OpenConnect__Cloud__WorkerTrust__Certificates__0__DeploymentId: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__0__CertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__0__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Certificates__1__DeploymentId: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__1__CertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__1__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Certificates__2__DeploymentId: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__2__CertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__2__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__ClientCertificateSha256__0: ${CLOUD_HOST_PRIVACY_CERT_SHA256:?CLOUD_HOST_PRIVACY_CERT_SHA256 is required}
       # Identity provider (OIDC)

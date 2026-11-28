@@ -15,7 +15,6 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
 {
     private readonly ExecutionQueue _queue;
     private readonly InMemoryTaskStore _store;
-    private readonly ITaskLifecycleStore _lifecycle;
     private readonly InMemorySessionStore _sessions;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly OpenConnectTaskExecutionOptions _options;
@@ -23,8 +22,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     private readonly ExecutionRuntimeState _runtime;
     private readonly object _admissionLock = new();
 
-    public HostTaskExecutionDispatcher(ExecutionQueue queue, InMemoryTaskStore store, ITaskLifecycleStore lifecycle, InMemorySessionStore sessions, IServiceScopeFactory scopeFactory, ExecutionRuntimeState runtime, OpenConnectTaskExecutionOptions options)
-    { _queue = queue; _store = store; _lifecycle = lifecycle; _sessions = sessions; _scopeFactory = scopeFactory; _runtime = runtime; _options = options; }
+    public HostTaskExecutionDispatcher(ExecutionQueue queue, InMemoryTaskStore store, InMemorySessionStore sessions, IServiceScopeFactory scopeFactory, ExecutionRuntimeState runtime, OpenConnectTaskExecutionOptions options)
+    { _queue = queue; _store = store; _sessions = sessions; _scopeFactory = scopeFactory; _runtime = runtime; _options = options; }
 
     public Task<AdmissionResult> AcceptAsync(TaskRequest request, string key, string fingerprint, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken, HostTaskOrigin origin = HostTaskOrigin.NonInteractive)
     {
@@ -55,6 +54,7 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                     ClientConnectionId = request.BoundConnectionId
                 };
                 work = new ExecutionWork(input, record, new CancellationTokenSource());
+                PersistAcceptedWorkSync(createdSession, record, key, cancellationToken);
                 _store.Put(record);
                 _sessions.AppendEvent(session.Value, "task.accepted", JsonSerializer.Serialize(new { taskId = record.Id.Value.ToString(), state = "accepted" }));
                 _keys[scopedKey] = (fingerprint, work);
@@ -76,7 +76,18 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
         }
     }
 
-    private void RollbackAdmission(string scopedKey, TaskRecord record, ExecutionWork work, SessionRecord? createdSession)
+    private void PersistAcceptedWorkSync(OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession, TaskRecord record, string key, CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        if (createdSession is not null && scope.ServiceProvider.GetService<ISessionStore>() is { } sessionStore)
+            sessionStore.UpsertAsync(
+                new OpenConnect.Abstractions.Persistence.SessionRecord(createdSession.Id, createdSession.TenantId, createdSession.PrincipalId, 1),
+                cancellationToken).GetAwaiter().GetResult();
+        if (scope.ServiceProvider.GetService<ITaskStore>() is { } taskStore)
+            taskStore.AcceptAsync(new TaskAcceptance(record.Id, record.TenantId, record.PrincipalId, key), cancellationToken).GetAwaiter().GetResult();
+    }
+
+    private void RollbackAdmission(string scopedKey, TaskRecord record, ExecutionWork work, OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession)
     {
         _keys.TryRemove(scopedKey, out _);
         _store.TryRemove(record.Id.Value);
@@ -99,7 +110,14 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
             {
                 if (!await WorkCancellation.For(queued).CancelAsync(queued))
                     return await _store.GetAsync(taskId, cancellationToken);
-                var transitioned = await _lifecycle.TransitionAsync(record.Id, record.TenantId, record.PrincipalId, AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
+                TaskRecord? transitioned;
+                using (var scope = _scopeFactory.CreateScope())
+                {
+                    var lifecycle = scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>();
+                    transitioned = await lifecycle.TransitionAsync(record.Id, record.TenantId, record.PrincipalId, AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
+                    if (!ReferenceEquals(lifecycle, _store) && transitioned is not null)
+                        await _store.TransitionAsync(record.Id, record.TenantId, record.PrincipalId, AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
+                }
                 if (transitioned is not null)
                     await HostTaskEvents.PublishAsync(_sessions, queued.Input, AgentRunState.Cancelled, CancellationToken.None);
                 return transitioned ?? await _store.GetAsync(taskId, cancellationToken);
@@ -114,14 +132,14 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
 internal sealed class HostTaskExecutionWorker : BackgroundService
 {
     private readonly ExecutionQueue _queue;
-    private readonly ITaskLifecycleStore _lifecycle;
+    private readonly InMemoryTaskStore _store;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly OpenConnectTaskExecutionOptions _options;
     private readonly ILogger<HostTaskExecutionWorker> _logger;
     private readonly ExecutionRuntimeState _runtime;
     private readonly InMemorySessionStore _sessions;
-    public HostTaskExecutionWorker(ExecutionQueue queue, ITaskLifecycleStore lifecycle, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions)
-    { _queue = queue; _lifecycle = lifecycle; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions; }
+    public HostTaskExecutionWorker(ExecutionQueue queue, InMemoryTaskStore store, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions)
+    { _queue = queue; _store = store; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions; }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -169,7 +187,7 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
                             await PublishEventAsync(work.Input, AgentRunState.Cancelled, CancellationToken.None);
                         continue;
                     }
-                    var running = await _lifecycle.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, AgentRunState.Accepted, AgentRunState.Running, stoppingToken);
+                    var running = await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Running, stoppingToken);
                     if (running is null || running.State != AgentRunState.Running || work.Cancellation.IsCancellationRequested)
                     {
                         if (running?.State == AgentRunState.Running)
@@ -209,9 +227,14 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
-    private Task<TaskRecord?> TransitionAsync(ExecutionWork work, AgentRunState expected, AgentRunState state, CancellationToken cancellationToken)
+    private async Task<TaskRecord?> TransitionAsync(ExecutionWork work, AgentRunState expected, AgentRunState state, CancellationToken cancellationToken)
     {
-        return _lifecycle.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, expected, state, cancellationToken);
+        using var scope = _scopeFactory.CreateScope();
+        var lifecycle = scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>();
+        var result = await lifecycle.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, expected, state, cancellationToken);
+        if (!ReferenceEquals(lifecycle, _store) && result is not null)
+            await _store.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, expected, state, cancellationToken);
+        return result;
     }
 
     private Task PublishEventAsync(HostTaskExecution input, AgentRunState state, CancellationToken cancellationToken)

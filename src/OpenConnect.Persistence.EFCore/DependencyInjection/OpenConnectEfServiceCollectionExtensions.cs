@@ -33,6 +33,10 @@ public static class OpenConnectEfServiceCollectionExtensions
         services.AddOptions<OpenConnectEfOptions>().Configure(configure ?? (_ => { })).ValidateOnStart();
         services.TryAddScoped<EfTaskStore<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.ITaskStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
+        // Replace any singleton in-memory fallback registered before EF so durable EF lifecycle store wins.
+        var existingLifecycle = services.FirstOrDefault(d => d.ServiceType == typeof(ITaskLifecycleStore));
+        if (existingLifecycle is { Lifetime: ServiceLifetime.Singleton })
+            services.Remove(existingLifecycle);
         services.TryAddScoped<ITaskLifecycleStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
         services.TryAddScoped<OpenConnect.Abstractions.IEventJournal, EfEventJournal<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.IOutboxStore, EfOutboxStore<TContext>>();

@@ -3,6 +3,7 @@ using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using OpenAI;
 using OpenAI.Chat;
@@ -11,6 +12,7 @@ using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
 using OpenConnect.Core.Configuration;
+using OpenConnect.Docs.AssistantHost;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.LiveUI;
@@ -23,26 +25,19 @@ using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Hosting.AspNetCore.Protection;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.LiveUI.Inference;
+using OpenConnect.Persistence.EFCore.Context;
 
 var builder = WebApplication.CreateBuilder(args);
-if (!builder.Environment.IsDevelopment())
-    throw new InvalidOperationException("The process-local documentation assistant host requires Development.");
 
-var tenant = builder.Configuration["OpenConnect:Assistant:VisitorTenant"];
-var key = builder.Configuration["OpenConnect:Assistant:VisitorSigningKey"];
-var endpoint = builder.Configuration["OpenConnect:Assistant:Model:Endpoint"];
-var model = builder.Configuration["OpenConnect:Assistant:Model:Name"];
-var apiKey = builder.Configuration["OpenConnect:Assistant:Model:ApiKey"];
-if (string.IsNullOrWhiteSpace(tenant) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(model) ||
-    string.IsNullOrWhiteSpace(apiKey) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var modelEndpoint) ||
-    modelEndpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
-    !string.IsNullOrEmpty(modelEndpoint.Query) || !string.IsNullOrEmpty(modelEndpoint.Fragment))
-    throw new InvalidOperationException("The documentation assistant host requires visitor identity and HTTPS model settings.");
+if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
+{
+    var exitCode = await ProductionHostRegistration.RunMigrationsOnlyAsync(builder);
+    Environment.ExitCode = exitCode;
+    return;
+}
 
-builder.Services.AddSingleton(new DocumentationGatewayVisitorTokens(tenant, key));
-builder.Services.AddAuthentication(VisitorAuthenticationHandler.SchemeName)
-    .AddScheme<AuthenticationSchemeOptions, VisitorAuthenticationHandler>(VisitorAuthenticationHandler.SchemeName, _ => { });
-builder.Services.AddAuthorization();
+var isDevelopment = builder.Environment.IsDevelopment();
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -55,7 +50,6 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddHttpClient("openconnect-kokoro", client => client.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddHttpClient<DocumentationVoiceReadiness>()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
-builder.Services.AddOpenConnect(options => options.Privacy.Enabled = true);
 builder.Services.Configure<OpenConnectVoiceOptions>(options =>
 {
     var enabled = builder.Configuration.GetValue<bool>("OpenConnect:Assistant:EnableContinuousVoice");
@@ -63,17 +57,42 @@ builder.Services.Configure<OpenConnectVoiceOptions>(options =>
     options.EnableStreamingSpeechOutput = enabled;
 });
 builder.Services.AddOpenConnectSpeechToText(builder.Configuration);
-builder.Services.AddOpenConnectAgent("documentation-assistant");
-builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 32; options.MaxRetainedTasks = 2048; });
-builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, DocumentationTaskAuthorizer>();
-builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-builder.Services.AddOpenConnectNativeAgentSessionProtection();
-builder.Services.AddSingleton<INativeAgentSessionStore, LocalNativeSessionStore>();
-builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
-builder.Services.AddSingleton<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(model, new ApiKeyCredential(apiKey),
-    new OpenAIClientOptions { Endpoint = modelEndpoint }).AsIChatClient());
-builder.Services.AddOpenConnectLiveUIHostExecution();
+
+if (isDevelopment)
+{
+    var tenant = builder.Configuration["OpenConnect:Assistant:VisitorTenant"];
+    var key = builder.Configuration["OpenConnect:Assistant:VisitorSigningKey"];
+    var endpoint = builder.Configuration["OpenConnect:Assistant:Model:Endpoint"];
+    var model = builder.Configuration["OpenConnect:Assistant:Model:Name"];
+    var apiKey = builder.Configuration["OpenConnect:Assistant:Model:ApiKey"];
+    if (string.IsNullOrWhiteSpace(tenant) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(model) ||
+        string.IsNullOrWhiteSpace(apiKey) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var modelEndpoint) ||
+        modelEndpoint.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
+        !string.IsNullOrEmpty(modelEndpoint.Query) || !string.IsNullOrEmpty(modelEndpoint.Fragment))
+        throw new InvalidOperationException("The documentation assistant host requires visitor identity and HTTPS model settings.");
+
+    builder.Services.AddSingleton(new DocumentationGatewayVisitorTokens(tenant, key));
+    builder.Services.AddAuthentication(VisitorAuthenticationHandler.SchemeName)
+        .AddScheme<AuthenticationSchemeOptions, VisitorAuthenticationHandler>(VisitorAuthenticationHandler.SchemeName, _ => { });
+    builder.Services.AddAuthorization();
+    builder.Services.AddOpenConnect(options => options.Privacy.Enabled = true);
+    builder.Services.AddOpenConnectAgent("documentation-assistant");
+    builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 32; options.MaxRetainedTasks = 2048; });
+    builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, DocumentationTaskAuthorizer>();
+    builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+    builder.Services.AddOpenConnectNativeAgentSessionProtection();
+    builder.Services.AddSingleton<INativeAgentSessionStore, LocalNativeSessionStore>();
+    builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
+    builder.Services.AddSingleton<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
+    builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(model, new ApiKeyCredential(apiKey),
+        new OpenAIClientOptions { Endpoint = modelEndpoint }).AsIChatClient());
+    builder.Services.AddOpenConnectLiveUIHostExecution();
+}
+else
+{
+    ProductionHostRegistration.ConfigureProductionServices(builder);
+}
+
 var workerEndpoint = builder.Configuration["OpenConnect:LiveUI:Inference:Worker:Endpoint"];
 var workerToken = builder.Configuration["OpenConnect:LiveUI:Inference:Worker:Token"];
 if (!string.IsNullOrWhiteSpace(workerEndpoint) || !string.IsNullOrWhiteSpace(workerToken))
@@ -91,21 +110,52 @@ builder.Services.AddScoped<IDocumentationWorkerPlanner, DocumentationWorkerPlann
 builder.Services.AddScoped<DocumentationLiveUIPlanner>();
 
 var app = builder.Build();
-app.Use(async (context, next) =>
+if (isDevelopment)
 {
-    var address = context.Connection.RemoteIpAddress;
-    if (!context.Request.IsHttps || address is null || !IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address))
+    app.Use(async (context, next) =>
     {
-        context.Response.StatusCode = StatusCodes.Status403Forbidden;
-        return;
-    }
-    await next(context);
-});
+        var address = context.Connection.RemoteIpAddress;
+        if (!context.Request.IsHttps || address is null || !IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await next(context);
+    });
+}
+else
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.UseMiddleware<SpeechPrivacyMiddleware>();
 app.UseWebSockets();
+
+app.MapGet("/health/live", () => Results.Ok(new { status = "live", service = "application-gateway" }));
+app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken cancellationToken) =>
+{
+    if (isDevelopment)
+        return Results.Ok(new { status = "ready", mode = "development" });
+    using var scope = services.CreateScope();
+    var db = scope.ServiceProvider.GetService<OpenConnectDbContext>();
+    var nativeStore = scope.ServiceProvider.GetService<INativeAgentSessionStore>();
+    if (db is null || nativeStore is null or LocalNativeSessionStore)
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    try
+    {
+        if (!await db.Database.CanConnectAsync(cancellationToken))
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        return Results.Ok(new { status = "ready", mode = "production", durable = true });
+    }
+    catch
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+});
+
 app.MapGet("/internal/docs/voice/model-ready", async (HttpContext context, DocumentationVoiceReadiness readiness, CancellationToken cancellationToken) =>
 {
     context.Response.Headers.CacheControl = "no-store";
@@ -114,3 +164,5 @@ app.MapGet("/internal/docs/voice/model-ready", async (HttpContext context, Docum
 app.MapOpenConnect();
 app.MapDocumentationLiveUIInference();
 app.Run();
+
+public partial class Program;

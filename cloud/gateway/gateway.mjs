@@ -49,6 +49,13 @@ function parseBearer(request) {
     return match ? match[1] : null;
 }
 
+const applicationApiRoutes = new Map([
+    ['security.inspect', '/openconnect/v1/security/inspect'],
+    ['speech.transcribe', '/openconnect/v1/voice/transcribe'],
+    ['voice.realtime', '/openconnect/v1/voice/realtime'],
+    ['outbox.publish', '/openconnect/v1/messaging'],
+]);
+
 function buildCapabilityStatus({ classificationProbe, classificationExecution, inferenceExecution, liveUIExecution, analyticsExecution, voiceExecution, knowledgeEmbeddingExecution }) {
     const enabled = new Set();
     if (inferenceExecution) enabled.add('inference.chat');
@@ -306,8 +313,11 @@ export async function handle(request, { authorization, classificationProbe, clas
         }
         catch { /* Readiness errors never enable execution or expose diagnostics. */ }
     }
-    // Other capabilities remain unavailable until their execution paths are connected.
-    return reject('capability_unavailable');
+    // Stateful/application-API capabilities fail closed on the Node capability gateway with routing guidance.
+    const unavailable = reject('capability_unavailable');
+    const appEndpoint = applicationApiRoutes.get(capability);
+    if (appEndpoint) unavailable.headers.set('x-openconnect-application-endpoint', appEndpoint);
+    return unavailable;
 }
 
 export default { fetch: handle };

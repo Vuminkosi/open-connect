@@ -7,12 +7,32 @@ using OpenConnect.Docs.Cloud;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using OpenConnect.Privacy.Rules;
 using OpenConnect.Privacy.Worker;
 
 var builder = WebApplication.CreateBuilder(args);
+
+if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
+{
+    var migrateConnection = builder.Configuration.GetConnectionString("CloudControlPlane");
+    if (string.IsNullOrWhiteSpace(migrateConnection))
+        throw new InvalidOperationException("--migrate-only requires ConnectionStrings:CloudControlPlane.");
+    var dbOptions = new DbContextOptionsBuilder<CloudControlPlaneDbContext>()
+        .UseNpgsql(migrateConnection)
+        .Options;
+    await using var migrateDb = new CloudControlPlaneDbContext(dbOptions);
+    await migrateDb.Database.MigrateAsync();
+    return;
+}
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    options.ForwardLimit = 2;
+});
 var gatewayTrustSection = builder.Configuration.GetSection("OpenConnect:Cloud:GatewayTrust");
 CloudGatewayClientTrust? gatewayTrust = null;
 if (gatewayTrustSection.GetValue<bool>("Enabled"))
@@ -262,6 +282,7 @@ content.Load();
 app.UseExceptionHandler("/error");
 if (!app.Environment.IsDevelopment())
 {
+    app.UseForwardedHeaders();
     app.UseHsts();
 }
 
@@ -363,6 +384,24 @@ app.MapGet("/health/ready", (DocumentationContentStore store) =>
     store.IsLoaded
         ? Results.Ok(new { status = "ready", documents = store.Documents.Count })
         : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Documentation content is not ready."));
+app.MapGet("/health/release-ready", async (HttpContext context, IConfiguration configuration, CancellationToken cancellationToken) =>
+{
+    var traceId = System.Diagnostics.Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers["X-Trace-Id"] = traceId;
+    var dbConfigured = !string.IsNullOrWhiteSpace(cloudDatabaseConnection);
+    var readiness = context.RequestServices.GetService<CloudReadinessService>();
+    if (readiness is null)
+    {
+        return Results.Json(
+            new { status = "degraded", ready = false, traceId, reason = "cloud_database_unconfigured" },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+    var report = await readiness.GetReleaseReadinessAsync(configuration, dbConfigured, cancellationToken);
+    return Results.Json(
+        new { report.Status, report.Ready, traceId, report.CheckedAtUtc, report.Components },
+        statusCode: report.Ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+});
 app.MapGet("/sitemap.xml", (HttpContext context, DocumentationContentStore store) =>
 {
     var origin = $"{context.Request.Scheme}://{context.Request.Host}";

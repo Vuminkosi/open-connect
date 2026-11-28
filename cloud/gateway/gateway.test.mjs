@@ -539,3 +539,25 @@ test('GET /cloud/v1/capabilities returns sanitized capability statuses for authe
         assert.equal(byId.get(id)?.streamingSupported, false, id);
     }
 });
+
+test('stateful application-API routes fail closed on Node gateway with explicit routing guidance header', async () => {
+    const authorization = { authorize: async () => ({ authorized: true, identity: { tenantId: 't-1' } }) };
+    const cases = [
+        ['/cloud/v1/security/inspect', '/openconnect/v1/security/inspect'],
+        ['/cloud/v1/transcription', '/openconnect/v1/voice/transcribe'],
+        ['/cloud/v1/outbox/events', '/openconnect/v1/messaging'],
+    ];
+    for (const [path, expectedAppEndpoint] of cases) {
+        const res = await handle(
+            new Request(`http://localhost${path}`, {
+                method: 'POST',
+                headers: { authorization: 'Bearer tenant-credential' },
+            }),
+            { authorization },
+        );
+        assert.equal(res.status, 503, path);
+        assert.equal(res.headers.get('x-openconnect-application-endpoint'), expectedAppEndpoint, path);
+        const body = await res.json();
+        assert.equal(body.code, 'capability_unavailable', path);
+    }
+});

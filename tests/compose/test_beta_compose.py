@@ -385,7 +385,7 @@ class BetaComposeTopologyTests(unittest.TestCase):
             "OpenConnect__Cloud__GatewayTrust__ClientCertificateSha256__0",
             "OpenConnect__Cloud__WorkerTrust__Enabled",
             "OpenConnect__Cloud__WorkerTrust__Certificates__0__DeploymentId",
-            "OpenConnect__Cloud__WorkerTrust__Certificates__0__CertificateSha256",
+            "OpenConnect__Cloud__WorkerTrust__Certificates__0__ClientCertificateSha256",
             "OpenConnect__Cloud__HostPrivacyTrust__Enabled",
             "OpenConnect__Cloud__HostPrivacyTrust__ClientCertificateSha256__0",
         ]
