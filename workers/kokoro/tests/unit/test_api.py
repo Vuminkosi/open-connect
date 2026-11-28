@@ -60,9 +60,15 @@ def test_cloud_readiness_requires_authorization_model_and_deployment(monkeypatch
     monkeypatch.setattr(app_module, "configured_client", lambda: None)
     monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "11111111-1111-1111-1111-111111111111")
     assert client.get(url, headers=AUTH).status_code == 503
-    monkeypatch.setattr(app_module, "configured_client", lambda: object())
+    class CloudClient:
+        def ready_deployment(self):
+            return "11111111-1111-1111-1111-111111111111"
+
+    monkeypatch.setattr(app_module, "configured_client", lambda: CloudClient())
     monkeypatch.setattr(app_module.synth_engine, "ready", lambda: None)
     assert client.get(url, headers=AUTH).json() == {"status": "ready", "deploymentId": "11111111-1111-1111-1111-111111111111"}
+    monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "22222222-2222-2222-2222-222222222222")
+    assert client.get(url, headers=AUTH).status_code == 503
     monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "not-a-guid")
     assert client.get(url, headers=AUTH).status_code == 503
 

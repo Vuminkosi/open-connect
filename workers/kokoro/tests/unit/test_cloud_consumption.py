@@ -37,6 +37,28 @@ def test_requires_tls_pins_absolute_paths_and_bounded_timeout(make_client):
 
 
 @pytest.mark.parametrize(("status", "body", "encoding", "expected"), [
+    (200, b'{"status":"ready","deploymentId":"11111111-1111-1111-1111-111111111111"}', None, RESERVATION),
+    (200, b'{"status":"ready","deploymentId":"00000000-0000-0000-0000-000000000000"}', None, None),
+    (200, b'{"status":"ready","deploymentId":"bad"}', None, None),
+    (200, b'{"status":"ready","status":"ready","deploymentId":"11111111-1111-1111-1111-111111111111"}', None, None),
+    (200, b'{"status":"ready","deploymentId":"11111111-1111-1111-1111-111111111111"}', "gzip", None),
+    (503, b'{"status":"ready","deploymentId":"11111111-1111-1111-1111-111111111111"}', None, None),
+    (200, b'x' * 4097, None, None),
+])
+def test_worker_readiness_requires_bounded_authenticated_identity(monkeypatch, make_client, status, body, encoding, expected):
+    create, _ = make_client
+    response = MagicMock(status=status)
+    response.getheader.return_value = encoding
+    response.read.return_value = body
+    connection = MagicMock()
+    connection.getresponse.return_value = response
+    monkeypatch.setattr("openconnect_kokoro.cloud_consumption.http.client.HTTPSConnection", lambda *args, **kwargs: connection)
+    assert create().ready_deployment() == expected
+    connection.request.assert_called_once_with("GET", "/cloud/internal/v1/worker/ready", headers={"Cache-Control": "no-store"})
+    connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize(("status", "body", "encoding", "expected"), [
     (200, b'{"status":"consumed"}', None, "consumed"),
     (409, b'{"status":"already_consumed"}', None, "already_consumed"),
     (200, b'{"status":"already_consumed"}', None, "unavailable"),

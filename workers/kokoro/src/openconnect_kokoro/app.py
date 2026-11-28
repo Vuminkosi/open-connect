@@ -127,7 +127,8 @@ async def _deny_websocket(
 def cloud_ready() -> dict[str, str]:
     try:
         deployment = UUID(os.environ.get("OPENCONNECT_CLOUD_DEPLOYMENT_ID", ""))
-        if deployment.int == 0 or configured_client() is None:
+        cloud_client = configured_client()
+        if deployment.int == 0 or cloud_client is None or cloud_client.ready_deployment() != str(deployment):
             raise ValueError("cloud execution unavailable")
         synth_engine.ready()
         return {"status": "ready", "deploymentId": str(deployment)}
