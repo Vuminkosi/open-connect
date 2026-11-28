@@ -3,6 +3,131 @@ import { withInferenceAdmission } from './inference-admission.mjs';
 
 const unavailable = () => ({ status: 'unavailable' });
 
+export const STREAM_SCHEMA_VERSION = 'openconnect.cloud.inference.stream/v1';
+
+/**
+ * Privacy-preserving streaming holdback window.
+ *
+ * Retains a bounded tail (`holdbackChars`) across chunk boundaries so PII split
+ * across adjacent deltas is always inspected together before any unscreened fragment
+ * can escape. When `requireFullOutputScreening` is true, operates honestly in
+ * `buffered` mode and screens the complete output before emitting any text.
+ */
+export async function* streamWithPrivacyHoldback(
+    sourceDeltas,
+    {
+        inspectText,
+        requestId,
+        claimId,
+        modelId,
+        signal,
+        holdbackChars = 64,
+        maxOutputBytes = 131072,
+        requireFullOutputScreening = false,
+    }
+) {
+    if (typeof inspectText !== 'function') {
+        throw new TypeError('inspectText function is required for privacy-preserving streaming.');
+    }
+
+    const mode = requireFullOutputScreening ? 'buffered' : 'streaming';
+    const effectiveHoldback = Math.max(0, Math.min(4096, Math.trunc(holdbackChars)));
+    let sequence = 0;
+    let totalBytes = 0;
+
+    const makeEvent = (kind, extra = {}) => ({
+        schemaVersion: STREAM_SCHEMA_VERSION,
+        requestId,
+        claimId,
+        modelId,
+        kind,
+        sequence: sequence++,
+        mode,
+        ...extra,
+    });
+
+    if (signal?.aborted) {
+        yield makeEvent('canceled', { errorCode: 'canceled', errorReason: 'Stream canceled before start.' });
+        return;
+    }
+
+    yield makeEvent('started');
+
+    let buffered = '';
+    let finalUsage = null;
+
+    try {
+        for await (const item of sourceDeltas) {
+            if (signal?.aborted) {
+                yield makeEvent('canceled', { errorCode: 'canceled', errorReason: 'Stream canceled.' });
+                return;
+            }
+
+            if (item && typeof item === 'object' && item.usage) {
+                finalUsage = item.usage;
+            }
+
+            const delta = typeof item === 'string' ? item : (typeof item?.delta === 'string' ? item.delta : '');
+            if (!delta) continue;
+
+            totalBytes += Buffer.byteLength(delta, 'utf8');
+            if (totalBytes > maxOutputBytes) {
+                yield makeEvent('error', { errorCode: 'output_limit_exceeded', errorReason: 'Output exceeded maximum permitted bytes.' });
+                return;
+            }
+
+            buffered += delta;
+            if (requireFullOutputScreening) {
+                continue;
+            }
+
+            if (buffered.length > effectiveHoldback) {
+                const decision = await inspectText(buffered);
+                if (signal?.aborted) {
+                    yield makeEvent('canceled', { errorCode: 'canceled', errorReason: 'Stream canceled.' });
+                    return;
+                }
+                if (decision?.allowed !== true || decision.code !== 'allowed') {
+                    const code = decision?.code === 'privacy_blocked' ? 'privacy_blocked' : 'unavailable';
+                    yield makeEvent('error', { errorCode: code, errorReason: 'Output blocked by privacy policy.' });
+                    return;
+                }
+
+                const releasableLen = buffered.length - effectiveHoldback;
+                const releasable = buffered.slice(0, releasableLen);
+                buffered = buffered.slice(releasableLen);
+                if (releasable) {
+                    yield makeEvent('delta', { delta: releasable });
+                }
+            }
+        }
+
+        if (signal?.aborted) {
+            yield makeEvent('canceled', { errorCode: 'canceled', errorReason: 'Stream canceled.' });
+            return;
+        }
+
+        if (buffered.length > 0) {
+            const finalDecision = await inspectText(buffered);
+            if (signal?.aborted) {
+                yield makeEvent('canceled', { errorCode: 'canceled', errorReason: 'Stream canceled.' });
+                return;
+            }
+            if (finalDecision?.allowed !== true || finalDecision.code !== 'allowed') {
+                const code = finalDecision?.code === 'privacy_blocked' ? 'privacy_blocked' : 'unavailable';
+                yield makeEvent('error', { errorCode: code, errorReason: 'Output blocked by privacy policy.' });
+                return;
+            }
+            yield makeEvent('delta', { delta: buffered });
+            buffered = '';
+        }
+
+        yield makeEvent('completed', finalUsage ? { usage: finalUsage } : {});
+    } catch {
+        yield makeEvent('error', { errorCode: 'unavailable', errorReason: 'Stream execution failed.' });
+    }
+}
+
 // A caller must supply a deployment-aware monitor that aborts on access or policy revocation.
 // Output is returned only after the worker's settlement and independent Cloud output inspection.
 export async function executeInference(request, { controlPlane, keyring, quote, dispatcher, createAccessMonitor }) {

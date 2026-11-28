@@ -14,8 +14,9 @@ services:
       - -c
       - |
         mkdir -p /models
-        printf '{"modelId":"none","revision":"none","license":"none","provisionedBy":"model-init","note":"fake-bounded engine requires no weights"}' > /models/model-manifest.json
-        chmod 0444 /models/model-manifest.json
+        if [ -f /models/model-manifest.json ]; then
+          echo "Preserving existing verified /models/model-manifest.json"
+        fi
     volumes:
       - oc_transcription_models:/models
 
@@ -47,15 +48,15 @@ services:
       OC_MODEL_OFFLINE: ${OC_MODEL_OFFLINE:-false}
       OC_TRANSCRIPTION_PROVIDER: ${OC_TRANSCRIPTION_PROVIDER:-meta-model-api}
       OC_TRANSCRIPTION_MODE: ${OC_TRANSCRIPTION_MODE:-ENDPOINTING}
-      OC_TRANSCRIPTION_REALTIME_URL: ${OC_TRANSCRIPTION_REALTIME_URL:-wss://api.meta.ai/v1/asr/realtime}
-      OC_TRANSCRIPTION_FILE_URL: ${OC_TRANSCRIPTION_FILE_URL:-https://api.meta.ai/v1/asr/transcribe}
+      OC_TRANSCRIPTION_REALTIME_URL: ${OC_TRANSCRIPTION_REALTIME_URL-wss://api.meta.ai/v1/asr/realtime}
+      OC_TRANSCRIPTION_FILE_URL: ${OC_TRANSCRIPTION_FILE_URL-https://api.meta.ai/v1/asr/transcribe}
       OC_TRANSCRIPTION_MODEL: ${OC_TRANSCRIPTION_MODEL:-}
       # Deprecated alias for the cloud file endpoint; OC_TRANSCRIPTION_FILE_URL wins.
       TRANSCRIPTION_CLOUD_URL: ${TRANSCRIPTION_CLOUD_URL:-}
       TRANSCRIPTION_CLOUD_API_KEY: ${TRANSCRIPTION_CLOUD_API_KEY:-}
       TRANSCRIPTION_ROUTE_ORDER: ${TRANSCRIPTION_ROUTE_ORDER:-cloud-first}
       TRANSCRIPTION_CLOUD_TIMEOUT_MS: ${TRANSCRIPTION_CLOUD_TIMEOUT_MS:-5000}
-      TRANSCRIPTION_BACKEND: ${TRANSCRIPTION_BACKEND:-local-fake}
+      TRANSCRIPTION_BACKEND: ${TRANSCRIPTION_BACKEND:-local-model}
       TRANSCRIPTION_PRIVACY_MODE: ${TRANSCRIPTION_PRIVACY_MODE:-strict-local}
       TRANSCRIPTION_MODEL_ID: ${TRANSCRIPTION_MODEL_ID:-}
       TRANSCRIPTION_MODEL_REVISION: ${TRANSCRIPTION_MODEL_REVISION:-}

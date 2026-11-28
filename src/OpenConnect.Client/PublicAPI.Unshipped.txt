@@ -123,6 +123,41 @@ OpenConnect.Client.Cloud.CloudChatResponse.TraceId.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.TraceId.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage!
 OpenConnect.Client.Cloud.CloudChatResponse.Usage.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent
+OpenConnect.Client.Cloud.CloudChatStreamEvent.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatStreamEvent!
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ClaimId.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ClaimId.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.CloudChatStreamEvent(string! SchemaVersion, string! RequestId, string? ClaimId, string! ModelId, string? TraceId, OpenConnect.Client.Cloud.CloudChatStreamEventKind Kind, int Sequence, string? Delta = null, OpenConnect.Client.Cloud.CloudTokenUsage? Usage = null, string? Mode = null, string? ErrorCode = null, string? ErrorReason = null) -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Deconstruct(out string! SchemaVersion, out string! RequestId, out string? ClaimId, out string! ModelId, out string? TraceId, out OpenConnect.Client.Cloud.CloudChatStreamEventKind Kind, out int Sequence, out string? Delta, out OpenConnect.Client.Cloud.CloudTokenUsage? Usage, out string? Mode, out string? ErrorCode, out string? ErrorReason) -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Delta.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Delta.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Equals(OpenConnect.Client.Cloud.CloudChatStreamEvent? other) -> bool
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ErrorCode.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ErrorCode.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ErrorReason.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ErrorReason.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Kind.get -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Kind.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Mode.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Mode.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ModelId.get -> string!
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ModelId.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.RequestId.get -> string!
+OpenConnect.Client.Cloud.CloudChatStreamEvent.RequestId.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.get -> string!
+OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.get -> int
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.get -> string?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.Usage.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEventKind.Canceled = 4 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEventKind.Completed = 2 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEventKind.Delta = 1 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEventKind.Error = 3 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatStreamEventKind.Started = 0 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
 OpenConnect.Client.Cloud.CloudClassificationConfiguration
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.<Clone>$() -> OpenConnect.Client.Cloud.CloudClassificationConfiguration!
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.CloudClassificationConfiguration(string? LabelSetVersion = null, string? LocaleHint = null, double? Threshold = null, int? MaxLabels = null) -> void
@@ -380,6 +415,7 @@ OpenConnect.Client.Cloud.IOpenConnectCloudClient.ClassifyAsync(OpenConnect.Clien
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.GetCapabilitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudCapabilitiesResult!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.GetHealthReadyAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudReadinessResult!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.PlanLiveUIAsync(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudLiveUIPlanResponse!>!
+OpenConnect.Client.Cloud.IOpenConnectCloudClient.StreamChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<OpenConnect.Client.Cloud.CloudChatStreamEvent!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.SynthesizeSpeechAsync(OpenConnect.Client.Cloud.CloudSpeechSynthesisRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudSpeechSynthesisResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient
 OpenConnect.Client.Cloud.OpenConnectCloudClient.ChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudChatResponse!>!
@@ -388,6 +424,7 @@ OpenConnect.Client.Cloud.OpenConnectCloudClient.GetCapabilitiesAsync(System.Thre
 OpenConnect.Client.Cloud.OpenConnectCloudClient.GetHealthReadyAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudReadinessResult!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.OpenConnectCloudClient(System.Net.Http.HttpClient! httpClient, Microsoft.Extensions.Options.IOptions<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! options) -> void
 OpenConnect.Client.Cloud.OpenConnectCloudClient.PlanLiveUIAsync(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudLiveUIPlanResponse!>!
+OpenConnect.Client.Cloud.OpenConnectCloudClient.StreamChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<OpenConnect.Client.Cloud.CloudChatStreamEvent!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.SynthesizeSpeechAsync(OpenConnect.Client.Cloud.CloudSpeechSynthesisRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudSpeechSynthesisResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudException
 OpenConnect.Client.Cloud.OpenConnectCloudException.Code.get -> string!
@@ -520,37 +557,6 @@ OpenConnect.Client.MauiAudioOptions.RequireMicrophonePermission.set -> void
 OpenConnect.Client.MauiAudioOptions.SampleRate.get -> int
 OpenConnect.Client.MauiAudioOptions.SampleRate.set -> void
 OpenConnect.Client.MauiAudioOptions.Validate() -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.<Clone>$() -> OpenConnect.Client.Messaging.CompleteEnrollmentRequest!
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.Audience.get -> string!
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.Audience.init -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.CompleteEnrollmentRequest(OpenConnect.Abstractions.Messaging.DeviceId DeviceId, string! CompletionProofSignatureBase64, string! Audience) -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.CompletionProofSignatureBase64.get -> string!
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.CompletionProofSignatureBase64.init -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.DeviceId DeviceId, out string! CompletionProofSignatureBase64, out string! Audience) -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.DeviceId.get -> OpenConnect.Abstractions.Messaging.DeviceId
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.DeviceId.init -> void
-OpenConnect.Client.Messaging.CompleteEnrollmentRequest.Equals(OpenConnect.Client.Messaging.CompleteEnrollmentRequest? other) -> bool
-OpenConnect.Client.Messaging.CreateMessagingCallRequest
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.<Clone>$() -> OpenConnect.Client.Messaging.CreateMessagingCallRequest!
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.ConversationId.get -> OpenConnect.Abstractions.Messaging.ConversationId
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.ConversationId.init -> void
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.CreateMessagingCallRequest(OpenConnect.Abstractions.Messaging.ConversationId ConversationId, OpenConnect.Abstractions.Messaging.CallMediaSecurityMode MediaSecurityMode, bool RequireEncryption = true) -> void
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.ConversationId ConversationId, out OpenConnect.Abstractions.Messaging.CallMediaSecurityMode MediaSecurityMode, out bool RequireEncryption) -> void
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.Equals(OpenConnect.Client.Messaging.CreateMessagingCallRequest? other) -> bool
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.MediaSecurityMode.get -> OpenConnect.Abstractions.Messaging.CallMediaSecurityMode
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.MediaSecurityMode.init -> void
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.RequireEncryption.get -> bool
-OpenConnect.Client.Messaging.CreateMessagingCallRequest.RequireEncryption.init -> void
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.<Clone>$() -> OpenConnect.Client.Messaging.CreateMessagingConversationRequest!
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.CreateMessagingConversationRequest(OpenConnect.Abstractions.Messaging.ConversationSecurityProfile SecurityProfile, System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingActor!>! InitialParticipants) -> void
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.ConversationSecurityProfile SecurityProfile, out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingActor!>! InitialParticipants) -> void
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.Equals(OpenConnect.Client.Messaging.CreateMessagingConversationRequest? other) -> bool
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.InitialParticipants.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingActor!>!
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.InitialParticipants.init -> void
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.SecurityProfile.get -> OpenConnect.Abstractions.Messaging.ConversationSecurityProfile
-OpenConnect.Client.Messaging.CreateMessagingConversationRequest.SecurityProfile.init -> void
 OpenConnect.Client.Messaging.IMessagingProfileManager
 OpenConnect.Client.Messaging.IMessagingProfileManager.ActiveProfile.get -> OpenConnect.Client.Messaging.MessagingProfileRecord?
 OpenConnect.Client.Messaging.IMessagingProfileManager.ActiveProfileCancellationToken.get -> System.Threading.CancellationToken
@@ -591,59 +597,31 @@ OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveCredentialsAsyn
 OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveProfileAsync(OpenConnect.Client.Messaging.MessagingProfileRecord! profile, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SetActiveProfileIdAsync(string? profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.AcceptCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CompleteEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Client.Messaging.CompleteEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ConfirmEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CreateCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Client.Messaging.CreateMessagingCallRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CreateConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Client.Messaging.CreateMessagingConversationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.AcceptCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.AcceptMessagingCallResponse!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CancelFollowUpAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CompleteEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Abstractions.Messaging.CompleteEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ConfirmEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Abstractions.Messaging.ConfirmEnrollmentRequest? request = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CreateCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CreateMessagingCallRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CreateConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CreateMessagingConversationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.DeclineCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.DiscoverAgentsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.DiscoverAgentsPageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, int limit = 50, int offset = 0, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingPagedListResponse<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.EndCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.GetCompatibilityAsync(System.Uri! baseGatewayUrl, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingCompatibilityInfo!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.GetCompatibilityAsync(System.Uri! baseGatewayUrl, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCompatibilityInfo!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.GetConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.InitiateEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentCreationResult!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.InitiateEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.InitiateEnrollmentRequest? request = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentCreationResult!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListConversationsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationRecord!>!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListDevicesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.DeviceRecord!>!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListFollowUpsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.FollowUpRecord!>!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListMessagesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, string? cursor = null, int limit = 50, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessageRecord!>!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RecordReceiptAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.MessageId messageId, OpenConnect.Client.Messaging.RecordMessageReceiptRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageReceiptRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RedeemEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Client.Messaging.RedeemEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListFollowUpsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.FollowUpRecord!>!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ListMessagesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, string? cursor = null, int limit = 50, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingMessagePageResponse!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RecordReceiptAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.MessageId messageId, OpenConnect.Abstractions.Messaging.RecordMessageReceiptRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageReceiptRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RedeemEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.RedeemEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RefreshTokenAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! refreshToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RegisterPushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Client.Messaging.RegisterPushRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.PushRegistrationRecord!>
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ReplayEventsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, string? cursor = null, int limit = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingEventReplayResponse!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RegisterPushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Abstractions.Messaging.RegisterPushRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.PushRegistrationRecord!>
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ReplayEventsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, string? cursor = null, int limit = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingEventReplayResponse!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RevokeDeviceAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RevokePushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.IOpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Client.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.<Clone>$() -> OpenConnect.Client.Messaging.MessagingCompatibilityInfo!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ApplicationDisplayName.get -> string!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ApplicationDisplayName.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ApplicationId.get -> string!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ApplicationId.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Capabilities.get -> System.Collections.Generic.IReadOnlyList<string!>!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Capabilities.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.CompanyDisplayName.get -> string!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.CompanyDisplayName.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ContractVersion.get -> string!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ContractVersion.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Deconstruct(out string! ContractVersion, out string! Issuer, out string! ApplicationId, out string! CompanyDisplayName, out string! ApplicationDisplayName, out System.Collections.Generic.IReadOnlyList<string!>! Capabilities, out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationSecurityProfile>! SupportedSecurityProfiles) -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Equals(OpenConnect.Client.Messaging.MessagingCompatibilityInfo? other) -> bool
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Issuer.get -> string!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Issuer.init -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.MessagingCompatibilityInfo(string! ContractVersion, string! Issuer, string! ApplicationId, string! CompanyDisplayName, string! ApplicationDisplayName, System.Collections.Generic.IReadOnlyList<string!>! Capabilities, System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationSecurityProfile>! SupportedSecurityProfiles) -> void
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.SupportedSecurityProfiles.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationSecurityProfile>!
-OpenConnect.Client.Messaging.MessagingCompatibilityInfo.SupportedSecurityProfiles.init -> void
-OpenConnect.Client.Messaging.MessagingEventReplayResponse
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.<Clone>$() -> OpenConnect.Client.Messaging.MessagingEventReplayResponse!
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.Deconstruct(out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingEventEnvelope!>! Events, out string? NextCursor, out bool HasMore) -> void
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.Equals(OpenConnect.Client.Messaging.MessagingEventReplayResponse? other) -> bool
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.Events.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingEventEnvelope!>!
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.Events.init -> void
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.HasMore.get -> bool
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.HasMore.init -> void
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.MessagingEventReplayResponse(System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingEventEnvelope!>! Events, string? NextCursor, bool HasMore) -> void
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.NextCursor.get -> string?
-OpenConnect.Client.Messaging.MessagingEventReplayResponse.NextCursor.init -> void
+OpenConnect.Client.Messaging.IOpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Abstractions.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
 OpenConnect.Client.Messaging.MessagingProfileCredentials
 OpenConnect.Client.Messaging.MessagingProfileCredentials.<Clone>$() -> OpenConnect.Client.Messaging.MessagingProfileCredentials!
 OpenConnect.Client.Messaging.MessagingProfileCredentials.AccessToken.get -> string!
@@ -742,88 +720,33 @@ OpenConnect.Client.Messaging.MessagingProfileSwitchResult.Succeeded.get -> bool
 OpenConnect.Client.Messaging.MessagingProfileSwitchResult.Succeeded.init -> void
 OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator
 OpenConnect.Client.Messaging.OpenConnectMessagingClient
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.AcceptCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.CompleteEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Client.Messaging.CompleteEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.ConfirmEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.CreateCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Client.Messaging.CreateMessagingCallRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.CreateConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Client.Messaging.CreateMessagingConversationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.AcceptCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.AcceptMessagingCallResponse!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.CancelFollowUpAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.CompleteEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Abstractions.Messaging.CompleteEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.ConfirmEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, OpenConnect.Abstractions.Messaging.ConfirmEnrollmentRequest? request = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.CreateCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CreateMessagingCallRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.CreateConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CreateMessagingConversationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.DeclineCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.DiscoverAgentsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.DiscoverAgentsPageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, int limit = 50, int offset = 0, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingPagedListResponse<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.EndCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCallRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.GetCompatibilityAsync(System.Uri! baseGatewayUrl, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingCompatibilityInfo!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.GetCompatibilityAsync(System.Uri! baseGatewayUrl, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingCompatibilityInfo!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.GetConversationAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.ConversationRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.InitiateEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentCreationResult!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.InitiateEnrollmentAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.InitiateEnrollmentRequest? request = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentCreationResult!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListConversationsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationRecord!>!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListDevicesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.DeviceRecord!>!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListFollowUpsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.FollowUpRecord!>!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListMessagesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, string? cursor = null, int limit = 50, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessageRecord!>!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListFollowUpsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.FollowUpRecord!>!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.ListMessagesAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, string? cursor = null, int limit = 50, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingMessagePageResponse!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.OpenConnectMessagingClient(OpenConnect.Client.Messaging.IMessagingProfileManager! profileManager, System.Func<System.Uri!, System.Net.Http.HttpMessageHandler!>? unauthenticatedHandlerFactory = null) -> void
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.RecordReceiptAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.MessageId messageId, OpenConnect.Client.Messaging.RecordMessageReceiptRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageReceiptRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.RedeemEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Client.Messaging.RedeemEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.RecordReceiptAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.MessageId messageId, OpenConnect.Abstractions.Messaging.RecordMessageReceiptRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageReceiptRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.RedeemEnrollmentAsync(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.Messaging.RedeemEnrollmentRequest! request, bool allowLoopbackHttp = false, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceEnrollmentRecord!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.RefreshTokenAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! refreshToken, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MobileTokenBundle!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.RegisterPushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Client.Messaging.RegisterPushRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.PushRegistrationRecord!>
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.ReplayEventsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, string? cursor = null, int limit = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingEventReplayResponse!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.RegisterPushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Abstractions.Messaging.RegisterPushRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.PushRegistrationRecord!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.ReplayEventsAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, string? cursor = null, int limit = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingEventReplayResponse!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.RevokeDeviceAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.RevokePushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.OpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Client.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
+OpenConnect.Client.Messaging.OpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Abstractions.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClientServiceCollectionExtensions
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.<Clone>$() -> OpenConnect.Client.Messaging.RecordMessageReceiptRequest!
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.MessageReceiptKind Kind, out string? FailureReason) -> void
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.Equals(OpenConnect.Client.Messaging.RecordMessageReceiptRequest? other) -> bool
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.FailureReason.get -> string?
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.FailureReason.init -> void
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.Kind.get -> OpenConnect.Abstractions.Messaging.MessageReceiptKind
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.Kind.init -> void
-OpenConnect.Client.Messaging.RecordMessageReceiptRequest.RecordMessageReceiptRequest(OpenConnect.Abstractions.Messaging.MessageReceiptKind Kind, string? FailureReason = null) -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.<Clone>$() -> OpenConnect.Client.Messaging.RedeemEnrollmentRequest!
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.ChallengeProofSignatureBase64.get -> string!
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.ChallengeProofSignatureBase64.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.Deconstruct(out string! EnrollmentToken, out OpenConnect.Abstractions.Messaging.DeviceId DeviceId, out string! DevicePublicKeyBase64, out string! DeviceDisplayName, out OpenConnect.Abstractions.Messaging.DevicePlatform Platform, out string! ChallengeProofSignatureBase64) -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DeviceDisplayName.get -> string!
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DeviceDisplayName.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DeviceId.get -> OpenConnect.Abstractions.Messaging.DeviceId
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DeviceId.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DevicePublicKeyBase64.get -> string!
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.DevicePublicKeyBase64.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.EnrollmentToken.get -> string!
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.EnrollmentToken.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.Equals(OpenConnect.Client.Messaging.RedeemEnrollmentRequest? other) -> bool
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.Platform.get -> OpenConnect.Abstractions.Messaging.DevicePlatform
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.Platform.init -> void
-OpenConnect.Client.Messaging.RedeemEnrollmentRequest.RedeemEnrollmentRequest(string! EnrollmentToken, OpenConnect.Abstractions.Messaging.DeviceId DeviceId, string! DevicePublicKeyBase64, string! DeviceDisplayName, OpenConnect.Abstractions.Messaging.DevicePlatform Platform, string! ChallengeProofSignatureBase64) -> void
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.<Clone>$() -> OpenConnect.Client.Messaging.RefreshMobileTokenRequest!
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.Deconstruct(out string! RefreshToken, out OpenConnect.Abstractions.Messaging.DeviceId DeviceId) -> void
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.DeviceId.get -> OpenConnect.Abstractions.Messaging.DeviceId
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.DeviceId.init -> void
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.Equals(OpenConnect.Client.Messaging.RefreshMobileTokenRequest? other) -> bool
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.RefreshMobileTokenRequest(string! RefreshToken, OpenConnect.Abstractions.Messaging.DeviceId DeviceId) -> void
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.RefreshToken.get -> string!
-OpenConnect.Client.Messaging.RefreshMobileTokenRequest.RefreshToken.init -> void
-OpenConnect.Client.Messaging.RegisterPushRequest
-OpenConnect.Client.Messaging.RegisterPushRequest.<Clone>$() -> OpenConnect.Client.Messaging.RegisterPushRequest!
-OpenConnect.Client.Messaging.RegisterPushRequest.ConsentGranted.get -> bool
-OpenConnect.Client.Messaging.RegisterPushRequest.ConsentGranted.init -> void
-OpenConnect.Client.Messaging.RegisterPushRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.PushProviderKind Provider, out string! Token, out bool ConsentGranted) -> void
-OpenConnect.Client.Messaging.RegisterPushRequest.Equals(OpenConnect.Client.Messaging.RegisterPushRequest? other) -> bool
-OpenConnect.Client.Messaging.RegisterPushRequest.Provider.get -> OpenConnect.Abstractions.Messaging.PushProviderKind
-OpenConnect.Client.Messaging.RegisterPushRequest.Provider.init -> void
-OpenConnect.Client.Messaging.RegisterPushRequest.RegisterPushRequest(OpenConnect.Abstractions.Messaging.PushProviderKind Provider, string! Token, bool ConsentGranted) -> void
-OpenConnect.Client.Messaging.RegisterPushRequest.Token.get -> string!
-OpenConnect.Client.Messaging.RegisterPushRequest.Token.init -> void
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.<Clone>$() -> OpenConnect.Client.Messaging.SendEncryptedMessageRequest!
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.ClientOperationId.get -> string!
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.ClientOperationId.init -> void
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.CorrelationId.get -> string?
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.CorrelationId.init -> void
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.Deconstruct(out OpenConnect.Abstractions.Messaging.EncryptedMessageEnvelope! Envelope, out string! ClientOperationId, out string? CorrelationId) -> void
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.Envelope.get -> OpenConnect.Abstractions.Messaging.EncryptedMessageEnvelope!
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.Envelope.init -> void
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.Equals(OpenConnect.Client.Messaging.SendEncryptedMessageRequest? other) -> bool
-OpenConnect.Client.Messaging.SendEncryptedMessageRequest.SendEncryptedMessageRequest(OpenConnect.Abstractions.Messaging.EncryptedMessageEnvelope! Envelope, string! ClientOperationId, string? CorrelationId = null) -> void
 OpenConnect.Client.NavigatorClientOptions
 OpenConnect.Client.NavigatorClientOptions.Enabled.get -> bool
 OpenConnect.Client.NavigatorClientOptions.Enabled.set -> void
@@ -1117,21 +1040,6 @@ override OpenConnect.Client.Cloud.CloudTokenUsage.ToString() -> string!
 override OpenConnect.Client.CreateTaskRequest.Equals(object? obj) -> bool
 override OpenConnect.Client.CreateTaskRequest.GetHashCode() -> int
 override OpenConnect.Client.CreateTaskRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.CompleteEnrollmentRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.CompleteEnrollmentRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.CompleteEnrollmentRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.CreateMessagingCallRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.CreateMessagingCallRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.CreateMessagingCallRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.CreateMessagingConversationRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.CreateMessagingConversationRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.CreateMessagingConversationRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.MessagingCompatibilityInfo.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.MessagingCompatibilityInfo.GetHashCode() -> int
-override OpenConnect.Client.Messaging.MessagingCompatibilityInfo.ToString() -> string!
-override OpenConnect.Client.Messaging.MessagingEventReplayResponse.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.MessagingEventReplayResponse.GetHashCode() -> int
-override OpenConnect.Client.Messaging.MessagingEventReplayResponse.ToString() -> string!
 override OpenConnect.Client.Messaging.MessagingProfileCredentials.Equals(object? obj) -> bool
 override OpenConnect.Client.Messaging.MessagingProfileCredentials.GetHashCode() -> int
 override OpenConnect.Client.Messaging.MessagingProfileCredentials.ToString() -> string!
@@ -1144,21 +1052,6 @@ override OpenConnect.Client.Messaging.MessagingProfileRecord.ToString() -> strin
 override OpenConnect.Client.Messaging.MessagingProfileSwitchResult.Equals(object? obj) -> bool
 override OpenConnect.Client.Messaging.MessagingProfileSwitchResult.GetHashCode() -> int
 override OpenConnect.Client.Messaging.MessagingProfileSwitchResult.ToString() -> string!
-override OpenConnect.Client.Messaging.RecordMessageReceiptRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.RecordMessageReceiptRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.RecordMessageReceiptRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.RedeemEnrollmentRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.RedeemEnrollmentRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.RedeemEnrollmentRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.RefreshMobileTokenRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.RefreshMobileTokenRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.RefreshMobileTokenRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.RegisterPushRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.RegisterPushRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.RegisterPushRequest.ToString() -> string!
-override OpenConnect.Client.Messaging.SendEncryptedMessageRequest.Equals(object? obj) -> bool
-override OpenConnect.Client.Messaging.SendEncryptedMessageRequest.GetHashCode() -> int
-override OpenConnect.Client.Messaging.SendEncryptedMessageRequest.ToString() -> string!
 override OpenConnect.Client.RecordedVoiceDraft.Equals(object? obj) -> bool
 override OpenConnect.Client.RecordedVoiceDraft.GetHashCode() -> int
 override OpenConnect.Client.RecordedVoiceDraft.ToString() -> string!
@@ -1229,16 +1122,6 @@ static OpenConnect.Client.Cloud.CloudTokenUsage.operator ==(OpenConnect.Client.C
 static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloud(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Client.CreateTaskRequest.operator !=(OpenConnect.Client.CreateTaskRequest? left, OpenConnect.Client.CreateTaskRequest? right) -> bool
 static OpenConnect.Client.CreateTaskRequest.operator ==(OpenConnect.Client.CreateTaskRequest? left, OpenConnect.Client.CreateTaskRequest? right) -> bool
-static OpenConnect.Client.Messaging.CompleteEnrollmentRequest.operator !=(OpenConnect.Client.Messaging.CompleteEnrollmentRequest? left, OpenConnect.Client.Messaging.CompleteEnrollmentRequest? right) -> bool
-static OpenConnect.Client.Messaging.CompleteEnrollmentRequest.operator ==(OpenConnect.Client.Messaging.CompleteEnrollmentRequest? left, OpenConnect.Client.Messaging.CompleteEnrollmentRequest? right) -> bool
-static OpenConnect.Client.Messaging.CreateMessagingCallRequest.operator !=(OpenConnect.Client.Messaging.CreateMessagingCallRequest? left, OpenConnect.Client.Messaging.CreateMessagingCallRequest? right) -> bool
-static OpenConnect.Client.Messaging.CreateMessagingCallRequest.operator ==(OpenConnect.Client.Messaging.CreateMessagingCallRequest? left, OpenConnect.Client.Messaging.CreateMessagingCallRequest? right) -> bool
-static OpenConnect.Client.Messaging.CreateMessagingConversationRequest.operator !=(OpenConnect.Client.Messaging.CreateMessagingConversationRequest? left, OpenConnect.Client.Messaging.CreateMessagingConversationRequest? right) -> bool
-static OpenConnect.Client.Messaging.CreateMessagingConversationRequest.operator ==(OpenConnect.Client.Messaging.CreateMessagingConversationRequest? left, OpenConnect.Client.Messaging.CreateMessagingConversationRequest? right) -> bool
-static OpenConnect.Client.Messaging.MessagingCompatibilityInfo.operator !=(OpenConnect.Client.Messaging.MessagingCompatibilityInfo? left, OpenConnect.Client.Messaging.MessagingCompatibilityInfo? right) -> bool
-static OpenConnect.Client.Messaging.MessagingCompatibilityInfo.operator ==(OpenConnect.Client.Messaging.MessagingCompatibilityInfo? left, OpenConnect.Client.Messaging.MessagingCompatibilityInfo? right) -> bool
-static OpenConnect.Client.Messaging.MessagingEventReplayResponse.operator !=(OpenConnect.Client.Messaging.MessagingEventReplayResponse? left, OpenConnect.Client.Messaging.MessagingEventReplayResponse? right) -> bool
-static OpenConnect.Client.Messaging.MessagingEventReplayResponse.operator ==(OpenConnect.Client.Messaging.MessagingEventReplayResponse? left, OpenConnect.Client.Messaging.MessagingEventReplayResponse? right) -> bool
 static OpenConnect.Client.Messaging.MessagingProfileCredentials.operator !=(OpenConnect.Client.Messaging.MessagingProfileCredentials? left, OpenConnect.Client.Messaging.MessagingProfileCredentials? right) -> bool
 static OpenConnect.Client.Messaging.MessagingProfileCredentials.operator ==(OpenConnect.Client.Messaging.MessagingProfileCredentials? left, OpenConnect.Client.Messaging.MessagingProfileCredentials? right) -> bool
 static OpenConnect.Client.Messaging.MessagingProfileIdentity.ComputeStableProfileId(System.Uri! baseGatewayUrl, OpenConnect.Abstractions.TenantId tenantId, string! applicationId, string! issuer, string! subject, OpenConnect.Abstractions.Messaging.DeviceId deviceId, bool allowLoopbackHttp = false) -> string!
@@ -1253,16 +1136,6 @@ static OpenConnect.Client.Messaging.MessagingProfileSwitchResult.operator ==(Ope
 static OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.ParseAndValidate(string! rawQrPayload, System.DateTimeOffset utcNow, bool allowLoopbackHttp = false) -> OpenConnect.Abstractions.Messaging.DeviceEnrollmentQrPayload!
 static OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.Validate(OpenConnect.Abstractions.Messaging.DeviceEnrollmentQrPayload! payload, System.DateTimeOffset utcNow, bool allowLoopbackHttp = false) -> void
 static OpenConnect.Client.Messaging.OpenConnectMessagingClientServiceCollectionExtensions.AddOpenConnectMessagingClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static OpenConnect.Client.Messaging.RecordMessageReceiptRequest.operator !=(OpenConnect.Client.Messaging.RecordMessageReceiptRequest? left, OpenConnect.Client.Messaging.RecordMessageReceiptRequest? right) -> bool
-static OpenConnect.Client.Messaging.RecordMessageReceiptRequest.operator ==(OpenConnect.Client.Messaging.RecordMessageReceiptRequest? left, OpenConnect.Client.Messaging.RecordMessageReceiptRequest? right) -> bool
-static OpenConnect.Client.Messaging.RedeemEnrollmentRequest.operator !=(OpenConnect.Client.Messaging.RedeemEnrollmentRequest? left, OpenConnect.Client.Messaging.RedeemEnrollmentRequest? right) -> bool
-static OpenConnect.Client.Messaging.RedeemEnrollmentRequest.operator ==(OpenConnect.Client.Messaging.RedeemEnrollmentRequest? left, OpenConnect.Client.Messaging.RedeemEnrollmentRequest? right) -> bool
-static OpenConnect.Client.Messaging.RefreshMobileTokenRequest.operator !=(OpenConnect.Client.Messaging.RefreshMobileTokenRequest? left, OpenConnect.Client.Messaging.RefreshMobileTokenRequest? right) -> bool
-static OpenConnect.Client.Messaging.RefreshMobileTokenRequest.operator ==(OpenConnect.Client.Messaging.RefreshMobileTokenRequest? left, OpenConnect.Client.Messaging.RefreshMobileTokenRequest? right) -> bool
-static OpenConnect.Client.Messaging.RegisterPushRequest.operator !=(OpenConnect.Client.Messaging.RegisterPushRequest? left, OpenConnect.Client.Messaging.RegisterPushRequest? right) -> bool
-static OpenConnect.Client.Messaging.RegisterPushRequest.operator ==(OpenConnect.Client.Messaging.RegisterPushRequest? left, OpenConnect.Client.Messaging.RegisterPushRequest? right) -> bool
-static OpenConnect.Client.Messaging.SendEncryptedMessageRequest.operator !=(OpenConnect.Client.Messaging.SendEncryptedMessageRequest? left, OpenConnect.Client.Messaging.SendEncryptedMessageRequest? right) -> bool
-static OpenConnect.Client.Messaging.SendEncryptedMessageRequest.operator ==(OpenConnect.Client.Messaging.SendEncryptedMessageRequest? left, OpenConnect.Client.Messaging.SendEncryptedMessageRequest? right) -> bool
 static OpenConnect.Client.OpenConnectClientServiceCollectionExtensions.AddOpenConnectClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Client.OpenConnectClientOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Client.OpenConnectClientServiceCollectionExtensions.AddOpenConnectClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Uri! baseAddress, System.Action<Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Client.OpenConnectClientServiceCollectionExtensions.AddOpenConnectClientVad(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Client.ClientVadOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

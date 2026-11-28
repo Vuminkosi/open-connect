@@ -69,6 +69,29 @@ public sealed record CloudChatResponse(
     string Output,
     CloudTokenUsage Usage);
 
+public enum CloudChatStreamEventKind
+{
+    Started = 0,
+    Delta = 1,
+    Completed = 2,
+    Error = 3,
+    Canceled = 4,
+}
+
+public sealed record CloudChatStreamEvent(
+    string SchemaVersion,
+    string RequestId,
+    string? ClaimId,
+    string ModelId,
+    string? TraceId,
+    CloudChatStreamEventKind Kind,
+    int Sequence,
+    string? Delta = null,
+    CloudTokenUsage? Usage = null,
+    string? Mode = null,
+    string? ErrorCode = null,
+    string? ErrorReason = null);
+
 public sealed record CloudLiveUIAvailableAction(
     string Target,
     string Action,

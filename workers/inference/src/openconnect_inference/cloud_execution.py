@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import inspect
 import json
+import os
 import re
 import threading
+import time
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -13,7 +16,27 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from openconnect_inference.cloud_consumption import CloudConsumptionClient, _unique_object
 
 
+DEFAULT_EXECUTION_DEADLINE_SECONDS = 30.0
 _slot = threading.Lock()
+_active_lock = threading.Lock()
+_active_executions = 0
+
+
+def active_executions() -> int:
+    """Return the number of currently active native inference executions."""
+    with _active_lock:
+        return _active_executions
+
+
+def configured_deadline_seconds() -> float:
+    raw = os.environ.get("OPENCONNECT_CLOUD_INFERENCE_DEADLINE_SECONDS", "")
+    try:
+        value = float(raw)
+        if 0.05 <= value <= 300.0:
+            return value
+    except (ValueError, TypeError):
+        pass
+    return DEFAULT_EXECUTION_DEADLINE_SECONDS
 
 
 class _Envelope(BaseModel):
@@ -83,17 +106,62 @@ def _valid_id(value: str) -> bool:
     return parsed.int != 0 and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value) is not None
 
 
-def execute_claimed(body: bytes, runtime: InferenceRuntime | None, client: CloudConsumptionClient | None) -> dict[str, object] | None:
-    """Consume exact payload, enforce budget, then settle before returning output.
+def _invoke_generate(
+    prepared: PreparedInference,
+    max_output_tokens: int,
+    cancel_event: threading.Event | None,
+    deadline_monotonic: float | None,
+) -> tuple[str, int]:
+    """Call prepared.generate with cooperative cancel/deadline kwargs when supported."""
+    try:
+        params = inspect.signature(prepared.generate).parameters
+    except (TypeError, ValueError):
+        params = {}
+    kwargs: dict[str, object] = {}
+    if "cancel_event" in params:
+        kwargs["cancel_event"] = cancel_event
+    if "deadline_monotonic" in params:
+        kwargs["deadline_monotonic"] = deadline_monotonic
+    if kwargs:
+        return prepared.generate(max_output_tokens, **kwargs)  # type: ignore[call-arg]
+    return prepared.generate(max_output_tokens)
 
-    Runtime injection is not configured by the current worker; a production runtime must
-    bind tokenization and generation to the same verified model and enforce the output cap.
+
+def execute_claimed(
+    body: bytes,
+    runtime: InferenceRuntime | None,
+    client: CloudConsumptionClient | None,
+    *,
+    cancel_event: threading.Event | None = None,
+    deadline_seconds: float | None = None,
+) -> dict[str, object] | None:
+    """Consume exact payload, enforce budget/deadline/cancellation, then settle once before returning output.
+
+    Capacity accounting (_slot and _active_executions) is never released until native compute returns.
     """
+    global _active_executions
     if runtime is None or client is None or not isinstance(body, bytes) or not 0 < len(body) <= 180000:
+        return None
+    if cancel_event is not None and cancel_event.is_set():
         return None
     if not _slot.acquire(blocking=False):
         return None
+    with _active_lock:
+        _active_executions += 1
     try:
+        effective_deadline = (
+            float(deadline_seconds)
+            if deadline_seconds is not None and deadline_seconds > 0
+            else configured_deadline_seconds()
+        )
+        deadline_monotonic = time.monotonic() + effective_deadline
+
+        def _is_aborted() -> bool:
+            return (cancel_event is not None and cancel_event.is_set()) or time.monotonic() >= deadline_monotonic
+
+        if _is_aborted():
+            return None
+
         envelope = _Envelope.model_validate(_json(body))
         if not _valid_id(envelope.reservationId) or not _valid_id(envelope.claimId):
             return None
@@ -104,9 +172,13 @@ def execute_claimed(body: bytes, runtime: InferenceRuntime | None, client: Cloud
         if (not _valid_id(payload.requestId) or payload.modelId != runtime.model_id or payload.input.stream or
                 not 0 < sum(len(message.content) for message in payload.input.messages) <= 65536):
             return None
+        if _is_aborted():
+            return None
         prepared = runtime.prepare(payload)
         input_tokens = prepared.input_tokens
         if type(input_tokens) is not int or input_tokens < 0:
+            return None
+        if _is_aborted():
             return None
         admission = client.consume(envelope.reservationId, envelope.claimId, payload_bytes, key)
         if (not isinstance(admission, dict) or admission.get("status") != "consumed" or
@@ -116,11 +188,43 @@ def execute_claimed(body: bytes, runtime: InferenceRuntime | None, client: Cloud
         reserved = admission["reservedTokens"]
         if not isinstance(reserved, int) or input_tokens + payload.input.maxTokens > reserved:
             return None
-        output, output_tokens = prepared.generate(payload.input.maxTokens)
+
+        settled = False
+
+        def _settle_once(in_tokens: int, out_tokens: int) -> bool:
+            nonlocal settled
+            if settled:
+                return False
+            settled = True
+            clamped_out = max(0, min(out_tokens, payload.input.maxTokens, max(0, reserved - in_tokens)))
+            return bool(client.settle(envelope.reservationId, envelope.claimId, in_tokens, clamped_out))
+
+        if _is_aborted():
+            _settle_once(input_tokens, 0)
+            return None
+
+        try:
+            output, output_tokens = _invoke_generate(
+                prepared, payload.input.maxTokens, cancel_event, deadline_monotonic
+            )
+        except Exception as exc:
+            consumed_out = getattr(exc, "output_tokens", 0)
+            if type(consumed_out) is not int or consumed_out < 0:
+                consumed_out = 0
+            if _is_aborted() or type(exc).__name__ == "GenerationCancelled":
+                _settle_once(input_tokens, consumed_out)
+            return None
+
+        if _is_aborted():
+            # Withhold output after cancellation/deadline while settling consumed tokens once.
+            safe_out = output_tokens if type(output_tokens) is int and output_tokens >= 0 else 0
+            _settle_once(input_tokens, safe_out)
+            return None
+
         if (not isinstance(output, str) or len(output.encode("utf-8")) > 131072 or type(output_tokens) is not int or
                 not 0 <= output_tokens <= payload.input.maxTokens or input_tokens + output_tokens > reserved):
             return None
-        if not client.settle(envelope.reservationId, envelope.claimId, input_tokens, output_tokens):
+        if not _settle_once(input_tokens, output_tokens):
             return None
         return {"schemaVersion": "openconnect.cloud.inference.result/v1", "requestId": payload.requestId,
                 "modelId": payload.modelId, "output": output,
@@ -131,4 +235,6 @@ def execute_claimed(body: bytes, runtime: InferenceRuntime | None, client: Cloud
         # Runtime failures may contain prompt text; never return or log exception details.
         return None
     finally:
+        with _active_lock:
+            _active_executions = max(0, _active_executions - 1)
         _slot.release()

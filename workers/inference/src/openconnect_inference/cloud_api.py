@@ -1,8 +1,10 @@
 """Opt-in Cloud inference route with private worker authentication."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from openconnect_inference.cloud_consumption import CloudConsumptionClient
-from openconnect_inference.cloud_execution import execute_claimed
+from openconnect_inference.cloud_execution import active_executions, execute_claimed
 
 router = APIRouter()
 
@@ -78,12 +80,30 @@ async def ready(request: Request) -> JSONResponse:
         return JSONResponse(status_code=401, content={"status": "unauthorized"})
     runtime = getattr(request.app.state, "cloud_inference_runtime", None)
     client = configured_client()
-    if not cloud_enabled() or runtime is None or client is None:
+    if (
+        not cloud_enabled()
+        or runtime is None
+        or client is None
+        or not getattr(runtime, "model_id", None)
+        or not getattr(runtime, "model_revision", None)
+        or not getattr(runtime, "model_digest", None)
+    ):
         return _unavailable()
     deployment = await run_in_threadpool(client.ready_deployment)
     if deployment is None:
         return _unavailable()
-    return JSONResponse({"status": "ready", "deploymentId": deployment}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        {
+            "status": "ready",
+            "deploymentId": deployment,
+            "modelId": runtime.model_id,
+            "modelRevision": runtime.model_revision,
+            "operations": ["chat"],
+            "activeExecutions": active_executions(),
+            "maxConcurrency": 1,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/internal/cloud/v1/inference/execute")
@@ -97,14 +117,38 @@ async def execute(request: Request) -> JSONResponse:
     if not cloud_enabled() or runtime is None or client is None:
         return _unavailable()
     body = bytearray()
+    cancel_event = threading.Event()
     try:
         async for chunk in request.stream():
             if len(body) + len(chunk) > 180000:
                 return JSONResponse(status_code=413, content={"status": "invalid_request"})
             body.extend(chunk)
-        result = await run_in_threadpool(execute_claimed, bytes(body), runtime, client)
+        exec_task = asyncio.create_task(
+            asyncio.to_thread(execute_claimed, bytes(body), runtime, client, cancel_event=cancel_event)
+        )
+
+        async def _watch_disconnect() -> None:
+            while not exec_task.done():
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.05)
+
+        watcher = asyncio.create_task(_watch_disconnect())
+        try:
+            result = await exec_task
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
+        finally:
+            watcher.cancel()
+            try:
+                await watcher
+            except asyncio.CancelledError:
+                pass
         return JSONResponse(result, headers={"Cache-Control": "no-store"}) if result is not None else _unavailable()
     except Exception:
+        cancel_event.set()
         return _unavailable()
     finally:
         body[:] = b"\0" * len(body)

@@ -2,12 +2,23 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
 from openconnect_inference.cloud_execution import _Payload
+
+
+class GenerationCancelled(RuntimeError):
+    """Raised when native generation stops due to cancellation or worker deadline."""
+
+    def __init__(self, message: str = "generation cancelled", *, output_tokens: int = 0) -> None:
+        super().__init__(message)
+        self.output_tokens = output_tokens
 
 
 class LocalModel(Protocol):
@@ -21,17 +32,50 @@ class PreparedLlama:
         self._tokens = tuple(tokens)
         self.input_tokens = len(tokens)
 
-    def generate(self, max_output_tokens: int) -> tuple[str, int]:
+    def generate(
+        self,
+        max_output_tokens: int,
+        *,
+        cancel_event: threading.Event | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> tuple[str, int]:
         if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 4096:
             raise ValueError("invalid token limit")
-        response = self._model.create_completion(prompt=list(self._tokens), max_tokens=max_output_tokens,
-                                                 temperature=0, stream=False, stop=["<|im_end|>"])
+
+        def _should_stop(*_args: Any, **_kwargs: Any) -> bool:
+            if cancel_event is not None and cancel_event.is_set():
+                return True
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                return True
+            return False
+
+        if _should_stop():
+            raise GenerationCancelled("generation cancelled before start", output_tokens=0)
+
+        call_kwargs: dict[str, Any] = {
+            "prompt": list(self._tokens),
+            "max_tokens": max_output_tokens,
+            "temperature": 0,
+            "stream": False,
+            "stop": ["<|im_end|>"],
+        }
+        if cancel_event is not None or deadline_monotonic is not None:
+            try:
+                params = inspect.signature(self._model.create_completion).parameters
+                if "stopping_criteria" in params:
+                    call_kwargs["stopping_criteria"] = [_should_stop]
+            except (TypeError, ValueError):
+                pass
+
+        response = self._model.create_completion(**call_kwargs)
         usage = response["usage"]
         output = response["choices"][0]["text"]
         if (not isinstance(output, str) or type(usage["prompt_tokens"]) is not int or
                 usage["prompt_tokens"] != self.input_tokens or type(usage["completion_tokens"]) is not int or
                 not 0 <= usage["completion_tokens"] <= max_output_tokens):
             raise ValueError("invalid model usage")
+        if _should_stop():
+            raise GenerationCancelled("generation cancelled or timed out", output_tokens=usage["completion_tokens"])
         return output, usage["completion_tokens"]
 
 

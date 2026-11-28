@@ -69,12 +69,28 @@ engine = FakeInferenceEngine()
 WORKER_VERSION = "0.1.0"
 
 # In-memory broker state. Bounded; entries hold metadata only.
+_MAX_TERMINAL_TASKS = 512
 _tasks: dict[str, dict[str, Any]] = {}
 _idempotency: dict[str, dict[str, Any]] = {}
 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
+
+
+def _reap_tasks(now_ms: int) -> None:
+    """Transition expired claims to 'expired' so admission capacity is reclaimed and bound terminal retention."""
+    terminal_ids: list[str] = []
+    for task_id, entry in _tasks.items():
+        if entry["state"] == "claimed" and entry["lease_expires_at_ms"] <= now_ms:
+            entry["state"] = "expired"
+            entry["expired_at_ms"] = now_ms
+        if entry["state"] in ("completed", "failed", "expired"):
+            terminal_ids.append(task_id)
+    overflow = len(terminal_ids) - _MAX_TERMINAL_TASKS
+    if overflow > 0:
+        for task_id in terminal_ids[:overflow]:
+            _tasks.pop(task_id, None)
 
 
 def _settings() -> Settings:
@@ -97,12 +113,16 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
 
 
 def _capabilities(cfg: Settings) -> list[str]:
-    capabilities = advertised_capabilities(
-        model_id=cfg.model_id,
-        enable_tools=cfg.enable_tools,
-        enable_structured_output=cfg.enable_structured_output,
-        enable_embeddings=cfg.enable_embeddings,
-    )
+    if cfg.fake_engine or _real_legs_available(cfg):
+        capabilities = advertised_capabilities(
+            model_id=cfg.model_id,
+            enable_tools=cfg.enable_tools,
+            enable_structured_output=cfg.enable_structured_output,
+            enable_embeddings=cfg.enable_embeddings,
+            fake_engine=cfg.fake_engine,
+        )
+    else:
+        capabilities = []
     if cfg.worker_token and extraction_ready(app):
         capabilities.append("documents.extract")
     return capabilities
@@ -120,10 +140,11 @@ def _get_task(task_id: str) -> dict[str, Any]:
 def _require_live_lease(entry: dict[str, Any], lease_id: str) -> None:
     if entry["state"] in ("completed", "failed"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
+    if entry["state"] == "expired" or entry["lease_expires_at_ms"] <= _now_ms():
+        entry["state"] = "expired"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="lease_expired")
     if not hmac.compare_digest(str(entry["lease_id"]), lease_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
-    if entry["lease_expires_at_ms"] <= _now_ms():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="lease_expired")
 
 
 @app.get("/health/live")
@@ -430,6 +451,8 @@ def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResp
 )
 def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     cfg = _settings()
+    now = _now_ms()
+    _reap_tasks(now)
     live_tasks = [t for t in _tasks.values() if t["state"] == "claimed"]
     if len(live_tasks) >= cfg.max_tasks:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate_limited")
@@ -438,7 +461,7 @@ def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     if existing is not None and existing["state"] == "claimed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
     lease_id = str(uuid.uuid4())
-    expires_at = _now_ms() + request.leaseMs
+    expires_at = now + request.leaseMs
     _tasks[task_id] = {
         "lease_id": lease_id,
         "lease_expires_at_ms": expires_at,

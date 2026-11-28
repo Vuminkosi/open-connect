@@ -494,6 +494,22 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
     return response
 
 
+def _reap_tasks(now_ms: int) -> None:
+    """Transition expired claims to 'expired' so admission capacity is reclaimed and bound terminal retention."""
+    max_terminal = 512
+    terminal_ids: list[str] = []
+    for task_id, entry in _tasks.items():
+        if entry["state"] == "claimed" and entry["lease_expires_at_ms"] <= now_ms:
+            entry["state"] = "expired"
+            entry["expired_at_ms"] = now_ms
+        if entry["state"] in ("completed", "failed", "expired"):
+            terminal_ids.append(task_id)
+    overflow = len(terminal_ids) - max_terminal
+    if overflow > 0:
+        for task_id in terminal_ids[:overflow]:
+            _tasks.pop(task_id, None)
+
+
 @app.post(
     "/internal/v1/tasks/claim",
     response_model=TaskClaimResponse,
@@ -501,6 +517,8 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
 )
 def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     cfg = _settings()
+    now = _now_ms()
+    _reap_tasks(now)
     live_tasks = [t for t in _tasks.values() if t["state"] == "claimed"]
     if len(live_tasks) >= cfg.max_tasks:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate_limited")
@@ -509,7 +527,7 @@ def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     if existing is not None and existing["state"] == "claimed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
     lease_id = str(uuid.uuid4())
-    expires_at = _now_ms() + request.leaseMs
+    expires_at = now + request.leaseMs
     _tasks[task_id] = {
         "lease_id": lease_id,
         "lease_expires_at_ms": expires_at,
