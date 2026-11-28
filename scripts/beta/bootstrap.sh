@@ -102,7 +102,8 @@ SQL
 }
 
 bootstrap_catalog() {
-    echo "bootstrap[catalog]: catalog verification is idempotent and preserves existing tenant selections."
+    echo "bootstrap[catalog]: capability and deployment catalog initialization is not implemented." >&2
+    return 1
 }
 
 case "$MODE" in
@@ -111,10 +112,11 @@ case "$MODE" in
     database) bootstrap_database ;;
     catalog)  bootstrap_catalog ;;
     all)
+        # Do not mutate infrastructure when a required bootstrap phase cannot run.
+        bootstrap_catalog
         bootstrap_database
         bootstrap_broker
         bootstrap_storage
-        bootstrap_catalog
         ;;
     *)
         echo "bootstrap: invalid --mode '$MODE'" >&2

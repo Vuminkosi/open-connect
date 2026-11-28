@@ -453,6 +453,19 @@ class BetaComposeTopologyTests(unittest.TestCase):
             raw = script.read_bytes()
             self.assertNotIn(b"\r\n", raw, f"Script {script} must use LF line endings (found CRLF)")
 
+    def test_catalog_bootstrap_does_not_claim_unimplemented_work_succeeded(self) -> None:
+        sh = shutil.which("sh") or shutil.which("bash")
+        if not sh:
+            self.skipTest("POSIX sh/bash not found on PATH")
+        for mode in ("catalog", "all"):
+            result = subprocess.run(
+                [sh, "scripts/beta/bootstrap.sh", "--mode", mode],
+                cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("catalog initialization is not implemented", result.stderr)
+            self.assertNotIn("verifying logical databases", result.stdout)
+
     def test_preflight_script_accepts_valid_and_rejects_invalid_without_leaking_secrets(self) -> None:
         sh = shutil.which("sh") or shutil.which("bash")
         if not sh:
