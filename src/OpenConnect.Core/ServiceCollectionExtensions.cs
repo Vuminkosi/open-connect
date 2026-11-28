@@ -310,7 +310,11 @@ public static class ServiceCollectionExtensions
         var options = new InferenceWorkerOptions();
         configure?.Invoke(options);
         ValidateWorkerEngineAndTransport(OpenConnectWorkerKind.Inference, options.Engine, options.Environment, options.Endpoint, options.RequireAuthenticatedTransport);
-        services.AddOptions<InferenceWorkerOptions>().Configure(o => configure?.Invoke(o)).ValidateOnStart();
+        services.AddOptions<InferenceWorkerOptions>()
+            .Configure(o => configure?.Invoke(o))
+            .Validate(o => !o.UseAsDefaultModelProvider,
+                "The inference worker cannot be used as the default model provider: its tool-capable provider adapter is not implemented.")
+            .ValidateOnStart();
         return RegisterWorkerCapability(
             services,
             new WorkerCapabilityDescriptor(
@@ -318,7 +322,7 @@ public static class ServiceCollectionExtensions
                 DefaultContractVersion,
                 "local-worker",
                 options.Endpoint?.ToString() ?? "inference-unconfigured",
-                options.Endpoint is not null ? WorkerReadiness.Ready : WorkerReadiness.Unavailable,
+                options.Endpoint is not null ? WorkerReadiness.Configured : WorkerReadiness.Unavailable,
                 new HashSet<string>(["inference.chat"], StringComparer.Ordinal),
                 new HashSet<string>(["text"], StringComparer.Ordinal),
                 new HashSet<string>(["en"], StringComparer.OrdinalIgnoreCase),

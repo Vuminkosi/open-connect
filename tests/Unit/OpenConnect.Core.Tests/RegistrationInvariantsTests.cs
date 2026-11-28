@@ -11,6 +11,30 @@ namespace OpenConnect.Core.Tests;
 public class RegistrationInvariantsTests
 {
     [Fact]
+    public void InferenceDefaultProviderOptionFailsClearlyEvenWhenConfiguredAfterRegistration()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectInferenceWorker();
+        services.Configure<InferenceWorkerOptions>(options => options.UseAsDefaultModelProvider = true);
+
+        using var provider = services.BuildServiceProvider();
+        var error = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<InferenceWorkerOptions>>().Value);
+        Assert.Contains("tool-capable provider adapter is not implemented", error.Message);
+    }
+
+    [Fact]
+    public void ConfiguredInferenceEndpointIsNotAdvertisedAsReadyWithoutAProbe()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectInferenceWorker(options => options.Endpoint = new Uri("https://inference.example.test"));
+
+        using var provider = services.BuildServiceProvider();
+        var registry = provider.GetRequiredService<IWorkerCapabilityRegistry>();
+        Assert.Equal(WorkerReadiness.Configured, registry.Get(OpenConnectWorkerKind.Inference)!.Readiness);
+        Assert.DoesNotContain(registry.GetReady(), item => item.Kind == OpenConnectWorkerKind.Inference);
+    }
+
+    [Fact]
     public void REG_AT_017_All11WorkersRegisteredInCanonicalRegistry()
     {
         var services = new ServiceCollection();
