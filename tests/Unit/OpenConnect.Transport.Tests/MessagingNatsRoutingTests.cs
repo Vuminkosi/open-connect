@@ -69,16 +69,22 @@ public sealed class MessagingNatsRoutingTests
         Assert.Equal($"oc.v1.messaging.durable.{Tenant.Value}.{Conversation.Value}", broker.Published[0].Subject);
         Assert.Equal("evt-001", broker.Published[0].MessageId);
 
-        // Fill bounded dedup capacity (2) and evict evt-001
-        Assert.True(await publisher.DispatchAsync(MakeEnvelope("evt-002", Conversation)));
-        Assert.True(await publisher.DispatchAsync(MakeEnvelope("evt-003", Conversation)));
-        Assert.True(await publisher.DispatchAsync(env1)); // evicted, allowed again
-        Assert.Equal(4, broker.Published.Count);
+        using (var json = JsonDocument.Parse(broker.Published[0].Payload))
+        {
+            Assert.Equal(Tenant.Value.ToString(), json.RootElement.GetProperty("tenantId").GetString());
+            Assert.Equal(Conversation.Value.ToString(), json.RootElement.GetProperty("conversationId").GetString());
+        }
 
-        // Targeted live publication
+        Assert.True(await publisher.DispatchAsync(MakeEnvelope("evt-002", Conversation)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.DispatchAsync(MakeEnvelope("evt-003", Conversation)).AsTask());
+        Assert.False(await publisher.DispatchAsync(env1));
+        Assert.Equal(2, broker.Published.Count);
+
+        var livePublisher = new NatsMessagingEventPublisher(broker);
         var liveEnv = MakeEnvelope("evt-live-1", conversationId: null);
-        Assert.True(await publisher.PublishLiveAsync(liveEnv, "gw-01"));
-        Assert.Equal($"oc.v1.messaging.live.{Tenant.Value}.gw-01", broker.Published[^1].Subject);
+        Assert.True(await livePublisher.PublishLiveAsync(liveEnv, "gw-01"));
+        Assert.True(await livePublisher.PublishLiveAsync(liveEnv, "gw-02"));
+        Assert.Equal($"oc.v1.messaging.live.{Tenant.Value}.gw-02", broker.Published[^1].Subject);
     }
 
     [Fact]
@@ -93,6 +99,32 @@ public sealed class MessagingNatsRoutingTests
 
         Assert.True(await publisher.DispatchAsync(env));
         Assert.Single(broker.Published);
+    }
+
+    [Fact]
+    public async Task Publisher_does_not_ack_inflight_or_conflicting_reuse()
+    {
+        var broker = new BlockingBroker();
+        var publisher = new NatsMessagingEventPublisher(broker);
+        var envelope = MakeEnvelope("evt-inflight", Conversation);
+        var first = publisher.DispatchAsync(envelope).AsTask();
+        await broker.Started.Task;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.DispatchAsync(envelope).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.DispatchAsync(envelope with { PayloadJson = "{\"ciphertext\":\"Yg==\"}" }).AsTask());
+        broker.Release.SetResult();
+        Assert.True(await first);
+        Assert.False(await publisher.DispatchAsync(envelope));
+    }
+
+    private sealed class BlockingBroker : IJetStreamPublisher
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask PublishAsync(string subject, ReadOnlyMemory<byte> payload, string messageId, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+        }
     }
 
     [Theory]

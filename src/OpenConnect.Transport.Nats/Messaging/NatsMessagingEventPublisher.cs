@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using OpenConnect.Abstractions.Messaging;
 
@@ -23,13 +24,15 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         "secret"
     };
 
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
+    private static readonly TimeSpan DedupRetention = TimeSpan.FromHours(1);
     private readonly IJetStreamPublisher _publisher;
     private readonly int _maxEventBytes;
     private readonly int _dedupCapacity;
     private readonly string? _liveGatewayId;
     private readonly object _dedupLock = new();
-    private readonly HashSet<string> _seenEventIds = new(StringComparer.Ordinal);
-    private readonly Queue<string> _seenOrder = new();
+    private readonly Dictionary<string, (byte[] Digest, DateTimeOffset? Expires)> _seenEventIds = new(StringComparer.Ordinal);
+    private readonly Queue<(string Key, DateTimeOffset Expires)> _seenOrder = new();
 
     public NatsMessagingEventPublisher(
         IJetStreamPublisher publisher,
@@ -95,49 +98,61 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
     {
         MessagingNatsSubjects.ValidateSubject(subject);
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope);
-        if (bytes.Length > _maxEventBytes)
-            throw new ArgumentOutOfRangeException(nameof(envelope), $"Serialized event exceeds maximum size of {_maxEventBytes} bytes.");
-
-        var dedupKey = $"{envelope.TenantId.Value}:{envelope.EventId}";
-        if (!TryMarkSeen(dedupKey))
-            return false;
-
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
         try
         {
-            await _publisher.PublishAsync(subject, bytes, envelope.EventId, cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch
-        {
-            UnmarkSeen(dedupKey);
-            throw;
-        }
-    }
+            if (bytes.Length > _maxEventBytes)
+                throw new ArgumentOutOfRangeException(nameof(envelope), $"Serialized event exceeds maximum size of {_maxEventBytes} bytes.");
 
-    private bool TryMarkSeen(string dedupKey)
-    {
-        lock (_dedupLock)
-        {
-            if (!_seenEventIds.Add(dedupKey))
-                return false;
-
-            _seenOrder.Enqueue(dedupKey);
-            while (_seenOrder.Count > _dedupCapacity)
+            var dedupKey = $"{subject}:{envelope.EventId}";
+            var digest = SHA256.HashData(bytes);
+            lock (_dedupLock)
             {
-                var oldest = _seenOrder.Dequeue();
-                _seenEventIds.Remove(oldest);
+                TrimExpired();
+                if (_seenEventIds.TryGetValue(dedupKey, out var existing))
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(existing.Digest, digest))
+                        throw new InvalidOperationException("Messaging event identifier is bound to different content.");
+                    if (existing.Expires is null)
+                        throw new InvalidOperationException("Messaging event publication is in flight; retry later.");
+                    return false;
+                }
+                if (_seenEventIds.Count >= _dedupCapacity)
+                    throw new InvalidOperationException("Messaging event deduplication capacity is exhausted.");
+                _seenEventIds.Add(dedupKey, (digest, null));
             }
 
-            return true;
+            try
+            {
+                await _publisher.PublishAsync(subject, bytes, envelope.EventId, cancellationToken).ConfigureAwait(false);
+                lock (_dedupLock)
+                {
+                    var expires = DateTimeOffset.UtcNow + DedupRetention;
+                    _seenEventIds[dedupKey] = (digest, expires);
+                    _seenOrder.Enqueue((dedupKey, expires));
+                }
+                return true;
+            }
+            catch
+            {
+                lock (_dedupLock) _seenEventIds.Remove(dedupKey);
+                throw;
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
         }
     }
 
-    private void UnmarkSeen(string dedupKey)
+    private void TrimExpired()
     {
-        lock (_dedupLock)
+        var now = DateTimeOffset.UtcNow;
+        while (_seenOrder.TryPeek(out var entry) && entry.Expires <= now)
         {
-            _seenEventIds.Remove(dedupKey);
+            _seenOrder.Dequeue();
+            if (_seenEventIds.TryGetValue(entry.Key, out var current) && current.Expires == entry.Expires)
+                _seenEventIds.Remove(entry.Key);
         }
     }
 
