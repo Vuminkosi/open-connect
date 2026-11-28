@@ -38,7 +38,7 @@ export function voiceSynthesisFromEnvironment(environment, authorization, read =
             workerToken: read(screenToken).toString('utf8').replace(/\r?\n$/, ''), modelId: screenModel, modelRevision: screenRevision,
             modelFingerprint: screenFingerprint });
         return Object.freeze({ keyring, modelId, controlPlane, dispatcher: createVoiceSynthesisDispatcher(voiceOptions),
-            probe: createVoiceSynthesisProbe({ ...voiceOptions, deploymentId }), createAccessMonitor: createVoiceSynthesisAccessMonitor,
+            probe: createVoiceSynthesisProbe({ ...voiceOptions, deploymentId, modelId, modelDigest }), createAccessMonitor: createVoiceSynthesisAccessMonitor,
             outputScreen: createVoiceOutputScreen({ transcriber, controlPlane }),
             deployment: Object.freeze({ endpointReference, region, contractVersion, modelRevision, modelDigest }) });
     } catch (error) { keyring.dispose(); throw error; }

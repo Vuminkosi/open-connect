@@ -4,11 +4,13 @@ import { isValidTraceparent } from './trace-context.mjs';
 
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-export function createVoiceSynthesisProbe({ origin, ca, certificate, privateKey, workerToken, deploymentId, timeoutMs = 5000 }) {
+export function createVoiceSynthesisProbe({ origin, ca, certificate, privateKey, workerToken, deploymentId, modelId, modelDigest, timeoutMs = 5000 }) {
     const url = new URL(origin);
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
         !ca || !certificate || !privateKey || typeof workerToken !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(workerToken) ||
-        !guid.test(deploymentId ?? '') || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000)
+        !guid.test(deploymentId ?? '') || typeof modelId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(modelId) ||
+        typeof modelDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(modelDigest) ||
+        !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000)
         throw new TypeError('Invalid voice probe configuration.');
     return Object.freeze({
         probe(signal, traceparent) {
@@ -29,8 +31,9 @@ export function createVoiceSynthesisProbe({ origin, ca, certificate, privateKey,
                         response.on('end', () => {
                             try {
                                 const value = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-                                finish(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 2 &&
-                                    value.status === 'ready' && typeof value.deploymentId === 'string' && value.deploymentId.toLowerCase() === deploymentId.toLowerCase());
+                                finish(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 4 &&
+                                    value.status === 'ready' && typeof value.deploymentId === 'string' && value.deploymentId.toLowerCase() === deploymentId.toLowerCase() &&
+                                    value.modelId === modelId && value.modelDigest === modelDigest);
                             } catch { finish(false); }
                         });
                     });

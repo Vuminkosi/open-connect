@@ -21,6 +21,8 @@ from openconnect_kokoro.config import Settings
 from openconnect_kokoro.engine import (
     IdempotencyConflict,
     KokoroEngine,
+    MODEL_ID,
+    MODEL_SHA256,
     ModelUnavailable,
     NATIVE_CHANNELS,
     NATIVE_SAMPLE_RATE_HZ,
@@ -131,7 +133,8 @@ def cloud_ready() -> dict[str, str]:
         if deployment.int == 0 or cloud_client is None or cloud_client.ready_deployment() != str(deployment):
             raise ValueError("cloud execution unavailable")
         synth_engine.ready()
-        return {"status": "ready", "deploymentId": str(deployment)}
+        return {"status": "ready", "deploymentId": str(deployment),
+                "modelId": MODEL_ID, "modelDigest": f"sha256:{MODEL_SHA256}"}
     except Exception:
         raise HTTPException(status_code=503, detail="execution unavailable") from None
 
