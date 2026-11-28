@@ -68,16 +68,22 @@ async def ready(request: Request) -> JSONResponse:
     if not authorized(request):
         return JSONResponse(status_code=401, content={"status": "unauthorized"})
     client = configured_client()
+    identity = getattr(request.app.state, "model_identity", None)
     if (
         not cloud_enabled()
         or not getattr(request.app.state, "ready", False)
         or getattr(request.app.state, "engine", None) is None
+        or not isinstance(identity, tuple)
+        or len(identity) != 3
+        or any(not isinstance(item, str) or not item for item in identity)
         or client is None
     ):
         return unavailable()
     deployment = await run_in_threadpool(client.ready_deployment)
     return (
-        JSONResponse({"status": "ready", "deploymentId": deployment}, headers={"Cache-Control": "no-store"})
+        JSONResponse({"status": "ready", "deploymentId": deployment, "modelId": identity[0],
+                      "modelRevision": identity[1], "modelDigest": identity[2]},
+                     headers={"Cache-Control": "no-store"})
         if deployment
         else unavailable()
     )
