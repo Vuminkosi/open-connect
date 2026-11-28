@@ -451,6 +451,19 @@ class KokoroEngine:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, bytes | Exception | None]] = asyncio.Queue()
         backpressure = threading.Semaphore(4)
+        terminal_sent = False
+
+        def _emit(item: tuple[str, bytes | Exception | None]) -> None:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:
+                pass
+
+        def _emit_terminal(kind: str, payload: Exception | None = None) -> None:
+            nonlocal terminal_sent
+            if not terminal_sent:
+                terminal_sent = True
+                _emit((kind, payload))
 
         def _producer() -> None:
             try:
@@ -461,17 +474,19 @@ class KokoroEngine:
                     speed=speed,
                     cancel_event=effective_cancel,
                 ):
-                    while not backpressure.acquire(timeout=0.02):
+                    acquired = False
+                    while not acquired:
                         if effective_cancel.is_set():
                             return
+                        acquired = backpressure.acquire(timeout=0.02)
                     if effective_cancel.is_set():
                         backpressure.release()
                         return
-                    loop.call_soon_threadsafe(queue.put_nowait, ("chunk", pcm))
+                    _emit(("chunk", pcm))
             except Exception as exc:  # noqa: BLE001
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
-            else:
-                loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+                _emit_terminal("error", exc)
+            finally:
+                _emit_terminal("done", None)
 
         worker = threading.Thread(target=_producer, name="kokoro-stream", daemon=True)
         worker.start()
@@ -479,7 +494,17 @@ class KokoroEngine:
         finished_normally = False
         try:
             while True:
-                kind, payload = await queue.get()
+                if effective_cancel.is_set():
+                    return
+                try:
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=0.05)
+                except asyncio.TimeoutError:
+                    if effective_cancel.is_set():
+                        return
+                    if not worker.is_alive() and queue.empty():
+                        finished_normally = True
+                        return
+                    continue
                 if kind == "chunk":
                     backpressure.release()
                     if effective_cancel.is_set():

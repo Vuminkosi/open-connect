@@ -7,6 +7,8 @@ using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Serialization;
 using OpenConnect.Abstractions.Speech;
 
+[assembly: InternalsVisibleTo("OpenConnect.Client.Tests")]
+
 namespace OpenConnect.Client;
 
 /// <summary>Full-duplex <c>openconnect.voice.v2</c> WebSocket session with control-prioritized serialized writing and 32-byte binary framing.</summary>
@@ -17,14 +19,18 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
 
     private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
 
-    private readonly ClientWebSocket _socket;
+    private readonly record struct OrderedOutboundFrame(WebSocketMessageType MessageType, byte[] Payload);
+
+    private readonly WebSocket _socket;
     private readonly Channel<byte[]> _controlQueue;
-    private readonly Channel<byte[]> _audioQueue;
+    private readonly Channel<OrderedOutboundFrame> _audioQueue;
     private readonly SemaphoreSlim _writeSignal = new(0);
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly CancellationTokenSource _transportCts;
     private readonly Task _writerTask;
     private readonly uint _micStreamId = 1;
 
+    private Exception? _transportFault;
     private string _voiceConnectionId;
     private long _observedSpeechEpoch = 1;
     private long _controlSequence;
@@ -33,7 +39,7 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
     private int _disposed;
 
     internal RealtimeVoiceSession(
-        ClientWebSocket socket,
+        WebSocket socket,
         string sessionId,
         string voiceConnectionId,
         int maxBufferedAudioFrames = 256)
@@ -41,6 +47,7 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
         _socket = socket ?? throw new ArgumentNullException(nameof(socket));
         SessionId = sessionId;
         _voiceConnectionId = voiceConnectionId;
+        _transportCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
 
         _controlQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(128)
         {
@@ -49,7 +56,7 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
             FullMode = BoundedChannelFullMode.Wait
         });
 
-        _audioQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(Math.Max(16, maxBufferedAudioFrames))
+        _audioQueue = Channel.CreateBounded<OrderedOutboundFrame>(new BoundedChannelOptions(Math.Max(16, maxBufferedAudioFrames))
         {
             SingleReader = true,
             SingleWriter = false,
@@ -104,8 +111,7 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
             throw new InvalidOperationException("Failed to encode binary voice audio frame.");
         }
 
-        await _audioQueue.Writer.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
-        _writeSignal.Release();
+        await EnqueueOrderedAsync(new OrderedOutboundFrame(WebSocketMessageType.Binary, frame), cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -113,7 +119,8 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        ThrowIfTransportFaulted();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _transportCts.Token);
         var token = linked.Token;
 
         var buffer = new byte[VoiceBinaryFrameCodec.MaxFrameBytes];
@@ -241,7 +248,10 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
             sequence = seq
         };
 
-        return EnqueueControlAsync(payload, cancellationToken);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        // Enqueue speech.ended on the ordered audio channel so it acts as a barrier
+        // after every previously accepted PCM frame while interrupts remain urgent.
+        return EnqueueOrderedAsync(new OrderedOutboundFrame(WebSocketMessageType.Text, bytes), cancellationToken);
     }
 
     /// <inheritdoc />
@@ -343,54 +353,138 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
 
         _socket.Dispose();
         _writeSignal.Dispose();
+        _transportCts.Dispose();
         _disposeCts.Dispose();
+    }
+
+    private void ThrowIfTransportFaulted()
+    {
+        var fault = Volatile.Read(ref _transportFault);
+        if (fault is not null)
+        {
+            throw new WebSocketException("Voice session transport failed.", fault);
+        }
+    }
+
+    private void FailTransport(Exception fault)
+    {
+        if (Interlocked.CompareExchange(ref _transportFault, fault, null) is not null)
+        {
+            return;
+        }
+
+        _controlQueue.Writer.TryComplete(fault);
+        _audioQueue.Writer.TryComplete(fault);
+        try
+        {
+            _transportCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private async ValueTask EnqueueControlAsync<T>(T payload, CancellationToken cancellationToken)
     {
+        ThrowIfTransportFaulted();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        await _controlQueue.Writer.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _controlQueue.Writer.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException ex)
+        {
+            var fault = Volatile.Read(ref _transportFault);
+            if (fault is not null)
+            {
+                throw new WebSocketException("Voice session transport failed.", fault);
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                throw new ObjectDisposedException(nameof(RealtimeVoiceSession), ex);
+            }
+
+            throw;
+        }
+
+        _writeSignal.Release();
+    }
+
+    private async ValueTask EnqueueOrderedAsync(OrderedOutboundFrame frame, CancellationToken cancellationToken)
+    {
+        ThrowIfTransportFaulted();
+        try
+        {
+            await _audioQueue.Writer.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException ex)
+        {
+            var fault = Volatile.Read(ref _transportFault);
+            if (fault is not null)
+            {
+                throw new WebSocketException("Voice session transport failed.", fault);
+            }
+
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                throw new ObjectDisposedException(nameof(RealtimeVoiceSession), ex);
+            }
+
+            throw;
+        }
+
         _writeSignal.Release();
     }
 
     private async Task RunWriterLoopAsync()
     {
-        var token = _disposeCts.Token;
+        var token = _transportCts.Token;
         try
         {
             while (!token.IsCancellationRequested)
             {
-                await _writeSignal.WaitAsync(token).ConfigureAwait(false);
+                var didWork = false;
 
-                // Always drain control messages before audio frames to prioritize interrupts and receipts.
+                // Always drain urgent control messages before ordered audio/barrier frames.
                 while (_controlQueue.Reader.TryRead(out var controlBytes))
                 {
+                    didWork = true;
                     if (_socket.State != WebSocketState.Open)
                     {
+                        FailTransport(new WebSocketException(WebSocketError.ConnectionClosedPrematurely, "Voice WebSocket is not open."));
                         return;
                     }
 
                     await _socket.SendAsync(controlBytes, WebSocketMessageType.Text, endOfMessage: true, token).ConfigureAwait(false);
                 }
 
-                if (_audioQueue.Reader.TryRead(out var audioBytes))
+                if (_audioQueue.Reader.TryRead(out var orderedFrame))
                 {
+                    didWork = true;
                     if (_socket.State != WebSocketState.Open)
                     {
+                        FailTransport(new WebSocketException(WebSocketError.ConnectionClosedPrematurely, "Voice WebSocket is not open."));
                         return;
                     }
 
-                    await _socket.SendAsync(audioBytes, WebSocketMessageType.Binary, endOfMessage: true, token).ConfigureAwait(false);
+                    await _socket.SendAsync(orderedFrame.Payload, orderedFrame.MessageType, endOfMessage: true, token).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (!didWork)
+                {
+                    await _writeSignal.WaitAsync(token).ConfigureAwait(false);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            // Expected on disposal.
+            // Expected on disposal or transport fault cancellation.
         }
-        catch (WebSocketException)
+        catch (Exception ex)
         {
-            // Transport closed.
+            FailTransport(ex);
         }
     }
 

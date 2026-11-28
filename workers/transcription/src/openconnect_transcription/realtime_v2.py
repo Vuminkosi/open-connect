@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 import json
 import logging
 import uuid
@@ -18,6 +20,40 @@ logger = logging.getLogger("openconnect_transcription_realtime_v2")
 
 _PARTIAL_TYPES = frozenset({"speechPartial", "transcript.partial", "partial", "transcript", "interim"})
 _FINAL_TYPES = frozenset({"speechComplete", "transcript.final", "final"})
+
+
+@dataclass(frozen=True)
+class _UtteranceGeneration:
+    """Immutable capture/epoch identity bound to one upstream provider generation."""
+
+    generation_id: int
+    capture_id: str
+    speech_epoch: int
+
+
+async def _open_muse_upstream(settings: Settings) -> tuple[Any, Any]:
+    """Open and handshake a fresh Cloud Muse realtime WebSocket session."""
+    assert settings.cloud_api_key is not None and settings.model_id is not None
+    handshake = json.dumps(
+        {
+            "authorization": {"accessToken": f"Bearer {settings.cloud_api_key}"},
+            "audioEncoding": "PCM_24KHZ",
+            "model": settings.model_id,
+            "mode": settings.transcription_mode,
+        }
+    )
+    upstream_cm = websockets.connect(settings.transcription_realtime_url, open_timeout=10)
+    upstream = await upstream_cm.__aenter__()
+    try:
+        await upstream.send(handshake)
+        await asyncio.wait_for(upstream.recv(), timeout=10)
+    except Exception:
+        try:
+            await upstream_cm.__aexit__(None, None, None)
+        except Exception:
+            pass
+        raise
+    return upstream_cm, upstream
 
 
 def cloud_streaming_available(settings: Settings) -> bool:
@@ -48,21 +84,10 @@ async def transcribe_v2(websocket: WebSocket, settings: Settings) -> None:
         await streaming_local.transcribe_stream(websocket, settings, accept=False)
         return
 
-    assert settings.cloud_api_key is not None and settings.model_id is not None
-    handshake = json.dumps(
-        {
-            "authorization": {"accessToken": f"Bearer {settings.cloud_api_key}"},
-            "audioEncoding": "PCM_24KHZ",
-            "model": settings.model_id,
-            "mode": settings.transcription_mode,
-        }
-    )
-
     try:
-        upstream_cm = websockets.connect(settings.transcription_realtime_url, open_timeout=10)
-        upstream = await upstream_cm.__aenter__()
+        upstream_cm, upstream = await _open_muse_upstream(settings)
     except Exception as exc:
-        logger.info("Cloud Muse connect failed outcome=%s; checking local fallback", type(exc).__name__)
+        logger.info("Cloud Muse connect/handshake failed outcome=%s; checking local fallback", type(exc).__name__)
         if local_streaming_available(settings):
             await streaming_local.transcribe_stream(websocket, settings, accept=False)
             return
@@ -70,21 +95,6 @@ async def transcribe_v2(websocket: WebSocket, settings: Settings) -> None:
         return
 
     try:
-        try:
-            await upstream.send(handshake)
-            await asyncio.wait_for(upstream.recv(), timeout=10)
-        except Exception as exc:
-            logger.info(
-                "Cloud Muse handshake failed outcome=%s; checking local fallback",
-                type(exc).__name__,
-            )
-            await upstream_cm.__aexit__(None, None, None)
-            if local_streaming_available(settings):
-                await streaming_local.transcribe_stream(websocket, settings, accept=False)
-                return
-            await websocket.close(code=1013, reason="provider_unavailable")
-            return
-
         await _bridge_muse_session(websocket, upstream, settings)
     finally:
         try:
@@ -97,14 +107,29 @@ async def _bridge_muse_session(
     websocket: WebSocket,
     upstream: Any,
     settings: Settings,
+    *,
+    open_upstream: Callable[[], Awaitable[tuple[Any, Any]]] | None = None,
 ) -> None:
-    """Bridge persistent multi-utterance v2 control/PCM messages with Cloud Muse."""
-    reconciler = streaming_local.TranscriptReconciler()
-    capture_id = f"cap-{uuid.uuid4().hex[:12]}"
-    speech_epoch = 0
-    utterance_bytes = 0
-    utterance_cancelled = False
+    """Bridge persistent multi-utterance v2 control/PCM messages with Cloud Muse.
+
+    Each utterance generation is bound to an immutable ``_UtteranceGeneration`` and an
+    isolated upstream provider session so late events from a canceled or superseded
+    utterance can never be relabeled onto a newer capture or speech epoch.
+    """
+    upstream_opener = open_upstream if open_upstream is not None else (lambda: _open_muse_upstream(settings))
     send_lock = asyncio.Lock()
+
+    next_generation_id = 0
+    active_generation: _UtteranceGeneration | None = None
+    active_upstream: Any | None = None
+    active_upstream_cm: Any | None = None
+    active_reader: asyncio.Task[None] | None = None
+    virgin_upstream: Any | None = upstream
+    utterance_bytes = 0
+    cancelled_generations: set[int] = set()
+    finalized_generations: set[int] = set()
+    provider_failure: BaseException | None = None
+    provider_failed_event = asyncio.Event()
 
     duration_limit = min(settings.max_duration_ms, streaming_local.MAX_UTTERANCE_MS)
     utterance_limit = min(
@@ -131,16 +156,213 @@ async def _bridge_muse_session(
         async with send_lock:
             await websocket.send_json(payload)
 
+    async def _close_upstream(sock: Any | None, cm: Any | None) -> None:
+        if cm is not None:
+            try:
+                await cm.__aexit__(None, None, None)
+            except Exception:
+                pass
+            return
+        if sock is not None:
+            try:
+                await sock.close()
+            except Exception:
+                pass
+
+    async def _teardown_active(*, mark_cancelled: bool) -> None:
+        nonlocal active_generation, active_upstream, active_upstream_cm, active_reader, utterance_bytes
+        gen = active_generation
+        sock = active_upstream
+        cm = active_upstream_cm
+        reader = active_reader
+
+        if gen is not None and mark_cancelled:
+            cancelled_generations.add(gen.generation_id)
+
+        active_generation = None
+        active_upstream = None
+        active_upstream_cm = None
+        active_reader = None
+        utterance_bytes = 0
+
+        if reader is not None:
+            reader.cancel()
+            try:
+                await reader
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+
+        await _close_upstream(sock, cm)
+
+    async def _provider_to_client(gen: _UtteranceGeneration, sock: Any) -> None:
+        nonlocal provider_failure
+        reconciler = streaming_local.TranscriptReconciler()
+        try:
+            async for raw_msg in sock:
+                if (
+                    active_generation is not gen
+                    or gen.generation_id in cancelled_generations
+                    or gen.generation_id in finalized_generations
+                ):
+                    return
+                if isinstance(raw_msg, bytes):
+                    continue
+                try:
+                    event = json.loads(raw_msg)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+
+                evt_type = str(event.get("type") or "")
+                raw_transcript = event.get("text")
+                if not isinstance(raw_transcript, str):
+                    raw_transcript = event.get("transcript")
+                if not isinstance(raw_transcript, str):
+                    continue
+
+                if (
+                    active_generation is not gen
+                    or gen.generation_id in cancelled_generations
+                    or gen.generation_id in finalized_generations
+                ):
+                    return
+
+                is_final = evt_type in _FINAL_TYPES or bool(event.get("isFinal"))
+                if is_final:
+                    finalized_generations.add(gen.generation_id)
+                    final = reconciler.finalize(raw_transcript)
+                    await _send_client(
+                        {
+                            "type": "transcript.final",
+                            "captureId": gen.capture_id,
+                            "speechEpoch": gen.speech_epoch,
+                            "revision": final.revision,
+                            "text": final.text,
+                            "isEmpty": final.is_empty,
+                            "authoritative": True,
+                        }
+                    )
+                    reconciler.reset()
+                    return
+                if evt_type in _PARTIAL_TYPES or not is_final:
+                    hyp = reconciler.reconcile_partial(raw_transcript)
+                    if hyp is not None:
+                        await _send_client(
+                            {
+                                "type": "transcript.partial",
+                                "captureId": gen.capture_id,
+                                "speechEpoch": gen.speech_epoch,
+                                "revision": hyp.revision,
+                                "text": hyp.text,
+                                "stableText": hyp.stable_text,
+                                "unstableText": hyp.unstable_text,
+                                "authoritative": False,
+                            }
+                        )
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            if (
+                active_generation is gen
+                and gen.generation_id not in cancelled_generations
+                and gen.generation_id not in finalized_generations
+            ):
+                provider_failure = exc
+                provider_failed_event.set()
+
+    async def _start_generation(cid: str, epoch: int) -> None:
+        nonlocal next_generation_id, active_generation, active_upstream, active_upstream_cm
+        nonlocal active_reader, virgin_upstream, utterance_bytes
+
+        reusable_sock: Any | None = None
+        reusable_cm: Any | None = None
+        if active_generation is not None:
+            if (
+                active_generation.generation_id in finalized_generations
+                and active_generation.generation_id not in cancelled_generations
+                and active_upstream is not None
+            ):
+                # Previous utterance already emitted its final cleanly on this persistent
+                # ENDPOINTING socket; stop its completed reader and reuse the socket for
+                # a fresh immutable generation.
+                prev_reader = active_reader
+                reusable_sock = active_upstream
+                reusable_cm = active_upstream_cm
+                active_generation = None
+                active_upstream = None
+                active_upstream_cm = None
+                active_reader = None
+                utterance_bytes = 0
+                if prev_reader is not None:
+                    prev_reader.cancel()
+                    try:
+                        await prev_reader
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        pass
+            else:
+                await _teardown_active(mark_cancelled=True)
+
+        if reusable_sock is not None:
+            sock = reusable_sock
+            cm = reusable_cm
+        elif virgin_upstream is not None:
+            sock = virgin_upstream
+            cm = None
+            virgin_upstream = None
+        else:
+            cm, sock = await upstream_opener()
+
+        next_generation_id += 1
+        gen = _UtteranceGeneration(
+            generation_id=next_generation_id,
+            capture_id=cid,
+            speech_epoch=epoch,
+        )
+        active_generation = gen
+        active_upstream = sock
+        active_upstream_cm = cm
+        utterance_bytes = 0
+        active_reader = asyncio.create_task(_provider_to_client(gen, sock))
+
     async def client_to_provider() -> None:
-        nonlocal capture_id, speech_epoch, utterance_bytes, utterance_cancelled
+        nonlocal utterance_bytes
         while True:
-            message = await websocket.receive()
+            if provider_failed_event.is_set() and provider_failure is not None:
+                raise provider_failure
+
+            recv_task = asyncio.create_task(websocket.receive())
+            fail_task = asyncio.create_task(provider_failed_event.wait())
+            done, pending = await asyncio.wait(
+                {recv_task, fail_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for pending_task in pending:
+                pending_task.cancel()
+                try:
+                    await pending_task
+                except asyncio.CancelledError:
+                    pass
+
+            if fail_task in done and provider_failure is not None:
+                raise provider_failure
+
+            message = recv_task.result()
             if message.get("type") == "websocket.disconnect":
-                await upstream.close()
+                await _teardown_active(mark_cancelled=True)
                 return
 
             payload = message.get("bytes")
             if payload is not None:
+                if (
+                    active_generation is None
+                    or active_generation.generation_id in finalized_generations
+                ):
+                    await _start_generation(f"cap-{uuid.uuid4().hex[:12]}", 0)
                 if (
                     not payload
                     or len(payload) % 2 != 0
@@ -149,8 +371,8 @@ async def _bridge_muse_session(
                 ):
                     raise ValueError("invalid_pcm_stream")
                 utterance_bytes += len(payload)
-                utterance_cancelled = False
-                await upstream.send(payload)
+                assert active_upstream is not None
+                await active_upstream.send(payload)
                 continue
 
             raw_text = message.get("text")
@@ -170,17 +392,11 @@ async def _bridge_muse_session(
                 epoch = streaming_local._parse_speech_epoch(control.get("speechEpoch"), default=0)
                 if not cid or epoch is None:
                     raise ValueError("invalid_control")
-                capture_id = cid
-                speech_epoch = epoch
-                utterance_bytes = 0
-                utterance_cancelled = False
-                reconciler.reset()
+                await _start_generation(cid, epoch)
                 continue
 
             if msg_type == "cancelUtterance":
-                utterance_cancelled = True
-                utterance_bytes = 0
-                reconciler.reset()
+                await _teardown_active(mark_cancelled=True)
                 continue
 
             if msg_type == "endUtterance":
@@ -192,82 +408,24 @@ async def _bridge_muse_session(
                 )
                 if req_cid == "" or ("speechEpoch" in control and req_epoch is None):
                     raise ValueError("invalid_control")
-                if req_cid is not None:
-                    capture_id = req_cid
-                if req_epoch is not None:
-                    speech_epoch = req_epoch
-                await upstream.send(json.dumps({"type": "endUtterance"}))
+                if active_generation is None or active_upstream is None:
+                    continue
+                if req_cid is not None and req_cid != active_generation.capture_id:
+                    continue
+                if req_epoch is not None and req_epoch != active_generation.speech_epoch:
+                    continue
+                await active_upstream.send(json.dumps({"type": "endUtterance"}))
                 continue
 
             if msg_type == "closeSession":
-                await upstream.close()
+                await _teardown_active(mark_cancelled=True)
                 await websocket.close(code=1000)
                 return
 
             raise ValueError("invalid_control")
 
-    async def provider_to_client() -> None:
-        nonlocal utterance_bytes, utterance_cancelled
-        async for raw_msg in upstream:
-            if isinstance(raw_msg, bytes):
-                continue
-            try:
-                event = json.loads(raw_msg)
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(event, dict):
-                continue
-
-            evt_type = str(event.get("type") or "")
-            raw_transcript = event.get("text")
-            if not isinstance(raw_transcript, str):
-                raw_transcript = event.get("transcript")
-            if not isinstance(raw_transcript, str):
-                continue
-
-            if utterance_cancelled:
-                continue
-
-            is_final = evt_type in _FINAL_TYPES or bool(event.get("isFinal"))
-            if is_final:
-                final = reconciler.finalize(raw_transcript)
-                await _send_client(
-                    {
-                        "type": "transcript.final",
-                        "captureId": capture_id,
-                        "speechEpoch": speech_epoch,
-                        "revision": final.revision,
-                        "text": final.text,
-                        "isEmpty": final.is_empty,
-                        "authoritative": True,
-                    }
-                )
-                utterance_bytes = 0
-                reconciler.reset()
-            elif evt_type in _PARTIAL_TYPES or not is_final:
-                hyp = reconciler.reconcile_partial(raw_transcript)
-                if hyp is not None:
-                    await _send_client(
-                        {
-                            "type": "transcript.partial",
-                            "captureId": capture_id,
-                            "speechEpoch": speech_epoch,
-                            "revision": hyp.revision,
-                            "text": hyp.text,
-                            "stableText": hyp.stable_text,
-                            "unstableText": hyp.unstable_text,
-                            "authoritative": False,
-                        }
-                    )
-
     try:
-        sender = asyncio.create_task(client_to_provider())
-        receiver = asyncio.create_task(provider_to_client())
-        done, pending = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
-        for task in done:
-            task.result()
+        await client_to_provider()
     except WebSocketDisconnect:
         return
     except ValueError as exc:
@@ -278,3 +436,8 @@ async def _bridge_muse_session(
             await websocket.close(code=1013, reason="provider_unavailable")
         except Exception:
             pass
+    finally:
+        await _teardown_active(mark_cancelled=True)
+        if virgin_upstream is not None:
+            await _close_upstream(virgin_upstream, None)
+            virgin_upstream = None

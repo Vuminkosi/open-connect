@@ -315,6 +315,10 @@ window.ocComposerVoice = (() => {
       sourceFrames: 0,
       sentFrames: 0,
       sentBytes: 0,
+      droppedFrames: 0,
+      droppedBytes: 0,
+      overloaded: false,
+      utteranceIncomplete: false,
       rmsMax: 0,
       peakMax: 0,
       sileroReady: false,
@@ -371,16 +375,35 @@ window.ocComposerVoice = (() => {
     const maxDurationMs = Number(window.__OC_VOICE_MAX_DURATION_MS || 0);
     if (maxDurationMs > 0) current.maxTimer = setTimeout(() => stop(false, 'max-duration'), maxDurationMs);
 
+    const maxBufferedBytes = Math.max(1024, Number(window.__OC_VOICE_MAX_BUFFERED_BYTES || (512 * 1024)));
+
+    const recordV1Drop = (byteLength) => {
+      current.overloaded = true;
+      current.utteranceIncomplete = true;
+      if (current.diagnostics) {
+        current.diagnostics.droppedFrames++;
+        current.diagnostics.droppedBytes += byteLength;
+        current.diagnostics.overloaded = true;
+        current.diagnostics.utteranceIncomplete = true;
+      }
+    };
+
     const enqueueOutboundPcm = (bytes) => {
       if (socket.readyState === WebSocket.OPEN && current.transportOpened) {
-        if (socket.bufferedAmount < 512 * 1024) socket.send(bytes);
+        if (socket.bufferedAmount < maxBufferedBytes) {
+          socket.send(bytes);
+          if (current.diagnostics) {
+            current.diagnostics.sentFrames++;
+            current.diagnostics.sentBytes += bytes.byteLength;
+          }
+        } else {
+          recordV1Drop(bytes.byteLength);
+        }
       } else if (current.pendingFrameCount < maxPendingFrames) {
         current.pendingPcm.push(bytes);
         current.pendingFrameCount++;
-      }
-      if (current.diagnostics) {
-        current.diagnostics.sentFrames++;
-        current.diagnostics.sentBytes += bytes.byteLength;
+      } else {
+        recordV1Drop(bytes.byteLength);
       }
     };
 
@@ -406,7 +429,17 @@ window.ocComposerVoice = (() => {
       if (state !== current || current.transportOpened || socket.readyState !== WebSocket.OPEN) return;
       current.transportOpened = true;
       socket.send(JSON.stringify({ type: 'open', sessionId, captureId, speechEpoch, clientConnectionId: connectionId || null, sampleRate: targetSampleRate, channels: 1, bitsPerSample: 16 }));
-      for (const bytes of current.pendingPcm.splice(0)) socket.send(bytes);
+      for (const bytes of current.pendingPcm.splice(0)) {
+        if (socket.bufferedAmount < maxBufferedBytes) {
+          socket.send(bytes);
+          if (current.diagnostics) {
+            current.diagnostics.sentFrames++;
+            current.diagnostics.sentBytes += bytes.byteLength;
+          }
+        } else {
+          recordV1Drop(bytes.byteLength);
+        }
+      }
       current.pendingFrameCount = 0;
       if (current.endRequested) socket.send(JSON.stringify({ type: 'endStream' }));
     };
@@ -706,13 +739,26 @@ window.ocComposerVoice = (() => {
     // WITHOUT releasing microphone tracks, AudioContext, or WebSocket.
     if (current.socket.readyState === WebSocket.OPEN && current.transportOpened) {
       for (const frame of current.pendingFrames.splice(0)) {
-        if (current.socket.bufferedAmount < 512 * 1024) current.socket.send(frame);
+        if (current.socket.bufferedAmount < current.maxBufferedBytes) {
+          current.socket.send(frame);
+          current.diagnostics.sentFrames++;
+          current.diagnostics.sentBytes += frame.byteLength;
+        } else {
+          current.recordDrop(frame.byteLength, 'upload_congested');
+        }
+      }
+      const wasIncomplete = !!current.utteranceIncomplete;
+      if (wasIncomplete) {
+        current.diagnostics.incompleteUtterances++;
+        current.notifyUiState('incomplete_utterance', 'upload_congested');
       }
       current.sendControl({
         type: 'speech.ended',
         captureId: current.captureId,
         speechEpoch: current.epochFence.activeEpoch,
-        authoritative: false
+        authoritative: false,
+        incomplete: wasIncomplete,
+        droppedFrames: current.utteranceDroppedFrames
       });
     }
     current.utteranceCount++;
@@ -720,9 +766,14 @@ window.ocComposerVoice = (() => {
     current.micSampleOffset = 0;
     current.speechActive = false;
     current.bargeInOnsetStartedAt = 0;
+    current.utteranceIncomplete = false;
+    current.utteranceDroppedFrames = 0;
+    current.overloaded = false;
     if (current.diagnostics) {
       current.diagnostics.utteranceCount = current.utteranceCount;
       current.diagnostics.captureId = current.captureId;
+      current.diagnostics.utteranceIncomplete = false;
+      current.diagnostics.overloaded = false;
     }
     return true;
   };
@@ -827,6 +878,11 @@ window.ocComposerVoice = (() => {
       playbackMode: null,
       sentFrames: 0,
       sentBytes: 0,
+      droppedFrames: 0,
+      droppedBytes: 0,
+      overloaded: false,
+      utteranceIncomplete: false,
+      incompleteUtterances: 0,
       receivedAudioFrames: 0,
       rejectedFrames: 0,
       staleFramesRejected: 0,
@@ -869,6 +925,10 @@ window.ocComposerVoice = (() => {
       bargeInOnsetStartedAt: 0,
       lastUiState: null,
       lastPartialText: '',
+      maxBufferedBytes: Math.max(1024, Number(window.__OC_VOICE_MAX_BUFFERED_BYTES || (512 * 1024))),
+      overloaded: false,
+      utteranceIncomplete: false,
+      utteranceDroppedFrames: 0,
       pendingFrames: [],
       preRollPcm: [],
       silero: null,
@@ -893,6 +953,16 @@ window.ocComposerVoice = (() => {
         try {
           dotnet?.invokeMethodAsync?.('OnDuplexVoiceStateChanged', nextState, current.epochFence.activeEpoch, detail);
         } catch (_) { }
+      },
+      recordDrop(byteLength, reason = 'upload_congested') {
+        current.overloaded = true;
+        current.utteranceIncomplete = true;
+        current.utteranceDroppedFrames++;
+        current.diagnostics.droppedFrames++;
+        current.diagnostics.droppedBytes += byteLength;
+        current.diagnostics.overloaded = true;
+        current.diagnostics.utteranceIncomplete = true;
+        current.notifyUiState('overloaded', reason);
       }
     };
     duplexState = current;
@@ -955,12 +1025,18 @@ window.ocComposerVoice = (() => {
       if (!frame) return;
 
       if (socket.readyState === WebSocket.OPEN && current.transportOpened) {
-        if (socket.bufferedAmount < 512 * 1024) socket.send(frame);
+        if (socket.bufferedAmount < current.maxBufferedBytes) {
+          socket.send(frame);
+          current.diagnostics.sentFrames++;
+          current.diagnostics.sentBytes += frame.byteLength;
+        } else {
+          current.recordDrop(frame.byteLength, 'upload_congested');
+        }
       } else if (current.pendingFrames.length < maxPendingFrames) {
         current.pendingFrames.push(frame);
+      } else {
+        current.recordDrop(frame.byteLength, 'pending_buffer_full');
       }
-      current.diagnostics.sentFrames++;
-      current.diagnostics.sentBytes += frame.byteLength;
     };
 
     const handleSpeechActivity = (isSpeech) => {
@@ -1016,7 +1092,13 @@ window.ocComposerVoice = (() => {
         capabilities: ['streaming_playback', 'barge_in', 'vad_onset']
       });
       for (const frame of current.pendingFrames.splice(0)) {
-        if (socket.bufferedAmount < 512 * 1024) socket.send(frame);
+        if (socket.bufferedAmount < current.maxBufferedBytes) {
+          socket.send(frame);
+          current.diagnostics.sentFrames++;
+          current.diagnostics.sentBytes += frame.byteLength;
+        } else {
+          current.recordDrop(frame.byteLength, 'upload_congested');
+        }
       }
     };
     socket.onopen = openTransport;

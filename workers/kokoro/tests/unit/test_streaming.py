@@ -540,3 +540,83 @@ def test_v1_execute_and_buffered_synthesize_regression(monkeypatch, tmp_path: Pa
     assert second.status_code == 200
     assert second.json()["idempotentReplay"] is True
     assert calls == 1
+
+
+def test_synthesize_stream_async_cancel_before_first_chunk_never_hangs(tmp_path: Path) -> None:
+    """VI-03: cancellation while waiting before the first chunk (empty queue) must wake consumer cleanly."""
+    import asyncio
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_first_chunk_pipeline(text: str, voice: str, speed: float):
+        started.set()
+        release.wait(timeout=3.0)
+        yield _FakeResult(np.full(240, 0.1, dtype=np.float32))
+
+    engine = _make_engine(tmp_path, slow_first_chunk_pipeline)
+    cancel_event = threading.Event()
+
+    async def run() -> list[bytes]:
+        chunks: list[bytes] = []
+
+        async def cancel_after_start() -> None:
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            cancel_event.set()
+            release.set()
+
+        canceller = asyncio.create_task(cancel_after_start())
+        try:
+            async for chunk in engine.synthesize_stream_async(
+                "hello", voice_id="af_heart", locale="en-US", cancel_event=cancel_event
+            ):
+                chunks.append(chunk)
+        finally:
+            await canceller
+        return chunks
+
+    result = asyncio.run(asyncio.wait_for(run(), timeout=3.0))
+    assert result == []
+
+
+def test_synthesize_stream_async_cancel_under_full_backpressure_queue_never_hangs(tmp_path: Path) -> None:
+    """VI-03: cancellation while producer is blocked on full backpressure semaphore must emit terminal sentinel."""
+    import asyncio
+
+    produced = threading.Event()
+    chunk_counter = 0
+
+    def burst_pipeline(text: str, voice: str, speed: float):
+        nonlocal chunk_counter
+        for _ in range(12):
+            chunk_counter += 1
+            if chunk_counter >= 5:
+                produced.set()
+            yield _FakeResult(np.full(240, 0.1, dtype=np.float32))
+
+    engine = _make_engine(tmp_path, burst_pipeline)
+    cancel_event = threading.Event()
+
+    async def run() -> list[bytes]:
+        received: list[bytes] = []
+        aiter = engine.synthesize_stream_async(
+            "burst test", voice_id="af_heart", locale="en-US", cancel_event=cancel_event
+        )
+        # Pull the first chunk to start the producer thread; then wait until it fills
+        # the 4-slot backpressure semaphore and blocks on chunk 6.
+        first = await anext(aiter)
+        received.append(first)
+        deadline = time.monotonic() + 2.0
+        while not produced.is_set() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert produced.is_set(), "producer should reach backpressure limit"
+
+        # Cancel while producer is blocked on full queue; draining consumer must terminate promptly.
+        cancel_event.set()
+        async for chunk in aiter:
+            received.append(chunk)
+        return received
+
+    result = asyncio.run(asyncio.wait_for(run(), timeout=3.0))
+    assert len(result) == 1
