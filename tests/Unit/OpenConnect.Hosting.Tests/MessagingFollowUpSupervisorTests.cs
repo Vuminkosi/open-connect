@@ -117,6 +117,9 @@ public sealed class MessagingFollowUpSupervisorTests
         public ValueTask<FollowUpRaceResolution> RecordHumanReplyAsync(TenantId tenantId, ConversationId conversationId, PrincipalId humanPrincipalId, string triggeringEventId, SessionId? sessionId = null, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
 
+        public ValueTask<FollowUpRecord> CancelFollowUpForActorAsync(MessagingActor actor, FollowUpId followUpId, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+
         public ValueTask<FollowUpRecord> CancelFollowUpAsync(TenantId tenantId, FollowUpId followUpId, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
     }

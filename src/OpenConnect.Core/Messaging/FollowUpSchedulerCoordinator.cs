@@ -277,6 +277,77 @@ public sealed class FollowUpSchedulerCoordinator : IFollowUpSchedulerCoordinator
         return new FollowUpRaceResolution(completed, suppressed, persistedContinuation);
     }
 
+    public async ValueTask<FollowUpRecord> CancelFollowUpForActorAsync(
+        MessagingActor actor,
+        FollowUpId followUpId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        if (actor.TenantId.Value == default || string.IsNullOrWhiteSpace(actor.ApplicationId))
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Tenant and application identity are required.", 401);
+        if (actor.Kind == ParticipantKind.Human && (actor.PrincipalId is null || actor.PrincipalId.Value.Value == default))
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Human principal identity is required.", 401);
+        if (actor.Kind == ParticipantKind.Agent && (actor.AgentId is null || string.IsNullOrWhiteSpace(actor.AgentId.Value.Value)))
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Agent identity is required.", 401);
+
+        var record = await _followUpStore.GetFollowUpAsync(actor.TenantId, followUpId, cancellationToken).ConfigureAwait(false);
+        if (record is null || record.TenantId != actor.TenantId ||
+            !string.Equals(record.ApplicationId, actor.ApplicationId, StringComparison.Ordinal))
+        {
+            throw new MessagingDomainException(ErrorCodes.FollowUpNotFound, "Follow-up was not found.", 404);
+        }
+
+        var isAuthorizedOwner = actor.Kind switch
+        {
+            ParticipantKind.Human => actor.PrincipalId == record.RecipientPrincipalId,
+            ParticipantKind.Agent => actor.AgentId == record.AgentId,
+            _ => false
+        };
+        if (!isAuthorizedOwner)
+        {
+            throw new MessagingDomainException(
+                ErrorCodes.Unauthorized,
+                "Only the follow-up recipient or scheduling agent may cancel this follow-up.",
+                403);
+        }
+
+        var targetActor = new MessagingActor(
+            record.TenantId,
+            record.ApplicationId,
+            ParticipantKind.Human,
+            PrincipalId: record.RecipientPrincipalId);
+        var auth = await _authorizer.AuthorizeAsync(
+            actor,
+            MessagingPermission.FollowUp,
+            record.ConversationId,
+            targetActor,
+            cancellationToken).ConfigureAwait(false);
+        if (!auth.Allowed)
+        {
+            throw new MessagingDomainException(
+                auth.ErrorCode ?? ErrorCodes.Unauthorized,
+                auth.Reason ?? "Follow-up cancellation denied.",
+                403);
+        }
+
+        if (record.State is FollowUpState.Completed or FollowUpState.Cancelled or FollowUpState.Expired or FollowUpState.Escalated)
+            return record;
+
+        var cancelled = record with
+        {
+            State = FollowUpState.Cancelled,
+            CompletedAtUtc = _timeProvider.GetUtcNow(),
+            LeaseOwner = null,
+            LeaseExpiresAtUtc = null
+        };
+
+        var wonCas = await _followUpStore.TryTransitionFollowUpAsync(cancelled, record.State, record.LeaseFence, cancellationToken).ConfigureAwait(false);
+        if (!wonCas)
+            throw new MessagingDomainException(ErrorCodes.Conflict, "Follow-up state changed concurrently.", 409);
+
+        return cancelled;
+    }
+
     public async ValueTask<FollowUpRecord> CancelFollowUpAsync(
         TenantId tenantId,
         FollowUpId followUpId,

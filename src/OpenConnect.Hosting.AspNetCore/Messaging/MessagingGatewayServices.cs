@@ -346,3 +346,91 @@ public sealed class DefaultMessagingVoiceAdmissionBroker : IMessagingVoiceAdmiss
         return ValueTask.FromResult(new MessagingVoiceAdmission(session.Id, rawToken, tokenHash, expiresAt));
     }
 }
+
+/// <summary>In-memory actor-bound reservation store for initiated attachment uploads.</summary>
+public sealed class InMemoryMessagingAttachmentReservationStore : IMessagingAttachmentReservationStore
+{
+    private readonly ConcurrentDictionary<(TenantId TenantId, AttachmentId AttachmentId), MessagingAttachmentReservation> _reservations = new();
+    private readonly TimeProvider _timeProvider;
+
+    public InMemoryMessagingAttachmentReservationStore(TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public ValueTask SaveAsync(MessagingAttachmentReservation reservation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        cancellationToken.ThrowIfCancellationRequested();
+        PurgeExpired(_timeProvider.GetUtcNow());
+        _reservations[(reservation.TenantId, reservation.AttachmentId)] = reservation;
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask<MessagingAttachmentReservation?> GetAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var now = _timeProvider.GetUtcNow();
+        if (_reservations.TryGetValue((tenantId, attachmentId), out var reservation))
+        {
+            if (now >= reservation.ExpiresAtUtc)
+            {
+                _reservations.TryRemove((tenantId, attachmentId), out _);
+                return ValueTask.FromResult<MessagingAttachmentReservation?>(null);
+            }
+            return ValueTask.FromResult<MessagingAttachmentReservation?>(reservation);
+        }
+        return ValueTask.FromResult<MessagingAttachmentReservation?>(null);
+    }
+
+    public ValueTask RemoveAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _reservations.TryRemove((tenantId, attachmentId), out _);
+        return ValueTask.CompletedTask;
+    }
+
+    private void PurgeExpired(DateTimeOffset now)
+    {
+        foreach (var kvp in _reservations)
+        {
+            if (now >= kvp.Value.ExpiresAtUtc)
+                _reservations.TryRemove(kvp.Key, out _);
+        }
+    }
+}
+
+/// <summary>In-memory sliding-window rate limiter for single-use key package consumption.</summary>
+public sealed class InMemoryMessagingKeyPackageRateLimiter : IMessagingKeyPackageRateLimiter
+{
+    private readonly ConcurrentDictionary<(TenantId TenantId, PrincipalId PrincipalId), Queue<DateTimeOffset>> _windows = new();
+    private readonly IOptions<MessagingHostingOptions> _options;
+    private readonly TimeProvider _timeProvider;
+
+    public InMemoryMessagingKeyPackageRateLimiter(
+        IOptions<MessagingHostingOptions> options,
+        TimeProvider? timeProvider = null)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public bool TryConsume(TenantId tenantId, PrincipalId principalId)
+    {
+        var limit = Math.Max(1, _options.Value.MaxKeyPackageConsumptionsPerMinute);
+        var now = _timeProvider.GetUtcNow();
+        var cutoff = now.AddMinutes(-1);
+        var queue = _windows.GetOrAdd((tenantId, principalId), _ => new Queue<DateTimeOffset>());
+        lock (queue)
+        {
+            while (queue.Count > 0 && queue.Peek() <= cutoff)
+                queue.Dequeue();
+
+            if (queue.Count >= limit)
+                return false;
+
+            queue.Enqueue(now);
+            return true;
+        }
+    }
+}

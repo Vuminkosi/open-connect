@@ -1,77 +1,10 @@
-using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
-using OpenConnect.Abstractions.Serialization;
 
 namespace OpenConnect.Client.Messaging;
-
-/// <summary>Compatibility metadata returned by <c>GET /openconnect/v1/messaging/compatibility</c>.</summary>
-public sealed record MessagingCompatibilityInfo(
-    string ContractVersion,
-    string Issuer,
-    string ApplicationId,
-    string CompanyDisplayName,
-    string ApplicationDisplayName,
-    IReadOnlyList<string> Capabilities,
-    IReadOnlyList<ConversationSecurityProfile> SupportedSecurityProfiles);
-
-/// <summary>Request payload for creating a human-inclusive conversation.</summary>
-public sealed record CreateMessagingConversationRequest(
-    ConversationSecurityProfile SecurityProfile,
-    IReadOnlyList<MessagingActor> InitialParticipants);
-
-/// <summary>Request payload for sending an encrypted message envelope.</summary>
-public sealed record SendEncryptedMessageRequest(
-    EncryptedMessageEnvelope Envelope,
-    string ClientOperationId,
-    string? CorrelationId = null);
-
-/// <summary>Request payload for recording a monotonic delivery or read receipt.</summary>
-public sealed record RecordMessageReceiptRequest(
-    MessageReceiptKind Kind,
-    string? FailureReason = null);
-
-/// <summary>Request payload for creating a voice/media call invitation.</summary>
-public sealed record CreateMessagingCallRequest(
-    ConversationId ConversationId,
-    CallMediaSecurityMode MediaSecurityMode,
-    bool RequireEncryption = true);
-
-/// <summary>Request payload for redeeming a scanned QR enrollment token on mobile.</summary>
-public sealed record RedeemEnrollmentRequest(
-    string EnrollmentToken,
-    DeviceId DeviceId,
-    string DevicePublicKeyBase64,
-    string DeviceDisplayName,
-    DevicePlatform Platform,
-    string ChallengeProofSignatureBase64);
-
-/// <summary>Request payload for completing an approved device enrollment.</summary>
-public sealed record CompleteEnrollmentRequest(
-    DeviceId DeviceId,
-    string CompletionProofSignatureBase64,
-    string Audience);
-
-/// <summary>Request payload for rotating a device-scoped refresh token.</summary>
-public sealed record RefreshMobileTokenRequest(
-    string RefreshToken,
-    DeviceId DeviceId);
-
-/// <summary>Request payload for registering a push notification token/handle.</summary>
-public sealed record RegisterPushRequest(
-    PushProviderKind Provider,
-    string Token,
-    bool ConsentGranted);
-
-/// <summary>Response envelope for cursor-paginated event replay.</summary>
-public sealed record MessagingEventReplayResponse(
-    IReadOnlyList<MessagingEventEnvelope> Events,
-    string? NextCursor,
-    bool HasMore);
 
 /// <summary>Typed HTTPS client for OpenConnect IMessaging and Device Enrollment APIs.</summary>
 public interface IOpenConnectMessagingClient
@@ -84,6 +17,13 @@ public interface IOpenConnectMessagingClient
     ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> DiscoverAgentsAsync(
         MessagingProfileIdentity profile,
         string accessToken,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<MessagingPagedListResponse<OperationalAgentDiscoveryItem>> DiscoverAgentsPageAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        int limit = 50,
+        int offset = 0,
         CancellationToken cancellationToken = default);
 
     ValueTask<IReadOnlyList<ConversationRecord>> ListConversationsAsync(
@@ -103,7 +43,7 @@ public interface IOpenConnectMessagingClient
         ConversationId conversationId,
         CancellationToken cancellationToken = default);
 
-    ValueTask<IReadOnlyList<MessageRecord>> ListMessagesAsync(
+    ValueTask<MessagingMessagePageResponse> ListMessagesAsync(
         MessagingProfileIdentity profile,
         string accessToken,
         ConversationId conversationId,
@@ -131,7 +71,7 @@ public interface IOpenConnectMessagingClient
         CreateMessagingCallRequest request,
         CancellationToken cancellationToken = default);
 
-    ValueTask<MessagingCallRecord> AcceptCallAsync(
+    ValueTask<AcceptMessagingCallResponse> AcceptCallAsync(
         MessagingProfileIdentity profile,
         string accessToken,
         CallId callId,
@@ -152,11 +92,19 @@ public interface IOpenConnectMessagingClient
     ValueTask<IReadOnlyList<FollowUpRecord>> ListFollowUpsAsync(
         MessagingProfileIdentity profile,
         string accessToken,
+        ConversationId conversationId,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<FollowUpRecord> CancelFollowUpAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        FollowUpId followUpId,
         CancellationToken cancellationToken = default);
 
     ValueTask<DeviceEnrollmentCreationResult> InitiateEnrollmentAsync(
         MessagingProfileIdentity profile,
         string accessToken,
+        InitiateEnrollmentRequest? request = null,
         CancellationToken cancellationToken = default);
 
     ValueTask<DeviceEnrollmentRecord> RedeemEnrollmentAsync(
@@ -169,6 +117,7 @@ public interface IOpenConnectMessagingClient
         MessagingProfileIdentity profile,
         string accessToken,
         EnrollmentId enrollmentId,
+        ConfirmEnrollmentRequest? request = null,
         CancellationToken cancellationToken = default);
 
     ValueTask<MobileTokenBundle> CompleteEnrollmentAsync(
@@ -222,7 +171,7 @@ public interface IOpenConnectMessagingClient
 /// </summary>
 public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = CreateMessagingJsonOptions();
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
 
     private readonly IMessagingProfileManager _profileManager;
     private readonly Func<Uri, HttpMessageHandler>? _unauthenticatedHandlerFactory;
@@ -247,29 +196,47 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
         return await SendAndReadAsync<MessagingCompatibilityInfo>(client, normalized, request, cancellationToken).ConfigureAwait(false);
     }
 
-    public ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> DiscoverAgentsAsync(
+    public async ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> DiscoverAgentsAsync(
         MessagingProfileIdentity profile,
         string accessToken,
-        CancellationToken cancellationToken = default) =>
-        SendProfileAsync<IReadOnlyList<OperationalAgentDiscoveryItem>>(
+        CancellationToken cancellationToken = default)
+    {
+        var page = await DiscoverAgentsPageAsync(profile, accessToken, limit: 50, offset: 0, cancellationToken).ConfigureAwait(false);
+        return page.Items;
+    }
+
+    public ValueTask<MessagingPagedListResponse<OperationalAgentDiscoveryItem>> DiscoverAgentsPageAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        int limit = 50,
+        int offset = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 200);
+        var clampedOffset = Math.Clamp(offset, 0, 10_000);
+        return SendProfileAsync<MessagingPagedListResponse<OperationalAgentDiscoveryItem>>(
             profile,
             accessToken,
             HttpMethod.Get,
-            "openconnect/v1/agents/discover",
+            $"openconnect/v1/agents/discover?limit={clampedLimit}&offset={clampedOffset}",
             body: null,
             cancellationToken);
+    }
 
-    public ValueTask<IReadOnlyList<ConversationRecord>> ListConversationsAsync(
+    public async ValueTask<IReadOnlyList<ConversationRecord>> ListConversationsAsync(
         MessagingProfileIdentity profile,
         string accessToken,
-        CancellationToken cancellationToken = default) =>
-        SendProfileAsync<IReadOnlyList<ConversationRecord>>(
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = await SendProfileAsync<MessagingListResponse<ConversationRecord>>(
             profile,
             accessToken,
             HttpMethod.Get,
             "openconnect/v1/messaging/conversations",
             body: null,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        return envelope.Items;
+    }
 
     public ValueTask<ConversationRecord> CreateConversationAsync(
         MessagingProfileIdentity profile,
@@ -297,7 +264,7 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
             body: null,
             cancellationToken);
 
-    public ValueTask<IReadOnlyList<MessageRecord>> ListMessagesAsync(
+    public ValueTask<MessagingMessagePageResponse> ListMessagesAsync(
         MessagingProfileIdentity profile,
         string accessToken,
         ConversationId conversationId,
@@ -310,7 +277,7 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
             ? $"openconnect/v1/messaging/conversations/{conversationId.Value}/messages?limit={clamped}"
             : $"openconnect/v1/messaging/conversations/{conversationId.Value}/messages?cursor={Uri.EscapeDataString(cursor)}&limit={clamped}";
 
-        return SendProfileAsync<IReadOnlyList<MessageRecord>>(
+        return SendProfileAsync<MessagingMessagePageResponse>(
             profile,
             accessToken,
             HttpMethod.Get,
@@ -360,12 +327,12 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
             request,
             cancellationToken);
 
-    public ValueTask<MessagingCallRecord> AcceptCallAsync(
+    public ValueTask<AcceptMessagingCallResponse> AcceptCallAsync(
         MessagingProfileIdentity profile,
         string accessToken,
         CallId callId,
         CancellationToken cancellationToken = default) =>
-        SendProfileAsync<MessagingCallRecord>(
+        SendProfileAsync<AcceptMessagingCallResponse>(
             profile,
             accessToken,
             HttpMethod.Post,
@@ -399,28 +366,46 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
             body: null,
             cancellationToken);
 
-    public ValueTask<IReadOnlyList<FollowUpRecord>> ListFollowUpsAsync(
+    public async ValueTask<IReadOnlyList<FollowUpRecord>> ListFollowUpsAsync(
         MessagingProfileIdentity profile,
         string accessToken,
-        CancellationToken cancellationToken = default) =>
-        SendProfileAsync<IReadOnlyList<FollowUpRecord>>(
+        ConversationId conversationId,
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = await SendProfileAsync<MessagingListResponse<FollowUpRecord>>(
             profile,
             accessToken,
             HttpMethod.Get,
-            "openconnect/v1/messaging/followups",
+            $"openconnect/v1/messaging/followups?conversationId={conversationId.Value}",
+            body: null,
+            cancellationToken).ConfigureAwait(false);
+        return envelope.Items;
+    }
+
+    public ValueTask<FollowUpRecord> CancelFollowUpAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        FollowUpId followUpId,
+        CancellationToken cancellationToken = default) =>
+        SendProfileAsync<FollowUpRecord>(
+            profile,
+            accessToken,
+            HttpMethod.Delete,
+            $"openconnect/v1/messaging/followups/{followUpId.Value}",
             body: null,
             cancellationToken);
 
     public ValueTask<DeviceEnrollmentCreationResult> InitiateEnrollmentAsync(
         MessagingProfileIdentity profile,
         string accessToken,
+        InitiateEnrollmentRequest? request = null,
         CancellationToken cancellationToken = default) =>
         SendProfileAsync<DeviceEnrollmentCreationResult>(
             profile,
             accessToken,
             HttpMethod.Post,
             "openconnect/v1/devices/enrollment",
-            body: null,
+            body: request,
             cancellationToken);
 
     public async ValueTask<DeviceEnrollmentRecord> RedeemEnrollmentAsync(
@@ -443,13 +428,14 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
         MessagingProfileIdentity profile,
         string accessToken,
         EnrollmentId enrollmentId,
+        ConfirmEnrollmentRequest? request = null,
         CancellationToken cancellationToken = default) =>
         SendProfileAsync<DeviceEnrollmentRecord>(
             profile,
             accessToken,
             HttpMethod.Post,
             $"openconnect/v1/devices/enrollment/{enrollmentId.Value}/confirm",
-            body: null,
+            body: request,
             cancellationToken);
 
     public async ValueTask<MobileTokenBundle> CompleteEnrollmentAsync(
@@ -485,17 +471,20 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
         return await SendAndReadAsync<MobileTokenBundle>(client, profile.BaseGatewayUrl, message, cancellationToken).ConfigureAwait(false);
     }
 
-    public ValueTask<IReadOnlyList<DeviceRecord>> ListDevicesAsync(
+    public async ValueTask<IReadOnlyList<DeviceRecord>> ListDevicesAsync(
         MessagingProfileIdentity profile,
         string accessToken,
-        CancellationToken cancellationToken = default) =>
-        SendProfileAsync<IReadOnlyList<DeviceRecord>>(
+        CancellationToken cancellationToken = default)
+    {
+        var envelope = await SendProfileAsync<MessagingListResponse<DeviceRecord>>(
             profile,
             accessToken,
             HttpMethod.Get,
             "openconnect/v1/devices",
             body: null,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        return envelope.Items;
+    }
 
     public async ValueTask RevokeDeviceAsync(
         MessagingProfileIdentity profile,
@@ -671,7 +660,11 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
                 if (!string.IsNullOrWhiteSpace(body))
                 {
                     using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.String)
+                    if (doc.RootElement.TryGetProperty("errorCode", out var errCodeEl) && errCodeEl.ValueKind == JsonValueKind.String)
+                    {
+                        errorCode = errCodeEl.GetString() ?? errorCode;
+                    }
+                    else if (doc.RootElement.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.String)
                     {
                         errorCode = codeEl.GetString() ?? errorCode;
                     }
@@ -700,47 +693,6 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
         return response;
     }
 
-    internal static JsonSerializerOptions CreateMessagingJsonOptions()
-    {
-        var options = OpenConnectHttpJson.CreateOptions();
-        options.Converters.Add(new MessagingUlidIdentifierJsonConverterFactory());
-        return options;
-    }
-
-    private sealed class MessagingUlidIdentifierJsonConverterFactory : JsonConverterFactory
-    {
-        public override bool CanConvert(Type typeToConvert) =>
-            typeToConvert == typeof(ConversationId)
-            || typeToConvert == typeof(MessageId)
-            || typeToConvert == typeof(DeviceId)
-            || typeToConvert == typeof(CallId)
-            || typeToConvert == typeof(EnrollmentId)
-            || typeToConvert == typeof(FollowUpId)
-            || typeToConvert == typeof(ContinuationId)
-            || typeToConvert == typeof(AttachmentId)
-            || typeToConvert == typeof(KeyPackageId)
-            || typeToConvert == typeof(RefreshGrantId)
-            || typeToConvert == typeof(PushRegistrationId)
-            || typeToConvert == typeof(ApprovalRequestId);
-
-        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
-            (JsonConverter)Activator.CreateInstance(typeof(IdentifierConverter<>).MakeGenericType(typeToConvert))!;
-
-        private sealed class IdentifierConverter<TIdentifier> : JsonConverter<TIdentifier>
-        {
-            private static readonly UlidJsonConverter Inner = new();
-
-            public override TIdentifier Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-            {
-                var ulid = Inner.Read(ref reader, typeof(Ulid), options);
-                return (TIdentifier)Activator.CreateInstance(typeof(TIdentifier), ulid)!;
-            }
-
-            public override void Write(Utf8JsonWriter writer, TIdentifier value, JsonSerializerOptions options)
-            {
-                var ulid = (Ulid)typeof(TIdentifier).GetProperty("Value")!.GetValue(value)!;
-                Inner.Write(writer, ulid, options);
-            }
-        }
-    }
+    internal static JsonSerializerOptions CreateMessagingJsonOptions() =>
+        OpenConnectMessagingJson.CreateOptions();
 }

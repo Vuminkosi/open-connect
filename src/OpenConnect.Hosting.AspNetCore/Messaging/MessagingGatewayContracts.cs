@@ -31,6 +31,40 @@ public sealed record MessagingAttachmentDownload(
     AttachmentRecord Metadata,
     ReadOnlyMemory<byte> EncryptedBytes);
 
+/// <summary>Actor-bound reservation metadata for an initiated encrypted attachment upload.</summary>
+public sealed record MessagingAttachmentReservation(
+    TenantId TenantId,
+    string ApplicationId,
+    AttachmentId AttachmentId,
+    ConversationId ConversationId,
+    PrincipalId PrincipalId,
+    DeviceId? DeviceId,
+    DateTimeOffset ExpiresAtUtc);
+
+/// <summary>Tracks authenticated actor ownership of reserved attachments between init and completion.</summary>
+public interface IMessagingAttachmentReservationStore
+{
+    ValueTask SaveAsync(
+        MessagingAttachmentReservation reservation,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<MessagingAttachmentReservation?> GetAsync(
+        TenantId tenantId,
+        AttachmentId attachmentId,
+        CancellationToken cancellationToken = default);
+
+    ValueTask RemoveAsync(
+        TenantId tenantId,
+        AttachmentId attachmentId,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Enforces bounded rate limits on single-use public key package consumption.</summary>
+public interface IMessagingKeyPackageRateLimiter
+{
+    bool TryConsume(TenantId tenantId, PrincipalId principalId);
+}
+
 /// <summary>Durable store seam for publishing and consuming single-use device key packages.</summary>
 public interface IMessagingKeyPackageStore
 {

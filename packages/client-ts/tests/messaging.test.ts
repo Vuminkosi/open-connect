@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   BROWSER_CRYPTO_PROTOCOL,
@@ -9,8 +11,17 @@ import {
   generateBrowserDeviceKeyPair,
   parseAndValidateEnrollmentQr,
   subscribeWebPush,
+  type AcceptMessagingCallResponse,
+  type CompleteEnrollmentRequest,
+  type CreateMessagingConversationRequest,
+  type MessagingCompatibilityInfo,
   type MessagingEventEnvelope,
+  type MessagingMessagePageResponse,
+  type MessagingPagedListResponse,
   type MessagingWebSocketLike,
+  type OperationalAgentDiscoveryItem,
+  type RecordMessageReceiptRequest,
+  type RegisterPushRequest,
 } from "../src/index.js";
 
 describe("OpenConnect IMessaging browser SDK", () => {
@@ -186,5 +197,50 @@ describe("OpenConnect IMessaging browser SDK", () => {
     });
     expect(result.endpoint).toBe("https://push.example/sub/123");
     expect(result.consentGranted).toBe(true);
+  });
+
+  it("matches shared JSON wire contract fixtures across .NET and TypeScript", () => {
+    const fixtureDir = resolve(__dirname, "../../../contracts/fixtures/imessaging");
+    const loadJson = <T>(name: string): T =>
+      JSON.parse(readFileSync(resolve(fixtureDir, name), "utf8")) as T;
+
+    const compat = loadJson<MessagingCompatibilityInfo>("compatibility-response-valid.json");
+    expect(compat.contractVersion).toBe("openconnect.messaging.v1");
+    expect(compat.applicationDisplayName).toBe("Claims Workspace");
+    expect(compat.capabilities).toContain("messaging.inapp.send");
+    expect("tenantId" in compat).toBe(false);
+
+    const createConv = loadJson<CreateMessagingConversationRequest>("create-conversation-request-valid.json");
+    expect(createConv.securityProfile).toBe("agent-e2ee");
+    expect(createConv.initialParticipants).toHaveLength(1);
+    expect(createConv.initialParticipants[0]?.agentId?.value).toBe("claims-triage-agent");
+
+    const discover = loadJson<MessagingPagedListResponse<OperationalAgentDiscoveryItem>>("discover-agents-response-valid.json");
+    expect(discover.total).toBe(1);
+    expect(discover.items[0]?.agentId.value).toBe("claims-triage-agent");
+
+    const messages = loadJson<MessagingMessagePageResponse>("list-messages-response-valid.json");
+    expect(messages.items).toHaveLength(1);
+    expect(messages.nextCursor).toBe("opaque-cursor-v1");
+    expect(messages.hasMore).toBe(false);
+
+    const receipt = loadJson<RecordMessageReceiptRequest>("record-receipt-request-valid.json");
+    expect(receipt.conversationId).toBe("01J00000000000000000000010");
+    expect(receipt.kind).toBe("delivered");
+
+    const acceptCall = loadJson<AcceptMessagingCallResponse>("accept-call-response-valid.json");
+    expect(acceptCall.call.state).toBe("accepted");
+    expect(acceptCall.voiceSessionId).toBe("01J00000000000000000000040");
+    expect(acceptCall.admissionToken).toBe("short-lived-admission-token");
+
+    const completeEnroll = loadJson<CompleteEnrollmentRequest>("complete-enrollment-request-valid.json");
+    expect(completeEnroll.tenantId).toBe("01J00000000000000000000001");
+    expect(completeEnroll.deviceId).toBe("01J00000000000000000000003");
+    expect(completeEnroll.completionProofSignatureBase64).toBeTruthy();
+
+    const pushReq = loadJson<RegisterPushRequest>("register-push-request-valid.json");
+    expect(pushReq.provider).toBe("fcm");
+    expect(pushReq.protectedTokenHandle).toBe("protected-handle-opaque-v1");
+    expect(pushReq.consentGranted).toBe(true);
   });
 });

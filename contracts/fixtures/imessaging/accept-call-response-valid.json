@@ -1,0 +1,25 @@
+{
+  "call": {
+    "tenantId": "01J00000000000000000000001",
+    "applicationId": "insurance-crm",
+    "callId": "01J00000000000000000000030",
+    "conversationId": "01J00000000000000000000010",
+    "callerKind": "human",
+    "callerPrincipalId": "01J00000000000000000000002",
+    "callerAgentId": null,
+    "allowedHumanRecipients": [
+      "01J00000000000000000000004"
+    ],
+    "state": "accepted",
+    "mediaSecurityMode": "endpoint-e2ee",
+    "createdAt": "2026-11-28T12:00:00Z",
+    "expiresAt": "2026-11-28T12:01:00Z",
+    "acceptedDeviceId": "01J00000000000000000000005",
+    "acceptedPrincipalId": "01J00000000000000000000004",
+    "voiceSessionId": "01J00000000000000000000040",
+    "admissionTokenHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "voiceSessionId": "01J00000000000000000000040",
+  "admissionToken": "short-lived-admission-token",
+  "admissionExpiresAt": "2026-11-28T12:02:00Z"
+}

@@ -120,6 +120,49 @@ public sealed class MessagingCallAndFollowUpTests
         Assert.Equal(7, rescheduled.DueAtUtc.Hour);
     }
 
+    [Fact]
+    public async Task FollowUpCancellation_BindsAuthenticatedActor_AndDeniesUnauthorizedSameTenantOrCrossTenantActors()
+    {
+        var clock = new MessagingDeviceEnrollmentTests.MutableTimeProvider(new DateTimeOffset(2026, 11, 25, 10, 0, 0, TimeSpan.Zero));
+        var convoStore = new MessagingConversationCoordinatorTests.InMemoryConversationStore();
+        var followUpStore = new InMemoryFollowUpStore();
+        var coordinator = new FollowUpSchedulerCoordinator(followUpStore, convoStore, new AllowAllAuth(), clock);
+
+        var convo = await SeedConversationAsync(convoStore, ConversationSecurityProfile.AgentE2EE);
+        var agentActor = new MessagingActor(_tenant, "crm", ParticipantKind.Agent, AgentId: _agent);
+
+        var fu = await coordinator.ScheduleFollowUpAsync(
+            agentActor, convo.ConversationId, _human,
+            dueAtUtc: clock.GetUtcNow().AddMinutes(10),
+            maxAttempts: 2, idempotencyKey: "fu-cancel-1", causalEventId: "evt-cancel-0");
+
+        // Same-tenant different human principal is denied with 403 and zero store mutation.
+        var otherHuman = new MessagingActor(_tenant, "crm", ParticipantKind.Human, PrincipalId: new PrincipalId(Ulid.NewUlid()));
+        var forbiddenEx = await Assert.ThrowsAsync<MessagingDomainException>(async () =>
+            await coordinator.CancelFollowUpForActorAsync(otherHuman, fu.FollowUpId));
+        Assert.Equal(403, forbiddenEx.StatusCode);
+        Assert.Equal(FollowUpState.Scheduled, (await followUpStore.GetFollowUpAsync(_tenant, fu.FollowUpId))!.State);
+
+        // Same-tenant different application is denied with 404 and zero store mutation.
+        var otherApp = new MessagingActor(_tenant, "other-app", ParticipantKind.Human, PrincipalId: _human);
+        var wrongAppEx = await Assert.ThrowsAsync<MessagingDomainException>(async () =>
+            await coordinator.CancelFollowUpForActorAsync(otherApp, fu.FollowUpId));
+        Assert.Equal(404, wrongAppEx.StatusCode);
+        Assert.Equal(FollowUpState.Scheduled, (await followUpStore.GetFollowUpAsync(_tenant, fu.FollowUpId))!.State);
+
+        // Cross-tenant actor is denied with 404 and zero store mutation.
+        var otherTenant = new MessagingActor(new TenantId(Ulid.NewUlid()), "crm", ParticipantKind.Human, PrincipalId: _human);
+        var crossTenantEx = await Assert.ThrowsAsync<MessagingDomainException>(async () =>
+            await coordinator.CancelFollowUpForActorAsync(otherTenant, fu.FollowUpId));
+        Assert.Equal(404, crossTenantEx.StatusCode);
+        Assert.Equal(FollowUpState.Scheduled, (await followUpStore.GetFollowUpAsync(_tenant, fu.FollowUpId))!.State);
+
+        // Legitimate recipient human cancels successfully.
+        var ownerHuman = new MessagingActor(_tenant, "crm", ParticipantKind.Human, PrincipalId: _human);
+        var cancelled = await coordinator.CancelFollowUpForActorAsync(ownerHuman, fu.FollowUpId);
+        Assert.Equal(FollowUpState.Cancelled, cancelled.State);
+    }
+
     private async Task<ConversationRecord> SeedConversationAsync(
         MessagingConversationCoordinatorTests.InMemoryConversationStore store,
         ConversationSecurityProfile profile)

@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "tenantId": "01J00000000000000000000001",
+      "conversationId": "01J00000000000000000000010",
+      "messageId": "01J00000000000000000000020",
+      "sequence": 1,
+      "senderKind": "human",
+      "senderPrincipalId": "01J00000000000000000000002",
+      "senderAgentId": null,
+      "senderDeviceId": "01J00000000000000000000003",
+      "envelope": {
+        "protocol": "openconnect.e2ee.p256-hkdf-aes256gcm.v1",
+        "cryptoEpoch": 1,
+        "ciphertextBase64": "Y2lwaGVydGV4dA==",
+        "nonceBase64": "bm9uY2UxMjM0NTY=",
+        "authTagBase64": "YXV0aHRhZzEyMzQ1Njc4OTA="
+      },
+      "clientOperationId": "op-001",
+      "payloadDigestSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "createdAt": "2026-11-28T12:00:00Z",
+      "correlationId": "corr-001"
+    }
+  ],
+  "nextCursor": "opaque-cursor-v1",
+  "hasMore": false
+}

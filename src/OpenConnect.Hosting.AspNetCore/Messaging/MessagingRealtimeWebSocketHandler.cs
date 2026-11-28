@@ -20,7 +20,7 @@ public static class MessagingRealtimeWebSocketHandler
 {
     public const string SubProtocol = "openconnect.messaging.v1";
     private const int MaxInboundFrameBytes = 32 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
 
     public static async Task HandleAsync(HttpContext context, CancellationToken cancellationToken)
     {
@@ -90,22 +90,37 @@ public static class MessagingRealtimeWebSocketHandler
             }
         }
 
-        // Verify device is not revoked before accepting the WebSocket upgrade.
+        // Verify device is enrolled, owned by the authenticated principal, and not revoked before accepting the WebSocket upgrade.
+        // Fail closed if the device enrollment store is missing when a device-bound session connects.
         if (deviceId.HasValue)
         {
             var deviceStore = context.RequestServices.GetService<IDeviceEnrollmentStore>();
-            if (deviceStore is not null)
+            if (deviceStore is null)
             {
-                var device = await deviceStore.GetDeviceAsync(tenantId, deviceId.Value, cancellationToken).ConfigureAwait(false);
-                if (device is null || device.PrincipalId != principalId || device.Status == DeviceStatus.Revoked)
-                {
-                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    return;
-                }
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+
+            var device = await deviceStore.GetDeviceAsync(tenantId, deviceId.Value, cancellationToken).ConfigureAwait(false);
+            if (device is null ||
+                device.TenantId != tenantId ||
+                !string.Equals(device.ApplicationId, options.ApplicationId, StringComparison.Ordinal) ||
+                device.PrincipalId != principalId ||
+                device.Status == DeviceStatus.Revoked)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
             }
         }
 
+        // Fail closed if the realtime hub is missing rather than admitting a heartbeat-only session.
         var hub = context.RequestServices.GetService<IMessagingRealtimeHub>() as MessagingRealtimeHub;
+        if (hub is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
         var acceptedProtocol = context.WebSockets.WebSocketRequestedProtocols.Contains(SubProtocol, StringComparer.Ordinal)
             ? SubProtocol
             : null;
@@ -119,7 +134,7 @@ public static class MessagingRealtimeWebSocketHandler
 
     internal static async Task PumpConnectionAsync(
         WebSocket socket,
-        MessagingRealtimeHub? hub,
+        MessagingRealtimeHub hub,
         TenantId tenantId,
         PrincipalId principalId,
         DeviceId? deviceId,
@@ -127,24 +142,20 @@ public static class MessagingRealtimeWebSocketHandler
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        var registration = hub?.RegisterConnection(tenantId, principalId, deviceId, cancellationToken);
-        var connToken = registration?.Token ?? cancellationToken;
+        ArgumentNullException.ThrowIfNull(hub);
+        var registration = hub.RegisterConnection(tenantId, principalId, deviceId, cancellationToken);
+        var connToken = registration.Token;
 
         try
         {
-            var sendTask = registration is not null
-                ? SendLoopAsync(socket, registration, options.WebSocketHeartbeatInterval, timeProvider, connToken)
-                : HeartbeatOnlyLoopAsync(socket, options.WebSocketHeartbeatInterval, timeProvider, connToken);
+            var sendTask = SendLoopAsync(socket, registration, options.WebSocketHeartbeatInterval, timeProvider, connToken);
             var receiveTask = ReceiveLoopAsync(socket, connToken);
 
             await Task.WhenAny(sendTask, receiveTask).ConfigureAwait(false);
 
-            if (registration?.CloseReason is { } closeReason && socket.State == WebSocketState.Open)
+            if (registration.CloseReason is { } closeReason && socket.State == WebSocketState.Open)
             {
-                var status = string.Equals(closeReason, "device_revoked", StringComparison.Ordinal)
-                    ? WebSocketCloseStatus.PolicyViolation
-                    : WebSocketCloseStatus.PolicyViolation;
-                await SafeCloseAsync(socket, status, closeReason).ConfigureAwait(false);
+                await SafeCloseAsync(socket, WebSocketCloseStatus.PolicyViolation, closeReason).ConfigureAwait(false);
             }
             else if (socket.State == WebSocketState.Open)
             {
@@ -153,8 +164,7 @@ public static class MessagingRealtimeWebSocketHandler
         }
         finally
         {
-            if (registration is not null && hub is not null)
-                hub.UnregisterConnection(registration.ConnectionId);
+            hub.UnregisterConnection(registration.ConnectionId);
         }
     }
 
@@ -202,26 +212,6 @@ public static class MessagingRealtimeWebSocketHandler
                 }, JsonOptions);
                 await socket.SendAsync(heartbeat, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
             }
-        }
-    }
-
-    private static async Task HeartbeatOnlyLoopAsync(
-        WebSocket socket,
-        TimeSpan heartbeatInterval,
-        TimeProvider timeProvider,
-        CancellationToken token)
-    {
-        var interval = heartbeatInterval <= TimeSpan.Zero ? TimeSpan.FromSeconds(30) : heartbeatInterval;
-        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
-        {
-            await Task.Delay(interval, timeProvider, token).ConfigureAwait(false);
-            var heartbeat = JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                schemaVersion = 1,
-                type = "messaging.heartbeat",
-                occurredAt = timeProvider.GetUtcNow()
-            }, JsonOptions);
-            await socket.SendAsync(heartbeat, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
         }
     }
 

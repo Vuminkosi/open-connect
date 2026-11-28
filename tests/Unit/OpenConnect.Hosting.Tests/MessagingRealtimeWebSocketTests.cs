@@ -130,6 +130,61 @@ public sealed class MessagingRealtimeWebSocketTests
         Assert.Equal("slow_consumer_replay_required", conn2.CloseReason);
     }
 
+    [Fact]
+    public async Task HandleAsync_FailsClosedWith503_WhenDeviceEnrollmentStoreIsMissingForDeviceSession()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(o => o.Enabled = true);
+        using var sp = services.BuildServiceProvider();
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+
+        var context = new DefaultHttpContext { RequestServices = sp };
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(new FakeWebSocketFeature());
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("tenant_id", tenant.Value.ToString()),
+            new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
+            new Claim("device_id", device.Value.ToString())
+        ], "Test"));
+
+        await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task HandleAsync_FailsClosedWith503_WhenRealtimeHubIsMissing()
+    {
+        var services = new ServiceCollection();
+        services.Configure<MessagingHostingOptions>(o => o.Enabled = true);
+        using var sp = services.BuildServiceProvider();
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+
+        var context = new DefaultHttpContext { RequestServices = sp };
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(new FakeWebSocketFeature());
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("tenant_id", tenant.Value.ToString()),
+            new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString())
+        ], "Test"));
+
+        await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+    }
+
+    private sealed class FakeWebSocketFeature : Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature
+    {
+        public bool IsWebSocketRequest => true;
+        public Task<System.Net.WebSockets.WebSocket> AcceptAsync(Microsoft.AspNetCore.Http.WebSocketAcceptContext context) =>
+            throw new InvalidOperationException("WebSocket must not be accepted when fail-closed precondition fails.");
+    }
+
     private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _now = start;

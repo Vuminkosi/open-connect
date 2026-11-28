@@ -34,9 +34,9 @@ public sealed class MessagingGatewayEndpointsTests
 
         var endpoints = builder.DataSources.SelectMany(d => d.Endpoints).OfType<RouteEndpoint>().ToArray();
 
-        // Protected routes require authorization
+        // Pre-enrollment compatibility probe is deliberately anonymous (safe metadata only, no tenant/agent disclosure)
         var compat = Assert.Single(endpoints, e => e.RoutePattern.RawText == "/openconnect/v1/messaging/compatibility");
-        Assert.NotEmpty(compat.Metadata.GetOrderedMetadata<IAuthorizeData>());
+        Assert.NotEmpty(compat.Metadata.GetOrderedMetadata<IAllowAnonymous>());
 
         var discover = Assert.Single(endpoints, e => e.RoutePattern.RawText == "/openconnect/v1/agents/discover");
         Assert.NotEmpty(discover.Metadata.GetOrderedMetadata<IAuthorizeData>());

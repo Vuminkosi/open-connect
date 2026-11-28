@@ -12,6 +12,12 @@ public sealed class MessagingHostingOptions
     /// <summary>Verified company or tenant display name advertised via <c>GET /messaging/compatibility</c>.</summary>
     public string CompanyDisplayName { get; set; } = "OpenConnect";
 
+    /// <summary>Verified application display name advertised via <c>GET /messaging/compatibility</c>.</summary>
+    public string ApplicationDisplayName { get; set; } = "OpenConnect";
+
+    /// <summary>Maximum key package consumption requests allowed per principal per minute (default 60).</summary>
+    public int MaxKeyPackageConsumptionsPerMinute { get; set; } = 60;
+
     /// <summary>Expected token issuer advertised via compatibility and bound into device enrollments.</summary>
     public string Issuer { get; set; } = "https://openconnect.local";
 

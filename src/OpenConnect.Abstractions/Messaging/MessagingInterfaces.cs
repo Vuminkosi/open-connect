@@ -495,6 +495,11 @@ public interface IFollowUpSchedulerCoordinator
         SessionId? sessionId = null,
         CancellationToken cancellationToken = default);
 
+    ValueTask<FollowUpRecord> CancelFollowUpForActorAsync(
+        MessagingActor actor,
+        FollowUpId followUpId,
+        CancellationToken cancellationToken = default);
+
     ValueTask<FollowUpRecord> CancelFollowUpAsync(
         TenantId tenantId,
         FollowUpId followUpId,

@@ -1,0 +1,5 @@
+{
+  "provider": "fcm",
+  "protectedTokenHandle": "protected-handle-opaque-v1",
+  "consentGranted": true
+}
