@@ -98,6 +98,7 @@ async def ready(request: Request) -> JSONResponse:
             "deploymentId": deployment,
             "modelId": runtime.model_id,
             "modelRevision": runtime.model_revision,
+            "modelDigest": runtime.model_digest,
             "operations": ["chat"],
             "activeExecutions": active_executions(),
             "maxConcurrency": 1,

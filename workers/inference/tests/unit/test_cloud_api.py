@@ -57,7 +57,11 @@ def test_route_requires_enabled_runtime_worker_token_and_settlement(monkeypatch)
     assert client.get("/internal/cloud/v1/inference/ready").status_code == 401
     assert client.post("/internal/cloud/v1/inference/execute", headers=headers, json=body()).status_code == 503
     app.state.cloud_inference_runtime = Runtime()
-    assert client.get("/internal/cloud/v1/inference/ready", headers=headers).json()["status"] == "ready"
+    assert client.get("/internal/cloud/v1/inference/ready", headers=headers).json() == {
+        "status": "ready", "deploymentId": "11111111-1111-1111-1111-111111111111",
+        "modelId": "registry/model-a", "modelRevision": "revision-1", "modelDigest": "sha256:" + "a" * 64,
+        "operations": ["chat"], "activeExecutions": 0, "maxConcurrency": 1,
+    }
     assert client.post("/internal/cloud/v1/inference/execute", headers={"Authorization": "Bearer wrong"}, json=body()).status_code == 401
     response = client.post("/internal/cloud/v1/inference/execute", headers=headers, json=body())
     assert response.status_code == 200

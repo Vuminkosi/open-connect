@@ -168,6 +168,7 @@ def test_cloud_ready_reports_loaded_model_and_operations(monkeypatch) -> None:
         assert body["status"] == "ready"
         assert body["modelId"] == "local-gguf-1"
         assert body["modelRevision"] == "rev-1"
+        assert body["modelDigest"] == DIGEST
         assert body["operations"] == ["chat"]
         assert body["maxConcurrency"] == 1
     finally:

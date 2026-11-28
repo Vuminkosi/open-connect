@@ -50,10 +50,12 @@ test('dispatcher sends the claimed payload over mutually authenticated TLS', asy
             '-addext', 'subjectAltName=DNS:localhost', '-keyout', keyPath, '-out', certPath], { stdio: 'ignore' });
         const certificate = readFileSync(certPath); const privateKey = readFileSync(keyPath);
         let received;
+        let readiness = { status: 'ready', deploymentId: id, modelId: 'model', modelRevision: 'revision',
+            modelDigest: 'sha256:' + 'a'.repeat(64), operations: ['chat'], activeExecutions: 0, maxConcurrency: 1 };
         server = https.createServer({ cert: certificate, key: privateKey, ca: certificate, requestCert: true, rejectUnauthorized: true }, (req, res) => {
             if (req.url === '/internal/cloud/v1/inference/ready') {
                 if (!req.client.authorized || req.headers.authorization !== 'Bearer fixture-token') { res.writeHead(401); res.end(); return; }
-                res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ status: 'ready', deploymentId: id })); return;
+                res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(readiness)); return;
             }
             const chunks = [];
             req.on('data', chunk => chunks.push(chunk));
@@ -76,12 +78,19 @@ test('dispatcher sends the claimed payload over mutually authenticated TLS', asy
         assert.equal(received.authorization, 'Bearer fixture-token');
         assert.equal(Buffer.from(received.body.payload, 'base64').toString(), payload.toString());
         assert.equal(received.body.claimId, id);
-        const probe = createInferenceProbe({ origin: `https://localhost:${server.address().port}`, ca: certificate,
-            certificate, privateKey, workerToken: 'fixture-token', deploymentId: id });
+        const probeOptions = { origin: `https://localhost:${server.address().port}`, ca: certificate,
+            certificate, privateKey, workerToken: 'fixture-token', deploymentId: id, modelId: 'model',
+            modelRevision: 'revision', modelDigest: 'sha256:' + 'a'.repeat(64) };
+        const probe = createInferenceProbe(probeOptions);
         assert.equal(await probe.probe(), true);
-        const mismatched = createInferenceProbe({ origin: `https://localhost:${server.address().port}`, ca: certificate,
-            certificate, privateKey, workerToken: 'fixture-token', deploymentId: '22222222-2222-2222-2222-222222222222' });
+        const mismatched = createInferenceProbe({ ...probeOptions, deploymentId: '22222222-2222-2222-2222-222222222222' });
         assert.equal(await mismatched.probe(), false);
+        const validReadiness = readiness;
+        for (const change of [{ modelId: 'other' }, { modelRevision: 'other' }, { modelDigest: 'sha256:' + 'b'.repeat(64) },
+            { operations: ['chat', 'tools'] }, { activeExecutions: 2 }, { maxConcurrency: 2 }, { extra: true }]) {
+            readiness = { ...validReadiness, ...change };
+            assert.equal(await probe.probe(), false);
+        }
     } finally {
         if (server) await new Promise(resolve => server.close(resolve));
         rmSync(dir, { recursive: true, force: true });
