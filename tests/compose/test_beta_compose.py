@@ -504,6 +504,21 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertIn("CLOUD_INFERENCE_MODEL_DIGEST", combined)
         self.assertIn("OC_IMESSAGING_ENABLED", combined)
 
+        for key, value, expected in (
+            ("CLOUD_WORKER_TRUST_CERT_SHA256", "sha256:" + self._env_values["CLOUD_GATEWAY_TRUST_CERT_SHA256"], "distinct"),
+            ("CLOUD_INFERENCE_MODEL_DIGEST", "sha256:" + "0" * 64, "all-zero"),
+        ):
+            invalid = dict(self._env_values)
+            invalid[key] = value
+            write_env_file(bad_file, invalid)
+            result = subprocess.run(
+                [sh, preflight, "--env-file", to_shell_path(bad_file), *extra_flags],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(0, result.returncode, key)
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn(self._env_values["POSTGRES_PASSWORD"], result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -114,6 +114,8 @@ require_sha256() {
     fi
     if ! printf '%s' "$val" | grep -Eq '^(sha256:)?[0-9a-fA-F]{64}$'; then
         fail "$key must be a valid 64-hex SHA-256 digest"
+    elif printf '%s' "$val" | grep -Eiq '^(sha256:)?0{64}$'; then
+        fail "$key must not be an all-zero digest"
     fi
 }
 
@@ -188,9 +190,12 @@ require_sha256 "CLOUD_GATEWAY_TRUST_CERT_SHA256"
 require_sha256 "CLOUD_WORKER_TRUST_CERT_SHA256"
 require_sha256 "CLOUD_HOST_PRIVACY_CERT_SHA256"
 
-gw_fp="$(get_var "CLOUD_GATEWAY_TRUST_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
-wk_fp="$(get_var "CLOUD_WORKER_TRUST_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
-hp_fp="$(get_var "CLOUD_HOST_PRIVACY_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+gw_fp="$(get_var "CLOUD_GATEWAY_TRUST_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | sed 's/^sha256://')"
+wk_fp="$(get_var "CLOUD_WORKER_TRUST_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | sed 's/^sha256://')"
+hp_fp="$(get_var "CLOUD_HOST_PRIVACY_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | sed 's/^sha256://')"
+if [ -n "$gw_fp" ] && [ "$gw_fp" = "$wk_fp" ]; then
+    fail "CLOUD_GATEWAY_TRUST_CERT_SHA256 must be distinct from worker trust certificate"
+fi
 if [ -n "$hp_fp" ] && { [ "$hp_fp" = "$gw_fp" ] || [ "$hp_fp" = "$wk_fp" ]; }; then
     fail "CLOUD_HOST_PRIVACY_CERT_SHA256 must be distinct from gateway and worker trust certificates"
 fi
