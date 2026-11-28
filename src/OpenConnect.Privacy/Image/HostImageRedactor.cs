@@ -490,12 +490,19 @@ public sealed class HostImageRedactor
         if (entriesStart + (long)entryCount * 12L > exifPayload.Length)
             return false;
 
+        var seenOrientation = false;
         for (var i = 0; i < entryCount; i++)
         {
             var entry = exifPayload.Slice((int)(entriesStart + i * 12L), 12);
             var tag = ReadUInt16(entry.Slice(0, 2), littleEndian);
             if (tag != 0x0112)
                 continue;
+
+            // Different image decoders may choose different duplicate tags. Never apply
+            // coordinates from an inspection when the orientation is ambiguous.
+            if (seenOrientation)
+                return false;
+            seenOrientation = true;
 
             var type = ReadUInt16(entry.Slice(2, 2), littleEndian);
             var count = ReadUInt32(entry.Slice(4, 4), littleEndian);
@@ -507,7 +514,6 @@ public sealed class HostImageRedactor
                 return false;
 
             orientation = value;
-            return true;
         }
 
         // Valid EXIF IFD0 without an Orientation tag -> default orientation 1.

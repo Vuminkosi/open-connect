@@ -338,6 +338,21 @@ public sealed class SecurityWorkerClientAndFirewallTests
         Assert.Equal("unsupported_exif_orientation", result.ReasonCode);
     }
 
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(6, 6)]
+    public void HostImageRedactor_rejects_duplicate_orientation_tags(ushort first, ushort second)
+    {
+        var png = HostImageRedactor.EncodeRgb24Png(4, 3, new byte[4 * 3 * 3]);
+        var ambiguous = InjectExifOrientationChunk(png, first, second);
+
+        var result = new HostImageRedactor().RedactPng(ambiguous, []);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("unsupported_exif_orientation", result.ReasonCode);
+        Assert.Null(result.RedactedPngBytes);
+    }
+
     [Fact]
     public async Task HttpSecurityWorkerClient_includes_concurrency_queue_wait_in_request_timeout()
     {
@@ -583,19 +598,26 @@ public sealed class SecurityWorkerClientAndFirewallTests
             responder(request, cancellationToken);
     }
 
-    private static byte[] InjectExifOrientationChunk(byte[] validPng, ushort orientation)
+    private static byte[] InjectExifOrientationChunk(byte[] validPng, ushort orientation, ushort? secondOrientation = null)
     {
-        // Build minimal little-endian TIFF header + IFD0 with 1 entry: tag 0x0112 (Orientation), type SHORT (3), count 1, value orientation.
-        var tiff = new byte[26];
+        // Build a little-endian TIFF IFD with one or two orientation entries.
+        var tiff = new byte[secondOrientation.HasValue ? 38 : 26];
         tiff[0] = (byte)'I';
         tiff[1] = (byte)'I';
         BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2, 2), 42);
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4, 4), 8); // IFD0 offset
-        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8, 2), 1); // 1 entry
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8, 2), secondOrientation.HasValue ? (ushort)2 : (ushort)1);
         BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(10, 2), 0x0112); // Orientation tag
         BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(12, 2), 3); // SHORT
         BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(14, 4), 1); // count
         BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(18, 2), orientation);
+        if (secondOrientation.HasValue)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(22, 2), 0x0112);
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(24, 2), 3);
+            BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(26, 4), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(30, 2), secondOrientation.Value);
+        }
 
         var iendOffset = validPng.Length - 12;
         using var ms = new MemoryStream();
