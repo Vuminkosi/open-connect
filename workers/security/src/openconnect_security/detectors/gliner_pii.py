@@ -145,9 +145,12 @@ class GlinerPiiDetector:
             from gliner import GLiNER  # type: ignore[import-not-found]
 
             model = GLiNER.from_pretrained(str(assets_dir), local_files_only=True)
-            self._backend = lambda text, labels, thr: model.predict_entities(
-                text, list(labels), threshold=thr
-            )
+            def backend(text, labels, thr):
+                return model.predict_entities(text, list(labels), threshold=thr)
+            probe = GlinerPiiDetector(threshold=self._threshold, labels=self._labels, backend=backend)
+            probe.initialize(cache_manager, enabled=True)
+            probe.detect("OpenConnect readiness check.")
+            self._backend = backend
             self._revision_dir = result.revision_dir
             self._version = result.revision or "verified"
             self._state = "ready"

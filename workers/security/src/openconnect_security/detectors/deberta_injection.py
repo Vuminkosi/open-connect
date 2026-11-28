@@ -188,6 +188,9 @@ class DebertaInjectionDetector:
                 }
                 return ("injection" if max_prob >= self._threshold else "benign", max_prob)
 
+            probe = DebertaInjectionDetector(threshold=self._threshold, uncertain_floor=self._uncertain_floor, backend=_run)
+            probe.initialize(cache_manager, enabled=True)
+            probe.detect("OpenConnect readiness check.")
             self._backend = _run
             self._backend_handles_windowing = True
             self._revision_dir = result.revision_dir

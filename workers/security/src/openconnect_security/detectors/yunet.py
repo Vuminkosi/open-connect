@@ -147,6 +147,11 @@ class YuNetFaceDetector:
                         )
                 return boxes
 
+            from openconnect_security.detectors.smoke import image_fixture
+
+            probe = YuNetFaceDetector(score_threshold=self._score_threshold, backend=_run)
+            probe.initialize(cache_manager, enabled=True)
+            probe.detect(image_fixture())
             self._backend = _run
             self._revision_dir = result.revision_dir
             self._version = result.revision or "verified"
