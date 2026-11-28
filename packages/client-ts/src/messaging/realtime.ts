@@ -4,6 +4,14 @@ import type {
   MessagingEventReplayResponse,
 } from "./types.js";
 
+/** Indicates that the current device or credentials are no longer authorized. */
+export class MessagingRealtimeAuthorizationError extends Error {
+  constructor() {
+    super("Messaging realtime authorization failed.");
+    this.name = "MessagingRealtimeAuthorizationError";
+  }
+}
+
 export interface MessagingWebSocketLike {
   onopen: ((event: unknown) => void) | null;
   onmessage: ((event: { data: unknown }) => void) | null;
@@ -79,7 +87,9 @@ export class MessagingRealtimeClient {
     try {
       url = this.options.getWebSocketUrl ? await this.options.getWebSocketUrl() : this.options.webSocketUrl;
     } catch (error) {
-      if (this.isCurrentGeneration(generation)) this.setState("error");
+      if (this.isCurrentGeneration(generation)) {
+        this.setState(error instanceof MessagingRealtimeAuthorizationError ? "revoked" : "error");
+      }
       throw error;
     }
     if (!this.isCurrentGeneration(generation)) return;
@@ -94,10 +104,11 @@ export class MessagingRealtimeClient {
       }
       this.reconnectAttempts = 0;
       this.setState("connected");
-      void this.catchUpFromCursor().catch(() => {
+      void this.catchUpFromCursor().catch((error: unknown) => {
         if (isCurrentSocket()) {
-          this.setState("error");
-          ws.close(1011, "replay_failed");
+          const denied = error instanceof MessagingRealtimeAuthorizationError;
+          this.setState(denied ? "revoked" : "error");
+          ws.close(denied ? 4403 : 1011, denied ? "authorization_failed" : "replay_failed");
         }
       });
     };

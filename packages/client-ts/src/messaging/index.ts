@@ -52,7 +52,9 @@ export {
   generateBrowserDeviceKeyPair,
 } from "./crypto.js";
 export type { BrowserDeviceKeyPair } from "./crypto.js";
-export { MessagingRealtimeClient } from "./realtime.js";
+export { MessagingRealtimeAuthorizationError, MessagingRealtimeClient } from "./realtime.js";
+export { createMessagingRealtimeSession } from "./session.js";
+export type { MessagingRealtimeSessionOptions } from "./session.js";
 export type {
   MessagingRealtimeOptions,
   MessagingWebSocketLike,
