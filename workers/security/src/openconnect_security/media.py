@@ -82,6 +82,12 @@ def validate_and_normalize_image(data: bytes) -> ValidatedImage:
             if width <= 0 or height <= 0 or (width * height) > MAX_IMAGE_PIXELS:
                 raise MediaLimitExceededError("image_pixels_limit_exceeded")
             img.load()
+            exif = img.getexif()
+            raw_orientation = exif.get(274) if exif else None
+            if raw_orientation is not None and (
+                not isinstance(raw_orientation, int) or raw_orientation < 1 or raw_orientation > 8
+            ):
+                raise UnsupportedMediaError("unsupported_exif_orientation")
             normalized = ImageOps.exif_transpose(img)
             norm_w, norm_h = normalized.size
             if norm_w <= 0 or norm_h <= 0 or (norm_w * norm_h) > MAX_IMAGE_PIXELS:

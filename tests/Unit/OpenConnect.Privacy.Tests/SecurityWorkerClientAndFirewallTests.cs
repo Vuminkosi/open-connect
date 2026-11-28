@@ -247,6 +247,133 @@ public sealed class SecurityWorkerClientAndFirewallTests
         Assert.False(gate.EvaluateRedactedImage(badBounds, CreateContext(), FirewallMode.StrictLocal).Allowed);
     }
 
+    [Theory]
+    [InlineData(1, 100, 60, 5, 10, 10, 10)]
+    [InlineData(2, 100, 60, 85, 10, 10, 10)]
+    [InlineData(3, 100, 60, 85, 40, 10, 10)]
+    [InlineData(4, 100, 60, 5, 40, 10, 10)]
+    [InlineData(5, 60, 100, 10, 5, 10, 10)]
+    [InlineData(6, 60, 100, 40, 5, 10, 10)]
+    [InlineData(7, 60, 100, 40, 85, 10, 10)]
+    [InlineData(8, 60, 100, 10, 85, 10, 10)]
+    public void HostImageRedactor_normalizes_all_exif_orientations_including_same_size_orientation_3(
+        int orientation,
+        int expectedW,
+        int expectedH,
+        int normX,
+        int normY,
+        int normW,
+        int normH)
+    {
+        // Build asymmetric 100x60 white PNG with bright red (255,0,0) sensitive patch at raw [5..15, 10..20].
+        const int rawW = 100;
+        const int rawH = 60;
+        var pixels = new byte[rawW * rawH * 3];
+        Array.Fill(pixels, (byte)255);
+        for (var y = 10; y < 20; y++)
+        {
+            for (var x = 5; x < 15; x++)
+            {
+                var idx = (y * rawW + x) * 3;
+                pixels[idx] = 255;
+                pixels[idx + 1] = 0;
+                pixels[idx + 2] = 0;
+            }
+        }
+
+        var basePng = HostImageRedactor.EncodeRgb24Png(rawW, rawH, pixels);
+        var pngWithExif = InjectExifOrientationChunk(basePng, (ushort)orientation);
+        var digest = Convert.ToHexString(SHA256.HashData(pngWithExif)).ToLowerInvariant();
+
+        var inspection = new SecurityInspectionResponse(
+            SecurityContractVersions.InspectionV1,
+            "req-exif-" + orientation,
+            SecurityInspectionStatus.Completed,
+            [new SecurityDetectorStatus("yunet", "1.0.0", SecurityInspectionStatus.Completed)],
+            [new SecurityFinding(SecurityFindingKind.ImageRegion, "yunet", "FACE", 0.99, Region: new SecurityImageRegion(normX, normY, normW, normH))],
+            ContentDigest: digest,
+            ImageDimensions: new SecurityImageDimensions(expectedW, expectedH, "top-left-pixels", OrientationNormalized: true));
+
+        var redactor = new HostImageRedactor(defaultPaddingPixels: 0);
+        var result = redactor.RedactFromInspection(pngWithExif, inspection, new HashSet<string>(["yunet"]));
+        Assert.True(result.Succeeded, result.ReasonCode);
+        Assert.Equal(expectedW, result.Width);
+        Assert.Equal(expectedH, result.Height);
+        Assert.NotNull(result.RedactedPngBytes);
+        Assert.DoesNotContain("eXIf", Encoding.Latin1.GetString(result.RedactedPngBytes));
+
+        // Re-redact with zero regions to confirm zero red sensitive pixels remain in the canonical output.
+        var recheck = redactor.RedactPng(result.RedactedPngBytes, []);
+        Assert.True(recheck.Succeeded);
+        // Decode output PNG and verify no red (255,0,0) pixel survived anywhere.
+        Assert.False(ContainsRedPixelInRgb24Png(result.RedactedPngBytes));
+
+        // Dimension mismatch must fail closed.
+        var wrongDims = inspection with
+        {
+            ImageDimensions = new SecurityImageDimensions(expectedW + 1, expectedH, "top-left-pixels", OrientationNormalized: true)
+        };
+        var dimMismatch = redactor.RedactFromInspection(pngWithExif, wrongDims);
+        Assert.False(dimMismatch.Succeeded);
+        Assert.Equal("image_dimensions_mismatch", dimMismatch.ReasonCode);
+
+        // Unnormalized coordinate space must fail closed.
+        var unnormalized = inspection with
+        {
+            ImageDimensions = new SecurityImageDimensions(expectedW, expectedH, "top-left-pixels", OrientationNormalized: false)
+        };
+        var coordMismatch = redactor.RedactFromInspection(pngWithExif, unnormalized);
+        Assert.False(coordMismatch.Succeeded);
+        Assert.Equal("image_coordinate_space_mismatch", coordMismatch.ReasonCode);
+    }
+
+    [Fact]
+    public void HostImageRedactor_rejects_invalid_exif_orientation()
+    {
+        var basePng = HostImageRedactor.EncodeRgb24Png(10, 10, new byte[10 * 10 * 3]);
+        var invalidExifPng = InjectExifOrientationChunk(basePng, 9);
+        var redactor = new HostImageRedactor();
+        var result = redactor.RedactPng(invalidExifPng, []);
+        Assert.False(result.Succeeded);
+        Assert.Equal("unsupported_exif_orientation", result.ReasonCode);
+    }
+
+    [Fact]
+    public async Task HttpSecurityWorkerClient_includes_concurrency_queue_wait_in_request_timeout()
+    {
+        var opts = CreateClientOptions();
+        opts.MaxConcurrentRequests = 1;
+        opts.RequestTimeout = TimeSpan.FromMilliseconds(150);
+
+        var gateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var handler = new AsyncStubHandler(async (_, ct) =>
+        {
+            gateEntered.TrySetResult();
+            await releaseFirst.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+        });
+        using var client = new HttpSecurityWorkerClient(opts, handler);
+
+        var firstTask = client.InspectTextAsync(new SecurityTextInspectionRequest("req-first", "rev-1", ["rules"], "hello")).AsTask();
+        await gateEntered.Task;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var secondResp = await client.InspectTextAsync(new SecurityTextInspectionRequest("req-second", "rev-1", ["rules"], "world"));
+        sw.Stop();
+
+        Assert.Equal(SecurityInspectionStatus.Unavailable, secondResp.Status);
+        Assert.Equal("worker_timeout", secondResp.ReasonCode);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Queue wait should have timed out promptly, took {sw.Elapsed}");
+
+        releaseFirst.TrySetResult();
+        await firstTask;
+    }
+
     [Fact]
     public async Task InMemorySecurityEvidenceSink_deduplicates_per_tenant_app_and_isolates_queries()
     {
@@ -437,5 +564,73 @@ public sealed class SecurityWorkerClientAndFirewallTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(responder(request));
+    }
+
+    private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
+    }
+
+    private static byte[] InjectExifOrientationChunk(byte[] validPng, ushort orientation)
+    {
+        // Build minimal little-endian TIFF header + IFD0 with 1 entry: tag 0x0112 (Orientation), type SHORT (3), count 1, value orientation.
+        var tiff = new byte[26];
+        tiff[0] = (byte)'I';
+        tiff[1] = (byte)'I';
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2, 2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4, 4), 8); // IFD0 offset
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8, 2), 1); // 1 entry
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(10, 2), 0x0112); // Orientation tag
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(12, 2), 3); // SHORT
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(14, 4), 1); // count
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(18, 2), orientation);
+
+        var iendOffset = validPng.Length - 12;
+        using var ms = new MemoryStream();
+        ms.Write(validPng, 0, iendOffset);
+        Span<byte> len = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(len, tiff.Length);
+        ms.Write(len);
+        var type = "eXIf"u8;
+        ms.Write(type);
+        ms.Write(tiff);
+        uint crc = 0xFFFFFFFFu;
+        foreach (var b in type) crc = UpdateCrc(crc, b);
+        foreach (var b in tiff) crc = UpdateCrc(crc, b);
+        Span<byte> crcBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc ^ 0xFFFFFFFFu);
+        ms.Write(crcBytes);
+        ms.Write(validPng, iendOffset, 12);
+        return ms.ToArray();
+    }
+
+    private static bool ContainsRedPixelInRgb24Png(byte[] png)
+    {
+        // Parse IHDR + IDAT of our HostImageRedactor-encoded RGB24 PNG (filter 0 per scanline).
+        var width = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4));
+        var height = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4));
+        var idatLen = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(33, 4));
+        using var idat = new MemoryStream(png, 41, idatLen);
+        using var zlib = new System.IO.Compression.ZLibStream(idat, System.IO.Compression.CompressionMode.Decompress);
+        var raw = new byte[height * (width * 3 + 1)];
+        var offset = 0;
+        while (offset < raw.Length)
+        {
+            var n = zlib.Read(raw, offset, raw.Length - offset);
+            if (n == 0) break;
+            offset += n;
+        }
+        for (var y = 0; y < height; y++)
+        {
+            var row = y * (width * 3 + 1) + 1;
+            for (var x = 0; x < width; x++)
+            {
+                var p = row + x * 3;
+                if (raw[p] == 255 && raw[p + 1] == 0 && raw[p + 2] == 0)
+                    return true;
+            }
+        }
+        return false;
     }
 }

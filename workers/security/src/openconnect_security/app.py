@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import time
-from collections.abc import Callable
-from typing import Annotated
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, status
+from fastapi.responses import JSONResponse
 
 from openconnect_security import engine_mode
 from openconnect_security.config import DETECTOR_CAPABILITY_ID_MAP, Settings
@@ -45,10 +48,95 @@ from openconnect_security.schemas import (
 )
 
 logger = logging.getLogger("openconnect_security")
-app = FastAPI(title="OpenConnect Security Worker", docs_url=None, redoc_url=None)
 settings = Settings.from_environment()
 detector_registry = DetectorRegistry()
 RULES_DETECTOR_VERSION = "1.1.0"
+
+_PREPARSE_BODY_LIMITS: dict[str, int] = {
+    "/internal/v1/inspect/text": 256 * 1024,
+    "/internal/v1/inspect/prompt": 256 * 1024,
+    "/scan": 2 * 1024 * 1024,
+    "/internal/v1/inspect/image": MAX_IMAGE_BYTES + 1024 * 1024,
+    "/internal/v1/inspect/file": MAX_FILE_BYTES + 1024 * 1024,
+}
+
+
+class _PreParseBodyLimitMiddleware:
+    """Reject oversized HTTP bodies before JSON or multipart parsing allocates memory."""
+
+    def __init__(self, asgi_app: Any) -> None:
+        self._app = asgi_app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self._app(scope, receive, send)
+            return
+
+        limit = _PREPARSE_BODY_LIMITS.get(scope.get("path", ""))
+        if limit is None:
+            await self._app(scope, receive, send)
+            return
+
+        for header_name, header_value in scope.get("headers") or ():
+            if header_name.lower() == b"content-length":
+                try:
+                    declared = int(header_value.decode("ascii").strip())
+                except (ValueError, UnicodeDecodeError):
+                    resp = JSONResponse(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        content={"detail": "invalid_content_length"},
+                    )
+                    await resp(scope, receive, send)
+                    return
+                if declared > limit:
+                    resp = JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "payload_too_large"},
+                    )
+                    await resp(scope, receive, send)
+                    return
+
+        received_bytes = 0
+        exceeded = False
+
+        async def _bounded_receive() -> dict[str, Any]:
+            nonlocal received_bytes, exceeded
+            message = await receive()
+            if message.get("type") == "http.request":
+                body = message.get("body") or b""
+                received_bytes += len(body)
+                if received_bytes > limit:
+                    exceeded = True
+                    raise _BodyLimitExceededError()
+            return message
+
+        try:
+            await self._app(scope, _bounded_receive, send)
+        except _BodyLimitExceededError:
+            resp = JSONResponse(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                content={"detail": "payload_too_large"},
+            )
+            await resp(scope, receive, send)
+
+
+class _BodyLimitExceededError(Exception):
+    """Internal signal raised when streamed body exceeds pre-parse ceiling."""
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    await asyncio.to_thread(detector_registry.initialize_from_settings, settings)
+    yield
+
+
+app = FastAPI(
+    title="OpenConnect Security Worker",
+    docs_url=None,
+    redoc_url=None,
+    lifespan=_lifespan,
+)
+app.add_middleware(_PreParseBodyLimitMiddleware)
 
 # Injectable detector hooks for tests / custom adapters.
 _text_detectors: dict[str, tuple[str, Callable[[str], list[TextSpanFinding]]]] = {}
@@ -102,53 +190,81 @@ def live() -> dict[str, str]:
 
 
 @app.get("/health/ready")
-def ready() -> dict[str, object]:
+async def ready() -> JSONResponse:
+    if settings.scan_token is None:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unready",
+                "ready": False,
+                "reason": "scan_token_unconfigured",
+                "capabilities": [],
+            },
+        )
     info, _, code = engine_mode.rejection(settings.fake_engine, settings.model_device)
     if code is not None:
-        return {"status": "unready", "ready": False, "reason": code, "capabilities": []}
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "unready", "ready": False, "reason": code, "capabilities": []},
+        )
     assert info is not None
     enabled = settings.enabled_detectors()
     if not enabled:
-        return {
-            "status": "unready",
-            "ready": False,
-            "reason": "worker_disabled",
-            "capabilities": [],
-        }
-    ready_pairs = _ready_detectors()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unready",
+                "ready": False,
+                "reason": "worker_disabled",
+                "capabilities": [],
+            },
+        )
+    ready_pairs = await asyncio.to_thread(_ready_detectors)
     ready_ids = [det_id for det_id, _ in ready_pairs]
     ready_set = set(ready_ids)
 
     missing_models = [d for d in settings.enabled_model_detectors() if d not in ready_set]
     if missing_models:
-        return {
-            "status": "unready",
-            "ready": False,
-            "reason": "detector_not_implemented",
-            "missingDetectors": missing_models,
-            "capabilities": ready_ids,
-        }
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unready",
+                "ready": False,
+                "reason": "detector_not_implemented",
+                "missingDetectors": missing_models,
+                "capabilities": ready_ids,
+            },
+        )
     if settings.malware_enabled and "malware" not in ready_set:
-        return {
-            "status": "unready",
-            "ready": False,
-            "reason": "malware_scanner_unavailable",
-            "missingDetectors": ["malware"],
-            "capabilities": ready_ids,
-        }
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unready",
+                "ready": False,
+                "reason": "malware_scanner_unavailable",
+                "missingDetectors": ["malware"],
+                "capabilities": ready_ids,
+            },
+        )
     if not settings.fake_engine and enabled == ["rules"]:
         # Rules-only default profile: preserve exact compact readiness contract.
-        return {"status": "ready", "capabilities": ["rules"]}
-    return {
-        "status": "ready",
-        "ready": True,
-        "engine": "fake" if settings.fake_engine else "real",
-        "capabilities": ready_ids,
-        "provisioning": settings.provisioning,
-        "modelCacheDir": settings.model_dir.as_posix(),
-        "device": info.effective,
-        "deviceRequested": info.requested,
-    }
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={"status": "ready", "capabilities": ["rules"]},
+        )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "status": "ready",
+            "ready": True,
+            "engine": "fake" if settings.fake_engine else "real",
+            "capabilities": ready_ids,
+            "provisioning": settings.provisioning,
+            "modelCacheDir": settings.model_dir.as_posix(),
+            "device": info.effective,
+            "deviceRequested": info.requested,
+        },
+    )
 
 
 def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -401,6 +517,19 @@ def inspect_prompt(request: InspectionRequest) -> InspectionResponse:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="worker_overloaded",
             ) from None
+        except ValueError as exc:
+            if str(exc) == "prompt_exceeds_supported_window_coverage":
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="prompt_exceeds_supported_window_coverage",
+                ) from None
+            logger.exception(
+                "Prompt inspection failed request_id=%s detector=%s", request.requestId, detector_id
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="inspection_failed",
+            ) from None
         except HTTPException:
             raise
         except Exception:
@@ -514,12 +643,16 @@ async def inspect_file(
             durationMs=duration_ms,
         )
 
-    digest = sha256_bytes(data)
-    _verify_expected_sha256(digest, expectedSha256)
-    mime = sniff_mime(data)
-    try:
+    def _scan_file_sync() -> tuple[str, str, Any]:
+        file_digest = sha256_bytes(data)
+        _verify_expected_sha256(file_digest, expectedSha256)
+        file_mime = sniff_mime(data)
         with detector_registry.malware_queue.acquire():
-            outcome = _get_malware_inspector().scan_bytes(data)
+            scan_outcome = _get_malware_inspector().scan_bytes(data)
+        return file_digest, file_mime, scan_outcome
+
+    try:
+        digest, mime, outcome = await asyncio.to_thread(_scan_file_sync)
     except QueueTimeoutError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -613,7 +746,7 @@ async def inspect_image(
         )
 
     try:
-        validated = validate_and_normalize_image(data)
+        validated = await asyncio.to_thread(validate_and_normalize_image, data)
     except MediaLimitExceededError as exc:
         duration_ms = int((time.perf_counter() - started) * 1000)
         return InspectionResponse(
@@ -664,11 +797,11 @@ async def inspect_image(
             )
         try:
             if det_id in _image_detectors:
-                regions = _image_detectors[det_id][1](validated)
+                regions = await asyncio.to_thread(_image_detectors[det_id][1], validated)
             elif det_id == "paddle-ocr":
-                regions = detector_registry.run_paddle_ocr(validated)
+                regions = await asyncio.to_thread(detector_registry.run_paddle_ocr, validated)
             elif det_id == "yunet":
-                regions = detector_registry.run_yunet(validated)
+                regions = await asyncio.to_thread(detector_registry.run_yunet, validated)
             else:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -13,9 +13,33 @@ client = TestClient(app)
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def test_live_and_ready_are_distinct() -> None:
+def test_live_and_ready_are_distinct(monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "settings", Settings(scan_token=None))
+    assert client.get("/health/live").status_code == 200
     assert client.get("/health/live").json() == {"status": "live"}
-    assert client.get("/health/ready").json() == {"status": "ready", "capabilities": ["rules"]}
+    unready = client.get("/health/ready")
+    assert unready.status_code == 503
+    assert unready.json()["status"] == "unready"
+    assert unready.json()["reason"] == "scan_token_unconfigured"
+
+    monkeypatch.setattr(app_module, "settings", Settings(scan_token="local-test-token"))
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ready", "capabilities": ["rules"]}
+
+
+def test_lifespan_invokes_detector_registry_initialization(monkeypatch) -> None:
+    called = []
+    orig = app_module.detector_registry.initialize_from_settings
+
+    def _spy(cfg: Settings):
+        called.append(cfg)
+        return orig(cfg)
+
+    monkeypatch.setattr(app_module.detector_registry, "initialize_from_settings", _spy)
+    with TestClient(app) as tc:
+        assert tc.get("/health/live").status_code == 200
+    assert len(called) == 1
 
 
 def test_scan_authentication_and_response_contract(monkeypatch) -> None:
@@ -66,7 +90,9 @@ def test_unimplemented_detector_is_never_advertised_or_attributed(
         "settings",
         Settings(scan_token="local-test-token", fake_engine=fake, **{flag: True}),
     )
-    readiness = client.get("/health/ready").json()
+    readiness_resp = client.get("/health/ready")
+    assert readiness_resp.status_code == 503
+    readiness = readiness_resp.json()
     assert readiness["status"] == "unready"
     assert readiness["reason"] == "detector_not_implemented"
     assert readiness["capabilities"] == ["rules"]

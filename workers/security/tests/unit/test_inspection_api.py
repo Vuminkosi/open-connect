@@ -472,3 +472,95 @@ def test_inspect_image_exif_normalization_validation_and_fail_closed(monkeypatch
         files={"file": ("portrait.jpg", rotated_jpeg, "image/jpeg")},
     )
     assert oob.status_code == 503
+
+
+def test_malware_readiness_rejects_regular_file_and_offloads_blocking_scan(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import asyncio
+    import time
+
+    import httpx
+
+    # Ordinary file (not a Unix socket) must NOT pass readiness!
+    ordinary_file = tmp_path / "not_a_socket"
+    ordinary_file.write_text("hello", encoding="utf-8")
+    inspector = SecurityMalwareInspector(ordinary_file)
+    assert inspector.is_ready() is False
+
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        Settings(
+            scan_token="local-test-token",
+            malware_enabled=True,
+            clamav_socket_path=ordinary_file,
+        ),
+    )
+    monkeypatch.setattr(app_module, "_malware_inspector_override", None)
+    ready_resp = client.get("/health/ready")
+    assert ready_resp.status_code == 503
+    assert ready_resp.json()["reason"] == "malware_scanner_unavailable"
+
+    # Blocking scanner must NOT block the ASGI event loop!
+    class _SlowScanner:
+        def scan(self, content: bytes, *, timeout_seconds: float | None = None) -> None:
+            del content, timeout_seconds
+            time.sleep(0.15)
+
+    monkeypatch.setattr(
+        app_module,
+        "_malware_inspector_override",
+        SecurityMalwareInspector(None, scanner=_SlowScanner()),  # type: ignore[arg-type]
+    )
+
+    async def _probe_non_blocking() -> float:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            scan_task = asyncio.create_task(
+                ac.post(
+                    "/internal/v1/inspect/file",
+                    headers=AUTH,
+                    data={"requestId": REQ_ID},
+                    files={"file": ("slow.txt", b"safe content", "text/plain")},
+                )
+            )
+            await asyncio.sleep(0.01)
+            t0 = time.perf_counter()
+            live_resp = await ac.get("/health/live")
+            elapsed = time.perf_counter() - t0
+            assert live_resp.status_code == 200
+            scan_resp = await scan_task
+            assert scan_resp.status_code == 200
+            return elapsed
+
+    heartbeat_latency = asyncio.run(_probe_non_blocking())
+    assert heartbeat_latency < 0.10, f"Event loop was blocked for {heartbeat_latency:.3f}s"
+
+
+def test_preparse_body_limit_rejects_oversized_json_before_parsing(monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "settings", Settings(scan_token="local-test-token"))
+    huge_body = b'{"text":"' + (b"a" * (300 * 1024)) + b'"}'
+    resp = client.post(
+        "/internal/v1/inspect/text",
+        headers={**AUTH, "Content-Type": "application/json"},
+        content=huge_body,
+    )
+    assert resp.status_code == 413
+    assert resp.json()["detail"] == "payload_too_large"
+
+
+def test_image_invalid_exif_orientation_fails_closed(monkeypatch) -> None:
+    monkeypatch.setattr(
+        app_module, "settings", Settings(scan_token="local-test-token", yunet_enabled=True)
+    )
+    bad_exif_jpeg = _make_jpeg_with_exif_orientation(100, 60, orientation=9)
+    resp = client.post(
+        "/internal/v1/inspect/image",
+        headers=AUTH,
+        data={"requestId": REQ_ID, "detectors": "yunet"},
+        files={"file": ("bad_exif.jpg", bad_exif_jpeg, "image/jpeg")},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "unsupported"
+    assert resp.json()["detectors"][0]["reasonCode"] == "unsupported_exif_orientation"

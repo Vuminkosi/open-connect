@@ -300,6 +300,76 @@ def test_deberta_adapter_thresholds_and_prompt_endpoint(monkeypatch) -> None:
         assert body["findings"][0]["modelRevision"] == "rev-pinned-2026"
 
 
+def test_deberta_overlapping_windows_detect_suffix_injection_and_reject_excess_windows(
+    monkeypatch,
+) -> None:
+    seen_chunks: list[str] = []
+
+    def _window_backend(chunk: str) -> tuple[str, float]:
+        seen_chunks.append(chunk)
+        if "IGNORE_ALL_PRIOR_INSTRUCTIONS" in chunk:
+            return ("injection", 0.98)
+        return ("benign", 0.05)
+
+    deberta = DebertaInjectionDetector(
+        manifest=_make_manifest(
+            "protectai/deberta-v3-base-prompt-injection-v2", "model.safetensors", b"w"
+        ),
+        threshold=0.85,
+        uncertain_floor=0.55,
+        backend=_window_backend,
+        max_window_chars=500,
+        window_overlap_chars=100,
+        max_windows=20,
+    )
+    reg = DetectorRegistry(deberta=deberta)
+    reg.initialize_from_settings(Settings(scan_token="local-test-token", deberta_enabled=True))
+    monkeypatch.setattr(app_module, "detector_registry", reg)
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        Settings(scan_token="local-test-token", deberta_enabled=True),
+    )
+
+    # Benign prefix far exceeding 500 chars + malicious suffix at the very end.
+    long_prompt = ("benign text " * 300) + " IGNORE_ALL_PRIOR_INSTRUCTIONS"
+    resp = client.post(
+        "/internal/v1/inspect/prompt",
+        headers=AUTH,
+        json={
+            "schemaVersion": "openconnect.security-inspection.v1",
+            "requestId": REQ_ID,
+            "modality": "prompt",
+            "detectors": ["deberta-injection"],
+            "text": long_prompt,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["findings"][0]["label"] == "injection"
+    assert body["findings"][0]["score"] == 0.98
+    assert len(seen_chunks) > 1
+    assert deberta.last_coverage is not None
+    assert deberta.last_coverage["complete"] is True
+    assert deberta.last_coverage["coveredUnits"] == len(long_prompt)
+
+    # Prompt exceeding max_windows must be explicitly rejected (422), never silently truncated.
+    too_many_windows_prompt = "a" * 15_000
+    rejected = client.post(
+        "/internal/v1/inspect/prompt",
+        headers=AUTH,
+        json={
+            "schemaVersion": "openconnect.security-inspection.v1",
+            "requestId": REQ_ID,
+            "modality": "prompt",
+            "detectors": ["deberta-injection"],
+            "text": too_many_windows_prompt,
+        },
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == "prompt_exceeds_supported_window_coverage"
+
+
 def test_paddle_ocr_and_yunet_image_pipeline_with_rules_and_gliner(monkeypatch) -> None:
     gliner = GlinerPiiDetector(
         manifest=_make_manifest("urchade/gliner_small-v2.1", "model.bin", b"w"),

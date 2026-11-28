@@ -33,10 +33,23 @@ public sealed class ModalityEgressGate(IPrivacyFirewall firewall)
     public EgressDecision EvaluateModality(ModalityEgressRequest request, FirewallMode mode)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Context);
 
         if (!_firewall.Enabled || mode == FirewallMode.Disabled)
         {
             return new EgressDecision(true, null, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "modality_egress_allowed_privacy_disabled");
+        }
+
+        // Enforce LocalOnly destination policy BEFORE checking any verified-redacted flag.
+        // Matches PolicyEngine destination semantics across text, audio, image, and document modalities.
+        if (mode == FirewallMode.LocalOnly && request.Context.Destination != EgressDestination.Worker)
+        {
+            return new EgressDecision(
+                false,
+                null,
+                Array.Empty<EntitySpan>(),
+                SecurityPolicyAction.Block,
+                "remote_egress_forbidden");
         }
 
         // Audio modality strict-mode boundary: raw audio must never reach external model providers

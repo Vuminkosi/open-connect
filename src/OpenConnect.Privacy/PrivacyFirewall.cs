@@ -70,4 +70,102 @@ public static class PrivacyServiceCollectionExtensions
         services.TryAddSingleton<ISecurityDetector>(sp => new RulesSecurityDetector(sp.GetService<ITokenVault>()));
         return services;
     }
+
+    /// <summary>
+    /// Internal bridge invoked by <c>OpenConnect.Core.ServiceCollectionExtensions.AddOpenConnectSecurityWorker</c>
+    /// to wire the authenticated worker client, <see cref="Worker.SecurityWorkerDetector"/>, bounded redactor,
+    /// and fail-closed required-coverage enforcement regardless of registration order.
+    /// </summary>
+    internal static IServiceCollection EnsureSecurityWorkerEnforcement(
+        IServiceCollection services,
+        Uri? endpoint,
+        bool requireAuthenticatedTransport,
+        bool allowInsecureLoopbackHttpInDevelopment,
+        string? bearerToken,
+        int maxTextBytes,
+        int maxImageBytes,
+        int maxFileBytes,
+        int maxResponseBytes,
+        int maxConcurrentRequests,
+        TimeSpan requestTimeout,
+        int redactorMaxImageBytes,
+        int redactorMaxMegapixels,
+        int redactorPaddingPixels,
+        IReadOnlyList<string> textDetectors,
+        IReadOnlySet<string> requiredTextDetectors,
+        bool hasMissingRequiredCoverage)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        EnsureHostPrivacyServices(services, configure: null);
+
+        if (redactorMaxImageBytes > 0 && redactorMaxMegapixels > 0 && redactorPaddingPixels >= 0)
+        {
+            services.Replace(ServiceDescriptor.Singleton(
+                new Image.HostImageRedactor(redactorMaxImageBytes, redactorMaxMegapixels, redactorPaddingPixels)));
+        }
+
+        if (endpoint is not null)
+        {
+            services.TryAddSingleton<ISecurityWorkerClient>(_ => new Worker.HttpSecurityWorkerClient(
+                new Worker.SecurityWorkerClientOptions
+                {
+                    Endpoint = endpoint,
+                    RequireAuthenticatedTransport = requireAuthenticatedTransport,
+                    AllowInsecureLoopbackHttpInDevelopment = allowInsecureLoopbackHttpInDevelopment,
+                    BearerToken = bearerToken,
+                    MaxTextBytes = maxTextBytes,
+                    MaxImageBytes = maxImageBytes,
+                    MaxFileBytes = maxFileBytes,
+                    MaxResponseBytes = maxResponseBytes,
+                    MaxConcurrentRequests = maxConcurrentRequests,
+                    RequestTimeout = requestTimeout
+                }));
+        }
+
+        if (hasMissingRequiredCoverage)
+        {
+            services.Replace(ServiceDescriptor.Singleton<ISecurityDetector>(FailClosedUnavailableSecurityDetector.Instance));
+            return services;
+        }
+
+        var requiresWorkerDetector =
+            endpoint is not null ||
+            requiredTextDetectors.Any(d => !string.Equals(d, "rules", StringComparison.Ordinal)) ||
+            textDetectors.Any(d => !string.Equals(d, "rules", StringComparison.Ordinal)) ||
+            services.Any(d => d.ServiceType == typeof(ISecurityWorkerClient));
+
+        if (textDetectors.Count > 0 && requiresWorkerDetector)
+        {
+            var detectorList = textDetectors.ToArray();
+            var requiredSet = new HashSet<string>(requiredTextDetectors, StringComparer.Ordinal);
+            services.Replace(ServiceDescriptor.Singleton<ISecurityDetector>(sp =>
+            {
+                var client = sp.GetService<ISecurityWorkerClient>();
+                if (client is null)
+                    return FailClosedUnavailableSecurityDetector.Instance;
+                return new Worker.SecurityWorkerDetector(
+                    client,
+                    detectorList,
+                    requiredSet,
+                    vault: sp.GetService<ITokenVault>());
+            }));
+        }
+        else if (textDetectors.Count > 0)
+        {
+            services.TryAddSingleton<ISecurityDetector>(sp => new RulesSecurityDetector(sp.GetService<ITokenVault>()));
+        }
+
+        return services;
+    }
+
+    private sealed class FailClosedUnavailableSecurityDetector : ISecurityDetector
+    {
+        public static FailClosedUnavailableSecurityDetector Instance { get; } = new();
+
+        public ValueTask<DetectorResult> DetectAndSanitizeAsync(
+            string content,
+            EgressContext context,
+            CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new DetectorResult(false, string.Empty, Array.Empty<EntitySpan>()));
+    }
 }

@@ -55,6 +55,15 @@ public sealed class HostImageRedactor
         IReadOnlyList<SecurityImageRegion> regions,
         int? paddingPixels = null,
         Func<ReadOnlyMemory<byte>, bool>? recheckCallback = null)
+        => RedactPngCore(sourceBytes, regions, expectedWidth: null, expectedHeight: null, paddingPixels, recheckCallback);
+
+    private ImageRedactionResult RedactPngCore(
+        ReadOnlySpan<byte> sourceBytes,
+        IReadOnlyList<SecurityImageRegion> regions,
+        int? expectedWidth,
+        int? expectedHeight,
+        int? paddingPixels,
+        Func<ReadOnlyMemory<byte>, bool>? recheckCallback)
     {
         ArgumentNullException.ThrowIfNull(regions);
         var padding = paddingPixels ?? _defaultPaddingPixels;
@@ -68,7 +77,13 @@ public sealed class HostImageRedactor
         if (!TryDecodePngToRgb24(sourceBytes, out var width, out var height, out var rgbPixels, out var decodeError))
             return Fail(decodeError);
 
-        // Validate ALL regions strictly against decoded dimensions before touching pixels.
+        if (expectedWidth.HasValue && expectedHeight.HasValue &&
+            (width != expectedWidth.Value || height != expectedHeight.Value))
+        {
+            return Fail("image_dimensions_mismatch");
+        }
+
+        // Validate ALL regions strictly against EXIF-normalized decoded dimensions before touching pixels.
         foreach (var region in regions)
         {
             if (region is null ||
@@ -116,7 +131,7 @@ public sealed class HostImageRedactor
 
     /// <summary>
     /// Redacts a PNG image using a structured <see cref="SecurityInspectionResponse"/>,
-    /// enforcing required detector coverage and digest binding before redacting.
+    /// enforcing required detector coverage, digest binding, and EXIF-normalized coordinate space before redacting.
     /// </summary>
     public ImageRedactionResult RedactFromInspection(
         ReadOnlySpan<byte> sourceBytes,
@@ -140,10 +155,19 @@ public sealed class HostImageRedactor
         }
 
         var actualDigest = Convert.ToHexString(SHA256.HashData(sourceBytes)).ToLowerInvariant();
-        if (!string.IsNullOrEmpty(inspection.ContentDigest) &&
+        if (string.IsNullOrWhiteSpace(inspection.ContentDigest) ||
             !string.Equals(actualDigest, inspection.ContentDigest, StringComparison.OrdinalIgnoreCase))
         {
             return Fail("digest_mismatch");
+        }
+
+        if (inspection.ImageDimensions is null ||
+            !inspection.ImageDimensions.OrientationNormalized ||
+            !string.Equals(inspection.ImageDimensions.CoordinateSpace, "top-left-pixels", StringComparison.Ordinal) ||
+            inspection.ImageDimensions.Width <= 0 ||
+            inspection.ImageDimensions.Height <= 0)
+        {
+            return Fail("image_coordinate_space_mismatch");
         }
 
         var regions = new List<SecurityImageRegion>();
@@ -157,7 +181,13 @@ public sealed class HostImageRedactor
             }
         }
 
-        return RedactPng(sourceBytes, regions, paddingPixels, recheckCallback);
+        return RedactPngCore(
+            sourceBytes,
+            regions,
+            expectedWidth: inspection.ImageDimensions.Width,
+            expectedHeight: inspection.ImageDimensions.Height,
+            paddingPixels: paddingPixels,
+            recheckCallback: recheckCallback);
     }
 
     /// <summary>Encodes a flat 24-bit RGB buffer (<c>width * height * 3</c> bytes) as a metadata-free PNG.</summary>
@@ -216,6 +246,8 @@ public sealed class HostImageRedactor
         byte colorType = 0;
         byte interlace = 0;
         byte[]? palette = null;
+        int exifOrientation = 1;
+        var seenExif = false;
         using var compressedIdat = new MemoryStream();
 
         while (offset + 12 <= data.Length)
@@ -282,12 +314,21 @@ public sealed class HostImageRedactor
                 }
                 compressedIdat.Write(chunkData);
             }
+            else if (chunkType.SequenceEqual("eXIf"u8))
+            {
+                if (seenExif || !TryParseExifOrientation(chunkData, out exifOrientation))
+                {
+                    error = "unsupported_exif_orientation";
+                    return false;
+                }
+                seenExif = true;
+            }
             else if (chunkType.SequenceEqual("IEND"u8))
             {
                 seenIend = true;
                 break;
             }
-            // All ancillary chunks (eXIf, tEXt, zTXt, iTXt, tIME, pHYs, etc.) are intentionally ignored & stripped.
+            // All other ancillary chunks (tEXt, zTXt, iTXt, tIME, pHYs, etc.) are intentionally ignored & stripped.
         }
 
         if (!seenIhdr || !seenIend || compressedIdat.Length == 0)
@@ -404,8 +445,144 @@ public sealed class HostImageRedactor
             Buffer.BlockCopy(currRow, 0, prevRow, 0, stride);
         }
 
+        if (exifOrientation != 1)
+        {
+            rgb = ApplyExifOrientation(rgb, width, height, exifOrientation, out width, out height);
+        }
+
         error = string.Empty;
         return true;
+    }
+
+    private static bool TryParseExifOrientation(ReadOnlySpan<byte> exifPayload, out int orientation)
+    {
+        orientation = 1;
+        // PNG eXIf chunk contains raw TIFF header (no "Exif\0\0" prefix, though handle optional prefix defensively).
+        if (exifPayload.Length >= 6 &&
+            exifPayload[0] == (byte)'E' && exifPayload[1] == (byte)'x' &&
+            exifPayload[2] == (byte)'i' && exifPayload[3] == (byte)'f' &&
+            exifPayload[4] == 0 && exifPayload[5] == 0)
+        {
+            exifPayload = exifPayload[6..];
+        }
+
+        if (exifPayload.Length < 8)
+            return false;
+
+        bool littleEndian;
+        if (exifPayload[0] == (byte)'I' && exifPayload[1] == (byte)'I')
+            littleEndian = true;
+        else if (exifPayload[0] == (byte)'M' && exifPayload[1] == (byte)'M')
+            littleEndian = false;
+        else
+            return false;
+
+        var magic = ReadUInt16(exifPayload.Slice(2, 2), littleEndian);
+        if (magic != 42)
+            return false;
+
+        var ifdOffset = ReadUInt32(exifPayload.Slice(4, 4), littleEndian);
+        if (ifdOffset < 8 || ifdOffset + 2L > exifPayload.Length)
+            return false;
+
+        var entryCount = ReadUInt16(exifPayload.Slice((int)ifdOffset, 2), littleEndian);
+        var entriesStart = (long)ifdOffset + 2L;
+        if (entriesStart + (long)entryCount * 12L > exifPayload.Length)
+            return false;
+
+        for (var i = 0; i < entryCount; i++)
+        {
+            var entry = exifPayload.Slice((int)(entriesStart + i * 12L), 12);
+            var tag = ReadUInt16(entry.Slice(0, 2), littleEndian);
+            if (tag != 0x0112)
+                continue;
+
+            var type = ReadUInt16(entry.Slice(2, 2), littleEndian);
+            var count = ReadUInt32(entry.Slice(4, 4), littleEndian);
+            if (type != 3 || count != 1) // SHORT (3), count 1
+                return false;
+
+            var value = ReadUInt16(entry.Slice(8, 2), littleEndian);
+            if (value is < 1 or > 8)
+                return false;
+
+            orientation = value;
+            return true;
+        }
+
+        // Valid EXIF IFD0 without an Orientation tag -> default orientation 1.
+        return true;
+    }
+
+    private static ushort ReadUInt16(ReadOnlySpan<byte> span, bool littleEndian) =>
+        littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(span) : BinaryPrimitives.ReadUInt16BigEndian(span);
+
+    private static uint ReadUInt32(ReadOnlySpan<byte> span, bool littleEndian) =>
+        littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span);
+
+    private static byte[] ApplyExifOrientation(
+        byte[] src,
+        int srcW,
+        int srcH,
+        int orientation,
+        out int dstW,
+        out int dstH)
+    {
+        var swapsAxes = orientation is 5 or 6 or 7 or 8;
+        dstW = swapsAxes ? srcH : srcW;
+        dstH = swapsAxes ? srcW : srcH;
+        var dst = new byte[src.Length];
+
+        for (var sy = 0; sy < srcH; sy++)
+        {
+            for (var sx = 0; sx < srcW; sx++)
+            {
+                int dx, dy;
+                switch (orientation)
+                {
+                    case 2: // Flip horizontal
+                        dx = srcW - 1 - sx;
+                        dy = sy;
+                        break;
+                    case 3: // Rotate 180
+                        dx = srcW - 1 - sx;
+                        dy = srcH - 1 - sy;
+                        break;
+                    case 4: // Flip vertical
+                        dx = sx;
+                        dy = srcH - 1 - sy;
+                        break;
+                    case 5: // Transpose
+                        dx = sy;
+                        dy = sx;
+                        break;
+                    case 6: // Rotate 90 CW
+                        dx = srcH - 1 - sy;
+                        dy = sx;
+                        break;
+                    case 7: // Transverse
+                        dx = srcH - 1 - sy;
+                        dy = srcW - 1 - sx;
+                        break;
+                    case 8: // Rotate 270 CW (90 CCW)
+                        dx = sy;
+                        dy = srcW - 1 - sx;
+                        break;
+                    default:
+                        dx = sx;
+                        dy = sy;
+                        break;
+                }
+
+                var srcIdx = (sy * srcW + sx) * 3;
+                var dstIdx = (dy * dstW + dx) * 3;
+                dst[dstIdx] = src[srcIdx];
+                dst[dstIdx + 1] = src[srcIdx + 1];
+                dst[dstIdx + 2] = src[srcIdx + 2];
+            }
+        }
+
+        return dst;
     }
 
     private static byte PaethPredictor(byte a, byte b, byte c)
