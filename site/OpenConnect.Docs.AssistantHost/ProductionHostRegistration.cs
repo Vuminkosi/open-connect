@@ -119,10 +119,9 @@ internal static class ProductionHostRegistration
         optionsBuilder.UseNpgsql(connectionString);
         await using var db = new OpenConnectDbContext(optionsBuilder.Options);
         var migrations = db.Database.GetMigrations();
-        if (migrations.Any())
-            await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
-        else
-            await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        if (!migrations.Any())
+            throw new InvalidOperationException("Application database migrations are unavailable; refusing to create an unmanaged schema.");
+        await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
         return 0;
     }
 

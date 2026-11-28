@@ -19,6 +19,18 @@ public sealed class ProductionHostG2Tests
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2";
 
     [Fact]
+    public async Task MigrationCommand_RejectsMissingMigrationAssemblyWithoutCreatingSchema()
+    {
+        var builder = CreateProductionBuilder(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = "Host=127.0.0.1;Database=unused;Username=unused;Password=unused"
+        });
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ProductionHostRegistration.RunMigrationsOnlyAsync(builder));
+        Assert.Contains("migrations are unavailable", exception.Message);
+    }
+
+    [Fact]
     public void ProductionHost_StartsOnlyWithDurableStoresAndIdentity()
     {
         // Missing DB connection string fails closed.
