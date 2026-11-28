@@ -235,8 +235,8 @@ OpenConnect.Privacy.Streaming.StreamingPlaceholderBuffer.StreamingPlaceholderBuf
 OpenConnect.Privacy.Streaming.StreamingPlaceholderBuffer.StreamingPlaceholderBuffer(System.Func<string!, System.Threading.Tasks.ValueTask<string?>>! resolver) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault
 OpenConnect.Privacy.Tokenization.DurableTokenVault.Dispose() -> void
-OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, byte[]! key, string! keyVersion) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, System.Collections.Generic.IReadOnlyDictionary<string!, byte[]!>! keyRing, string! activeKeyVersion, System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, byte[]! key, string! keyVersion) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault.PurgeExpiredAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 OpenConnect.Privacy.Tokenization.DurableTokenVault.ResolveAsync(string! token, OpenConnect.Privacy.PrivacyScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
 OpenConnect.Privacy.Tokenization.DurableTokenVault.StoreAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
