@@ -13,7 +13,8 @@ import tempfile
 from bootstrap_state import _ensure_marker, _lock, _sync_directory
 
 
-AUTHORITIES = ("authority-server", "worker-server", "authority-client", "worker-client")
+AUTHORITIES = ("authority-server", "worker-server", "authority-client", "inference-client",
+               "liveui-client", "worker-tls-client")
 IDENTITIES = {
     "authority-server": ("authority-server", "server", ("documentation-site",)),
     "inference-server": ("worker-server", "server", ("worker-inference",)),
@@ -24,10 +25,13 @@ IDENTITIES = {
     "liveui-authority-client": ("authority-client", "client", ()),
     "voice-authority-client": ("authority-client", "client", ()),
     "privacy-authority-client": ("authority-client", "client", ()),
-    "gateway-worker-client": ("worker-client", "client", ()),
-    "docs-worker-client": ("worker-client", "client", ()),
-    "app-worker-client": ("worker-client", "client", ()),
-    "health-worker-client": ("worker-client", "client", ()),
+    "gateway-inference-client": ("inference-client", "client", ()),
+    "gateway-liveui-client": ("liveui-client", "client", ()),
+    "gateway-worker-tls-client": ("worker-tls-client", "client", ()),
+    "docs-worker-client": ("worker-tls-client", "client", ()),
+    "app-worker-client": ("worker-tls-client", "client", ()),
+    "health-inference-client": ("inference-client", "client", ()),
+    "health-liveui-client": ("liveui-client", "client", ()),
 }
 
 

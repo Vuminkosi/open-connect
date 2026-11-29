@@ -30,7 +30,7 @@ class BootstrapPkiTests(unittest.TestCase):
                                      for name in pki.IDENTITIES})
             ca = state / "authorities" / "worker-server" / "ca.crt"
             server = state / "identities" / "inference-server" / "tls.crt"
-            client = state / "identities" / "gateway-worker-client" / "tls.crt"
+            client = state / "identities" / "gateway-inference-client" / "tls.crt"
             bad_name = subprocess.run(["openssl", "x509", "-in", str(server), "-noout", "-checkhost", "other-worker"],
                                       capture_output=True, check=False)
             self.assertIn(b"does NOT match", bad_name.stdout)
