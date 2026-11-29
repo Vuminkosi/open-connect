@@ -10,6 +10,8 @@ using OpenConnect.Transport.Nats;
 using OpenConnect.WorkerHosts.Outbox;
 
 var builder = Host.CreateApplicationBuilder(args);
+OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "WorkerHosts:Outbox:ConnectionString");
 
 builder.Services.AddOpenConnect();
 builder.Services.AddOptions<OutboxWorkerOptions>()

@@ -30,6 +30,8 @@ using OpenConnect.Persistence.EFCore.Context;
 var builder = WebApplication.CreateBuilder(args);
 OpenConnect.Docs.Cloud.GeneratedBootstrapConfiguration.Add(
     builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
+OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "ConnectionStrings:Default");
 
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {

@@ -327,19 +327,58 @@ services:
   # ===========================================================================
   # 2. Core Stateful Infrastructure (PostgreSQL, NATS JetStream, MinIO, ClamAV)
   # ===========================================================================
+  postgres-volume-init:
+    <<: *oneshot-defaults
+    image: postgres:16-alpine
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['if [ -z "$$(ls -A /var/lib/postgresql/data)" ]; then chmod 700 /var/lib/postgresql/data; chown 70:70 /var/lib/postgresql/data; fi']
+    volumes:
+      - oc_beta_postgres_data:/var/lib/postgresql/data
+
+  postgres-credential-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_postgres.py"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_postgres_credential:/bootstrap-postgres
+      - oc_beta_postgres_data:/postgres-data:ro
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      postgres-volume-init:
+        condition: service_completed_successfully
+
   postgres:
     <<: *hardened-defaults
     image: postgres:16-alpine
     user: "70:70"
+    group_add: ["10001"]
     mem_limit: 768m
     cpus: 1.00
     pids_limit: 256
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-openconnect}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
     volumes:
       - oc_beta_postgres_data:/var/lib/postgresql/data
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
@@ -353,6 +392,7 @@ services:
     <<: *oneshot-defaults
     image: postgres:16-alpine
     user: "70:70"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 128m
     pids_limit: 64
@@ -360,12 +400,13 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       POSTGRES_APP_DB: ${POSTGRES_APP_DB:-openconnect_app}
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
@@ -379,12 +420,16 @@ services:
     image: vuminkosimatibe/openconnect-docs:latest
     pull_policy: always
     user: app
+    group_add: ["10001"]
     mem_limit: 512m
     pids_limit: 128
     entrypoint: ["dotnet", "/app/OpenConnect.Docs.dll", "--migrate-only"]
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       database-init:
         condition: service_completed_successfully
@@ -449,7 +494,8 @@ services:
       OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
       OPENCONNECT_GENERATED_CONFIG: /run/openconnect-bindings/current/settings.json
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       OC_BETA_CATALOG_MANIFEST_PATH: /run/openconnect-catalog/catalog.json
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
@@ -476,6 +522,7 @@ services:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_pki_bindings:/run/openconnect-bindings:ro
       - oc_beta_catalog_manifest:/run/openconnect-catalog:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
@@ -493,12 +540,16 @@ services:
     image: vuminkosimatibe/openconnect-application-gateway:latest
     pull_policy: always
     user: app
+    group_add: ["10001"]
     mem_limit: 512m
     pids_limit: 128
     entrypoint: ["dotnet", "/app/OpenConnect.Docs.AssistantHost.dll", "--migrate-only"]
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       database-init:
         condition: service_completed_successfully
@@ -770,10 +821,11 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080;https://+:8443
       OPENCONNECT_GENERATED_CONFIG: /run/openconnect-pki-docs/current/settings.json
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       # Separate embedded services are deployed as dedicated beta containers.
       CLOUD_GATEWAY_ENABLED: "false"
       DOCS_ASSISTANT_HOST_ENABLED: "false"
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       # Explicit .NET GatewayTrust, WorkerTrust, and separate HostPrivacyTrust bindings.
       OpenConnect__Cloud__GatewayTrust__Enabled: ${CLOUD_GATEWAY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
@@ -803,6 +855,7 @@ services:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
       - oc_beta_pki_docs_server:/run/openconnect-pki-docs:ro
       - oc_beta_pki_docs_worker:/run/openconnect-pki-docs-worker:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       pki-init:
         condition: service_completed_successfully
@@ -832,8 +885,9 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       OPENCONNECT_GENERATED_CONFIG: /run/openconnect-pki-app/current/settings.json
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       ASPNETCORE_URLS: http://+:8098
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       Nats__Url: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
       OpenConnect__Privacy__Enabled: "true"
       OpenConnect__Privacy__Mode: ${OC_BETA_PRIVACY_MODE:-strict-local}
@@ -890,6 +944,7 @@ services:
       - oc_beta_pki_host_privacy:/run/openconnect-pki-privacy:ro
       - oc_beta_pki_app_protection:/run/openconnect-pki-app:ro
       - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       pki-init:
         condition: service_completed_successfully
@@ -964,21 +1019,25 @@ services:
     image: vuminkosimatibe/openconnect-worker-outbox:latest
     pull_policy: always
     user: app
+    group_add: ["10001"]
     read_only: true
     mem_limit: 192m
     cpus: 0.25
     pids_limit: 128
     environment:
       DOTNET_ENVIRONMENT: Production
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       WorkerHosts__Outbox__Mode: Standalone
       WorkerHosts__Outbox__EmbeddedDispatcherEnabled: "false"
       WorkerHosts__Outbox__TenantUlid: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:?OC_BETA_OUTBOX_SUPERVISOR_TENANT is required}
       WorkerHosts__Outbox__DatabaseProvider: npgsql
-      WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       WorkerHosts__Outbox__NatsUrl: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       application-migrate:
         condition: service_completed_successfully
@@ -1701,6 +1760,7 @@ networks:
 # =============================================================================
 volumes:
   oc_beta_postgres_data:
+  oc_beta_postgres_credential:
   oc_beta_nats_data:
   oc_beta_minio_data:
   oc_beta_docs_keys:

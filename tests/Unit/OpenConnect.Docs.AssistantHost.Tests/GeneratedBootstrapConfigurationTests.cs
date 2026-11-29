@@ -1,11 +1,53 @@
 using Microsoft.Extensions.Configuration;
 using OpenConnect.Docs.Cloud;
+using OpenConnect.Bootstrap;
+using Npgsql;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class GeneratedBootstrapConfigurationTests
 {
+    [Fact]
+    public void PostgresSecretIsReadFromFileAndEscapedAsConnectionValue()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            const string password = "legacy-'\";=credential";
+            File.WriteAllText(path, password);
+            var configuration = new ConfigurationManager();
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = "Host=postgres;Database=application;Username=existing"
+            });
+            PostgresSecretConfiguration.Add(configuration, path, "ConnectionStrings:Default");
+            var value = new NpgsqlConnectionStringBuilder(configuration["ConnectionStrings:Default"]);
+            Assert.Equal(password, value.Password);
+            Assert.Equal("postgres", value.Host);
+            Assert.Equal("application", value.Database);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void PostgresSecretRejectsInvalidFilesWithoutExposingTheirContents()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var configuration = new ConfigurationManager();
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["db"] = "Host=postgres" });
+            File.WriteAllText(path, "secret\ninvalid");
+            var exception = Assert.Throws<InvalidOperationException>(() => PostgresSecretConfiguration.Add(configuration, path, "db"));
+            Assert.Equal("postgres_secret_invalid", exception.Message);
+            Assert.Throws<InvalidOperationException>(() => PostgresSecretConfiguration.Add(configuration, "relative", "db"));
+            File.WriteAllText(path, new string('x', 4097));
+            Assert.Throws<InvalidOperationException>(() => PostgresSecretConfiguration.Add(configuration, path, "db"));
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void GeneratedConfigurationOverridesInternalValuesWithoutReplacingUnrelatedSettings()
     {

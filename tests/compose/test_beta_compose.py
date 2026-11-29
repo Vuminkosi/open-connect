@@ -435,6 +435,30 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_database_uses_persistent_file_credentials(self) -> None:
+        values = dict(self._env_values)
+        values.pop("POSTGRES_PASSWORD", None)
+        env_file = self._tmp_path / "generated-postgres.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["postgres-credential-init"]["network_mode"])
+        self.assertEqual("service_completed_successfully", services["postgres"]["depends_on"]["postgres-credential-init"]["condition"])
+        for name in ("postgres", "database-init", "cloud-migrate", "catalog-init", "application-migrate",
+                     "documentation-site", "application-gateway", "outbox-dispatcher"):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-postgres")
+            self.assertTrue(mount["read_only"], name)
+            self.assertIn("10001", service["group_add"], name)
+            self.assertNotIn("POSTGRES_PASSWORD", service["environment"], name)
+            key = "POSTGRES_PASSWORD_FILE" if name in ("postgres", "database-init") else "OPENCONNECT_POSTGRES_PASSWORD_FILE"
+            self.assertEqual("/run/openconnect-postgres/password", service["environment"][key])
+            self.assertNotIn("Password=", " ".join(str(value) for value in service["environment"].values()))
+
     def test_production_uses_pinned_model_metadata_without_operator_values(self) -> None:
         values = dict(self._env_values)
         for key in ("CLOUD_LIVEUI_MODEL_ID", "CLOUD_LIVEUI_MODEL_REVISION", "CLOUD_LIVEUI_MODEL_FILENAME",

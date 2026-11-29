@@ -98,6 +98,10 @@ bootstrap_database() {
     : "${POSTGRES_HOST:=postgres}"
     : "${POSTGRES_PORT:=5432}"
     : "${POSTGRES_USER:?POSTGRES_USER is required}"
+    if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then
+        [ -r "$POSTGRES_PASSWORD_FILE" ] || { echo "bootstrap[database]: postgres_credential_unavailable" >&2; return 1; }
+        POSTGRES_PASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"
+    fi
     : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
     : "${POSTGRES_CLOUD_DB:=openconnect_cloud}"
     : "${POSTGRES_APP_DB:=openconnect_app}"
