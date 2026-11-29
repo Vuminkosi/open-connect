@@ -934,13 +934,15 @@ services:
     pids_limit: 64
     network_mode: none
     read_only: true
-    entrypoint: ["python", "/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
     volumes:
-      - ./scripts/beta/provision_clamav.py:/scripts/provision_clamav.py:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - ${OC_BETA_CLAMAV_SOURCE_DIR:?OC_BETA_CLAMAV_SOURCE_DIR is required}:/source:ro
       - ${OC_BETA_CLAMAV_MANIFEST_FILE:?OC_BETA_CLAMAV_MANIFEST_FILE is required}:/config/signatures.json:ro
       - oc_beta_clamav_database:/database
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       document-volume-init:
         condition: service_completed_successfully
 
@@ -950,13 +952,15 @@ services:
     user: "100:101"
     read_only: true
     network_mode: none
-    entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/etc/clamav/clamd.conf"]
+    entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/bootstrap-assets/current/document/clamd.conf"]
     mem_limit: 1536m
     cpus: 0.75
     pids_limit: 128
     environment:
       TZ: UTC
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       clamav-database-init:
         condition: service_completed_successfully
     volumes:
@@ -967,11 +971,11 @@ services:
         volume:
           nocopy: true
       - oc_beta_clamav_socket:/run/clamav
-      - ./workers/document-intelligence/config/clamd.conf:/etc/clamav/clamd.conf:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
-      test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping", "1"]
+      test: ["CMD", "clamdscan", "--config-file=/bootstrap-assets/current/document/clamd.conf", "--ping", "1"]
       interval: 30s
       timeout: 10s
       retries: 10

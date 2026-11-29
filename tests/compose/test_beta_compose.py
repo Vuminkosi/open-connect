@@ -843,6 +843,22 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_clamav_uses_packaged_bootstrap_assets(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        for name in ("clamav-database-init", "clamav"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"])
+        self.assertIn("/bootstrap-assets/current/scripts/provision_clamav.py", services["clamav-database-init"]["entrypoint"])
+        self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["entrypoint"])
+        self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["healthcheck"]["test"])
+
     def test_meta_proxy_token_binds_never_create_host_paths(self) -> None:
         for compose in (COMPOSE_FILE,):
             result = subprocess.run(
