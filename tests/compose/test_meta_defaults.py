@@ -1,4 +1,5 @@
 import hashlib
+import ast
 import importlib.util
 import os
 from pathlib import Path
@@ -52,6 +53,33 @@ class MetaDefaultsTests(unittest.TestCase):
             path.unlink()
             with self.assertRaisesRegex(ValueError, "provider_metadata_unavailable"):
                 defaults.apply(dict(self.environment, OPENCONNECT_META_RELEASE_CONTRACT_FILE=str(path)))
+
+    def test_kokoro_metadata_matches_the_pinned_worker_and_rejects_mismatch(self):
+        def assignments(path):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            return {node.targets[0].id: node.value.value for node in tree.body
+                    if isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Constant)}
+
+        worker = ROOT / "workers/kokoro/src/openconnect_kokoro"
+        engine = assignments(worker / "engine.py")
+        provision = assignments(worker / "provision_local.py")
+        self.assertEqual(engine["MODEL_ID"], defaults.KOKORO_MODEL)
+        self.assertEqual("sha256:" + engine["MODEL_SHA256"], defaults.KOKORO_DIGEST)
+        self.assertEqual(provision["MODEL_REVISION"], defaults.KOKORO_REVISION)
+        for model, revision, digest in (
+            ("OC_KOKORO_MODEL", "OC_KOKORO_MODEL_REVISION", "OC_KOKORO_MODEL_DIGEST"),
+            ("CLOUD_VOICE_MODEL_ID", "CLOUD_VOICE_MODEL_REVISION", "CLOUD_VOICE_MODEL_DIGEST"),
+        ):
+            env = {model: defaults.KOKORO_MODEL, revision: "REQUIRED_KOKORO_PINNED_REVISION",
+                   digest: "REQUIRED_KOKORO_ASSET_SHA256"}
+            result = defaults.apply(env)
+            self.assertEqual(defaults.KOKORO_REVISION, result[revision])
+            self.assertEqual(defaults.KOKORO_DIGEST, result[digest])
+            with self.assertRaisesRegex(ValueError, "provider_metadata_invalid"):
+                defaults.apply(dict(env, **{revision: "different-revision"}))
+            with self.assertRaisesRegex(ValueError, "provider_metadata_invalid"):
+                defaults.apply(dict(env, **{digest: "sha256:" + "1" * 64}))
 
     @unittest.skipUnless(os.name == "posix", "process replacement requires POSIX")
     def test_entrypoint_passes_normalized_metadata_without_printing_secrets(self):

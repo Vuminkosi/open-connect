@@ -10,6 +10,9 @@ import sys
 CONTRACT_SHA256 = "e1506b61c2f061955539d8af0e45e85150ac8ec63069ce2f82e2808a59b63ffc"
 CONTRACT_REVISION = "provider-managed-unversioned"
 MODEL = "muse-spark-1.3-contributor"
+KOKORO_MODEL = "hexgrad/Kokoro-82M"
+KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+KOKORO_DIGEST = "sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4"
 
 
 def _unique(pairs):
@@ -23,6 +26,20 @@ def _unique(pairs):
 
 def apply(environment: dict[str, str]) -> dict[str, str]:
     result = dict(environment)
+    # The bundled Kokoro worker verifies these exact weights; never advertise a
+    # different revision or digest for that worker in the deployment catalog.
+    for model_key, revision_key, digest_key in (
+        ("OC_KOKORO_MODEL", "OC_KOKORO_MODEL_REVISION", "OC_KOKORO_MODEL_DIGEST"),
+        ("CLOUD_VOICE_MODEL_ID", "CLOUD_VOICE_MODEL_REVISION", "CLOUD_VOICE_MODEL_DIGEST"),
+    ):
+        if result.get(model_key) != KOKORO_MODEL:
+            continue
+        if result.get(revision_key) in (None, "", "REQUIRED_KOKORO_PINNED_REVISION"):
+            result[revision_key] = KOKORO_REVISION
+        if result.get(digest_key) in (None, "", "REQUIRED_KOKORO_ASSET_SHA256"):
+            result[digest_key] = KOKORO_DIGEST
+        if result[revision_key] != KOKORO_REVISION or result[digest_key] != KOKORO_DIGEST:
+            raise ValueError("provider_metadata_invalid")
     worker = "OPENCONNECT_CLOUD_INFERENCE_PROVIDER" in result
     provider = result.get("OPENCONNECT_CLOUD_INFERENCE_PROVIDER" if worker else "CLOUD_INFERENCE_PROVIDER", "")
     model_key = "OPENCONNECT_CLOUD_MODEL_ID" if worker else "CLOUD_INFERENCE_MODEL_ID"

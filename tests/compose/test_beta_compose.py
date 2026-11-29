@@ -435,6 +435,31 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_uses_pinned_model_metadata_without_operator_values(self) -> None:
+        values = dict(self._env_values)
+        for key in ("CLOUD_LIVEUI_MODEL_ID", "CLOUD_LIVEUI_MODEL_REVISION", "CLOUD_LIVEUI_MODEL_FILENAME",
+                    "CLOUD_LIVEUI_MODEL_SHA256", "OC_KOKORO_MODEL_REVISION", "OC_KOKORO_MODEL_DIGEST"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "model-defaults.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        liveui = services["worker-liveui"]["environment"]
+        self.assertEqual("bartowski/Qwen_Qwen3-0.6B-GGUF", liveui["MODEL_ID"])
+        self.assertEqual("60b85c0e3d8fe0f6474f406922a26d12aca4550d", liveui["MODEL_REVISION"])
+        self.assertEqual("9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14", liveui["MODEL_SHA256"])
+        catalog = services["catalog-manifest-init"]["environment"]
+        self.assertEqual(liveui["MODEL_ID"], catalog["CLOUD_LIVEUI_MODEL_ID"])
+        self.assertEqual(liveui["MODEL_REVISION"], catalog["CLOUD_LIVEUI_MODEL_REVISION"])
+        self.assertEqual(liveui["MODEL_SHA256"], catalog["CLOUD_LIVEUI_MODEL_SHA256"])
+        self.assertEqual("f3ff3571791e39611d31c381e3a41a3af07b4987", catalog["OC_KOKORO_MODEL_REVISION"])
+        self.assertEqual("sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4",
+                         catalog["OC_KOKORO_MODEL_DIGEST"])
+
     def test_disabled_security_models_need_no_host_asset_mount(self) -> None:
         for filename in ("docker-compose-beta.yml", "docker-compose-beta-prod.yml"):
             result = subprocess.run(
