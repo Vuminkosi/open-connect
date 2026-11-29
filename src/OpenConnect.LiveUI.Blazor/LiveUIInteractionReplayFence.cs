@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("OpenConnect.LiveUI.Blazor.Tests")]
+[assembly: InternalsVisibleTo("OpenConnect.Blazor.Tests")]
 
 namespace OpenConnect.LiveUI.Blazor;
 
@@ -18,12 +19,19 @@ internal sealed class LiveUIInteractionReplayFence
 
     private readonly record struct Entry(bool IsCompleted, DateTimeOffset RecordedAtUtc);
 
+    private sealed class CircuitState
+    {
+        public long Generation = -1;
+        public bool CapacityExceeded;
+    }
+
     private readonly object _gate = new();
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _tombstoneTtl;
     private readonly int _maxEntries;
     private readonly Dictionary<(string Session, Guid Correlation), Entry> _entries = new();
     private readonly Queue<(string Session, Guid Correlation)> _completedOrder = new();
+    private readonly ConditionalWeakTable<object, CircuitState> _circuits = new();
 
     public LiveUIInteractionReplayFence()
         : this(TimeProvider.System, DefaultTombstoneTtl, DefaultMaximumSeenInteractions)
@@ -49,31 +57,51 @@ internal sealed class LiveUIInteractionReplayFence
     }
 
     public bool TryBegin(string sessionId, Guid correlationId) =>
-        TryBegin(sessionId, correlationId, out _);
+        TryBeginCore(sessionId, correlationId, null, 0, out _);
 
-    public bool TryBegin(string sessionId, Guid correlationId, out LiveUIReplayFenceOutcome outcome)
+    public bool TryBegin(string sessionId, Guid correlationId, out LiveUIReplayFenceOutcome outcome) =>
+        TryBeginCore(sessionId, correlationId, null, 0, out outcome);
+
+    public bool TryBegin(string sessionId, Guid correlationId, object circuit, long generation,
+        out LiveUIReplayFenceOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(circuit);
+        return TryBeginCore(sessionId, correlationId, circuit, generation, out outcome);
+    }
+
+    private bool TryBeginCore(string sessionId, Guid correlationId, object? circuit, long generation,
+        out LiveUIReplayFenceOutcome outcome)
     {
         var key = (sessionId, correlationId);
         var now = _timeProvider.GetUtcNow();
-
         lock (_gate)
         {
             ReapExpiredLocked(now);
-
             if (_entries.ContainsKey(key))
             {
                 outcome = LiveUIReplayFenceOutcome.Duplicate;
                 return false;
             }
 
-            // Reclaim oldest completed tombstones if at capacity so long-lived circuits
-            // never permanently exhaust after 4096 sequential interactions.
-            while (_entries.Count >= _maxEntries && TryEvictOldestCompletedLocked())
+            CircuitState? state = null;
+            if (circuit is not null)
             {
+                state = _circuits.GetOrCreateValue(circuit);
+                if (generation < state.Generation)
+                {
+                    outcome = LiveUIReplayFenceOutcome.Duplicate;
+                    return false;
+                }
+                if (generation > state.Generation)
+                {
+                    state.Generation = generation;
+                    state.CapacityExceeded = false;
+                }
             }
-
-            if (_entries.Count >= _maxEntries)
+            if (state?.CapacityExceeded == true || _entries.Count >= _maxEntries)
             {
+                if (state is not null)
+                    state.CapacityExceeded = true;
                 outcome = LiveUIReplayFenceOutcome.CapacityExceeded;
                 return false;
             }
@@ -121,6 +149,16 @@ internal sealed class LiveUIInteractionReplayFence
                 }
             }
 
+            // Remove stale queue records before a session can reuse a correlation ID.
+            if (removed > 0)
+            {
+                var retained = _completedOrder.Where(key =>
+                    !string.Equals(key.Session, sessionId, StringComparison.Ordinal)).ToArray();
+                _completedOrder.Clear();
+                foreach (var key in retained)
+                    _completedOrder.Enqueue(key);
+            }
+
             return removed;
         }
     }
@@ -148,18 +186,4 @@ internal sealed class LiveUIInteractionReplayFence
         }
     }
 
-    private bool TryEvictOldestCompletedLocked()
-    {
-        while (_completedOrder.Count > 0)
-        {
-            var oldest = _completedOrder.Dequeue();
-            if (_entries.TryGetValue(oldest, out var entry) && entry.IsCompleted)
-            {
-                _entries.Remove(oldest);
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

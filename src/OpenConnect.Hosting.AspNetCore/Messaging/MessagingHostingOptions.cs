@@ -42,6 +42,9 @@ public sealed class MessagingHostingOptions
     /// <summary>Interval between server WebSocket heartbeat frames.</summary>
     public TimeSpan WebSocketHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Interval for revalidating a connected device against the enrollment store (default 5 seconds).</summary>
+    public TimeSpan WebSocketDeviceValidationInterval { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Maximum allowed HTTP request body size for messaging JSON endpoints (default 256 KiB).</summary>
     public long MaxRequestBodyBytes { get; set; } = 256 * 1024;
 
@@ -53,6 +56,12 @@ public sealed class MessagingHostingOptions
 
     /// <summary>Optional HMAC-SHA256 signing key for opaque scope-bound cursors. If null, a process-local CSPRNG key is used.</summary>
     public byte[]? CursorSigningKey { get; set; }
+
+    /// <summary>Identifier of the active event replay signing key.</summary>
+    public string CursorSigningKeyId { get; set; } = "v1";
+
+    /// <summary>Retained replay verification keys, indexed by their previous key identifiers.</summary>
+    public IDictionary<string, byte[]> PreviousCursorSigningKeys { get; } = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
     /// <summary>Polling interval for <see cref="MessagingFollowUpSupervisorService"/>.</summary>
     public TimeSpan FollowUpPollInterval { get; set; } = TimeSpan.FromSeconds(5);

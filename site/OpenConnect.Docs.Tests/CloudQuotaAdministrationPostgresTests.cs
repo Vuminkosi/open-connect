@@ -124,6 +124,26 @@ public sealed class CloudQuotaAdministrationPostgresTests
             Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(request)).StatusCode);
         }
         var read = await client.GetAsync(path); Assert.Equal(HttpStatusCode.OK, read.StatusCode); Assert.Equal("\"1\"", read.Headers.ETag?.ToString());
+        var inferenceApplication = Guid.NewGuid();
+        await using (var setup = await factory.CreateDbContextAsync())
+        {
+            setup.Applications.Add(new CloudApplication { Id = inferenceApplication, TenantId = tenant, Name = "Inference app", Environment = "Development", CreatedAt = now });
+            await setup.SaveChangesAsync();
+        }
+        var inferenceBucket = Guid.NewGuid();
+        var inferencePath = $"/cloud/api/v1/operator/tenants/{tenant}/applications/{inferenceApplication}/quotas/{inferenceBucket}";
+        var inferencePolicy = new { capabilityId = "inference.chat", unit = "token", periodStart = now.AddMinutes(-1), periodEnd = now.AddDays(1), limit = 1052672L };
+        using (var request = Write("0", inferencePolicy))
+        {
+            request.RequestUri = new Uri(inferencePath, UriKind.Relative);
+            var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("\"1\"", response.Headers.ETag?.ToString());
+        }
+        var quota = new CloudQuotaService(new EfCloudQuotaStore(factory), TimeProvider.System);
+        var reservation = new CloudQuotaRequest(tenant, inferenceApplication, "inference.chat", "token", Guid.NewGuid(), "test-key", new byte[32], 1052672, now.AddMinutes(4));
+        Assert.Equal("reserved", (await quota.ReserveAsync(reservation, default)).Status);
+        Assert.Equal("quota_exceeded", (await quota.ReserveAsync(reservation with { RequestId = Guid.NewGuid() }, default)).Status);
         await using var db = await factory.CreateDbContextAsync();
         var audit = await db.AuditEvents.Where(x => x.ResourceId == $"{tenant:D}/{bucket:D}").ToListAsync();
         Assert.Contains(audit, x => x.Outcome == "forbidden" && x.ActorRole == "AuthenticatedUser");

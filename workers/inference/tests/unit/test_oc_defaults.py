@@ -190,6 +190,7 @@ def test_oc_defaults_documented(monkeypatch) -> None:
 
 def test_base_url_mapping_and_precedence(monkeypatch, caplog) -> None:
     _hermetic(monkeypatch)
+    monkeypatch.setenv("OC_INFERENCE_PROVIDER", "custom")
     monkeypatch.setenv("INFERENCE_CLOUD_API_KEY", "k")
     monkeypatch.setenv("OC_CONTRIBUTOR_DATA_USE_APPROVED", "1")
     # Legacy alias configures the cloud leg (with a deprecation warning).

@@ -57,15 +57,26 @@ public static class CloudInferencePrivacyEndpoints
                 using var document = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 8 });
                 if (document.RootElement.ValueKind != JsonValueKind.Object || !Unique(document.RootElement)) return Results.BadRequest();
                 var input = document.RootElement.Deserialize<CloudInferencePrivacyRequest>(Options);
-                if (input?.Messages is null) return Results.BadRequest();
+                if (input?.Messages is null || input.ModelId is not null && !CloudInferenceModelPolicyService.ValidModelId(input.ModelId)) return Results.BadRequest();
                 var result = await context.RequestServices.GetRequiredService<CloudInferencePrivacyService>()
                     .EvaluateAsync(authorization.Identity, requestId, input.Messages, cancellationToken);
                 if (result.Code == "invalid_request") return Results.BadRequest();
-                var traceId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+                // The two observations must share a fresh correlation per inspection,
+                // even when a caller reuses a distributed trace across retries.
+                var traceId = input.ModelId == CloudExternalInferenceApprovals.MetaModel
+                    ? Guid.NewGuid().ToString("N")
+                    : Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
                 try
                 {
                     await context.RequestServices.GetRequiredService<ICloudInferencePrivacyEvidenceStore>()
                         .AppendAsync(authorization.Identity, requestId, keys.ToString(), fingerprint, result.Code, traceId, cancellationToken);
+                    if (result.Allowed && input.ModelId == CloudExternalInferenceApprovals.MetaModel)
+                    {
+                        result = await context.RequestServices.GetRequiredService<CloudInferencePrivacyService>()
+                            .EvaluateExternalAsync(authorization.Identity, requestId, input.Messages, cancellationToken);
+                        await context.RequestServices.GetRequiredService<CloudExternalInferencePrivacyEvidence>()
+                            .AppendAsync(authorization.Identity, requestId, input.ModelId, keys.ToString(), fingerprint, result.Code, traceId, cancellationToken);
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch { return Results.StatusCode(503); }

@@ -53,6 +53,19 @@ def test_capabilities_requires_auth(monkeypatch) -> None:
     assert client.get("/internal/v1/capabilities").status_code == 401
 
 
+def test_readiness_fails_closed_when_cloud_client_configuration_is_invalid(monkeypatch) -> None:
+    _use_auth(monkeypatch)
+    monkeypatch.setattr(app_module.synth_engine, "ready", lambda: None)
+
+    def invalid_client():
+        raise ValueError("sensitive configuration detail")
+
+    monkeypatch.setattr(app_module, "configured_client", invalid_client)
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "cloud_configuration_unavailable"}
+
+
 def test_cloud_readiness_requires_authorization_model_and_deployment(monkeypatch) -> None:
     _use_auth(monkeypatch)
     url = "/internal/cloud/v1/voice-synthesis/ready"

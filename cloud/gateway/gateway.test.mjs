@@ -197,7 +197,7 @@ test('enabled classification runs only after authorization, regional readiness a
 });
 
 test('inference route gates execution on admission, claim access and output privacy', async () => {
-    const calls = []; let raw; let blockOutput = false; let denyInput = false;
+    const calls = []; let raw; let blockOutput = false; let denyInput = false; let workerStream;
     const id = '11111111-1111-1111-1111-111111111111';
     const value = { schemaVersion: 'openconnect.cloud.inference/v1', requestId: id, expiresAt: new Date(Date.now() + 60000).toISOString(),
         capability: 'inference.chat', modelId: 'model', input: { messages: [{ role: 'user', content: 'fixture' }], maxTokens: 5, stream: false } };
@@ -218,10 +218,11 @@ test('inference route gates execution on admission, claim access and output priv
         probe: { probe: async () => { calls.push('probe'); return true; } }, createAccessMonitor: createInferenceAccessMonitor,
         quote: async ({ payload, key }) => ({ requestId: id, modelId: 'model', maxOutputTokens: 5, inputTokenUpperBound: 3,
             workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') }),
-        dispatcher: { executeClaimed: async () => { calls.push('dispatch'); return { status: 'completed', result: { output: 'safe', usage: { inputTokens: 3, outputTokens: 1 } } }; } } };
+        dispatcher: { executeClaimed: async ({ payload }) => { calls.push('dispatch'); workerStream = JSON.parse(Buffer.from(payload).toString()).input.stream; return { status: 'completed', result: { output: 'safe', usage: { inputTokens: 3, outputTokens: 1 }, finishReason: 'length' } }; } } };
     try {
         const response = await handle(request, { authorization, inferenceExecution });
         assert.equal(response.status, 200); assert.equal((await response.json()).output, 'safe');
+        assert.equal(response.headers.get('x-openconnect-finish-reason'), 'length');
         assert.deepEqual(calls, ['authorize', 'probe', 'body', 'lookup', 'input', 'reserve', 'claim', 'access', 'dispatch', 'access', 'output', 'access']);
         assert.ok(raw.every(byte => byte === 0));
         calls.length = 0; blockOutput = true;
@@ -231,8 +232,13 @@ test('inference route gates execution on admission, claim access and output priv
         assert.equal((await handle(request, { authorization, inferenceExecution })).status, 403);
         assert.ok(!calls.includes('reserve') && !calls.includes('dispatch'));
         calls.length = 0; denyInput = false; value.input.stream = true;
-        assert.equal((await handle(request, { authorization, inferenceExecution })).status, 503);
-        assert.ok(!calls.includes('reserve') && !calls.includes('dispatch'));
+        const buffered = await handle(request, { authorization, inferenceExecution });
+        assert.equal(buffered.status, 200);
+        assert.equal(buffered.headers.get('content-type'), 'application/json');
+        assert.equal(buffered.headers.get('x-openconnect-finish-reason'), 'length');
+        assert.equal((await buffered.json()).output, 'safe');
+        assert.equal(workerStream, false);
+        assert.ok(calls.includes('reserve') && calls.includes('dispatch') && calls.includes('output'));
     } finally { keyring.dispose(); }
 });
 
@@ -499,10 +505,10 @@ test('GET /cloud/v1/capabilities returns sanitized capability statuses for authe
     const body = JSON.parse(text);
     assert.equal(body.traceId, traceId);
     assert.deepEqual(body.capabilities, [
-        { id: 'inference.chat', status: 'available', streamingSupported: false },
+        { id: 'inference.chat', status: 'unavailable', streamingSupported: false },
         { id: 'inference.liveui', status: 'unavailable', streamingSupported: false },
         { id: 'classification.classify', status: 'unavailable', streamingSupported: false },
-        { id: 'voice.synthesize', status: 'available', streamingSupported: false },
+        { id: 'voice.synthesize', status: 'unavailable', streamingSupported: false },
         { id: 'analytics.analyze', status: 'unavailable', streamingSupported: false },
         { id: 'knowledge.embed', status: 'unavailable', streamingSupported: false },
         { id: 'translation.translate', status: 'unavailable', streamingSupported: false },
@@ -517,14 +523,14 @@ test('GET /cloud/v1/capabilities returns sanitized capability statuses for authe
     const allWired = await handle(
         new Request('http://localhost/cloud/v1/capabilities', { headers: { authorization: 'Bearer tenant-credential' } }),
         {
-            authorization,
-            inferenceExecution: {},
-            liveUIExecution: {},
-            classificationProbe: {},
+            authorization: { ...authorization, isReady: async () => true },
+            inferenceExecution: { probe: { probe: async () => true }, tokenizer: { ready: async () => true } },
+            liveUIExecution: { probe: { probe: async () => true } },
+            classificationProbe: { probe: async () => ({ ready: true }) },
             classificationExecution: {},
-            voiceExecution: {},
-            analyticsExecution: {},
-            knowledgeEmbeddingExecution: {},
+            voiceExecution: { probe: { probe: async () => true }, outputScreen: { isReady: async () => true } },
+            analyticsExecution: { probe: { probe: async () => true } },
+            knowledgeEmbeddingExecution: { probe: { probe: async () => true } },
         },
     );
     assert.equal(allWired.status, 200);
@@ -538,6 +544,29 @@ test('GET /cloud/v1/capabilities returns sanitized capability statuses for authe
         assert.equal(byId.get(id)?.status, 'unavailable', id);
         assert.equal(byId.get(id)?.streamingSupported, false, id);
     }
+
+    const degraded = await handle(
+        new Request('http://localhost/cloud/v1/capabilities', { headers: { authorization: 'Bearer tenant-credential' } }),
+        { authorization: { ...authorization, isReady: async () => true },
+            inferenceExecution: { probe: { probe: async () => { throw new Error('private host detail'); } }, tokenizer: { ready: async () => true } },
+            liveUIExecution: { probe: { probe: async () => true } },
+            voiceExecution: { probe: { probe: async () => true }, outputScreen: { isReady: async () => false } } });
+    const degradedText = await degraded.text();
+    assert.doesNotMatch(degradedText, /private host detail/);
+    const degradedById = new Map(JSON.parse(degradedText).capabilities.map(item => [item.id, item]));
+    assert.equal(degradedById.get('inference.chat').status, 'unavailable');
+    assert.equal(degradedById.get('voice.synthesize').status, 'unavailable');
+    assert.equal(degradedById.get('inference.liveui').status, 'available');
+
+    const abort = new AbortController();
+    const stalled = handle(
+        new Request('http://localhost/cloud/v1/capabilities', { signal: abort.signal, headers: { authorization: 'Bearer tenant-credential' } }),
+        { authorization: { ...authorization, isReady: async () => true },
+            inferenceExecution: { probe: { probe: async () => new Promise(() => {}) }, tokenizer: { ready: async () => true } } });
+    setTimeout(() => abort.abort(), 20);
+    const canceled = await stalled;
+    const canceledById = new Map((await canceled.json()).capabilities.map(item => [item.id, item]));
+    assert.equal(canceledById.get('inference.chat').status, 'unavailable');
 });
 
 test('stateful application-API routes fail closed on Node gateway with explicit routing guidance header', async () => {

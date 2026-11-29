@@ -10,4 +10,5 @@ internal sealed class EventEntity
     public string SanitizedPayload { get; set; } = null!;
     public DateTime OccurredUtc { get; set; }
     public string? CorrelationId { get; set; }
+    public string? TaskId { get; set; }
 }

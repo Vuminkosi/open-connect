@@ -25,6 +25,7 @@ internal sealed class DocumentationVoiceReadiness(
         if (!configuration.GetValue<bool>("Workers:Transcription:RealtimeLocalOnly") ||
             !Uri.TryCreate(endpoint, UriKind.Absolute, out var origin) ||
             (origin.Scheme != Uri.UriSchemeHttp && origin.Scheme != Uri.UriSchemeHttps) ||
+            (configuration.GetValue<bool>("Workers:MutualTls:Enabled") && origin.Scheme != Uri.UriSchemeHttps) ||
             !string.IsNullOrEmpty(origin.UserInfo) || !string.IsNullOrEmpty(origin.Query) ||
             !string.IsNullOrEmpty(origin.Fragment) || origin.AbsolutePath != "/" ||
             string.IsNullOrWhiteSpace(token) || token.Any(char.IsWhiteSpace) || token.Any(char.IsControl))

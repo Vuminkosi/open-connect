@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Core.Messaging;
+using OpenConnect.Tools;
+using OpenConnect.Tools.Messaging;
 using Xunit;
 
 namespace OpenConnect.Core.Tests;
@@ -11,6 +14,57 @@ public sealed class MessagingCallAndFollowUpTests
     private readonly TenantId _tenant = new(Ulid.NewUlid());
     private readonly PrincipalId _human = new(Ulid.NewUlid());
     private readonly AgentId _agent = new("ops-agent-1");
+
+    [Fact]
+    public async Task FollowUpTool_UsesActorBoundCoordinator_WhenOptionalLookupStoreIsAbsent()
+    {
+        var clock = new MessagingDeviceEnrollmentTests.MutableTimeProvider(new DateTimeOffset(2026, 11, 25, 10, 0, 0, TimeSpan.Zero));
+        var conversations = new MessagingConversationCoordinatorTests.InMemoryConversationStore();
+        var store = new InMemoryFollowUpStore();
+        var auth = new AllowAllAuth();
+        var resolver = new TestRecipientResolver();
+        var coordinator = new FollowUpSchedulerCoordinator(store, conversations, auth, clock);
+        var conversation = await SeedConversationAsync(conversations, ConversationSecurityProfile.AgentE2EE);
+        var followUp = await coordinator.ScheduleFollowUpAsync(
+            new MessagingActor(_tenant, "crm", ParticipantKind.Agent, AgentId: _agent),
+            conversation.ConversationId, _human, clock.GetUtcNow().AddMinutes(10), 2, "tool-key", "tool-event");
+        var otherAgent = new AgentId("another-agent");
+        var task = new TaskId(Ulid.NewUlid());
+        var arguments = JsonSerializer.SerializeToElement(new { followup_id = followUp.FollowUpId.Value.ToString() });
+
+        ToolBroker CreateBroker(AgentId agent)
+        {
+            var options = new MessagingToolPolicyOptions { Enabled = true, ApplicationId = "crm" };
+            options.GrantPermissions(agent, MessagingPermission.FollowUp);
+            var authorization = new ToolAuthorizationService(new MessagingToolAccessPolicy(new AllowAllToolPolicy(), options));
+            var catalog = new ToolCatalog(authorization);
+            var suite = new MessagingToolSuite(options, resolver, auth, conversations,
+                new ConversationCoordinator(conversations, auth, resolver, clock), followUpCoordinator: coordinator);
+            suite.RegisterAll(catalog, agent);
+            return new ToolBroker(catalog, authorization);
+        }
+
+        var otherRequest = new ToolAccessRequest(otherAgent, new ToolId(MessagingToolIds.CancelFollowUp), _human, _tenant, task);
+        var denied = await Assert.ThrowsAsync<MessagingDomainException>(async () => await CreateBroker(otherAgent).InvokeAsync(otherRequest, arguments));
+        Assert.Equal(403, denied.StatusCode);
+        Assert.Equal(FollowUpState.Scheduled, (await store.GetFollowUpAsync(_tenant, followUp.FollowUpId))!.State);
+
+        var ownerRequest = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.CancelFollowUp), _human, _tenant, task);
+        var result = await CreateBroker(_agent).InvokeAsync(ownerRequest, arguments);
+        Assert.Equal("cancelled", result.GetProperty("state").GetString());
+        Assert.Equal(FollowUpState.Cancelled, (await store.GetFollowUpAsync(_tenant, followUp.FollowUpId))!.State);
+    }
+
+    private sealed class AllowAllToolPolicy : IToolAccessPolicy
+    {
+        public ValueTask<bool> IsAllowedAsync(ToolAccessRequest request, CancellationToken cancellationToken) => ValueTask.FromResult(true);
+    }
+
+    private sealed class TestRecipientResolver : IMessagingRecipientResolver
+    {
+        public ValueTask<MessagingActor?> ResolveHumanAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default) => ValueTask.FromResult<MessagingActor?>(null);
+        public ValueTask<MessagingActor?> ResolveAgentAsync(TenantId tenantId, string applicationId, AgentId agentId, CancellationToken cancellationToken = default) => ValueTask.FromResult<MessagingActor?>(null);
+    }
 
     [Fact]
     public async Task A25_And_A27_CallCoordinator_EnforcesMediaE2EEBoundary_AndFirstDeviceAcceptCas()
@@ -141,6 +195,13 @@ public sealed class MessagingCallAndFollowUpTests
         var forbiddenEx = await Assert.ThrowsAsync<MessagingDomainException>(async () =>
             await coordinator.CancelFollowUpForActorAsync(otherHuman, fu.FollowUpId));
         Assert.Equal(403, forbiddenEx.StatusCode);
+        Assert.Equal(FollowUpState.Scheduled, (await followUpStore.GetFollowUpAsync(_tenant, fu.FollowUpId))!.State);
+
+        // Another agent in the same tenant and application cannot cancel it.
+        var otherAgent = new MessagingActor(_tenant, "crm", ParticipantKind.Agent, AgentId: new AgentId("other-agent"));
+        var agentEx = await Assert.ThrowsAsync<MessagingDomainException>(async () =>
+            await coordinator.CancelFollowUpForActorAsync(otherAgent, fu.FollowUpId));
+        Assert.Equal(403, agentEx.StatusCode);
         Assert.Equal(FollowUpState.Scheduled, (await followUpStore.GetFollowUpAsync(_tenant, fu.FollowUpId))!.State);
 
         // Same-tenant different application is denied with 404 and zero store mutation.

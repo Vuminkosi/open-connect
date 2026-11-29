@@ -6,9 +6,16 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime
+from typing import Literal
 
 from openconnect_worker_common.security.identity import verify_bearer
 from openconnect_worker_common.security.signing import verify_bytes
+
+TargetDeliveryClaim = Literal["claimed", "duplicate", "in_flight", "capacity"]
+
+
+class ReplayCacheCapacityError(RuntimeError):
+    """Raised when the nonce replay cache is saturated with unexpired entries."""
 
 
 def verify_hmac_with_rotation(
@@ -78,7 +85,10 @@ def verify_timestamp_window(
 
 
 class ReplayCache:
-    """Thread-safe bounded TTL replay cache for request nonces."""
+    """Thread-safe bounded TTL replay cache for request nonces.
+
+    Fail-closed on overload: never evicts unexpired security replay-window entries.
+    """
 
     def __init__(self, *, max_entries: int = 10_000, clock=time.monotonic) -> None:
         self._max_entries = max_entries
@@ -92,15 +102,20 @@ class ReplayCache:
             self._entries.pop(key, None)
 
     def check_and_record(self, key: str, ttl_seconds: float) -> bool:
-        """Return True if key is fresh (and record it); False if it is a replay."""
+        """Return True if key is fresh (and record it); False if it is a replay.
+
+        Raises ``ReplayCacheCapacityError`` if capacity is exhausted with active entries.
+        """
         now = self._clock()
         expires_at = now + max(1.0, ttl_seconds)
         with self._lock:
             self._evict_expired(now)
             if key in self._entries:
                 return False
-            while len(self._entries) >= self._max_entries:
-                self._entries.popitem(last=False)
+            if len(self._entries) >= self._max_entries:
+                raise ReplayCacheCapacityError(
+                    "Replay cache capacity exceeded with active unexpired nonces"
+                )
             self._entries[key] = expires_at
             return True
 
@@ -110,14 +125,85 @@ class ReplayCache:
 
 
 class EventDedupCache:
-    """Thread-safe bounded TTL deduplication cache keyed by (tenantId, eventId)."""
+    """Thread-safe bounded per-target delivery state tracker keyed by ``(tenantId, eventId, target)``.
+
+    Tracks ``in_flight`` and ``completed`` states so failed or overflowed target deliveries
+    remain retryable while completed targets are never duplicated.
+    """
 
     def __init__(self, *, max_entries: int = 20_000, clock=time.monotonic) -> None:
-        self._cache = ReplayCache(max_entries=max_entries, clock=clock)
+        self._max_entries = max_entries
+        self._clock = clock
+        self._entries: OrderedDict[str, tuple[str, float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _evict_expired(self, now: float) -> None:
+        expired = [k for k, (state, exp) in self._entries.items() if state == "completed" and exp <= now]
+        for key in expired:
+            self._entries.pop(key, None)
+
+    def try_claim_target(
+        self,
+        tenant_id: str,
+        event_id: str,
+        target: str,
+        ttl_seconds: float = 3600.0,
+    ) -> TargetDeliveryClaim:
+        """Claim a target for delivery.
+
+        Returns:
+        - ``"claimed"`` if this caller now owns delivery for ``(tenant_id, event_id, target)``.
+        - ``"duplicate"`` if delivery already completed for this target.
+        - ``"in_flight"`` if another delivery attempt is currently executing.
+        """
+        key = f"{tenant_id}:{event_id}:{target}"
+        now = self._clock()
+        expires_at = now + max(1.0, ttl_seconds)
+        with self._lock:
+            self._evict_expired(now)
+            existing = self._entries.get(key)
+            if existing is not None:
+                state, _ = existing
+                if state == "completed":
+                    return "duplicate"
+                if state == "in_flight":
+                    return "in_flight"
+            if len(self._entries) >= self._max_entries:
+                return "capacity"
+            self._entries[key] = ("in_flight", expires_at)
+            return "claimed"
+
+    def mark_completed(
+        self,
+        tenant_id: str,
+        event_id: str,
+        target: str,
+        ttl_seconds: float = 3600.0,
+    ) -> None:
+        """Mark target delivery as durably completed so retries are deduplicated."""
+        key = f"{tenant_id}:{event_id}:{target}"
+        now = self._clock()
+        expires_at = now + max(1.0, ttl_seconds)
+        with self._lock:
+            self._entries[key] = ("completed", expires_at)
+            self._entries.move_to_end(key)
+
+    def mark_failed(self, tenant_id: str, event_id: str, target: str) -> None:
+        """Clear in-flight claim after failed/overflowed delivery so retries can proceed."""
+        key = f"{tenant_id}:{event_id}:{target}"
+        with self._lock:
+            existing = self._entries.get(key)
+            if existing is not None and existing[0] != "completed":
+                self._entries.pop(key, None)
 
     def is_first_seen(self, tenant_id: str, event_id: str, ttl_seconds: float = 3600.0) -> bool:
-        """Return True on first observation of (tenant_id, event_id), False on duplicate."""
-        return self._cache.check_and_record(f"{tenant_id}:{event_id}", ttl_seconds)
+        """Legacy helper: claims and completes a single default target."""
+        claim = self.try_claim_target(tenant_id, event_id, "__default__", ttl_seconds)
+        if claim != "claimed":
+            return False
+        self.mark_completed(tenant_id, event_id, "__default__", ttl_seconds)
+        return True
 
     def clear(self) -> None:
-        self._cache.clear()
+        with self._lock:
+            self._entries.clear()

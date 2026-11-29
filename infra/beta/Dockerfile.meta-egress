@@ -1,0 +1,7 @@
+FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+WORKDIR /app
+COPY --chown=1000:1000 infra/beta/meta-egress-proxy.mjs ./meta-egress-proxy.mjs
+USER 1000:1000
+ENV NODE_ENV=production OC_META_EGRESS_TOKEN_FILE=/run/openconnect-meta/proxy-token
+EXPOSE 8080
+CMD ["node", "meta-egress-proxy.mjs"]

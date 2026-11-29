@@ -41,8 +41,16 @@ public static class HostTaskExecutionServiceCollectionExtensions
 
 internal sealed class ExecutionQueue
 {
-    public ExecutionQueue(OpenConnectTaskExecutionOptions options) => Channel = System.Threading.Channels.Channel.CreateBounded<ExecutionWork>(new BoundedChannelOptions(options.Capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = options.WorkerConcurrency == 1, SingleWriter = false });
+    public ExecutionQueue(OpenConnectTaskExecutionOptions options)
+    {
+        Channel = System.Threading.Channels.Channel.CreateBounded<ExecutionWork>(new BoundedChannelOptions(options.Capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = options.WorkerConcurrency == 1, SingleWriter = false });
+        Slots = new SemaphoreSlim(options.Capacity, options.Capacity);
+    }
     public Channel<ExecutionWork> Channel { get; }
+    public SemaphoreSlim Slots { get; }
+    public object AdmissionGate { get; } = new();
+    public CancellationTokenSource Shutdown { get; } = new();
+    public bool Closing { get; set; }
 }
 
 internal sealed record ExecutionWork(HostTaskExecution Input, TaskRecord Record, CancellationTokenSource Cancellation);

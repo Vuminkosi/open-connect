@@ -1,12 +1,20 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /repo
-COPY Directory.Build.props Directory.Packages.props global.json ./
+COPY Directory.Build.props Directory.Packages.props global.json dotnet-tools.json docfx.json ./
 COPY build/supported-frameworks.props build/supported-frameworks.props
 COPY src/ src/
 COPY site/OpenConnect.Docs/ site/OpenConnect.Docs/
 COPY site/OpenConnect.Docs.AssistantHost/ site/OpenConnect.Docs.AssistantHost/
-RUN dotnet restore site/OpenConnect.Docs/OpenConnect.Docs.csproj --locked-mode \
+RUN dotnet tool restore --tool-manifest dotnet-tools.json \
+    && for project in src/*/*.csproj; do \
+        case "$project" in src/OpenConnect.WorkerHosts.*/*|src/OpenConnect.LiveUI.Compiler/*) continue ;; esac; \
+        dotnet restore "$project" --locked-mode || exit 1; \
+    done \
+    && dotnet tool run docfx metadata docfx.json \
+    && test -s site/OpenConnect.Docs/generated/api/v1/OpenConnect.Abstractions.AgentId.yml \
+    && dotnet restore site/OpenConnect.Docs/OpenConnect.Docs.csproj --locked-mode \
     && dotnet publish site/OpenConnect.Docs/OpenConnect.Docs.csproj -c Release --no-restore -o /out \
+    && test -s /out/generated/api/v1/OpenConnect.Abstractions.AgentId.yml \
     && dotnet restore site/OpenConnect.Docs.AssistantHost/OpenConnect.Docs.AssistantHost.csproj --locked-mode \
     && dotnet publish site/OpenConnect.Docs.AssistantHost/OpenConnect.Docs.AssistantHost.csproj -c Release --no-restore -o /out-assistant
 

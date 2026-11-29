@@ -12,7 +12,8 @@ RUN uv sync --locked --no-dev --extra cloud-inference --no-install-project
 FROM python:3.12-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home inference
+    && useradd --system --uid 10001 --no-create-home inference \
+    && mkdir -p /models && chown 10001:10001 /models
 COPY --from=dependencies /app/workers/inference/.venv /app/workers/inference/.venv
 COPY --chown=inference:inference workers/inference/src/ /app/workers/inference/src/
 WORKDIR /app/workers/inference

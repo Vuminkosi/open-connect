@@ -14,7 +14,8 @@ function fixture() {
     const keyring = createFingerprintKeyring({ activeKeyId: 'key', keys: [{ id: 'key', key: Buffer.alloc(32, 7) }] });
     const controlPlane = {
         findInferenceFingerprintKey: async () => { calls.push('lookup'); return { status: 'not_found' }; },
-        inspectInference: async (_, __, messages, keyId, fingerprint) => { calls.push('privacy'); observedMessages = messages;
+        inspectInference: async (_, __, messages, keyId, fingerprint, _signal, _traceparent, modelId) => { calls.push('privacy'); observedMessages = messages;
+            assert.equal(modelId, 'registry/model-a');
             assert.equal(keyId, 'key'); privacyFingerprint = fingerprint; return { allowed: true, code: 'allowed' }; },
         reserveInference: async (_, input) => { calls.push('reserve'); assert.equal(input.fingerprint, privacyFingerprint);
             assert.equal(input.reservedTokens, 27); return { status: 'reserved', reservationId: id }; },
@@ -49,6 +50,29 @@ test('inspects the same messages before quoting, reserving and claiming the boun
         for (const bytes of Object.values(f.quoteBuffers())) assert.ok(bytes.every(value => value === 0));
         for (const bytes of Object.values(f.dispatchBuffers())) assert.ok(bytes.every(value => value === 0));
     } finally { f.keyring.dispose(); }
+});
+
+test('stream preference fingerprints the original request and binds a buffered worker payload', async () => {
+    const f = fixture();
+    const value = envelope(); value.input.stream = true;
+    const body = Buffer.from(JSON.stringify(value));
+    const expected = f.keyring.compute('key', { tenantId: identity.tenantId, applicationId: identity.applicationId,
+        capability: 'inference.chat', method: 'POST', route: '/cloud/v1/inference/chat', mediaType: 'application/json', body });
+    const inspect = f.controlPlane.inspectInference;
+    f.controlPlane.inspectInference = async (...args) => {
+        assert.equal(args[4], expected.toString('base64'));
+        return inspect(...args);
+    };
+    const dispatch = async ({ payload, key }) => {
+        assert.equal(JSON.parse(payload.toString()).input.stream, false);
+        assert.equal(createHmac('sha256', key).update(payload).digest('base64'), claimProof);
+        return { status: 'test_dispatched' };
+    };
+    let claimProof;
+    const claim = f.controlPlane.claimInference;
+    f.controlPlane.claimInference = async (...args) => { claimProof = args[2].workerPayloadFingerprint; return claim(...args); };
+    try { assert.deepEqual(await f.run(body, { dispatch }), { status: 'test_dispatched' }); }
+    finally { expected.fill(0); f.keyring.dispose(); }
 });
 
 test('invalid requests, privacy denial and invalid quotes never reserve or claim', async () => {

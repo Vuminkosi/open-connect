@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import { createMetaEgressProxy } from './meta-egress-proxy.mjs';
+
+const token = 'a'.repeat(40);
+const auth = 'Basic ' + Buffer.from('openconnect:' + token).toString('base64');
+const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const close = server => new Promise(resolve => server.close(resolve));
+
+function connect(port, target, authorization) {
+    return new Promise((resolve, reject) => {
+        const request = http.request({ host: '127.0.0.1', port, method: 'CONNECT', path: target,
+            headers: { host: target, ...(authorization ? { 'proxy-authorization': authorization } : {}) } });
+        request.on('connect', (response, socket, head) => resolve({ response, socket, head }));
+        request.on('error', reject);
+        request.end();
+    });
+}
+
+test('Meta egress relay requires a secret and forbids unapproved destinations', async () => {
+    assert.throws(() => createMetaEgressProxy({ token: 'short' }));
+    let dials = 0;
+    const upstream = net.createServer(socket => socket.pipe(socket));
+    await listen(upstream);
+    const proxy = createMetaEgressProxy({ token, dial: () => { dials++; return net.connect(upstream.address().port, '127.0.0.1'); } });
+    await listen(proxy);
+    try {
+        for (const [target, credential, status] of [
+            ['api.meta.ai:443', undefined, 407], ['api.meta.ai:443', 'Basic invalid', 407],
+            ['example.com:443', auth, 403], ['api.meta.ai:444', auth, 403], ['api.meta.ai.evil:443', auth, 403],
+        ]) {
+            const result = await connect(proxy.address().port, target, credential);
+            assert.equal(result.response.statusCode, status);
+            result.socket.destroy();
+        }
+        assert.equal(dials, 0);
+        const result = await connect(proxy.address().port, 'api.meta.ai:443', auth);
+        assert.equal(result.response.statusCode, 200);
+        const reply = new Promise(resolve => result.socket.once('data', resolve));
+        result.socket.write('encrypted-fixture');
+        assert.equal((await reply).toString(), 'encrypted-fixture');
+        result.socket.destroy();
+        assert.equal(dials, 1);
+    } finally { await close(proxy); await close(upstream); }
+});

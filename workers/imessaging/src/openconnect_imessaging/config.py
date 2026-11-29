@@ -67,6 +67,8 @@ class Settings:
     signing_key: bytes | None = None
     rotation_keys: dict[str, bytes] = field(default_factory=dict)
     nats_url: str = DEFAULT_NATS_URL
+    nats_user: str | None = None
+    nats_password: str | None = None
     nats_required: bool = False
     push_mode: str = "disabled"
     relay_enabled: bool = False
@@ -107,6 +109,8 @@ class Settings:
             signing_key=signing_key,
             rotation_keys=rotation_keys,
             nats_url=os.environ.get("OPENCONNECT_NATS_URL", DEFAULT_NATS_URL),
+            nats_user=os.environ.get("OC_IMESSAGING_NATS_USER") or None,
+            nats_password=os.environ.get("OC_IMESSAGING_NATS_PASSWORD") or None,
             nats_required=_env_bool("OC_IMESSAGING_NATS_REQUIRED", False),
             push_mode=push_mode,
             relay_enabled=relay_enabled,

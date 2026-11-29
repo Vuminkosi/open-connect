@@ -165,6 +165,16 @@ public sealed class CloudInferenceClaimPostgresTests
             var attempts = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => consumption.ConsumeAsync(id, firstClaim.ClaimId!.Value, deploymentId, new byte[32], default)));
             Assert.Single(attempts, x => x.Status == "consumed" && x.ReservedTokens == 5 && x.ModelId == "registry/model-a" && x.ModelRevision == "revision-1" && x.ModelDigest == "sha256:" + new string('a', 64));
             Assert.Equal(9, attempts.Count(x => x.Status == "already_consumed" && x.ReservedTokens is null && x.ModelId is null && x.ModelRevision is null && x.ModelDigest is null));
+            var reconciliation = new EfCloudInferenceReconciliationReader(factory);
+            var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
+            Assert.DoesNotContain(await reconciliation.ReadUnknownAsync(null, 100, cutoff, default), x => x.ReservationId == id);
+            await using (var db = await factory.CreateDbContextAsync())
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cloud.quota_reservations SET \"ExpiresAt\" = {cutoff.AddMinutes(-5)} WHERE \"Id\" = {id}");
+            var unknown = await reconciliation.ReadUnknownAsync(null, 100, cutoff, default);
+            Assert.Contains(unknown, x => x.ReservationId == id && x.ClaimId == firstClaim.ClaimId &&
+                x.TenantId == tenant.Id && x.ApplicationId == app.Id && x.DeploymentId == deploymentId && x.ReservedTokens == 5);
+            await using (var db = await factory.CreateDbContextAsync())
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cloud.quota_reservations SET \"ExpiresAt\" = {now.AddMinutes(5)} WHERE \"Id\" = {id}");
             var claimFirst = await Reserve();
             await using (var reservationBlocker = await factory.CreateDbContextAsync())
             {
@@ -196,6 +206,7 @@ public sealed class CloudInferenceClaimPostgresTests
             var completions = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => settlement.SettleAsync(id, firstClaim.ClaimId.Value, deploymentId, new(2, 1), default)));
             Assert.Single(completions, x => x == "completed");
             Assert.Equal(9, completions.Count(x => x == "already_completed"));
+            Assert.DoesNotContain(await reconciliation.ReadUnknownAsync(null, 100, cutoff, default), x => x.ReservationId == id);
             Assert.Equal("conflict", await settlement.SettleAsync(id, firstClaim.ClaimId.Value, deploymentId, new(1, 2), default));
             Assert.True(await access.IsClaimAllowedAsync(machine, id, firstClaim.ClaimId.Value, default));
             Assert.False(await outputEvidence.AppendForCompletedAsync(machine with { CredentialId = Guid.NewGuid() }, outputRequestId, id, firstClaim.ClaimId.Value, "allowed", outputTrace, default));
@@ -217,6 +228,104 @@ public sealed class CloudInferenceClaimPostgresTests
                 await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cloud.inference_token_observations SET \"InputTokens\" = 0 WHERE \"ReservationId\" = {id}"));
             }
             await VerifyGatewayApiAsync(factory, owner, tenant.Id, app.Id, now);
+            // Meta approval is separate from the model allowlist and is rechecked before consumption and output access.
+            var metaId = Guid.NewGuid();
+            var metaReference = "meta-" + Guid.NewGuid().ToString("N");
+            var metaMatch = new CloudInferenceDeploymentMatch(metaReference, "region-a", CloudExternalInferenceApprovals.MetaContract, "revision-1", "sha256:" + new string('a', 64));
+            await using (var db = await factory.CreateDbContextAsync())
+            {
+                db.WorkerDeployments.Add(new CloudWorkerDeployment { Id = metaId, CapabilityId = "inference.chat", EndpointReference = metaReference,
+                    Transport = "https-mtls", Region = "region-a", ContractVersion = CloudExternalInferenceApprovals.MetaContract, ModelId = CloudExternalInferenceApprovals.MetaModel,
+                    ModelRevision = "revision-1", ModelDigest = "sha256:" + new string('a', 64), ImageDigest = "sha256:" + new string('b', 64),
+                    Enabled = true, ConcurrencyLimit = 2 });
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal("succeeded", (await policies.PutAsync(owner, tenant.Id, ["registry/model-a", CloudExternalInferenceApprovals.MetaModel], 5, default)).Status);
+            var metaReservation = await Reserve();
+            Task<CloudExecutionClaimResult> ClaimMeta() => claims.ClaimAsync(credential, tenant.Id, app.Id, metaReservation, "inference.chat", "key",
+                new byte[32], null, default, workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+            Assert.Equal("unavailable", (await ClaimMeta()).Status);
+            var approvals = new CloudExternalInferenceApprovals(factory, TimeProvider.System);
+            Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
+                CloudExternalInferenceApprovals.MetaModel, true, 0, default)).Status);
+            Assert.Equal("unavailable", (await ClaimMeta()).Status);
+            Guid metaRequest;
+            await using (var db = await factory.CreateDbContextAsync()) metaRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == metaReservation)).RequestId;
+            var externalEvidence = new CloudExternalInferencePrivacyEvidence(factory, TimeProvider.System);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", Enumerable.Repeat((byte)1, 32).ToArray(), "allowed", new string('a', 32), default);
+            Assert.Equal("unavailable", (await ClaimMeta()).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "privacy_blocked", new string('a', 32), default);
+            Assert.Equal("unavailable", (await ClaimMeta()).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+            await privacyEvidence.AppendAsync(machine, metaRequest, "key", new byte[32], "allowed", new string('b', 32), default);
+            Assert.Equal("unavailable", (await ClaimMeta()).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('b', 32), default);
+            var metaClaim = await ClaimMeta();
+            Assert.Equal("claimed", metaClaim.Status);
+            Assert.True(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId!.Value, default));
+            Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
+                CloudExternalInferenceApprovals.MetaModel, false, 1, default)).Status);
+            Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
+            Assert.Equal("unavailable", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
+            Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
+                CloudExternalInferenceApprovals.MetaModel, true, 2, default)).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "privacy_blocked", new string('b', 32), default);
+            Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
+            Assert.Equal("unavailable", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('b', 32), default);
+            Assert.Equal("consumed", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
+            if (Environment.GetEnvironmentVariable("OC_RUN_PYTHON_BOUNDARY_TESTS") == "1")
+            {
+                var executionReservation = await Reserve();
+                Guid executionRequest;
+                await using (var db = await factory.CreateDbContextAsync()) executionRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == executionReservation)).RequestId;
+                await externalEvidence.AppendAsync(machine, executionRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+                var payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    schemaVersion = "openconnect.cloud.inference.worker/v1", requestId = executionRequest,
+                    modelId = CloudExternalInferenceApprovals.MetaModel,
+                    input = new { messages = new[] { new { role = "user", content = "fixture" } }, maxTokens = 4, stream = false }
+                });
+                var proof = HMACSHA256.HashData(new byte[32], payload);
+                var executionClaim = await claims.ClaimAsync(credential, tenant.Id, app.Id, executionReservation, "inference.chat", "key", new byte[32], null, default,
+                    workerPayloadFingerprint: proof, inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+                Assert.Equal("claimed", executionClaim.Status);
+                await VerifyPythonExecutionEndpointAsync(factory, executionReservation, executionClaim.ClaimId!.Value, metaId, payload);
+                await using var executionDb = await factory.CreateDbContextAsync();
+                Assert.Equal(3, (await executionDb.QuotaReservations.SingleAsync(x => x.Id == executionReservation)).Actual);
+                Assert.Equal(3, (await executionDb.UsageRecords.SingleAsync(x => x.ReservationId == executionReservation)).Quantity);
+            }
+            var unknownReservation = await Reserve();
+            Guid unknownRequest;
+            await using (var db = await factory.CreateDbContextAsync()) unknownRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == unknownReservation)).RequestId;
+            await externalEvidence.AppendAsync(machine, unknownRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+            var unknownClaim = await claims.ClaimAsync(credential, tenant.Id, app.Id, unknownReservation, "inference.chat", "key", new byte[32], null, default,
+                workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+            Assert.Equal("claimed", unknownClaim.Status);
+            Assert.Equal("consumed", (await consumption.ConsumeAsync(unknownReservation, unknownClaim.ClaimId!.Value, metaId, new byte[32], default)).Status);
+            Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
+                CloudExternalInferenceApprovals.MetaModel, false, 3, default)).Status);
+            Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
+            var observation = new CloudInferenceTokenObservation(factory);
+            Assert.Equal("unavailable", await observation.ObserveAsync(metaReservation, metaClaim.ClaimId.Value, Guid.NewGuid(), new(2, 1), default));
+            Assert.Equal("overage_requires_reconciliation", await observation.ObserveAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new(4, 2), default));
+            await VerifyObservationEndpointAsync(factory, metaReservation, metaClaim.ClaimId.Value, metaId);
+            Assert.Equal("already_observed", await observation.ObserveAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new(2, 1), default));
+            Assert.Equal("conflict", await observation.ObserveAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new(1, 1), default));
+            var recovery = new CloudInferenceObservedRecovery(factory, TimeProvider.System);
+            Assert.Equal(0, await recovery.RecoverExpiredAsync(default));
+            await using (var db = await factory.CreateDbContextAsync())
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cloud.quota_reservations SET \"ExpiresAt\" = {DateTimeOffset.UtcNow.AddMinutes(-10)} WHERE \"Id\" IN ({metaReservation}, {unknownReservation})");
+            var recovered = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => recovery.RecoverExpiredAsync(default)));
+            Assert.Equal(1, recovered.Sum());
+            Assert.Equal(0, await recovery.RecoverExpiredAsync(default));
+            await using (var db = await factory.CreateDbContextAsync())
+            {
+                Assert.Equal(3, (await db.QuotaReservations.SingleAsync(x => x.Id == metaReservation)).Actual);
+                Assert.Equal(1, await db.ExecutionCompletions.CountAsync(x => x.ReservationId == metaReservation));
+                Assert.Null((await db.QuotaReservations.SingleAsync(x => x.Id == unknownReservation)).FinalizedAt);
+                Assert.False(await db.ExecutionCompletions.AnyAsync(x => x.ReservationId == unknownReservation));
+            }
             // A legacy full-charge completion cannot finalize inference without token evidence and consumption.
             var forged = await Claim(atCapacity, "registry/model-a");
             Assert.Equal("claimed", forged.Status);
@@ -236,6 +345,124 @@ public sealed class CloudInferenceClaimPostgresTests
             await db.SaveChangesAsync();
         }
     }
+    private static async Task VerifyPythonExecutionEndpointAsync(IDbContextFactory<CloudControlPlaneDbContext> factory,
+        Guid reservationId, Guid claimId, Guid deploymentId, byte[] payload)
+    {
+        using var server = Certificate(false); using var worker = Certificate(true); using var other = Certificate(true);
+        var trust = new CloudWorkerClientTrust([new(deploymentId, Convert.ToHexString(worker.GetCertHash(HashAlgorithmName.SHA256)))], null);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(server, https =>
+        {
+            https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+            https.ClientCertificateValidation = (_, _, _) => true;
+        })));
+        builder.Services.AddSingleton(factory); builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddScoped<ICloudInferenceConsumptionStore, EfCloudInferenceConsumptionStore>();
+        builder.Services.AddScoped<CloudInferenceConsumptionService>();
+        builder.Services.AddScoped<ICloudInferenceTokenSettlementStore, EfCloudInferenceTokenSettlementStore>();
+        builder.Services.AddScoped<CloudInferenceTokenSettlement>();
+        builder.Services.AddScoped<CloudInferenceTokenObservation>();
+        await using var host = builder.Build();
+        host.MapCloudInferenceConsumption(trust, true); host.MapCloudInferenceTokenSettlement(trust, true);
+        await host.StartAsync();
+        var address = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        await VerifyPythonObservationAsync(address, server, worker, other, reservationId, claimId, payload);
+    }
+    private static async Task VerifyObservationEndpointAsync(IDbContextFactory<CloudControlPlaneDbContext> factory,
+        Guid reservationId, Guid claimId, Guid deploymentId)
+    {
+        using var server = Certificate(false);
+        using var worker = Certificate(true);
+        using var other = Certificate(true);
+        var trust = new CloudWorkerClientTrust([new(deploymentId, Convert.ToHexString(worker.GetCertHash(HashAlgorithmName.SHA256)))], null);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(server, https =>
+        {
+            https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
+            https.ClientCertificateValidation = (_, _, _) => true;
+        })));
+        builder.Services.AddSingleton(factory);
+        builder.Services.AddScoped<CloudInferenceTokenObservation>();
+        await using var host = builder.Build();
+        host.MapCloudInferenceTokenSettlement(trust, true);
+        await host.StartAsync();
+        var address = new Uri(host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+        using var authorized = Client(address, server, worker);
+        using var unauthorized = Client(address, server, other);
+        var path = $"/cloud/internal/v1/inference/quota/reservations/{reservationId:D}/claims/{claimId:D}/observation";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthorized.PostAsJsonAsync(path, new CloudInferenceTokenUsage(2, 1))).StatusCode);
+        if (Environment.GetEnvironmentVariable("OC_RUN_PYTHON_BOUNDARY_TESTS") == "1")
+            await VerifyPythonObservationAsync(address, server, worker, other, reservationId, claimId);
+        var accepted = await authorized.PostAsJsonAsync(path, new CloudInferenceTokenUsage(2, 1));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal("no-store", accepted.Headers.CacheControl?.ToString());
+        Assert.Contains("observed", await accepted.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, (await authorized.PostAsJsonAsync(path, new CloudInferenceTokenUsage(2, 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await authorized.PostAsJsonAsync(path, new CloudInferenceTokenUsage(1, 1))).StatusCode);
+    }
+
+    private static async Task VerifyPythonObservationAsync(Uri address, X509Certificate2 server, X509Certificate2 worker,
+        X509Certificate2 other, Guid reservationId, Guid claimId, byte[]? payload = null)
+    {
+        var python = Environment.GetEnvironmentVariable("OC_TEST_PYTHON_EXECUTABLE") ?? throw new InvalidOperationException("Python executable is required.");
+        var source = Environment.GetEnvironmentVariable("OC_TEST_INFERENCE_SOURCE") ?? throw new InvalidOperationException("Inference source path is required.");
+        var directory = Path.Combine(Path.GetTempPath(), "oc-python-observation-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var caPath = Path.Combine(directory, "ca.pem");
+            var certificatePath = Path.Combine(directory, "worker.pem");
+            var keyPath = Path.Combine(directory, "worker-key.pem");
+            var otherCertificatePath = Path.Combine(directory, "other.pem");
+            var otherKeyPath = Path.Combine(directory, "other-key.pem");
+            await File.WriteAllTextAsync(caPath, server.ExportCertificatePem());
+            await File.WriteAllTextAsync(certificatePath, worker.ExportCertificatePem());
+            await File.WriteAllTextAsync(otherCertificatePath, other.ExportCertificatePem());
+            using (var key = worker.GetRSAPrivateKey()!) await File.WriteAllTextAsync(keyPath, key.ExportPkcs8PrivateKeyPem());
+            using (var key = other.GetRSAPrivateKey()!) await File.WriteAllTextAsync(otherKeyPath, key.ExportPkcs8PrivateKeyPem());
+            const string observationScript = "import os;from pathlib import Path;from openconnect_inference.cloud_consumption import CloudConsumptionClient as C;" +
+                "a=os.environ;mk=lambda cert,key:C(a['OC_TEST_ORIGIN'],Path(a['OC_TEST_CA']),Path(a[cert]),Path(a[key]));" +
+                "x=mk('OC_TEST_CERT','OC_TEST_KEY');y=mk('OC_TEST_OTHER_CERT','OC_TEST_OTHER_KEY');" +
+                "assert not y.observe(a['OC_TEST_RESERVATION'],a['OC_TEST_CLAIM'],2,1);" +
+                "assert x.observe(a['OC_TEST_RESERVATION'],a['OC_TEST_CLAIM'],2,1);" +
+                "assert x.observe(a['OC_TEST_RESERVATION'],a['OC_TEST_CLAIM'],2,1);" +
+                "assert not x.observe(a['OC_TEST_RESERVATION'],a['OC_TEST_CLAIM'],1,1)";
+            const string executionScript = "import os,json,base64;from pathlib import Path;from openconnect_inference.cloud_consumption import CloudConsumptionClient as C;" +
+                "from openconnect_inference.cloud_execution import execute_claimed;from openconnect_inference.cloud_meta_runtime import MetaRuntime;" +
+                "import openconnect_inference.cloud as cloud;a=os.environ;" +
+                "cloud.post_json=lambda **k:{'model':'muse-spark-1.3','choices':[{'finish_reason':'length','message':{'content':''}}],'usage':{'prompt_tokens':1,'completion_tokens':2,'total_tokens':3}};" +
+                "client=C(a['OC_TEST_ORIGIN'],Path(a['OC_TEST_CA']),Path(a['OC_TEST_CERT']),Path(a['OC_TEST_KEY']));" +
+                "runtime=MetaRuntime(origin='https://api.meta.ai/v1',api_key='fixture',model_id='muse-spark-1.3',model_revision='revision-1',model_digest='sha256:'+'a'*64,input_bound=1,timeout_seconds=5);" +
+                "envelope={'schemaVersion':'openconnect.cloud.worker.inference/v1','reservationId':a['OC_TEST_RESERVATION'],'claimId':a['OC_TEST_CLAIM'],'payload':a['OC_TEST_PAYLOAD'],'key':base64.b64encode(bytes(32)).decode()};" +
+                "assert execute_claimed(json.dumps(envelope).encode(),runtime,client) is None";
+            var start = new System.Diagnostics.ProcessStartInfo(python)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            start.ArgumentList.Add("-c"); start.ArgumentList.Add(payload is null ? observationScript : executionScript);
+            start.Environment["PYTHONPATH"] = source;
+            start.Environment["OC_TEST_ORIGIN"] = address.ToString(); start.Environment["OC_TEST_CA"] = caPath;
+            start.Environment["OC_TEST_CERT"] = certificatePath; start.Environment["OC_TEST_KEY"] = keyPath;
+            start.Environment["OC_TEST_OTHER_CERT"] = otherCertificatePath; start.Environment["OC_TEST_OTHER_KEY"] = otherKeyPath;
+            start.Environment["OC_TEST_RESERVATION"] = reservationId.ToString("D"); start.Environment["OC_TEST_CLAIM"] = claimId.ToString("D");
+            if (payload is not null) start.Environment["OC_TEST_PAYLOAD"] = Convert.ToBase64String(payload);
+            using var process = System.Diagnostics.Process.Start(start)!;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try
+            {
+                var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+                var error = await process.StandardError.ReadToEndAsync(timeout.Token);
+                await process.WaitForExitAsync(timeout.Token);
+                Assert.True(process.ExitCode == 0, output + error);
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static async Task VerifyGatewayApiAsync(IDbContextFactory<CloudControlPlaneDbContext> factory, CloudSubject owner, Guid tenantId, Guid appId, DateTimeOffset now)
     {
         var credentials = new CloudCredentialService(new EfCloudCredentialStore(factory), TimeProvider.System);
@@ -264,6 +491,7 @@ public sealed class CloudInferenceClaimPostgresTests
         builder.Services.AddSingleton(new CloudInferencePrivacyService(new RulesSecurityDetector()));
         builder.Services.AddSingleton(new CloudInferenceOutputPrivacyService(new RulesSecurityDetector()));
         builder.Services.AddScoped<ICloudInferenceOutputEvidenceStore, EfCloudInferenceOutputEvidenceStore>();
+        builder.Services.AddScoped<CloudExternalInferencePrivacyEvidence>();
         builder.Services.AddScoped<ICloudInferenceAccessStore, EfCloudInferenceAccessStore>();
         var evidence = new SwitchableInferenceEvidence(new EfCloudInferencePrivacyEvidenceStore(factory, TimeProvider.System));
         builder.Services.AddSingleton<ICloudInferencePrivacyEvidenceStore>(evidence);
@@ -291,6 +519,14 @@ public sealed class CloudInferenceClaimPostgresTests
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/cloud/internal/v1/inference/privacy", new { messages = new[] { new { role = "user", content = "hello" } } })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Inspect(client, "{\"messages\":[{\"role\":\"user\",\"content\":\"x\",\"Content\":\"y\"}]}" )).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Inspect(client, "{\"messages\":[{\"role\":\"user\",\"content\":\"hello world\"}]}" )).StatusCode);
+        var externalId = Guid.NewGuid();
+        Assert.Equal(HttpStatusCode.OK, (await Inspect(client, "{\"messages\":[{\"role\":\"user\",\"content\":\"hello world\"}],\"modelId\":\"muse-spark-1.3\"}", externalId)).StatusCode);
+        await using (var db = await factory.CreateDbContextAsync())
+            Assert.Equal(1, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM cloud.external_inference_privacy_evidence WHERE \"RequestId\" = {externalId} AND \"Outcome\" = 'allowed'").SingleAsync());
+        var nodeExternalId = Guid.NewGuid();
+        await VerifyNodeMetaPrivacyAsync(address, server, gateway, issued.Secret!, nodeExternalId);
+        await using (var db = await factory.CreateDbContextAsync())
+            Assert.Equal(1, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM cloud.external_inference_privacy_evidence WHERE \"RequestId\" = {nodeExternalId} AND \"Outcome\" = 'allowed' AND \"ModelId\" = 'muse-spark-1.3'").SingleAsync());
         Assert.Equal(HttpStatusCode.Forbidden, (await Inspect(client, "{\"messages\":[{\"role\":\"user\",\"content\":\"person@\"},{\"role\":\"assistant\",\"content\":\"example.test\"}]}" )).StatusCode);
         evidence.Fail = true;
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Inspect(client, "{\"messages\":[{\"role\":\"user\",\"content\":\"hello world\"}]}" )).StatusCode);
@@ -360,6 +596,21 @@ public sealed class CloudInferenceClaimPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(accessPath)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync($"/cloud/internal/v1/inference/quota/fingerprint-key/{requestId:D}")).StatusCode);
     }
+    private static async Task VerifyNodeMetaPrivacyAsync(Uri address, X509Certificate2 server, X509Certificate2 gateway, string credential, Guid requestId)
+    {
+        const string script = "const m=await import(process.env.OC_TEST_MODULE);const c=m.createCloudAuthorizationClient({origin:process.env.OC_TEST_ORIGIN,ca:process.env.OC_TEST_CA,certificate:process.env.OC_TEST_CERT,privateKey:process.env.OC_TEST_KEY});const r=await c.inspectInference(process.env.OC_TEST_CREDENTIAL,process.env.OC_TEST_REQUEST,[{role:'user',content:'safe fixture'}],'key',Buffer.alloc(32).toString('base64'),undefined,undefined,'muse-spark-1.3');process.stdout.write(r.code);";
+        var start = new System.Diagnostics.ProcessStartInfo("node") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("--input-type=module"); start.ArgumentList.Add("-e"); start.ArgumentList.Add(script);
+        start.Environment["OC_TEST_MODULE"] = new Uri(Path.Combine(AppContext.BaseDirectory, "gateway", "control-plane.mjs")).AbsoluteUri;
+        start.Environment["OC_TEST_ORIGIN"] = address.ToString(); start.Environment["OC_TEST_CA"] = server.ExportCertificatePem(); start.Environment["OC_TEST_CERT"] = gateway.ExportCertificatePem();
+        using var privateKey = gateway.GetRSAPrivateKey()!;
+        start.Environment["OC_TEST_KEY"] = privateKey.ExportPkcs8PrivateKeyPem(); start.Environment["OC_TEST_CREDENTIAL"] = credential; start.Environment["OC_TEST_REQUEST"] = requestId.ToString("D");
+        using var process = System.Diagnostics.Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var output = await process.StandardOutput.ReadToEndAsync(timeout.Token); var errors = await process.StandardError.ReadToEndAsync(timeout.Token);
+        await process.WaitForExitAsync(timeout.Token); Assert.True(process.ExitCode == 0, errors); Assert.Equal("allowed", output);
+    }
+
     private static async Task VerifyNodeOutputPrivacyAsync(Uri address, X509Certificate2 server, X509Certificate2 gateway, string credential, Guid requestId, Guid reservationId, Guid claimId)
     {
         const string script = "const m=await import(process.env.OC_TEST_MODULE);const c=m.createCloudAuthorizationClient({origin:process.env.OC_TEST_ORIGIN,ca:process.env.OC_TEST_CA,certificate:process.env.OC_TEST_CERT,privateKey:process.env.OC_TEST_KEY});const x=JSON.parse(process.env.OC_TEST_DATA);const a=await c.inspectInferenceOutput(process.env.OC_TEST_CREDENTIAL,x.requestId,x.reservationId,x.claimId,'safe');const b=await c.inspectInferenceOutput(process.env.OC_TEST_CREDENTIAL,x.requestId,x.reservationId,x.claimId,'person@example.test');const access=await c.verifyInferenceClaim(process.env.OC_TEST_CREDENTIAL,x.reservationId,x.claimId);process.stdout.write(JSON.stringify([a.code,b.code,access]));";

@@ -6,6 +6,7 @@ using OpenConnect.Core;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
+using OpenConnect.Persistence.EFCore.Outbox;
 using OpenConnect.Transport.Nats;
 using OpenConnect.WorkerHosts.Outbox;
 
@@ -39,9 +40,7 @@ builder.Services.AddOpenConnectEntityFramework<OpenConnectDbContext>(ef =>
 var natsUrl = builder.Configuration.GetValue<string>($"{OutboxWorkerOptions.SectionName}:NatsUrl") ?? "nats://localhost:4222";
 builder.Services.AddSingleton(_ => new NatsJetStreamPublisher(natsUrl, "openconnect-outbox-host"));
 builder.Services.AddSingleton<IJetStreamPublisher>(services => services.GetRequiredService<NatsJetStreamPublisher>());
-builder.Services.AddSingleton(services => new NatsPublisher(services.GetRequiredService<IJetStreamPublisher>()));
-builder.Services.AddScoped<IOutboxRelaySource, OutboxStoreRelaySource>();
-builder.Services.AddScoped<OutboxRelay>();
+builder.Services.AddSingleton<ICommittedOutboxPublisher, CommittedOutboxPublisher>();
 builder.Services.AddHostedService<OutboxDispatcherService>();
 
 var host = builder.Build();

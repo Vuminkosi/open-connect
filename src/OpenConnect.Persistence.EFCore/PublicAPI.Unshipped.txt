@@ -67,6 +67,110 @@ OpenConnect.Persistence.EFCore.Context.OpenConnectModelCacheKeyFactory
 OpenConnect.Persistence.EFCore.Context.OpenConnectModelCacheKeyFactory.Create(Microsoft.EntityFrameworkCore.DbContext! context, bool designTime) -> object!
 OpenConnect.Persistence.EFCore.Context.OpenConnectModelCacheKeyFactory.OpenConnectModelCacheKeyFactory() -> void
 OpenConnect.Persistence.EFCore.DependencyInjection.OpenConnectEfServiceCollectionExtensions
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ApplicationId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ApplicationId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ContentSha256.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ContentSha256.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ContentType.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ContentType.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.CreatedAtUtc.get -> System.DateTime
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.CreatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.DocumentEntity() -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.DocumentId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.DocumentId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.FileName.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.FileName.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.OwnerPrincipalId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.OwnerPrincipalId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ReasonCode.get -> string?
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.ReasonCode.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.SizeBytes.get -> long
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.SizeBytes.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.State.get -> int
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.State.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.StorageObjectId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.StorageObjectId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.StorageVersionId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.StorageVersionId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.TransitionVersion.get -> long
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.TransitionVersion.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.UpdatedAtUtc.get -> System.DateTime
+OpenConnect.Persistence.EFCore.Documents.DocumentEntity.UpdatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ApplicationId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ApplicationId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.AttemptCount.get -> int
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.AttemptCount.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.CreatedAtUtc.get -> System.DateTime
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.CreatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.DocumentId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.DocumentId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.DocumentJobEntity() -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.IdempotencyKey.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.IdempotencyKey.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.JobId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.JobId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseExpiresAtUtc.get -> System.DateTime?
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseExpiresAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseOwner.get -> string?
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseOwner.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OperationKind.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OperationKind.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OwnerPrincipalId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OwnerPrincipalId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ReasonCode.get -> string?
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ReasonCode.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.RequestFingerprint.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.RequestFingerprint.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ResultId.get -> string?
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ResultId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.State.get -> int
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.State.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.TransitionVersion.get -> long
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.TransitionVersion.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.UpdatedAtUtc.get -> System.DateTime
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.UpdatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentModelBuilderExtensions
+OpenConnect.Persistence.EFCore.Documents.DocumentPersistenceServiceCollectionExtensions
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ApplicationId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ApplicationId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.CitationsJson.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.CitationsJson.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ContentSha256.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ContentSha256.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.CreatedAtUtc.get -> System.DateTime
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.CreatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.DocumentId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.DocumentId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.DocumentResultEntity() -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.JobId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.JobId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.OwnerPrincipalId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.OwnerPrincipalId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.PayloadJson.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.PayloadJson.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ResultId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.ResultId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.Visibility.get -> int
+OpenConnect.Persistence.EFCore.Documents.DocumentResultEntity.Visibility.set -> void
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.CreateDocumentAsync(OpenConnect.Abstractions.Documents.DocumentRecord! record, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentRecord!>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.EfDocumentServiceStore(TContext! context) -> void
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.GetDocumentAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentRecord?>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.GetJobAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! jobId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentJobRecord?>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.GetResultAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! resultId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentResultRecord?>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.SaveResultAsync(OpenConnect.Abstractions.Documents.DocumentResultRecord! result, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentResultRecord!>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.SubmitJobAsync(OpenConnect.Abstractions.Documents.DocumentJobRecord! job, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome!>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.TryTransitionDocumentAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, long expectedTransitionVersion, OpenConnect.Abstractions.Documents.DocumentLifecycleState nextState, string? storageObjectId, string? storageVersionId, string? reasonCode, System.DateTimeOffset updatedAtUtc, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+OpenConnect.Persistence.EFCore.Documents.EfDocumentServiceStore<TContext>.TryTransitionJobAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! jobId, long expectedTransitionVersion, OpenConnect.Abstractions.Documents.DocumentJobState nextState, string? leaseOwner, System.DateTimeOffset? leaseExpiresAtUtc, string? resultId, string? reasonCode, System.DateTimeOffset updatedAtUtc, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 OpenConnect.Persistence.EFCore.Fencing.AsyncLocalDatabaseFencingContextAccessor
 OpenConnect.Persistence.EFCore.Fencing.AsyncLocalDatabaseFencingContextAccessor.AsyncLocalDatabaseFencingContextAccessor() -> void
 OpenConnect.Persistence.EFCore.Fencing.AsyncLocalDatabaseFencingContextAccessor.BeginScope(OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingOperationContext! context) -> System.IDisposable!
@@ -687,8 +791,12 @@ OpenConnect.Persistence.EFCore.Navigator.NavigatorLease.LeaseId.get -> string!
 OpenConnect.Persistence.EFCore.Navigator.NavigatorLease.LeaseId.init -> void
 OpenConnect.Persistence.EFCore.Navigator.NavigatorLease.NavigatorLease(string! LeaseId, string! ExecutionId, long FencingToken, System.DateTimeOffset ExpiresAt) -> void
 OpenConnect.Persistence.EFCore.Navigator.NavigatorReceiptMapping
+OpenConnect.Persistence.EFCore.Outbox.IClaimedOutboxDispatcher
+OpenConnect.Persistence.EFCore.Outbox.IClaimedOutboxDispatcher.DispatchAsync(string! leaseOwner, int batchSize, System.TimeSpan leaseDuration, int maxAttempts, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
 OpenConnect.Persistence.EFCore.Outbox.ICommittedOutboxPublisher
 OpenConnect.Persistence.EFCore.Outbox.ICommittedOutboxPublisher.PublishAsync(string! subject, string! eventId, string! payload, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+OpenConnect.Persistence.EFCore.Outbox.OutboxPermanentFailureException
+OpenConnect.Persistence.EFCore.Outbox.OutboxPermanentFailureException.OutboxPermanentFailureException(string! message, System.Exception! innerException) -> void
 OpenConnect.Persistence.EFCore.Stores.EfNavigatorReceiptInput
 OpenConnect.Persistence.EFCore.Stores.EfNavigatorReceiptInput.<Clone>$() -> OpenConnect.Persistence.EFCore.Stores.EfNavigatorReceiptInput!
 OpenConnect.Persistence.EFCore.Stores.EfNavigatorReceiptInput.CommandId.get -> string!
@@ -838,6 +946,8 @@ override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.Equals(o
 override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.GetHashCode() -> int
 override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.ToString() -> string!
 static OpenConnect.Persistence.EFCore.DependencyInjection.OpenConnectEfServiceCollectionExtensions.AddOpenConnectEntityFramework<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Persistence.EFCore.Configuration.OpenConnectEfOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Persistence.EFCore.Documents.DocumentModelBuilderExtensions.ConfigureOpenConnectDocuments(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder) -> Microsoft.EntityFrameworkCore.ModelBuilder!
+static OpenConnect.Persistence.EFCore.Documents.DocumentPersistenceServiceCollectionExtensions.AddOpenConnectDocumentPersistence<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence.operator !=(OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? left, OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? right) -> bool
 static OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence.operator ==(OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? left, OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? right) -> bool
 static OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingOperationContext.operator !=(OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingOperationContext? left, OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingOperationContext? right) -> bool

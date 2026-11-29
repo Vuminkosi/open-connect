@@ -1,7 +1,11 @@
 namespace OpenConnect.Abstractions.Persistence;
 
 /// <summary>Persisted session state and its concurrency version.</summary>
-public sealed record SessionRecord(SessionId Id, TenantId TenantId, PrincipalId PrincipalId, long Version);
+public sealed record SessionRecord(SessionId Id, TenantId TenantId, PrincipalId PrincipalId, long Version)
+{
+    /// <summary>Original session creation time, when retained by the persistence provider.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
+}
 
 /// <summary>Persisted distributed lease and fencing information.</summary>
 public sealed record LeaseRecord(string ResourceKey, TenantId TenantId, string Owner, DateTimeOffset ExpiresAt, long FencingVersion);

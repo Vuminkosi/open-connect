@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -275,6 +275,48 @@ public sealed class MessagingCryptoAndWorkerBridgeTests
 
         Assert.True(await consumer.DispatchAsync(env));
         Assert.False(await consumer.DispatchAsync(env));
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task WorkerEventConsumer_FailedOrInFlightDeliveryIsNotAcknowledgedAsDuplicate()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var consumer = new WorkerEventConsumer(async (_, _) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                started.SetResult();
+                await finish.Task;
+                throw new InvalidOperationException("delivery failed");
+            }
+        });
+        var envelope = new MessagingEventEnvelope(1, "event-1", MessagingEventTypes.MessageCommitted,
+            new TenantId(Ulid.NewUlid()), new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
+        var first = consumer.DispatchAsync(envelope).AsTask();
+        await started.Task;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => consumer.DispatchAsync(envelope).AsTask());
+        finish.SetResult();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first);
+        Assert.True(await consumer.DispatchAsync(envelope));
+        Assert.False(await consumer.DispatchAsync(envelope));
+        Assert.Equal(2, attempts);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new WorkerEventConsumer().DispatchAsync(envelope).AsTask());
+    }
+
+    [Fact]
+    public async Task WorkerEventConsumer_RejectsConflictingContentForSameEventId()
+    {
+        var count = 0;
+        var consumer = new WorkerEventConsumer((_, _) => { count++; return ValueTask.CompletedTask; });
+        var envelope = new MessagingEventEnvelope(1, "event-conflict", "messaging.message.committed", new TenantId(Ulid.NewUlid()), new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
+        Assert.True(await consumer.DispatchAsync(envelope));
+        Assert.False(await consumer.DispatchAsync(envelope));
+        var error = await Assert.ThrowsAsync<MessagingDomainException>(() => consumer.DispatchAsync(envelope with { PayloadJson = "{\"changed\":true}" }).AsTask());
+        Assert.Equal(ErrorCodes.Conflict, error.ErrorCode);
+        await Assert.ThrowsAsync<MessagingDomainException>(() => consumer.DispatchAsync(envelope with { ConversationId = new ConversationId(Ulid.NewUlid()) }).AsTask());
         Assert.Equal(1, count);
     }
 

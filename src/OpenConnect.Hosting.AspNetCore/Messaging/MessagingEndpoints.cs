@@ -997,26 +997,60 @@ internal static class MessagingEndpoints
         if (!TryGetIdentity(context, out var tenantId, out var principalId, out var deviceId))
             return Forbidden(context, ErrorCodes.Unauthorized, "Missing required tenant or subject claims.");
 
-        var replayStore = context.RequestServices.GetService<IMessagingEventReplayStore>();
-        if (replayStore is null)
-            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Event replay is not configured.");
+        if (!MessagingIdentityBinding.HasApplication(context.User, options!.ApplicationId))
+            return Forbidden(context, ErrorCodes.Unauthorized, "Application identity is missing or does not match.");
 
-        var codec = context.RequestServices.GetService<MessagingCursorCodec>() ?? new MessagingCursorCodec(Options.Create(options!));
-        long afterSequence = 0;
-        var cursor = context.Request.Query["cursor"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(cursor))
+        var replayStore = context.RequestServices.GetService<IMessagingCompositeEventReplayStore>();
+        if (replayStore is null || options!.CursorSigningKey is not { Length: >= 32 })
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Durable event replay is not configured.");
+        if (deviceId is { } device)
         {
-            if (!codec.TryDecode(cursor, tenantId, principalId, deviceId, "events", out afterSequence))
-                return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid or out-of-scope replay cursor.");
+            var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
+            if (deviceError is not null) return deviceError;
         }
 
-        var limit = ParseBoundedInt(context.Request.Query["limit"].FirstOrDefault(), 50, 1, options!.MaxReplayPageSize);
-        var events = await replayStore.ReplayEventsAsync(tenantId, principalId, deviceId, afterSequence, limit, cancellationToken).ConfigureAwait(false);
-        var nextCursor = events.Count > 0
-            ? codec.Encode(tenantId, principalId, deviceId, "events", events[^1].Sequence)
-            : cursor;
+        MessagingReplayCursorCodec codec;
+        try
+        {
+            codec = new MessagingReplayCursorCodec(options.CursorSigningKeyId, options.CursorSigningKey,
+                new Dictionary<string, byte[]>(options.PreviousCursorSigningKeys, StringComparer.Ordinal));
+        }
+        catch (ArgumentException)
+        {
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Replay signing keys are not configured correctly.");
+        }
+        IReadOnlyDictionary<string, long> positions = new Dictionary<string, long>(StringComparer.Ordinal);
+        var cursor = context.Request.Query["cursor"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(cursor) && !codec.TryDecode(cursor, tenantId, options.ApplicationId, principalId, deviceId, out positions))
+            return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid or out-of-scope replay cursor.");
 
-        return JsonOk(new MessagingEventReplayResponse(events, nextCursor, events.Count == limit));
+        var limit = ParseBoundedInt(context.Request.Query["limit"].FirstOrDefault(), 50, 1, options.MaxReplayPageSize);
+        IReadOnlyList<MessagingEventEnvelope> events;
+        try
+        {
+            events = await replayStore.ReplayAsync(tenantId, options.ApplicationId, principalId, deviceId, positions, limit, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MessagingDomainException ex)
+        {
+            return Problem(context, ex.StatusCode is >= 400 and <= 599 ? ex.StatusCode : 400, ex.ErrorCode, ex.Message);
+        }
+        var nextPositions = new Dictionary<string, long>(positions, StringComparer.Ordinal);
+        var result = new List<MessagingEventEnvelope>(events.Count);
+        foreach (var item in events)
+        {
+            if (item.TenantId != tenantId || item.ConversationId is not { } conversation || item.Sequence < 1)
+                return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Replay store returned an invalid event.");
+            var id = conversation.Value.ToString();
+            if (nextPositions.TryGetValue(id, out var previous) && item.Sequence <= previous)
+                return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Replay store returned out-of-order events.");
+            nextPositions[id] = item.Sequence;
+            if (nextPositions.Count > MessagingReplayCursorCodec.MaxConversations)
+                return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Replay cursor capacity is exhausted.");
+            var eventCursor = codec.Encode(tenantId, options.ApplicationId, principalId, deviceId, nextPositions);
+            result.Add(item with { Cursor = eventCursor });
+        }
+        var nextCursor = result.Count > 0 ? result[^1].Cursor : cursor;
+        return JsonOk(new MessagingEventReplayResponse(result, nextCursor, result.Count == limit));
     }
 
     private static async Task<IResult> HandleIssueRealtimeTicketAsync(HttpContext context, CancellationToken cancellationToken)
@@ -1026,6 +1060,18 @@ internal static class MessagingEndpoints
         if (!TryGetIdentity(context, out var tenantId, out var principalId, out var deviceId))
             return Forbidden(context, ErrorCodes.Unauthorized, "Missing required tenant or subject claims.");
 
+        if (!MessagingIdentityBinding.HasApplication(context.User, options!.ApplicationId))
+            return Forbidden(context, ErrorCodes.Unauthorized, "Application identity is missing or does not match.");
+        if (deviceId is { } device)
+        {
+            var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
+            if (deviceError is not null) return deviceError;
+        }
+
+        if (!MessagingIdentityBinding.TryGetCredentialExpiry(context.User, out var credentialExpiry) ||
+            credentialExpiry <= (context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow())
+            return Forbidden(context, ErrorCodes.Unauthorized, "Credential is invalid or expired.");
+
         var ticketService = context.RequestServices.GetService<IMessagingWebSocketTicketService>();
         if (ticketService is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "WebSocket ticket service is not configured.");
@@ -1034,8 +1080,19 @@ internal static class MessagingEndpoints
         if (!MessagingRealtimeWebSocketHandler.IsOriginAllowed(context, options!, origin))
             return Forbidden(context, ErrorCodes.Unauthorized, "Origin is not allowed.");
 
-        var issued = await ticketService.IssueAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, cancellationToken).ConfigureAwait(false);
-        return JsonResult(context, new MessagingWebSocketTicketResponse(issued.Ticket, issued.ExpiresAtUtc), StatusCodes.Status201Created);
+        if (credentialExpiry.HasValue && ticketService is not IMessagingBoundWebSocketTicketService)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Credential-bound WebSocket tickets are not configured.");
+        try
+        {
+            var issued = ticketService is IMessagingBoundWebSocketTicketService bound
+                ? await bound.IssueBoundAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, credentialExpiry, cancellationToken).ConfigureAwait(false)
+                : await ticketService.IssueAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, cancellationToken).ConfigureAwait(false);
+            return JsonResult(context, new MessagingWebSocketTicketResponse(issued.Ticket, issued.ExpiresAtUtc), StatusCodes.Status201Created);
+        }
+        catch (MessagingDomainException ex)
+        {
+            return Problem(context, ex.StatusCode is >= 400 and <= 599 ? ex.StatusCode : 400, ex.ErrorCode, ex.Message);
+        }
     }
 
     private static async Task<IResult> HandleInitiateEnrollmentAsync(HttpContext context, CancellationToken cancellationToken)
@@ -1325,7 +1382,8 @@ internal static class MessagingEndpoints
         string applicationId,
         PrincipalId principalId,
         DeviceId deviceId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireVerified = false)
     {
         var deviceStore = context.RequestServices.GetService<IDeviceEnrollmentStore>();
         if (deviceStore is null)
@@ -1336,7 +1394,8 @@ internal static class MessagingEndpoints
             device.TenantId != tenantId ||
             !string.Equals(device.ApplicationId, applicationId, StringComparison.Ordinal) ||
             device.PrincipalId != principalId ||
-            device.Status == DeviceStatus.Revoked)
+            device.Status == DeviceStatus.Revoked ||
+            (requireVerified && device.Status != DeviceStatus.Verified))
         {
             return Forbidden(context, ErrorCodes.Unauthorized, "Device is not owned by the authenticated principal or has been revoked.");
         }

@@ -17,6 +17,7 @@ public sealed class KokoroStreamingSpeechSynthesizer : IStreamingSpeechSynthesiz
 
     private readonly Uri? _streamUri;
     private readonly string? _workerToken;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<KokoroStreamingSpeechSynthesizer> _logger;
 
     /// <summary>Creates a streaming synthesizer configured from host <see cref="IConfiguration"/> (<c>Workers:Kokoro:Endpoint</c> and <c>OPENCONNECT_WORKER_TOKEN</c>).</summary>
@@ -25,6 +26,7 @@ public sealed class KokoroStreamingSpeechSynthesizer : IStreamingSpeechSynthesiz
         ILogger<KokoroStreamingSpeechSynthesizer>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        _configuration = configuration;
         _logger = logger ?? NullLogger<KokoroStreamingSpeechSynthesizer>.Instance;
         _workerToken = configuration["OPENCONNECT_WORKER_TOKEN"];
         if (TryCreateStreamUri(configuration["Workers:Kokoro:Endpoint"], out var uri))
@@ -78,6 +80,7 @@ public sealed class KokoroStreamingSpeechSynthesizer : IStreamingSpeechSynthesiz
         var normalizedSpeed = float.IsFinite(speed) && speed > 0f ? speed : 0.95f;
 
         using var socket = new ClientWebSocket();
+        using var tls = WorkerWebSocketTls.Configure(socket, _streamUri, _configuration);
         socket.Options.SetRequestHeader("Authorization", $"Bearer {_workerToken}");
         await socket.ConnectAsync(_streamUri, cancellationToken).ConfigureAwait(false);
 

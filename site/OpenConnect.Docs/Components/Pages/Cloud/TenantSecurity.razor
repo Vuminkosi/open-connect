@@ -10,10 +10,33 @@
 @inject IConfiguration Configuration
 @inject ILogger<TenantSecurity> Logger
 
-<PageTitle>Security observations | OpenConnect Cloud</PageTitle>
-<h1>Security observations</h1>
+<PageTitle>Security &amp; Firewall Telemetry | OpenConnect Cloud</PageTitle>
+<header class="fw-header">
+    <div>
+        <h1>Security &amp; Firewall Telemetry</h1>
+        <p class="fw-subtitle">Real persisted enforcement receipts, boundary traffic statistics, and end-to-end trace correlation.</p>
+    </div>
+    @if (_releaseReadiness is not null)
+    {
+        <div class="fw-readiness-badge @(_releaseReadiness.Ready ? "fw-badge-ready" : "fw-badge-degraded")" role="status" aria-label="Operational release readiness">
+            <span class="fw-status-dot"></span>
+            <span>Platform: @(_releaseReadiness.Ready ? "Ready" : "Degraded")</span>
+        </div>
+    }
+</header>
+@if (_releaseReadiness is not null)
+{
+    <div class="fw-readiness-components" aria-label="Release readiness components">
+        @foreach (var component in _releaseReadiness.Components)
+        {
+            <span class="fw-component-chip @(component.Ready ? "fw-chip-ok" : "fw-chip-warn")">
+                @component.Component: <strong>@component.Status</strong>
+            </span>
+        }
+    </div>
+}
 <VoicePrivacyObservations TenantId="@TenantId" />
-<p>
+<p class="fw-nav-links">
     <a href="@($"/cloud/tenants/{TenantId}/security/host-reports")">View host privacy reports</a>
     ·
     <a href="@($"/cloud/tenants/{TenantId}/security/playground")">Open Security Playground</a>
@@ -28,6 +51,199 @@
 else if (_status is not null) { <p role="status">@_status</p> }
 else if (_page is not null)
 {
+    @if (_trafficStats is not null)
+    {
+        <section class="fw-dashboard" aria-label="Firewall traffic statistics">
+            <div class="fw-section-head">
+                <div>
+                    <h2>Firewall Traffic Statistics</h2>
+                    <p class="fw-muted">Aggregated strictly from persisted, tenant-scoped <code>openconnect.security-evidence.v1</code> receipts.</p>
+                </div>
+                <span class="fw-coverage-badge @CoverageBadgeClass(_trafficStats.CoverageStatus)" title="Host firewall trace coverage status">
+                    Coverage: <strong>@_trafficStats.CoverageStatus</strong>
+                </span>
+            </div>
+
+            <div class="fw-kpi-grid" role="region" aria-label="Firewall KPI summary">
+                <div class="fw-kpi-card">
+                    <span class="fw-kpi-label">Total Inspected</span>
+                    <strong class="fw-kpi-value">@_trafficStats.TotalInspected.ToString("N0", CultureInfo.InvariantCulture)</strong>
+                </div>
+                <div class="fw-kpi-card fw-kpi-allowed">
+                    <span class="fw-kpi-label">Allowed</span>
+                    <strong class="fw-kpi-value">@_trafficStats.Allowed.ToString("N0", CultureInfo.InvariantCulture)</strong>
+                </div>
+                <div class="fw-kpi-card fw-kpi-blocked">
+                    <span class="fw-kpi-label">Blocked / Prevented</span>
+                    <strong class="fw-kpi-value">@_trafficStats.Blocked.ToString("N0", CultureInfo.InvariantCulture) <small>/ @_trafficStats.Prevented.ToString("N0", CultureInfo.InvariantCulture)</small></strong>
+                </div>
+                <div class="fw-kpi-card fw-kpi-masked">
+                    <span class="fw-kpi-label">Masked / Redacted</span>
+                    <strong class="fw-kpi-value">@((_trafficStats.Masked + _trafficStats.Redacted).ToString("N0", CultureInfo.InvariantCulture))</strong>
+                </div>
+                <div class="fw-kpi-card fw-kpi-failed">
+                    <span class="fw-kpi-label">Failed / Unknown</span>
+                    <strong class="fw-kpi-value">@_trafficStats.Failed.ToString("N0", CultureInfo.InvariantCulture) <small>/ @_trafficStats.Unknown.ToString("N0", CultureInfo.InvariantCulture)</small></strong>
+                </div>
+                <div class="fw-kpi-card fw-kpi-uncorrelatable">
+                    <span class="fw-kpi-label">Uncorrelatable</span>
+                    <strong class="fw-kpi-value">@_trafficStats.Uncorrelatable.ToString("N0", CultureInfo.InvariantCulture)</strong>
+                </div>
+            </div>
+
+            @if (_trafficStats.ByBoundary.Count > 0)
+            {
+                <div class="fw-panel">
+                    <h3>Traffic by Enforcement Boundary</h3>
+                    <div class="fw-table-wrap">
+                        <table class="fw-table">
+                            <thead>
+                                <tr>
+                                    <th>Boundary</th>
+                                    <th>Total</th>
+                                    <th>Allowed</th>
+                                    <th>Blocked</th>
+                                    <th>Prevented</th>
+                                    <th>Failed / Unknown</th>
+                                    <th>Avg / Max Latency</th>
+                                    <th>Enforcement Split</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var b in _trafficStats.ByBoundary)
+                                {
+                                    var blockedPct = b.Total > 0 ? Math.Clamp((int)Math.Round(100.0 * b.Blocked / b.Total), 0, 100) : 0;
+                                    var allowedPct = b.Total > 0 ? Math.Clamp((int)Math.Round(100.0 * b.Allowed / b.Total), 0, 100 - blockedPct) : 0;
+                                    <tr>
+                                        <td><code>@b.Boundary</code></td>
+                                        <td><strong>@b.Total</strong></td>
+                                        <td class="fw-text-ok">@b.Allowed</td>
+                                        <td class="fw-text-block">@b.Blocked</td>
+                                        <td>@b.Prevented</td>
+                                        <td class="fw-text-warn">@b.Failed / @b.Unknown</td>
+                                        <td>@b.AverageDurationMs.ToString("F1", CultureInfo.InvariantCulture) ms / @b.MaxDurationMs ms</td>
+                                        <td>
+                                            <div class="fw-bar" aria-label="@($"{b.Boundary}: {allowedPct}% allowed, {blockedPct}% blocked")">
+                                                <span class="fw-bar-ok" style="width:@($"{allowedPct}%")"></span>
+                                                <span class="fw-bar-block" style="width:@($"{blockedPct}%")"></span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            }
+
+            <div class="fw-two-col">
+                @if (_trafficStats.ByDetector.Count > 0)
+                {
+                    <div class="fw-panel">
+                        <h3>Detector &amp; Version Breakdown</h3>
+                        <div class="fw-table-wrap">
+                            <table class="fw-table">
+                                <thead>
+                                    <tr>
+                                        <th>Detector</th>
+                                        <th>Capability</th>
+                                        <th>Total</th>
+                                        <th>Blocked</th>
+                                        <th>Failed</th>
+                                        <th>Avg Latency</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var d in _trafficStats.ByDetector)
+                                    {
+                                        <tr>
+                                            <td><strong>@d.DetectorId</strong> <span class="fw-muted"><code>@d.DetectorVersion</code></span></td>
+                                            <td><code>@d.Capability</code></td>
+                                            <td>@d.Total</td>
+                                            <td class="fw-text-block">@d.Blocked</td>
+                                            <td class="fw-text-warn">@d.Failed</td>
+                                            <td>@d.AverageDurationMs.ToString("F1", CultureInfo.InvariantCulture) ms</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                }
+
+                <div class="fw-panel">
+                    <h3>Inspection Latency Distribution</h3>
+                    @{
+                        var buckets = _trafficStats.LatencyBuckets;
+                        var maxBucket = Math.Max(1L, new[] { buckets.Under10Ms, buckets.From10To50Ms, buckets.From50To250Ms, buckets.From250To1000Ms, buckets.Over1000Ms }.Max());
+                        (string Label, long Count)[] latencyRows =
+                        [
+                            ("< 10 ms", buckets.Under10Ms),
+                            ("10 – 50 ms", buckets.From10To50Ms),
+                            ("50 – 250 ms", buckets.From50To250Ms),
+                            ("250 – 1000 ms", buckets.From250To1000Ms),
+                            ("> 1000 ms", buckets.Over1000Ms),
+                        ];
+                    }
+                    <div class="fw-histogram">
+                        @foreach (var row in latencyRows)
+                        {
+                            var widthPct = (int)Math.Round(100.0 * row.Count / maxBucket);
+                            <div class="fw-hist-row">
+                                <span class="fw-hist-label">@row.Label</span>
+                                <div class="fw-hist-track"><span class="fw-hist-fill" style="width:@($"{widthPct}%")"></span></div>
+                                <strong class="fw-hist-count">@row.Count</strong>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="fw-panel" aria-label="Firewall trace explorer">
+                <h3>Trace Explorer &amp; Event Chain Drill-Down</h3>
+                <p class="fw-muted">Inspect the ordered chain of content-free firewall decisions correlated to any <code>traceId</code> or <code>requestId</code>.</p>
+                <div class="fw-trace-search">
+                    <label for="fw-trace-input" class="visually-hidden">Trace or Request ID</label>
+                    <input id="fw-trace-input" type="text" placeholder="Enter traceId or requestId…" @bind="_traceSearchInput" disabled="@(!_interactive || _traceLoading)" />
+                    <button class="button" type="button" disabled="@(!_interactive || _traceLoading || string.IsNullOrWhiteSpace(_traceSearchInput))" @onclick="() => LoadTraceAsync(_traceSearchInput)">Inspect trace</button>
+                    @if (_activeTrace is not null || _traceStatus is not null)
+                    {
+                        <button class="button button-secondary" type="button" @onclick="ClearTrace">Clear</button>
+                    }
+                </div>
+                @if (_traceLoading) { <p role="status">Loading trace chain…</p> }
+                else if (_traceStatus is not null) { <p role="status" class="fw-muted">@_traceStatus</p> }
+                else if (_activeTrace is not null)
+                {
+                    <div class="fw-trace-summary">
+                        <span>Trace: <code>@_activeTrace.TraceId</code></span>
+                        <span>Events: <strong>@_activeTrace.EventCount</strong></span>
+                        <span>Total Duration: <strong>@_activeTrace.TotalDurationMs ms</strong></span>
+                        @if (_activeTrace.AnyBlocked) { <span class="fw-chip-block">Blocked</span> }
+                        @if (_activeTrace.AnyFailed) { <span class="fw-chip-warn">Failed</span> }
+                    </div>
+                    <ol class="fw-trace-timeline">
+                        @foreach (var step in _activeTrace.Events)
+                        {
+                            <li class="fw-trace-step">
+                                <div class="fw-trace-step-head">
+                                    <strong>@step.Boundary</strong>
+                                    <code>@step.Capability</code>
+                                    <span class="fw-decision-pill @DecisionClass(step.Decision)">@step.Decision (@step.EnforcementOutcome)</span>
+                                    <span class="fw-muted">@step.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff") UTC · @step.DurationMs ms</span>
+                                </div>
+                                <div class="fw-trace-step-meta">
+                                    <span>Detector: <code>@step.DetectorId</code> (<code>@step.DetectorVersion</code>)</span>
+                                    <span>Reason: <code>@step.ReasonCode</code></span>
+                                    <span>Request: <code>@step.RequestId</code></span>
+                                </div>
+                            </li>
+                        }
+                    </ol>
+                }
+            </div>
+        </section>
+    }
     @if (_statistics is not null)
     {
         <section aria-label="Cloud classification observation counts">
@@ -217,7 +433,12 @@ else if (_page is not null)
                             <dt>Duration</dt><dd>@ev.DurationMs ms</dd>
                             @if (!string.IsNullOrEmpty(ev.TraceId))
                             {
-                                <dt>Trace ID</dt><dd><code>@ev.TraceId</code></dd>
+                                <dt>Trace ID</dt>
+                                <dd>
+                                    <button type="button" class="fw-trace-link" disabled="@(!_interactive || _traceLoading)" @onclick="() => LoadTraceAsync(ev.TraceId)">
+                                        <code>@ev.TraceId</code> (inspect chain)
+                                    </button>
+                                </dd>
                             }
                         </dl>
                     </article>
@@ -237,6 +458,12 @@ else if (_page is not null)
     private CloudAnalyticsPrivacyDashboard? _analytics;
     private CloudKnowledgeEmbeddingPrivacyDashboard? _embedding;
     private CloudSecurityEvidencePage? _evidencePage;
+    private CloudFirewallTrafficStats? _trafficStats;
+    private CloudFirewallTraceChain? _activeTrace;
+    private CloudReleaseReadinessReport? _releaseReadiness;
+    private string? _traceSearchInput;
+    private string? _traceStatus;
+    private bool _traceLoading;
     private readonly List<CloudPrivacyObservationCursor?> _hostHistory = [null];
     private int _hostPageIndex;
     private readonly List<CloudPrivacyObservationCursor?> _history = [null];
@@ -255,7 +482,7 @@ else if (_page is not null)
         {
             if (_disposed) return;
             ++_generation;
-            _page = null; _statistics = null; _hostPage = null; _analytics = null; _embedding = null; _evidencePage = null; _loading = false;
+            _page = null; _statistics = null; _hostPage = null; _analytics = null; _embedding = null; _evidencePage = null; _trafficStats = null; _activeTrace = null; _loading = false;
             _status = "Your identity changed. Reopen security observations to check access.";
             StateHasChanged();
         });
@@ -322,7 +549,7 @@ else if (_page is not null)
     private async Task LoadAsync(CloudPrivacyObservationCursor? cursor, int pageIndex)
     {
         var generation = ++_generation; var tenantId = TenantId;
-        _loading = true; _status = null; _page = null; _statistics = null; _hostPage = null; _analytics = null; _embedding = null; _evidencePage = null;
+        _loading = true; _status = null; _page = null; _statistics = null; _hostPage = null; _analytics = null; _embedding = null; _evidencePage = null; _trafficStats = null; _activeTrace = null; _traceStatus = null;
         try
         {
             var service = Services.GetService(typeof(CloudPrivacyObservationService)) as CloudPrivacyObservationService;
@@ -331,6 +558,7 @@ else if (_page is not null)
             var analyticsReader = Services.GetService(typeof(ICloudAnalyticsPrivacyReader)) as ICloudAnalyticsPrivacyReader;
             var embeddingReader = Services.GetService(typeof(ICloudKnowledgeEmbeddingPrivacyReader)) as ICloudKnowledgeEmbeddingPrivacyReader;
             var evidenceReader = Services.GetService(typeof(CloudSecurityEvidenceQueryService)) as CloudSecurityEvidenceQueryService;
+            var readinessService = Services.GetService(typeof(CloudReadinessService)) as CloudReadinessService;
             var authentication = await AuthenticationStateProvider.GetAuthenticationStateAsync();
             var identity = Configuration.GetSection("OpenConnect:Cloud:Identity");
             var subject = CloudIdentity.IsEnabled(authentication.User, identity)
@@ -341,7 +569,14 @@ else if (_page is not null)
             CloudAnalyticsPrivacyDashboard? analytics = null;
             CloudKnowledgeEmbeddingPrivacyDashboard? embedding = null;
             CloudSecurityEvidencePage? evidencePage = null;
+            CloudFirewallTrafficStats? trafficStats = null;
+            CloudReleaseReadinessReport? releaseReadiness = null;
             string? status = null;
+            if (readinessService is not null)
+            {
+                var dbConfigured = !string.IsNullOrWhiteSpace(Configuration.GetConnectionString("CloudControlPlane"));
+                releaseReadiness = await readinessService.GetReleaseReadinessAsync(Configuration, dbConfigured, CancellationToken.None);
+            }
             if (service is null) status = "The Cloud control plane is not configured.";
             else if (subject is null) status = "The authenticated identity is missing a subject.";
             else
@@ -357,19 +592,22 @@ else if (_page is not null)
                 if (page is not null && embeddingReader is not null)
                     embedding = await embeddingReader.GetTenantAsync(subject, tenantId, CancellationToken.None);
                 if (page is not null && evidenceReader is not null)
+                {
                     evidencePage = await evidenceReader.QueryTenantAsync(subject, tenantId, new CloudSecurityEvidenceFilter(FromUtc: _from, ToUtc: _to, Take: 25), CancellationToken.None);
+                    trafficStats = await evidenceReader.GetTrafficStatsAsync(subject, tenantId, new CloudFirewallTrafficStatsFilter(FromUtc: _from, ToUtc: _to), CancellationToken.None);
+                }
             }
             if (generation != _generation) return;
             var currentAuthentication = await AuthenticationStateProvider.GetAuthenticationStateAsync();
             if (generation != _generation) return;
             var currentSubject = CloudIdentity.IsEnabled(currentAuthentication.User, identity)
                 ? CloudSubjectResolver.FromPrincipal(currentAuthentication.User, identity["Authority"]) : null;
-            if (subject is null || currentSubject != subject) { page = null; statistics = null; hostPage = null; analytics = null; embedding = null; evidencePage = null; status = "The authenticated identity is no longer available."; }
+            if (subject is null || currentSubject != subject) { page = null; statistics = null; hostPage = null; analytics = null; embedding = null; evidencePage = null; trafficStats = null; status = "The authenticated identity is no longer available."; }
             if (statisticsReader is not null && statistics is null && page is not null) { page = null; status = "The organization was not found or your role does not allow security access."; }
             if (hostReader is not null && hostPage is null && page is not null) { page = null; status = "The organization was not found or your role does not allow security access."; }
             if (analyticsReader is not null && analytics is null && page is not null) { page = null; status = "The organization was not found or your role does not allow security access."; }
             if (embeddingReader is not null && embedding is null && page is not null) { page = null; status = "The organization was not found or your role does not allow security access."; }
-            _page = page; _statistics = statistics; _hostPage = page is null ? null : hostPage; _analytics = page is null ? null : analytics; _embedding = page is null ? null : embedding; _evidencePage = page is null ? null : evidencePage; _pageIndex = pageIndex; _status = status;
+            _page = page; _statistics = statistics; _hostPage = page is null ? null : hostPage; _analytics = page is null ? null : analytics; _embedding = page is null ? null : embedding; _evidencePage = page is null ? null : evidencePage; _trafficStats = page is null ? null : trafficStats; _releaseReadiness = releaseReadiness; _pageIndex = pageIndex; _status = status;
         }
         catch (Exception)
         {
@@ -379,6 +617,68 @@ else if (_page is not null)
         }
         finally { if (generation == _generation) _loading = false; }
     }
+
+    private async Task LoadTraceAsync(string? traceId)
+    {
+        var trimmed = traceId?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return;
+        _traceSearchInput = trimmed;
+        _traceLoading = true;
+        _traceStatus = null;
+        _activeTrace = null;
+        try
+        {
+            var evidenceReader = Services.GetService(typeof(CloudSecurityEvidenceQueryService)) as CloudSecurityEvidenceQueryService;
+            if (evidenceReader is null)
+            {
+                _traceStatus = "Security evidence query service is not configured.";
+                return;
+            }
+            var authentication = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            var identity = Configuration.GetSection("OpenConnect:Cloud:Identity");
+            var subject = CloudIdentity.IsEnabled(authentication.User, identity)
+                ? CloudSubjectResolver.FromPrincipal(authentication.User, identity["Authority"]) : null;
+            if (subject is null)
+            {
+                _traceStatus = "Authenticated identity is unavailable.";
+                return;
+            }
+            var chain = await evidenceReader.GetTraceChainAsync(subject, TenantId, trimmed, CancellationToken.None);
+            if (chain is null || chain.EventCount == 0)
+                _traceStatus = $"No persisted firewall events were found for trace '{trimmed}'.";
+            else
+                _activeTrace = chain;
+        }
+        catch (Exception)
+        {
+            _traceStatus = "Unable to load trace chain right now.";
+        }
+        finally
+        {
+            _traceLoading = false;
+        }
+    }
+
+    private void ClearTrace()
+    {
+        _activeTrace = null;
+        _traceStatus = null;
+        _traceSearchInput = null;
+    }
+
+    private static string CoverageBadgeClass(string status) => status switch
+    {
+        "full_host_coverage" => "fw-cov-full",
+        "partial" => "fw-cov-partial",
+        _ => "fw-cov-unknown",
+    };
+
+    private static string DecisionClass(OpenConnect.Abstractions.SecurityEvidenceDecision decision) => decision switch
+    {
+        OpenConnect.Abstractions.SecurityEvidenceDecision.Allow => "fw-dec-ok",
+        OpenConnect.Abstractions.SecurityEvidenceDecision.Block => "fw-dec-block",
+        _ => "fw-dec-warn",
+    };
 
     private static string OutcomeLabel(string outcome) => outcome switch
     {

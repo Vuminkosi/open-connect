@@ -28,6 +28,16 @@ internal interface IIdentityRevocationStore
     bool IsRevoked(string tokenId, string? deviceId);
 }
 
+// A production implementation must consult a shared, authoritative revocation source.
+internal interface ISharedIdentityRevocationStore : IIdentityRevocationStore;
+
+// A signed grant is not authorization. The production authority must check current
+// tenant, application, principal, device, session, and route-specific scope binding.
+internal interface IProductionGrantAuthority
+{
+    ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken);
+}
+
 internal sealed class InMemoryIdentityRevocationStore : IIdentityRevocationStore
 {
     private readonly ConcurrentDictionary<string, byte> _revokedTokens = new(StringComparer.Ordinal);
@@ -65,8 +75,8 @@ internal sealed class ProductionIdentityExchange
         IIdentityRevocationStore revocations,
         TimeProvider? timeProvider = null)
     {
-        if (string.IsNullOrWhiteSpace(signingKey) || signingKey.Length < 16)
-            throw new InvalidOperationException("Production identity exchange requires a signing key of at least 16 characters.");
+        if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
+            throw new InvalidOperationException("Production identity exchange requires a signing key of at least 32 bytes.");
         _signingKey = Encoding.UTF8.GetBytes(signingKey);
         _revocations = revocations ?? throw new ArgumentNullException(nameof(revocations));
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -106,6 +116,8 @@ internal sealed class ProductionIdentityExchange
         var sigBytes = ComputeSignature(payloadB64);
         return $"{payloadB64}.{Base64UrlEncode(sigBytes)}";
     }
+
+    internal bool UsesRevocationStore(IIdentityRevocationStore store) => ReferenceEquals(_revocations, store);
 
     public bool TryValidate(string token, out ScopedIdentityGrant? grant)
     {
@@ -155,7 +167,9 @@ internal sealed class ProductionIdentityExchange
         if (expectedHostTenant.Value != claimedHostTenantUlid)
             return false;
 
-        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(wire.Exp);
+        DateTimeOffset expiresAt;
+        try { expiresAt = DateTimeOffset.FromUnixTimeSeconds(wire.Exp); }
+        catch (ArgumentOutOfRangeException) { return false; }
         if (expiresAt <= _timeProvider.GetUtcNow())
             return false;
 
@@ -234,15 +248,37 @@ internal sealed class ProductionAuthenticationHandler(
 {
     public const string SchemeName = "OpenConnectProduction";
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var header = Request.Headers.Authorization.ToString();
         if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
 
         var token = header[7..].Trim();
-        if (!exchange.TryValidate(token, out var grant) || grant is null)
-            return Task.FromResult(AuthenticateResult.Fail("Invalid, expired, or revoked credential."));
+        ScopedIdentityGrant? grant;
+        try
+        {
+            if (!exchange.TryValidate(token, out grant) || grant is null)
+                return AuthenticateResult.Fail("Invalid, expired, or revoked credential.");
+        }
+        catch (OperationCanceledException) when (Context.RequestAborted.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            return AuthenticateResult.Fail("Identity authority is unavailable.");
+        }
+
+        var revocationAuthority = Context.RequestServices.GetService<IIdentityRevocationStore>();
+        var authority = Context.RequestServices.GetService<IProductionGrantAuthority>();
+        if (revocationAuthority is not ISharedIdentityRevocationStore ||
+            !exchange.UsesRevocationStore(revocationAuthority) || authority is null)
+            return AuthenticateResult.Fail("Identity authority is unavailable.");
+        try
+        {
+            if (!await authority.IsAuthorizedAsync(grant, Context, Context.RequestAborted).ConfigureAwait(false))
+                return AuthenticateResult.Fail("Credential is not authorized.");
+        }
+        catch (OperationCanceledException) when (Context.RequestAborted.IsCancellationRequested) { throw; }
+        catch (Exception) { return AuthenticateResult.Fail("Identity authority is unavailable."); }
 
         var claims = new List<Claim>
         {
@@ -250,6 +286,7 @@ internal sealed class ProductionAuthenticationHandler(
             new("cloud_tenant_id", grant.CloudTenantId.ToString("D")),
             new("application_id", grant.ApplicationId),
             new("token_id", grant.TokenId),
+            new("exp", grant.ExpiresAtUtc.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("scope", grant.Scope),
             new(ClaimTypes.NameIdentifier, grant.PrincipalId.Value.ToString())
         };
@@ -257,6 +294,6 @@ internal sealed class ProductionAuthenticationHandler(
             claims.Add(new("device_id", grant.DeviceId));
 
         var identity = new ClaimsIdentity(claims, SchemeName);
-        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 }

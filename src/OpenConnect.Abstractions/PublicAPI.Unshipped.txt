@@ -1,139 +1,4 @@
 #nullable enable
-~override OpenConnect.Abstractions.AgentId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.AgentId.ToString() -> string
-~override OpenConnect.Abstractions.CapabilityId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.CapabilityId.ToString() -> string
-~override OpenConnect.Abstractions.ExecutionId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.ExecutionId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.ApprovalRequestId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.ApprovalRequestId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.AttachmentId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.AttachmentId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.CallId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.CallId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.ContinuationId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.ContinuationId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.ConversationId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.ConversationId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.DeviceId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.DeviceId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.EnrollmentId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.EnrollmentId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.FollowUpId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.FollowUpId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.KeyPackageId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.KeyPackageId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.MessageId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.MessageId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.PushRegistrationId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.PushRegistrationId.ToString() -> string
-~override OpenConnect.Abstractions.Messaging.RefreshGrantId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Messaging.RefreshGrantId.ToString() -> string
-~override OpenConnect.Abstractions.PrincipalId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.PrincipalId.ToString() -> string
-~override OpenConnect.Abstractions.SessionId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.SessionId.ToString() -> string
-~override OpenConnect.Abstractions.Speech.VoiceAudioFrameHeader.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.Speech.VoiceAudioFrameHeader.ToString() -> string
-~override OpenConnect.Abstractions.TaskId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.TaskId.ToString() -> string
-~override OpenConnect.Abstractions.TenantId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.TenantId.ToString() -> string
-~override OpenConnect.Abstractions.ToolId.Equals(object obj) -> bool
-~override OpenConnect.Abstractions.ToolId.ToString() -> string
-~override OpenConnect.Abstractions.Ulid.Equals(object obj) -> bool
-const OpenConnect.Abstractions.CanonicalAgentEvent.CurrentSchemaVersion = "openconnect.v1" -> string!
-const OpenConnect.Abstractions.ClientInteractionEventTypes.Cancellation = "liveui.cancel" -> string!
-const OpenConnect.Abstractions.ClientInteractionEventTypes.Request = "liveui.request" -> string!
-const OpenConnect.Abstractions.ClientInteractionEventTypes.Response = "liveui.response" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ApprovalRequired = "approval_required" -> string!
-const OpenConnect.Abstractions.ErrorCodes.CallInvalidState = "call_invalid_state" -> string!
-const OpenConnect.Abstractions.ErrorCodes.CallNotFound = "call_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.CapabilityUnavailable = "capability_unavailable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.Conflict = "conflict" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ConversationClosed = "conversation_closed" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ConversationNotFound = "conversation_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.CryptoEpochMismatch = "crypto_epoch_mismatch" -> string!
-const OpenConnect.Abstractions.ErrorCodes.CryptoVerificationFailed = "crypto_verification_failed" -> string!
-const OpenConnect.Abstractions.ErrorCodes.DatabaseFencingDenied = "database_fencing_denied" -> string!
-const OpenConnect.Abstractions.ErrorCodes.DeviceRevoked = "device_revoked" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfConcurrencyConflict = "ef_concurrency_conflict" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfContextMissing = "ef_context_missing" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfInmemoryNotDurable = "ef_inmemory_not_durable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfLeaseExpired = "ef_lease_expired" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfMigrationNotAllowed = "ef_migration_not_allowed" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfModelMissing = "ef_model_missing" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfOutboxClaimConflict = "ef_outbox_claim_conflict" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfPersistenceUnavailable = "ef_persistence_unavailable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfProviderUnsupported = "ef_provider_unsupported" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfSchemaMismatch = "ef_schema_mismatch" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfSchemaMissing = "ef_schema_missing" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EfTransactionUnavailable = "ef_transaction_unavailable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EnrollmentExpired = "enrollment_expired" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EnrollmentInvalidState = "enrollment_invalid_state" -> string!
-const OpenConnect.Abstractions.ErrorCodes.EnrollmentNotFound = "enrollment_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.FollowUpMaxAttemptsReached = "followup_max_attempts_reached" -> string!
-const OpenConnect.Abstractions.ErrorCodes.FollowUpNotFound = "followup_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.FollowUpQuietHours = "followup_quiet_hours" -> string!
-const OpenConnect.Abstractions.ErrorCodes.HumanParticipantRequired = "human_participant_required" -> string!
-const OpenConnect.Abstractions.ErrorCodes.InvalidRequest = "invalid_request" -> string!
-const OpenConnect.Abstractions.ErrorCodes.MalwareDetected = "malware_detected" -> string!
-const OpenConnect.Abstractions.ErrorCodes.MediaEncryptionRequired = "media_encryption_required" -> string!
-const OpenConnect.Abstractions.ErrorCodes.MessagingDisabled = "messaging_disabled" -> string!
-const OpenConnect.Abstractions.ErrorCodes.PrivacyBlocked = "privacy_blocked" -> string!
-const OpenConnect.Abstractions.ErrorCodes.PrivateE2EEAgentForbidden = "private_e2ee_agent_forbidden" -> string!
-const OpenConnect.Abstractions.ErrorCodes.PromptInjectionDetected = "prompt_injection_detected" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ProviderUnavailable = "provider_unavailable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.RateLimited = "rate_limited" -> string!
-const OpenConnect.Abstractions.ErrorCodes.SecurityProfileImmutable = "security_profile_immutable" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ServiceFencingDenied = "service_fencing_denied" -> string!
-const OpenConnect.Abstractions.ErrorCodes.SessionNotFound = "session_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.TaskNotFound = "task_not_found" -> string!
-const OpenConnect.Abstractions.ErrorCodes.TokenReuseDetected = "token_reuse_detected" -> string!
-const OpenConnect.Abstractions.ErrorCodes.ToolNotAllowed = "tool_not_allowed" -> string!
-const OpenConnect.Abstractions.ErrorCodes.Unauthorized = "unauthorized" -> string!
-const OpenConnect.Abstractions.ErrorCodes.VoiceEgressDenied = "voice_egress_denied" -> string!
-const OpenConnect.Abstractions.ErrorCodes.WorkerHostingConflict = "worker_hosting_conflict" -> string!
-const OpenConnect.Abstractions.ErrorCodes.WorkerUnavailable = "worker_unavailable" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.DeviceEnrollment = "messaging.device.enrollment" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.E2EE = "messaging.e2ee" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppCall = "messaging.inapp.call" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppReceive = "messaging.inapp.receive" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppSend = "messaging.inapp.send" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.PushFcm = "messaging.push.fcm" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.PushWeb = "messaging.push.web" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.ApprovalRequested = "messaging.approval.requested" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.ApprovalResolved = "messaging.approval.resolved" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallAccepted = "messaging.call.accepted" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallDeclined = "messaging.call.declined" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallEnded = "messaging.call.ended" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallInvited = "messaging.call.invited" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallMissed = "messaging.call.missed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CapabilitiesChanged = "messaging.capabilities.changed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.DeviceRevoked = "messaging.device.revoked" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.FollowUpDue = "messaging.followup.due" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.KeyCommit = "messaging.key.commit" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MembershipChanged = "messaging.membership.changed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageCommitted = "messaging.message.committed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageDelivered = "messaging.message.delivered" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageRead = "messaging.message.read" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.PresenceChanged = "messaging.presence.changed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingEventTypes.TypingChanged = "messaging.typing.changed" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Presence = "messaging.presence" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.PushDispatch = "messaging.push.dispatch" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Route = "messaging.route" -> string!
-const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Signal = "messaging.signal" -> string!
-const OpenConnect.Abstractions.RateLimitModes.Interactive = "Interactive" -> string!
-const OpenConnect.Abstractions.RateLimitModes.Operational = "Operational" -> string!
-const OpenConnect.Abstractions.SecurityContractVersions.EvidenceV1 = "openconnect.security-evidence.v1" -> string!
-const OpenConnect.Abstractions.SecurityContractVersions.InspectionV1 = "openconnect.security-inspection.v1" -> string!
-const OpenConnect.Abstractions.SecurityContractVersions.OffsetUnitUnicodeScalar = "unicode-scalar" -> string!
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.HeaderSize = 32 -> int
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MagicByte0 = 79 -> byte
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MagicByte1 = 67 -> byte
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MaxFrameBytes = 98304 -> int
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MaxPayloadBytes = 98272 -> int
-const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.ProtocolVersion = 2 -> byte
 OpenConnect.Abstractions.AgentActivationMode
 OpenConnect.Abstractions.AgentActivationMode.Continuous = 3 -> OpenConnect.Abstractions.AgentActivationMode
 OpenConnect.Abstractions.AgentActivationMode.EventTriggered = 2 -> OpenConnect.Abstractions.AgentActivationMode
@@ -284,8 +149,8 @@ OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.Accepted = 0 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.AwaitingApproval = 4 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.AwaitingUser = 3 -> OpenConnect.Abstractions.AgentRunState
-OpenConnect.Abstractions.AgentRunState.Cancelled = 9 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.CancelRequested = 8 -> OpenConnect.Abstractions.AgentRunState
+OpenConnect.Abstractions.AgentRunState.Cancelled = 9 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.Completed = 6 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.Failed = 7 -> OpenConnect.Abstractions.AgentRunState
 OpenConnect.Abstractions.AgentRunState.OutcomeUnknown = 10 -> OpenConnect.Abstractions.AgentRunState
@@ -479,6 +344,182 @@ OpenConnect.Abstractions.DetectorState.Disabled = 0 -> OpenConnect.Abstractions.
 OpenConnect.Abstractions.DetectorState.Failed = 4 -> OpenConnect.Abstractions.DetectorState
 OpenConnect.Abstractions.DetectorState.Loading = 1 -> OpenConnect.Abstractions.DetectorState
 OpenConnect.Abstractions.DetectorState.Ready = 2 -> OpenConnect.Abstractions.DetectorState
+OpenConnect.Abstractions.Documents.DocumentJobRecord
+OpenConnect.Abstractions.Documents.DocumentJobRecord.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentJobRecord!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ApplicationId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ApplicationId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.AttemptCount.get -> int
+OpenConnect.Abstractions.Documents.DocumentJobRecord.AttemptCount.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.CreatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Documents.DocumentJobRecord.CreatedAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.Deconstruct(out string! JobId, out string! DocumentId, out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, out string! OperationKind, out string! IdempotencyKey, out string! RequestFingerprint, out OpenConnect.Abstractions.Documents.DocumentJobState State, out long TransitionVersion, out int AttemptCount, out string? LeaseOwner, out System.DateTimeOffset? LeaseExpiresAtUtc, out string? ResultId, out string? ReasonCode, out System.DateTimeOffset CreatedAtUtc, out System.DateTimeOffset UpdatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.DocumentId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.DocumentId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.DocumentJobRecord(string! JobId, string! DocumentId, OpenConnect.Abstractions.TenantId TenantId, string! ApplicationId, OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, string! OperationKind, string! IdempotencyKey, string! RequestFingerprint, OpenConnect.Abstractions.Documents.DocumentJobState State, long TransitionVersion, int AttemptCount, string? LeaseOwner, System.DateTimeOffset? LeaseExpiresAtUtc, string? ResultId, string? ReasonCode, System.DateTimeOffset CreatedAtUtc, System.DateTimeOffset UpdatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.Equals(OpenConnect.Abstractions.Documents.DocumentJobRecord? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentJobRecord.IdempotencyKey.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.IdempotencyKey.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.JobId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.JobId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.OwnerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId
+OpenConnect.Abstractions.Documents.DocumentJobRecord.OwnerPrincipalId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ReasonCode.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ReasonCode.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.get -> string!
+OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.State.get -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobRecord.State.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.TenantId.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Abstractions.Documents.DocumentJobRecord.TenantId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.TransitionVersion.get -> long
+OpenConnect.Abstractions.Documents.DocumentJobRecord.TransitionVersion.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.UpdatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Documents.DocumentJobRecord.UpdatedAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Accepted = 0 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Blocked = 5 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Cancelled = 7 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Claimed = 1 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Expired = 8 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Failed = 6 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Partial = 4 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Processing = 2 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobState.Succeeded = 3 -> OpenConnect.Abstractions.Documents.DocumentJobState
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome!
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.ConflictReason.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.ConflictReason.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deconstruct(out OpenConnect.Abstractions.Documents.DocumentJobRecord! Job, out bool Deduplicated, out bool FingerprintConflict, out string? ConflictReason) -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deduplicated.get -> bool
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deduplicated.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.DocumentJobSubmissionOutcome(OpenConnect.Abstractions.Documents.DocumentJobRecord! Job, bool Deduplicated, bool FingerprintConflict, string? ConflictReason = null) -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Equals(OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.FingerprintConflict.get -> bool
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.FingerprintConflict.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Job.get -> OpenConnect.Abstractions.Documents.DocumentJobRecord!
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Job.init -> void
+OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.Blocked = 2 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.Deleted = 4 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.ScannedClean = 1 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.Staging = 0 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.StoredAuthorized = 3 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentRecord
+OpenConnect.Abstractions.Documents.DocumentRecord.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentRecord!
+OpenConnect.Abstractions.Documents.DocumentRecord.ApplicationId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.ApplicationId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.ContentSha256.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.ContentSha256.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.ContentType.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.ContentType.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.CreatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Documents.DocumentRecord.CreatedAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.Deconstruct(out string! DocumentId, out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, out string! FileName, out string! ContentType, out long SizeBytes, out string! ContentSha256, out string! StorageObjectId, out string! StorageVersionId, out OpenConnect.Abstractions.Documents.DocumentLifecycleState State, out long TransitionVersion, out string? ReasonCode, out System.DateTimeOffset CreatedAtUtc, out System.DateTimeOffset UpdatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.DocumentId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.DocumentId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.DocumentRecord(string! DocumentId, OpenConnect.Abstractions.TenantId TenantId, string! ApplicationId, OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, string! FileName, string! ContentType, long SizeBytes, string! ContentSha256, string! StorageObjectId, string! StorageVersionId, OpenConnect.Abstractions.Documents.DocumentLifecycleState State, long TransitionVersion, string? ReasonCode, System.DateTimeOffset CreatedAtUtc, System.DateTimeOffset UpdatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.Equals(OpenConnect.Abstractions.Documents.DocumentRecord? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentRecord.FileName.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.FileName.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.OwnerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId
+OpenConnect.Abstractions.Documents.DocumentRecord.OwnerPrincipalId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.ReasonCode.get -> string?
+OpenConnect.Abstractions.Documents.DocumentRecord.ReasonCode.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.SizeBytes.get -> long
+OpenConnect.Abstractions.Documents.DocumentRecord.SizeBytes.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.State.get -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentRecord.State.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.StorageObjectId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.StorageObjectId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.StorageVersionId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentRecord.StorageVersionId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.TenantId.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Abstractions.Documents.DocumentRecord.TenantId.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.TransitionVersion.get -> long
+OpenConnect.Abstractions.Documents.DocumentRecord.TransitionVersion.init -> void
+OpenConnect.Abstractions.Documents.DocumentRecord.UpdatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Documents.DocumentRecord.UpdatedAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord
+OpenConnect.Abstractions.Documents.DocumentResultRecord.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentResultRecord!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ApplicationId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ApplicationId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Citations.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Documents.DocumentSourceCitation!>!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Citations.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ContentSha256.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ContentSha256.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.CreatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Documents.DocumentResultRecord.CreatedAtUtc.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Deconstruct(out string! ResultId, out string! JobId, out string! DocumentId, out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, out OpenConnect.Abstractions.Documents.DocumentResultVisibility Visibility, out string! PayloadJson, out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Documents.DocumentSourceCitation!>! Citations, out string! ContentSha256, out System.DateTimeOffset CreatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.DocumentId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.DocumentId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.DocumentResultRecord(string! ResultId, string! JobId, string! DocumentId, OpenConnect.Abstractions.TenantId TenantId, string! ApplicationId, OpenConnect.Abstractions.PrincipalId OwnerPrincipalId, OpenConnect.Abstractions.Documents.DocumentResultVisibility Visibility, string! PayloadJson, System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Documents.DocumentSourceCitation!>! Citations, string! ContentSha256, System.DateTimeOffset CreatedAtUtc) -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Equals(OpenConnect.Abstractions.Documents.DocumentResultRecord? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentResultRecord.JobId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.JobId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.OwnerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId
+OpenConnect.Abstractions.Documents.DocumentResultRecord.OwnerPrincipalId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.PayloadJson.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.PayloadJson.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ResultId.get -> string!
+OpenConnect.Abstractions.Documents.DocumentResultRecord.ResultId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.TenantId.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Abstractions.Documents.DocumentResultRecord.TenantId.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Visibility.get -> OpenConnect.Abstractions.Documents.DocumentResultVisibility
+OpenConnect.Abstractions.Documents.DocumentResultRecord.Visibility.init -> void
+OpenConnect.Abstractions.Documents.DocumentResultVisibility
+OpenConnect.Abstractions.Documents.DocumentResultVisibility.AuthorizedFull = 2 -> OpenConnect.Abstractions.Documents.DocumentResultVisibility
+OpenConnect.Abstractions.Documents.DocumentResultVisibility.Blocked = 0 -> OpenConnect.Abstractions.Documents.DocumentResultVisibility
+OpenConnect.Abstractions.Documents.DocumentResultVisibility.Redacted = 1 -> OpenConnect.Abstractions.Documents.DocumentResultVisibility
+OpenConnect.Abstractions.Documents.DocumentServiceLimits
+OpenConnect.Abstractions.Documents.DocumentSourceCitation
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentSourceCitation!
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.Deconstruct(out string! FieldName, out int PageIndex, out int StartOffset, out int EndOffset) -> void
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.DocumentSourceCitation(string! FieldName, int PageIndex, int StartOffset, int EndOffset) -> void
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.EndOffset.get -> int
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.EndOffset.init -> void
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.Equals(OpenConnect.Abstractions.Documents.DocumentSourceCitation? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.FieldName.get -> string!
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.FieldName.init -> void
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.PageIndex.get -> int
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.PageIndex.init -> void
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.StartOffset.get -> int
+OpenConnect.Abstractions.Documents.DocumentSourceCitation.StartOffset.init -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.<Clone>$() -> OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome!
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.Clean.get -> bool
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.Clean.init -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ContentSha256.get -> string!
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ContentSha256.init -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.Deconstruct(out bool Clean, out string? ObjectId, out string? VersionId, out string! ContentSha256, out string! ReasonCode) -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.DocumentStorageWriteOutcome(bool Clean, string? ObjectId, string? VersionId, string! ContentSha256, string! ReasonCode) -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.Equals(OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome? other) -> bool
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ObjectId.get -> string?
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ObjectId.init -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ReasonCode.get -> string!
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ReasonCode.init -> void
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.VersionId.get -> string?
+OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.VersionId.init -> void
+OpenConnect.Abstractions.Documents.IDocumentContentStorage
+OpenConnect.Abstractions.Documents.IDocumentContentStorage.DeleteExactVersionAsync(OpenConnect.Abstractions.TenantId tenantId, string! objectId, string! versionId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+OpenConnect.Abstractions.Documents.IDocumentContentStorage.OpenAuthorizedVersionAsync(OpenConnect.Abstractions.TenantId tenantId, string! objectId, string! versionId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.IO.Stream?>!
+OpenConnect.Abstractions.Documents.IDocumentContentStorage.ScanAndStoreAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, System.ReadOnlyMemory<byte> content, string! contentType, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome!>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.CreateDocumentAsync(OpenConnect.Abstractions.Documents.DocumentRecord! record, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentRecord!>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.GetDocumentAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentRecord?>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.GetJobAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! jobId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentJobRecord?>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.GetResultAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! resultId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentResultRecord?>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.SaveResultAsync(OpenConnect.Abstractions.Documents.DocumentResultRecord! result, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentResultRecord!>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.SubmitJobAsync(OpenConnect.Abstractions.Documents.DocumentJobRecord! job, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome!>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.TryTransitionDocumentAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, long expectedTransitionVersion, OpenConnect.Abstractions.Documents.DocumentLifecycleState nextState, string? storageObjectId, string? storageVersionId, string? reasonCode, System.DateTimeOffset updatedAtUtc, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+OpenConnect.Abstractions.Documents.IDocumentServiceStore.TryTransitionJobAsync(OpenConnect.Abstractions.TenantId tenantId, string! documentId, string! jobId, long expectedTransitionVersion, OpenConnect.Abstractions.Documents.DocumentJobState nextState, string? leaseOwner, System.DateTimeOffset? leaseExpiresAtUtc, string? resultId, string? reasonCode, System.DateTimeOffset updatedAtUtc, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 OpenConnect.Abstractions.ErrorCodes
 OpenConnect.Abstractions.EventRecord
 OpenConnect.Abstractions.EventRecord.<Clone>$() -> OpenConnect.Abstractions.EventRecord!
@@ -491,6 +532,10 @@ OpenConnect.Abstractions.EventRecord.Sequence.get -> long
 OpenConnect.Abstractions.EventRecord.Sequence.init -> void
 OpenConnect.Abstractions.EventRecord.SessionId.get -> OpenConnect.Abstractions.SessionId
 OpenConnect.Abstractions.EventRecord.SessionId.init -> void
+OpenConnect.Abstractions.EventRecord.StoredEventId.get -> System.Guid?
+OpenConnect.Abstractions.EventRecord.StoredEventId.init -> void
+OpenConnect.Abstractions.EventRecord.StoredOccurredAt.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.EventRecord.StoredOccurredAt.init -> void
 OpenConnect.Abstractions.EventRecord.TaskId.get -> string?
 OpenConnect.Abstractions.EventRecord.TaskId.init -> void
 OpenConnect.Abstractions.EventRecord.Type.get -> string!
@@ -531,6 +576,8 @@ OpenConnect.Abstractions.IClientInteractionBroker
 OpenConnect.Abstractions.IClientInteractionBroker.RequestAsync(OpenConnect.Abstractions.SessionId sessionId, OpenConnect.Abstractions.ClientInteractionRequest! request, string! expectedResultKind, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.ClientInteractionResponse?>!
 OpenConnect.Abstractions.IClock
 OpenConnect.Abstractions.IClock.UtcNow.get -> System.DateTimeOffset
+OpenConnect.Abstractions.IConditionalTaskEventJournal
+OpenConnect.Abstractions.IConditionalTaskEventJournal.AppendIfRunningAsync(OpenConnect.Abstractions.EventRecord! event, OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 OpenConnect.Abstractions.IEventJournal
 OpenConnect.Abstractions.IEventJournal.AppendAsync(OpenConnect.Abstractions.EventRecord! event, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 OpenConnect.Abstractions.IEventJournal.ReplayAsync(OpenConnect.Abstractions.SessionId sessionId, long afterSequence = 0, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<OpenConnect.Abstractions.EventRecord!>!
@@ -812,10 +859,10 @@ OpenConnect.Abstractions.Messaging.ConversationParticipant.ConversationId.init -
 OpenConnect.Abstractions.Messaging.ConversationParticipant.ConversationParticipant(OpenConnect.Abstractions.Messaging.ConversationId ConversationId, OpenConnect.Abstractions.Messaging.ParticipantKind Kind, OpenConnect.Abstractions.PrincipalId? PrincipalId, OpenConnect.Abstractions.AgentId? AgentId, OpenConnect.Abstractions.Messaging.ParticipantRole Role, OpenConnect.Abstractions.Messaging.ParticipantStatus Status, long JoinVersion, long? LeaveVersion = null, System.DateTimeOffset JoinedAt = default(System.DateTimeOffset)) -> void
 OpenConnect.Abstractions.Messaging.ConversationParticipant.Deconstruct(out OpenConnect.Abstractions.Messaging.ConversationId ConversationId, out OpenConnect.Abstractions.Messaging.ParticipantKind Kind, out OpenConnect.Abstractions.PrincipalId? PrincipalId, out OpenConnect.Abstractions.AgentId? AgentId, out OpenConnect.Abstractions.Messaging.ParticipantRole Role, out OpenConnect.Abstractions.Messaging.ParticipantStatus Status, out long JoinVersion, out long? LeaveVersion, out System.DateTimeOffset JoinedAt) -> void
 OpenConnect.Abstractions.Messaging.ConversationParticipant.Equals(OpenConnect.Abstractions.Messaging.ConversationParticipant? other) -> bool
-OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinedAt.get -> System.DateTimeOffset
-OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinedAt.init -> void
 OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinVersion.get -> long
 OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinVersion.init -> void
+OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinedAt.get -> System.DateTimeOffset
+OpenConnect.Abstractions.Messaging.ConversationParticipant.JoinedAt.init -> void
 OpenConnect.Abstractions.Messaging.ConversationParticipant.Kind.get -> OpenConnect.Abstractions.Messaging.ParticipantKind
 OpenConnect.Abstractions.Messaging.ConversationParticipant.Kind.init -> void
 OpenConnect.Abstractions.Messaging.ConversationParticipant.LeaveVersion.get -> long?
@@ -1145,6 +1192,8 @@ OpenConnect.Abstractions.Messaging.FollowUpState.TimedOut = 6 -> OpenConnect.Abs
 OpenConnect.Abstractions.Messaging.FollowUpState.Waiting = 4 -> OpenConnect.Abstractions.Messaging.FollowUpState
 OpenConnect.Abstractions.Messaging.IAgentDiscoveryAuthorizer
 OpenConnect.Abstractions.Messaging.IAgentDiscoveryAuthorizer.GetAuthorizedAgentsAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
+OpenConnect.Abstractions.Messaging.IAtomicDeviceRevocationStore
+OpenConnect.Abstractions.Messaging.IAtomicDeviceRevocationStore.RevokeDeviceAtomicallyAsync(OpenConnect.Abstractions.Messaging.DeviceRecord! device, System.DateTimeOffset revokedAt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceRecord!>
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer.AuthorizeConfirmAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingAuthorizationDecision!>
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer.AuthorizeInitiateAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingAuthorizationDecision!>
@@ -1388,23 +1437,23 @@ OpenConnect.Abstractions.Messaging.MessagingCallRecord.AllowedHumanRecipients.ge
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.AllowedHumanRecipients.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ApplicationId.get -> string!
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ApplicationId.init -> void
+OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallId.get -> OpenConnect.Abstractions.Messaging.CallId
+OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallId.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerAgentId.get -> OpenConnect.Abstractions.AgentId?
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerAgentId.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerKind.get -> OpenConnect.Abstractions.Messaging.ParticipantKind
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerKind.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId?
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallerPrincipalId.init -> void
-OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallId.get -> OpenConnect.Abstractions.Messaging.CallId
-OpenConnect.Abstractions.Messaging.MessagingCallRecord.CallId.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ConversationId.get -> OpenConnect.Abstractions.Messaging.ConversationId
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ConversationId.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CreatedAt.get -> System.DateTimeOffset
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.CreatedAt.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.Deconstruct(out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.Messaging.CallId CallId, out OpenConnect.Abstractions.Messaging.ConversationId ConversationId, out OpenConnect.Abstractions.Messaging.ParticipantKind CallerKind, out OpenConnect.Abstractions.PrincipalId? CallerPrincipalId, out OpenConnect.Abstractions.AgentId? CallerAgentId, out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.PrincipalId>! AllowedHumanRecipients, out OpenConnect.Abstractions.Messaging.CallState State, out OpenConnect.Abstractions.Messaging.CallMediaSecurityMode MediaSecurityMode, out System.DateTimeOffset CreatedAt, out System.DateTimeOffset ExpiresAt, out OpenConnect.Abstractions.Messaging.DeviceId? AcceptedDeviceId, out OpenConnect.Abstractions.PrincipalId? AcceptedPrincipalId, out OpenConnect.Abstractions.SessionId? VoiceSessionId, out string? AdmissionTokenHash, out System.DateTimeOffset? EndedAt, out string? EndReason) -> void
-OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndedAt.get -> System.DateTimeOffset?
-OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndedAt.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndReason.get -> string?
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndReason.init -> void
+OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndedAt.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.Messaging.MessagingCallRecord.EndedAt.init -> void
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.Equals(OpenConnect.Abstractions.Messaging.MessagingCallRecord? other) -> bool
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ExpiresAt.get -> System.DateTimeOffset
 OpenConnect.Abstractions.Messaging.MessagingCallRecord.ExpiresAt.init -> void
@@ -2081,6 +2130,8 @@ OpenConnect.Abstractions.Persistence.PrivacyTokenBinding.TokenId.get -> string!
 OpenConnect.Abstractions.Persistence.PrivacyTokenBinding.TokenId.init -> void
 OpenConnect.Abstractions.Persistence.SessionRecord
 OpenConnect.Abstractions.Persistence.SessionRecord.<Clone>$() -> OpenConnect.Abstractions.Persistence.SessionRecord!
+OpenConnect.Abstractions.Persistence.SessionRecord.CreatedAt.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.Persistence.SessionRecord.CreatedAt.init -> void
 OpenConnect.Abstractions.Persistence.SessionRecord.Deconstruct(out OpenConnect.Abstractions.SessionId Id, out OpenConnect.Abstractions.TenantId TenantId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out long Version) -> void
 OpenConnect.Abstractions.Persistence.SessionRecord.Equals(OpenConnect.Abstractions.Persistence.SessionRecord? other) -> bool
 OpenConnect.Abstractions.Persistence.SessionRecord.Id.get -> OpenConnect.Abstractions.SessionId
@@ -2526,6 +2577,15 @@ OpenConnect.Abstractions.Speech.RealtimePartialTranscript.Text.get -> string!
 OpenConnect.Abstractions.Speech.RealtimePartialTranscript.Text.init -> void
 OpenConnect.Abstractions.Speech.RealtimePartialTranscript.TurnId.get -> long?
 OpenConnect.Abstractions.Speech.RealtimePartialTranscript.TurnId.init -> void
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.<Clone>$() -> OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn!
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Deconstruct(out long? TurnId, out string! Text) -> void
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Equals(OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? other) -> bool
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.RealtimeTranscriptTurn(long? TurnId, string! Text) -> void
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Text.get -> string!
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Text.init -> void
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.TurnId.get -> long?
+OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.TurnId.init -> void
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.<Clone>$() -> OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult!
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.Deconstruct(out string! SessionId, out System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn!>! Turns) -> void
@@ -2536,15 +2596,6 @@ OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.SessionId.get -> str
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.SessionId.init -> void
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.Turns.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn!>!
 OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.Turns.init -> void
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.<Clone>$() -> OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn!
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Deconstruct(out long? TurnId, out string! Text) -> void
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Equals(OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? other) -> bool
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.RealtimeTranscriptTurn(long? TurnId, string! Text) -> void
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Text.get -> string!
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Text.init -> void
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.TurnId.get -> long?
-OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.TurnId.init -> void
 OpenConnect.Abstractions.Speech.SpeechToTextTurn
 OpenConnect.Abstractions.Speech.SpeechToTextTurn.<Clone>$() -> OpenConnect.Abstractions.Speech.SpeechToTextTurn!
 OpenConnect.Abstractions.Speech.SpeechToTextTurn.Deconstruct(out int TurnId, out long StartMs, out long EndMs, out string! Transcript, out string! Speaker) -> void
@@ -2791,6 +2842,8 @@ OpenConnect.Abstractions.TaskAcceptance.IdempotencyKey.get -> string!
 OpenConnect.Abstractions.TaskAcceptance.IdempotencyKey.init -> void
 OpenConnect.Abstractions.TaskAcceptance.PrincipalId.get -> OpenConnect.Abstractions.PrincipalId
 OpenConnect.Abstractions.TaskAcceptance.PrincipalId.init -> void
+OpenConnect.Abstractions.TaskAcceptance.SessionId.get -> OpenConnect.Abstractions.SessionId?
+OpenConnect.Abstractions.TaskAcceptance.SessionId.init -> void
 OpenConnect.Abstractions.TaskAcceptance.TaskAcceptance(OpenConnect.Abstractions.TaskId TaskId, OpenConnect.Abstractions.TenantId TenantId, OpenConnect.Abstractions.PrincipalId PrincipalId, string! IdempotencyKey) -> void
 OpenConnect.Abstractions.TaskAcceptance.TaskId.get -> OpenConnect.Abstractions.TaskId
 OpenConnect.Abstractions.TaskAcceptance.TaskId.init -> void
@@ -2848,8 +2901,8 @@ OpenConnect.Abstractions.ToolExecutionMode.Inline = 0 -> OpenConnect.Abstraction
 OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.Accepted = 2 -> OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.AwaitingApproval = 1 -> OpenConnect.Abstractions.ToolExecutionState
-OpenConnect.Abstractions.ToolExecutionState.Cancelled = 10 -> OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.CancelRequested = 9 -> OpenConnect.Abstractions.ToolExecutionState
+OpenConnect.Abstractions.ToolExecutionState.Cancelled = 10 -> OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.Completed = 7 -> OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.Failed = 8 -> OpenConnect.Abstractions.ToolExecutionState
 OpenConnect.Abstractions.ToolExecutionState.Finalizing = 6 -> OpenConnect.Abstractions.ToolExecutionState
@@ -2948,6 +3001,100 @@ OpenConnect.Abstractions.WorkerReadiness.Loading = 2 -> OpenConnect.Abstractions
 OpenConnect.Abstractions.WorkerReadiness.Provisioning = 1 -> OpenConnect.Abstractions.WorkerReadiness
 OpenConnect.Abstractions.WorkerReadiness.Ready = 3 -> OpenConnect.Abstractions.WorkerReadiness
 OpenConnect.Abstractions.WorkerReadiness.Unavailable = 5 -> OpenConnect.Abstractions.WorkerReadiness
+const OpenConnect.Abstractions.CanonicalAgentEvent.CurrentSchemaVersion = "openconnect.v1" -> string!
+const OpenConnect.Abstractions.ClientInteractionEventTypes.Cancellation = "liveui.cancel" -> string!
+const OpenConnect.Abstractions.ClientInteractionEventTypes.Request = "liveui.request" -> string!
+const OpenConnect.Abstractions.ClientInteractionEventTypes.Response = "liveui.response" -> string!
+const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxPages = 30 -> int
+const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxUploadBytes = 10485760 -> int
+const OpenConnect.Abstractions.ErrorCodes.ApprovalRequired = "approval_required" -> string!
+const OpenConnect.Abstractions.ErrorCodes.CallInvalidState = "call_invalid_state" -> string!
+const OpenConnect.Abstractions.ErrorCodes.CallNotFound = "call_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.CapabilityUnavailable = "capability_unavailable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.Conflict = "conflict" -> string!
+const OpenConnect.Abstractions.ErrorCodes.ConversationClosed = "conversation_closed" -> string!
+const OpenConnect.Abstractions.ErrorCodes.ConversationNotFound = "conversation_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.CryptoEpochMismatch = "crypto_epoch_mismatch" -> string!
+const OpenConnect.Abstractions.ErrorCodes.CryptoVerificationFailed = "crypto_verification_failed" -> string!
+const OpenConnect.Abstractions.ErrorCodes.DatabaseFencingDenied = "database_fencing_denied" -> string!
+const OpenConnect.Abstractions.ErrorCodes.DeviceRevoked = "device_revoked" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfConcurrencyConflict = "ef_concurrency_conflict" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfContextMissing = "ef_context_missing" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfInmemoryNotDurable = "ef_inmemory_not_durable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfLeaseExpired = "ef_lease_expired" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfMigrationNotAllowed = "ef_migration_not_allowed" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfModelMissing = "ef_model_missing" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfOutboxClaimConflict = "ef_outbox_claim_conflict" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfPersistenceUnavailable = "ef_persistence_unavailable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfProviderUnsupported = "ef_provider_unsupported" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfSchemaMismatch = "ef_schema_mismatch" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfSchemaMissing = "ef_schema_missing" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EfTransactionUnavailable = "ef_transaction_unavailable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EnrollmentExpired = "enrollment_expired" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EnrollmentInvalidState = "enrollment_invalid_state" -> string!
+const OpenConnect.Abstractions.ErrorCodes.EnrollmentNotFound = "enrollment_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.FollowUpMaxAttemptsReached = "followup_max_attempts_reached" -> string!
+const OpenConnect.Abstractions.ErrorCodes.FollowUpNotFound = "followup_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.FollowUpQuietHours = "followup_quiet_hours" -> string!
+const OpenConnect.Abstractions.ErrorCodes.HumanParticipantRequired = "human_participant_required" -> string!
+const OpenConnect.Abstractions.ErrorCodes.InvalidRequest = "invalid_request" -> string!
+const OpenConnect.Abstractions.ErrorCodes.MalwareDetected = "malware_detected" -> string!
+const OpenConnect.Abstractions.ErrorCodes.MediaEncryptionRequired = "media_encryption_required" -> string!
+const OpenConnect.Abstractions.ErrorCodes.MessagingDisabled = "messaging_disabled" -> string!
+const OpenConnect.Abstractions.ErrorCodes.PrivacyBlocked = "privacy_blocked" -> string!
+const OpenConnect.Abstractions.ErrorCodes.PrivateE2EEAgentForbidden = "private_e2ee_agent_forbidden" -> string!
+const OpenConnect.Abstractions.ErrorCodes.PromptInjectionDetected = "prompt_injection_detected" -> string!
+const OpenConnect.Abstractions.ErrorCodes.ProviderUnavailable = "provider_unavailable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.RateLimited = "rate_limited" -> string!
+const OpenConnect.Abstractions.ErrorCodes.SecurityProfileImmutable = "security_profile_immutable" -> string!
+const OpenConnect.Abstractions.ErrorCodes.ServiceFencingDenied = "service_fencing_denied" -> string!
+const OpenConnect.Abstractions.ErrorCodes.SessionNotFound = "session_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.TaskNotFound = "task_not_found" -> string!
+const OpenConnect.Abstractions.ErrorCodes.TokenReuseDetected = "token_reuse_detected" -> string!
+const OpenConnect.Abstractions.ErrorCodes.ToolNotAllowed = "tool_not_allowed" -> string!
+const OpenConnect.Abstractions.ErrorCodes.Unauthorized = "unauthorized" -> string!
+const OpenConnect.Abstractions.ErrorCodes.VoiceEgressDenied = "voice_egress_denied" -> string!
+const OpenConnect.Abstractions.ErrorCodes.WorkerHostingConflict = "worker_hosting_conflict" -> string!
+const OpenConnect.Abstractions.ErrorCodes.WorkerUnavailable = "worker_unavailable" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.DeviceEnrollment = "messaging.device.enrollment" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.E2EE = "messaging.e2ee" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppCall = "messaging.inapp.call" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppReceive = "messaging.inapp.receive" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.InAppSend = "messaging.inapp.send" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.PushFcm = "messaging.push.fcm" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingCapabilityIds.PushWeb = "messaging.push.web" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.ApprovalRequested = "messaging.approval.requested" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.ApprovalResolved = "messaging.approval.resolved" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallAccepted = "messaging.call.accepted" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallDeclined = "messaging.call.declined" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallEnded = "messaging.call.ended" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallInvited = "messaging.call.invited" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CallMissed = "messaging.call.missed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.CapabilitiesChanged = "messaging.capabilities.changed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.DeviceRevoked = "messaging.device.revoked" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.FollowUpDue = "messaging.followup.due" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.KeyCommit = "messaging.key.commit" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MembershipChanged = "messaging.membership.changed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageCommitted = "messaging.message.committed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageDelivered = "messaging.message.delivered" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.MessageRead = "messaging.message.read" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.PresenceChanged = "messaging.presence.changed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingEventTypes.TypingChanged = "messaging.typing.changed" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Presence = "messaging.presence" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.PushDispatch = "messaging.push.dispatch" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Route = "messaging.route" -> string!
+const OpenConnect.Abstractions.Messaging.MessagingWorkerCommandKinds.Signal = "messaging.signal" -> string!
+const OpenConnect.Abstractions.RateLimitModes.Interactive = "Interactive" -> string!
+const OpenConnect.Abstractions.RateLimitModes.Operational = "Operational" -> string!
+const OpenConnect.Abstractions.SecurityContractVersions.EvidenceV1 = "openconnect.security-evidence.v1" -> string!
+const OpenConnect.Abstractions.SecurityContractVersions.InspectionV1 = "openconnect.security-inspection.v1" -> string!
+const OpenConnect.Abstractions.SecurityContractVersions.OffsetUnitUnicodeScalar = "unicode-scalar" -> string!
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.HeaderSize = 32 -> int
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MagicByte0 = 79 -> byte
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MagicByte1 = 67 -> byte
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MaxFrameBytes = 98304 -> int
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.MaxPayloadBytes = 98272 -> int
+const OpenConnect.Abstractions.Speech.VoiceBinaryFrameCodec.ProtocolVersion = 2 -> byte
 override OpenConnect.Abstractions.AgentBudget.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.AgentBudget.GetHashCode() -> int
 override OpenConnect.Abstractions.AgentBudget.ToString() -> string!
@@ -2992,6 +3139,24 @@ override OpenConnect.Abstractions.CommittedEventDelivery.ToString() -> string!
 override OpenConnect.Abstractions.DelegationGrant.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.DelegationGrant.GetHashCode() -> int
 override OpenConnect.Abstractions.DelegationGrant.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentJobRecord.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentJobRecord.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentJobRecord.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentRecord.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentRecord.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentRecord.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentResultRecord.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentResultRecord.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentResultRecord.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentSourceCitation.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentSourceCitation.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentSourceCitation.ToString() -> string!
+override OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.GetHashCode() -> int
+override OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.ToString() -> string!
 override OpenConnect.Abstractions.EventRecord.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.EventRecord.GetHashCode() -> int
 override OpenConnect.Abstractions.EventRecord.ToString() -> string!
@@ -3263,12 +3428,12 @@ override OpenConnect.Abstractions.SessionId.GetHashCode() -> int
 override OpenConnect.Abstractions.Speech.RealtimePartialTranscript.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.Speech.RealtimePartialTranscript.GetHashCode() -> int
 override OpenConnect.Abstractions.Speech.RealtimePartialTranscript.ToString() -> string!
-override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.Equals(object? obj) -> bool
-override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.GetHashCode() -> int
-override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.ToString() -> string!
 override OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.GetHashCode() -> int
 override OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.ToString() -> string!
+override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.Equals(object? obj) -> bool
+override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.GetHashCode() -> int
+override OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.ToString() -> string!
 override OpenConnect.Abstractions.Speech.SpeechToTextTurn.Equals(object? obj) -> bool
 override OpenConnect.Abstractions.Speech.SpeechToTextTurn.GetHashCode() -> int
 override OpenConnect.Abstractions.Speech.SpeechToTextTurn.ToString() -> string!
@@ -3339,8 +3504,8 @@ static OpenConnect.Abstractions.CanonicalAgentEvent.operator !=(OpenConnect.Abst
 static OpenConnect.Abstractions.CanonicalAgentEvent.operator ==(OpenConnect.Abstractions.CanonicalAgentEvent? left, OpenConnect.Abstractions.CanonicalAgentEvent? right) -> bool
 static OpenConnect.Abstractions.CanonicalEventMapper.FromEventRecord(OpenConnect.Abstractions.EventRecord! record, System.Guid sessionId, System.Guid eventId, System.DateTimeOffset occurredAt, string? correlationId = null) -> OpenConnect.Abstractions.CanonicalAgentEvent!
 static OpenConnect.Abstractions.CanonicalEventMapper.TryFromEventRecord(OpenConnect.Abstractions.EventRecord? record, System.Guid sessionId, System.Guid eventId, System.DateTimeOffset occurredAt, out OpenConnect.Abstractions.CanonicalAgentEvent? canonical, string? correlationId = null) -> bool
-static OpenConnect.Abstractions.CanonicalEventMapper.TryParse(string? json, out OpenConnect.Abstractions.CanonicalAgentEvent? canonical) -> bool
 static OpenConnect.Abstractions.CanonicalEventMapper.TryParse(System.Text.Json.JsonElement element, out OpenConnect.Abstractions.CanonicalAgentEvent? canonical) -> bool
+static OpenConnect.Abstractions.CanonicalEventMapper.TryParse(string? json, out OpenConnect.Abstractions.CanonicalAgentEvent? canonical) -> bool
 static OpenConnect.Abstractions.CapabilityDescriptor.operator !=(OpenConnect.Abstractions.CapabilityDescriptor? left, OpenConnect.Abstractions.CapabilityDescriptor? right) -> bool
 static OpenConnect.Abstractions.CapabilityDescriptor.operator ==(OpenConnect.Abstractions.CapabilityDescriptor? left, OpenConnect.Abstractions.CapabilityDescriptor? right) -> bool
 static OpenConnect.Abstractions.CapabilityId.operator !=(OpenConnect.Abstractions.CapabilityId left, OpenConnect.Abstractions.CapabilityId right) -> bool
@@ -3357,6 +3522,18 @@ static OpenConnect.Abstractions.CommittedEventDelivery.operator !=(OpenConnect.A
 static OpenConnect.Abstractions.CommittedEventDelivery.operator ==(OpenConnect.Abstractions.CommittedEventDelivery? left, OpenConnect.Abstractions.CommittedEventDelivery? right) -> bool
 static OpenConnect.Abstractions.DelegationGrant.operator !=(OpenConnect.Abstractions.DelegationGrant? left, OpenConnect.Abstractions.DelegationGrant? right) -> bool
 static OpenConnect.Abstractions.DelegationGrant.operator ==(OpenConnect.Abstractions.DelegationGrant? left, OpenConnect.Abstractions.DelegationGrant? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentJobRecord.operator !=(OpenConnect.Abstractions.Documents.DocumentJobRecord? left, OpenConnect.Abstractions.Documents.DocumentJobRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentJobRecord.operator ==(OpenConnect.Abstractions.Documents.DocumentJobRecord? left, OpenConnect.Abstractions.Documents.DocumentJobRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.operator !=(OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? left, OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.operator ==(OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? left, OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentRecord.operator !=(OpenConnect.Abstractions.Documents.DocumentRecord? left, OpenConnect.Abstractions.Documents.DocumentRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentRecord.operator ==(OpenConnect.Abstractions.Documents.DocumentRecord? left, OpenConnect.Abstractions.Documents.DocumentRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentResultRecord.operator !=(OpenConnect.Abstractions.Documents.DocumentResultRecord? left, OpenConnect.Abstractions.Documents.DocumentResultRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentResultRecord.operator ==(OpenConnect.Abstractions.Documents.DocumentResultRecord? left, OpenConnect.Abstractions.Documents.DocumentResultRecord? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentSourceCitation.operator !=(OpenConnect.Abstractions.Documents.DocumentSourceCitation? left, OpenConnect.Abstractions.Documents.DocumentSourceCitation? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentSourceCitation.operator ==(OpenConnect.Abstractions.Documents.DocumentSourceCitation? left, OpenConnect.Abstractions.Documents.DocumentSourceCitation? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.operator !=(OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome? left, OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome? right) -> bool
+static OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome.operator ==(OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome? left, OpenConnect.Abstractions.Documents.DocumentStorageWriteOutcome? right) -> bool
 static OpenConnect.Abstractions.EventRecord.operator !=(OpenConnect.Abstractions.EventRecord? left, OpenConnect.Abstractions.EventRecord? right) -> bool
 static OpenConnect.Abstractions.EventRecord.operator ==(OpenConnect.Abstractions.EventRecord? left, OpenConnect.Abstractions.EventRecord? right) -> bool
 static OpenConnect.Abstractions.ExecutionId.operator !=(OpenConnect.Abstractions.ExecutionId left, OpenConnect.Abstractions.ExecutionId right) -> bool
@@ -3560,10 +3737,10 @@ static OpenConnect.Abstractions.SessionId.operator !=(OpenConnect.Abstractions.S
 static OpenConnect.Abstractions.SessionId.operator ==(OpenConnect.Abstractions.SessionId left, OpenConnect.Abstractions.SessionId right) -> bool
 static OpenConnect.Abstractions.Speech.RealtimePartialTranscript.operator !=(OpenConnect.Abstractions.Speech.RealtimePartialTranscript? left, OpenConnect.Abstractions.Speech.RealtimePartialTranscript? right) -> bool
 static OpenConnect.Abstractions.Speech.RealtimePartialTranscript.operator ==(OpenConnect.Abstractions.Speech.RealtimePartialTranscript? left, OpenConnect.Abstractions.Speech.RealtimePartialTranscript? right) -> bool
-static OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.operator !=(OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? right) -> bool
-static OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.operator ==(OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? right) -> bool
 static OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.operator !=(OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? right) -> bool
 static OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn.operator ==(OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptTurn? right) -> bool
+static OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.operator !=(OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? right) -> bool
+static OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult.operator ==(OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? left, OpenConnect.Abstractions.Speech.RealtimeTranscriptionResult? right) -> bool
 static OpenConnect.Abstractions.Speech.SpeechToTextTurn.operator !=(OpenConnect.Abstractions.Speech.SpeechToTextTurn? left, OpenConnect.Abstractions.Speech.SpeechToTextTurn? right) -> bool
 static OpenConnect.Abstractions.Speech.SpeechToTextTurn.operator ==(OpenConnect.Abstractions.Speech.SpeechToTextTurn? left, OpenConnect.Abstractions.Speech.SpeechToTextTurn? right) -> bool
 static OpenConnect.Abstractions.Speech.SpeechToTextUploadResult.operator !=(OpenConnect.Abstractions.Speech.SpeechToTextUploadResult? left, OpenConnect.Abstractions.Speech.SpeechToTextUploadResult? right) -> bool
@@ -3603,8 +3780,51 @@ static OpenConnect.Abstractions.ToolId.operator ==(OpenConnect.Abstractions.Tool
 static OpenConnect.Abstractions.ToolPolicy.operator !=(OpenConnect.Abstractions.ToolPolicy? left, OpenConnect.Abstractions.ToolPolicy? right) -> bool
 static OpenConnect.Abstractions.ToolPolicy.operator ==(OpenConnect.Abstractions.ToolPolicy? left, OpenConnect.Abstractions.ToolPolicy? right) -> bool
 static OpenConnect.Abstractions.Ulid.NewUlid() -> OpenConnect.Abstractions.Ulid
+static OpenConnect.Abstractions.Ulid.Parse(string! value) -> OpenConnect.Abstractions.Ulid
 static OpenConnect.Abstractions.Ulid.operator !=(OpenConnect.Abstractions.Ulid left, OpenConnect.Abstractions.Ulid right) -> bool
 static OpenConnect.Abstractions.Ulid.operator ==(OpenConnect.Abstractions.Ulid left, OpenConnect.Abstractions.Ulid right) -> bool
-static OpenConnect.Abstractions.Ulid.Parse(string! value) -> OpenConnect.Abstractions.Ulid
 static OpenConnect.Abstractions.WorkerCapabilityDescriptor.operator !=(OpenConnect.Abstractions.WorkerCapabilityDescriptor? left, OpenConnect.Abstractions.WorkerCapabilityDescriptor? right) -> bool
 static OpenConnect.Abstractions.WorkerCapabilityDescriptor.operator ==(OpenConnect.Abstractions.WorkerCapabilityDescriptor? left, OpenConnect.Abstractions.WorkerCapabilityDescriptor? right) -> bool
+~override OpenConnect.Abstractions.AgentId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.AgentId.ToString() -> string
+~override OpenConnect.Abstractions.CapabilityId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.CapabilityId.ToString() -> string
+~override OpenConnect.Abstractions.ExecutionId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.ExecutionId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.ApprovalRequestId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.ApprovalRequestId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.AttachmentId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.AttachmentId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.CallId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.CallId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.ContinuationId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.ContinuationId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.ConversationId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.ConversationId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.DeviceId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.DeviceId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.EnrollmentId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.EnrollmentId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.FollowUpId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.FollowUpId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.KeyPackageId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.KeyPackageId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.MessageId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.MessageId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.PushRegistrationId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.PushRegistrationId.ToString() -> string
+~override OpenConnect.Abstractions.Messaging.RefreshGrantId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Messaging.RefreshGrantId.ToString() -> string
+~override OpenConnect.Abstractions.PrincipalId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.PrincipalId.ToString() -> string
+~override OpenConnect.Abstractions.SessionId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.SessionId.ToString() -> string
+~override OpenConnect.Abstractions.Speech.VoiceAudioFrameHeader.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.Speech.VoiceAudioFrameHeader.ToString() -> string
+~override OpenConnect.Abstractions.TaskId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.TaskId.ToString() -> string
+~override OpenConnect.Abstractions.TenantId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.TenantId.ToString() -> string
+~override OpenConnect.Abstractions.ToolId.Equals(object obj) -> bool
+~override OpenConnect.Abstractions.ToolId.ToString() -> string
+~override OpenConnect.Abstractions.Ulid.Equals(object obj) -> bool

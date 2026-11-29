@@ -372,6 +372,10 @@ docs/*
 !docs/architecture/
 !docs/architecture/adr/
 !docs/evidence/
+!docs/operations/
+docs/operations/*
+!docs/operations/beta-meta-inference.md
+!docs/operations/beta-clamav.md
 
 # Generated documentation output is rebuilt by scripts/generate-docs-api.ps1.
 /site/OpenConnect.Docs/generated/

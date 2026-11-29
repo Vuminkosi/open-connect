@@ -102,7 +102,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudChatResponse>("cloud/v1/inference/chat", envelope, MaxStandardResponseBytes, cancellationToken);
+        return SendChatPostAsync(envelope, cancellationToken);
     }
 
     public async IAsyncEnumerable<CloudChatStreamEvent> StreamChatAsync(
@@ -144,7 +144,14 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         // emit honest buffered-mode events with exactly one terminal Completed event.
         if (!string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
         {
+            var finishReason = GetFinishReason(response);
             var buffered = await ReadJsonAsync<CloudChatResponse>(response.Content, MaxStandardResponseBytes, cancellationToken).ConfigureAwait(false);
+            if (buffered.SchemaVersion != "openconnect.cloud.inference.result/v1" ||
+                !string.Equals(buffered.RequestId, resolvedRequestId, StringComparison.Ordinal) ||
+                !string.Equals(buffered.ModelId, request.ModelId, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException("Buffered inference response does not match the active request.");
+            }
             var traceId = string.IsNullOrWhiteSpace(buffered.TraceId) ? headerTraceId : buffered.TraceId;
             yield return new CloudChatStreamEvent(
                 "openconnect.cloud.inference.stream/v1",
@@ -180,7 +187,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                 CloudChatStreamEventKind.Completed,
                 Sequence: nextSeq,
                 Usage: buffered.Usage,
-                Mode: "buffered");
+                Mode: "buffered") { FinishReason = finishReason };
             yield break;
         }
 
@@ -192,14 +199,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         var sawTerminal = false;
         string? boundClaimId = null;
 
-        while (!cancellationToken.IsCancellationRequested)
+        await foreach (var line in ReadBoundedStreamLinesAsync(reader, cancellationToken).ConfigureAwait(false))
         {
-            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (line is null)
-            {
-                break;
-            }
-
             totalBytes += Encoding.UTF8.GetByteCount(line) + 1;
             if (totalBytes > MaxStandardResponseBytes)
             {
@@ -217,26 +218,35 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                 continue;
             }
 
-            var parsed = ParseStreamEvent(dataPayload, resolvedRequestId, request.ModelId, headerTraceId, expectedSeq);
-            if (!string.Equals(parsed.RequestId, resolvedRequestId, StringComparison.Ordinal))
+            var parsed = ParseStreamEvent(dataPayload, headerTraceId);
+            if (parsed.SchemaVersion != "openconnect.cloud.inference.stream/v1" ||
+                !string.Equals(parsed.RequestId, resolvedRequestId, StringComparison.Ordinal) ||
+                !string.Equals(parsed.ModelId, request.ModelId, StringComparison.Ordinal))
             {
-                throw new InvalidDataException("Stream event requestId does not match the active request.");
+                throw new InvalidDataException("Stream event does not match the active request.");
             }
 
-            if (boundClaimId is null && !string.IsNullOrWhiteSpace(parsed.ClaimId))
+            if (string.IsNullOrWhiteSpace(parsed.ClaimId))
+            {
+                throw new InvalidDataException("Stream event claimId is required.");
+            }
+            if (boundClaimId is null)
             {
                 boundClaimId = parsed.ClaimId;
             }
-            else if (boundClaimId is not null && !string.IsNullOrWhiteSpace(parsed.ClaimId)
-                && !string.Equals(boundClaimId, parsed.ClaimId, StringComparison.Ordinal))
+            else if (!string.Equals(boundClaimId, parsed.ClaimId, StringComparison.Ordinal))
             {
                 throw new InvalidDataException("Stream event claimId changed mid-stream.");
             }
 
-            if (parsed.Sequence < expectedSeq)
+            if (parsed.Sequence != expectedSeq)
             {
-                throw new InvalidDataException("Stream event sequence regressed.");
+                throw new InvalidDataException("Stream event sequence is not contiguous.");
             }
+
+            if ((expectedSeq == 0 && parsed.Kind is not (CloudChatStreamEventKind.Started or CloudChatStreamEventKind.Canceled)) ||
+                (expectedSeq != 0 && parsed.Kind == CloudChatStreamEventKind.Started))
+                throw new InvalidDataException("Stream event order is invalid.");
 
             expectedSeq = parsed.Sequence + 1;
 
@@ -275,6 +285,37 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         }
     }
 
+    private static async IAsyncEnumerable<string> ReadBoundedStreamLinesAsync(
+        StreamReader reader,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var buffer = new char[4096];
+        var line = new StringBuilder();
+        while (true)
+        {
+            var count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (count == 0)
+                break;
+            for (var i = 0; i < count; i++)
+            {
+                if (buffer[i] == '\n')
+                {
+                    if (line.Length > 0 && line[^1] == '\r') line.Length--;
+                    yield return line.ToString();
+                    line.Clear();
+                }
+                else
+                {
+                    if (line.Length >= MaxStandardResponseBytes)
+                        throw new InvalidDataException("The OpenConnect Cloud stream line exceeded the maximum allowed size.");
+                    line.Append(buffer[i]);
+                }
+            }
+        }
+        if (line.Length > 0)
+            yield return line.ToString();
+    }
+
     private static void ValidateChatRequest(CloudChatRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -306,10 +347,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private static CloudChatStreamEvent ParseStreamEvent(
         string json,
-        string fallbackRequestId,
-        string fallbackModelId,
-        string? headerTraceId,
-        int fallbackSequence)
+        string? headerTraceId)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -329,14 +367,14 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             _ => throw new InvalidDataException($"Unsupported stream event kind '{kindText}'.")
         };
 
-        var schemaVersion = TryGetString(root, "schemaVersion") ?? "openconnect.cloud.inference.stream/v1";
-        var requestId = TryGetString(root, "requestId") ?? fallbackRequestId;
+        var schemaVersion = TryGetString(root, "schemaVersion") ?? string.Empty;
+        var requestId = TryGetString(root, "requestId") ?? string.Empty;
         var claimId = TryGetString(root, "claimId");
-        var modelId = TryGetString(root, "modelId") ?? fallbackModelId;
+        var modelId = TryGetString(root, "modelId") ?? string.Empty;
         var traceId = TryGetString(root, "traceId") ?? headerTraceId;
         var sequence = root.TryGetProperty("sequence", out var seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt32(out var seq)
             ? seq
-            : fallbackSequence;
+            : -1;
         var delta = TryGetString(root, "delta");
         var mode = TryGetString(root, "mode");
         var errorCode = TryGetString(root, "errorCode") ?? TryGetString(root, "code");
@@ -457,6 +495,26 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<CloudChatResponse> SendChatPostAsync(object payload, CancellationToken cancellationToken)
+    {
+        var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        using var request = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
+        request.Content = new ByteArrayContent(jsonBytes);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = Encoding.UTF8.WebName };
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
+        var result = await ReadJsonAsync<CloudChatResponse>(response.Content, MaxStandardResponseBytes, cancellationToken).ConfigureAwait(false);
+        return result with { FinishReason = GetFinishReason(response) };
+    }
+
+    private static string? GetFinishReason(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values)) return null;
+        var reasons = values.ToArray();
+        return reasons.Length == 1 && reasons[0] is "stop" or "length"
+            ? reasons[0] : throw new InvalidDataException("Invalid inference finish reason.");
     }
 
     private async Task<T> SendPostAsync<T>(string relativePath, object payload, int maxResponseBytes, CancellationToken cancellationToken)

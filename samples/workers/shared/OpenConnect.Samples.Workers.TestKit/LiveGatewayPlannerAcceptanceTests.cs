@@ -41,7 +41,7 @@ public sealed class LiveGatewayPlannerAcceptanceTests
         string intent, string firstType, string firstTarget, string? firstValue, string? secondType, string? secondTarget)
     {
         var endpoint = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")!;
-        var apiKey = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")!;
+        var apiKey = LiveProviderConfiguration.GetApiKey()!;
         var model = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")!;
         var chat = new ChatClient(model, new ApiKeyCredential(apiKey), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
         using var vault = new TokenVault(RandomNumberGenerator.GetBytes(32));
@@ -76,7 +76,7 @@ public sealed class LiveGatewayPlannerAcceptanceTests
     public async Task Unavailable_worker_falls_back_to_real_firewall_guarded_gateway_planner()
     {
         var endpoint = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")!;
-        var apiKey = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")!;
+        var apiKey = LiveProviderConfiguration.GetApiKey()!;
         var model = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")!;
         var chat = new ChatClient(model, new ApiKeyCredential(apiKey), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
         using var vault = new TokenVault(RandomNumberGenerator.GetBytes(32));
@@ -128,10 +128,10 @@ public sealed class LiveGatewayPlannerAcceptanceTests
     public async Task Invalid_real_worker_plan_falls_back_to_real_guarded_gateway()
     {
         var endpoint = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")!;
-        var apiKey = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")!;
+        var apiKey = LiveProviderConfiguration.GetApiKey()!;
         var model = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")!;
         var workerText = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_WORKER_ENDPOINT")!;
-        var workerToken = Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_WORKER_TOKEN")!;
+        var workerToken = LiveProviderConfiguration.GetWorkerToken()!;
         if (!Uri.TryCreate(workerText, UriKind.Absolute, out var workerEndpoint) ||
             workerEndpoint.Scheme != Uri.UriSchemeHttp || !IPAddress.TryParse(workerEndpoint.Host, out var address) ||
             !IPAddress.IsLoopback(address) || !string.IsNullOrEmpty(workerEndpoint.UserInfo) ||
@@ -234,7 +234,7 @@ public sealed class LiveGatewayPlannerFactAttribute : FactAttribute
     {
         if (Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_RUN") != "1" ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")) ||
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")) ||
+            string.IsNullOrWhiteSpace(LiveProviderConfiguration.GetApiKey()) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")))
             Skip = "Set the explicit real-provider acceptance configuration to run live gateway planning.";
     }
@@ -246,10 +246,10 @@ public sealed class LiveWorkerAndGatewayFactAttribute : FactAttribute
     {
         if (Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_RUN") != "1" ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")) ||
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")) ||
+            string.IsNullOrWhiteSpace(LiveProviderConfiguration.GetApiKey()) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_WORKER_ENDPOINT")) ||
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_WORKER_TOKEN")))
+            string.IsNullOrWhiteSpace(LiveProviderConfiguration.GetWorkerToken()))
             Skip = "Set explicit real-provider and loopback worker acceptance configuration.";
     }
 }
@@ -260,7 +260,7 @@ public sealed class LiveGatewayPlannerTheoryAttribute : TheoryAttribute
     {
         if (Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_RUN") != "1" ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")) ||
-            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")) ||
+            string.IsNullOrWhiteSpace(LiveProviderConfiguration.GetApiKey()) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")))
             Skip = "Set the explicit real-provider acceptance configuration to run live gateway planning.";
     }

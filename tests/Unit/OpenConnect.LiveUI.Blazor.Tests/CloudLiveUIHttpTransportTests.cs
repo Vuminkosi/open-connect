@@ -30,7 +30,7 @@ public sealed class CloudLiveUIHttpTransportTests
         {
             if (request.Method == HttpMethod.Get)
             {
-                Assert.Equal("/health/ready", request.RequestUri!.PathAndQuery);
+                Assert.Equal("/cloud/v1/health/ready", request.RequestUri!.PathAndQuery);
                 return new(HttpStatusCode.OK) { Content = new StringContent("{\"status\":\"ready\",\"capabilities\":[\"inference.liveui\"]}") };
             }
             Assert.Equal("/cloud/v1/liveui/plan", request.RequestUri!.PathAndQuery);
@@ -62,6 +62,20 @@ public sealed class CloudLiveUIHttpTransportTests
             return Task.FromResult(response);
         }));
         Assert.Equal(503, (await encoded.SendAsync(Encoding.UTF8.GetBytes("{}"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReadinessAcceptsGatewayResponseAfterTenSeconds()
+    {
+        using var transport = WithHandler(new Handler(async (_, token) =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(10200), token);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"status\":\"ready\",\"capabilities\":[\"inference.liveui\"]}")
+            };
+        }));
+        Assert.True(await transport.IsReadyAsync());
     }
 
     [Fact]

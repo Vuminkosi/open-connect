@@ -2,9 +2,12 @@
 !Directory.Build.props
 !Directory.Packages.props
 !global.json
+!dotnet-tools.json
+!docfx.json
 !build/
 !build/supported-frameworks.props
 !src/
+!src/**
 !src/OpenConnect.Abstractions/
 !src/OpenConnect.Abstractions/**
 !src/OpenConnect.Agents/
@@ -68,6 +71,7 @@ cloud/gateway/*.test.mjs
 **/__pycache__/
 **/*.pyc
 site/OpenConnect.Docs/Properties/
+site/OpenConnect.Docs/generated/
 **/secrets/
 **/.env
 **/.env.*

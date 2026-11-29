@@ -38,6 +38,34 @@ public sealed class LiveUIClientInteractionRoundTripTests
     }
 
     [Fact]
+    public async Task Capacity_denial_round_trips_to_the_agent_without_a_success_receipt()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddOpenConnectTaskExecution();
+        using var provider = services.BuildServiceProvider();
+        var sessions = provider.GetRequiredService<InMemorySessionStore>();
+        var session = sessions.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+        using var connection = sessions.RegisterBoundConnection(session)!;
+        var tools = LiveUIClientAgentToolFactory.CreateToolsForConnection(
+            provider.GetRequiredService<IClientInteractionBroker>(), session.Id, connection.ConnectionId, TimeSpan.FromSeconds(3));
+        var execute = Assert.IsAssignableFrom<Microsoft.Extensions.AI.AIFunction>(tools.Single(tool => tool.Name == "liveui_execute"));
+        var pending = execute.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(new Dictionary<string, object?>
+        { ["targetId"] = "todo.completed", ["action"] = "SelectTab" })).AsTask();
+        var request = await WaitForRequestAsync(sessions, session.Id.Value, "execute");
+        var response = new ClientInteractionResponse(request.CorrelationId, "action",
+            "{\"outcome\":\"Denied\",\"postconditionVerified\":false,\"code\":\"client_replay_capacity_exceeded\"}")
+        { ConnectionId = connection.ConnectionId };
+        var endpoint = await EndpointRouteBuilderExtensions.HandlePostClientInteractionResponseAsync(
+            session.Id.Value.ToString(), response, AuthenticatedContext(provider), sessions);
+        Assert.Equal(StatusCodes.Status200OK, (await ExecuteAsync(endpoint, provider)).StatusCode);
+        var result = Assert.IsType<JsonElement>(await pending.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal("Denied", result.GetProperty("outcome").GetString());
+        Assert.False(result.GetProperty("postconditionVerified").GetBoolean());
+        Assert.Equal("client_replay_capacity_exceeded", result.GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Composite_click_round_trips_authorized_observations_without_claiming_persistence()
     {
         var services = new ServiceCollection();

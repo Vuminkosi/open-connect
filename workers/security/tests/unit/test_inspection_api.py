@@ -353,7 +353,7 @@ def test_inspect_file_clean_eicar_unavailable_digest_and_limits(monkeypatch) -> 
         data={"requestId": REQ_ID},
         files={"file": ("clean.txt", b"safe content", "text/plain")},
     )
-    assert unavail_resp.status_code == 200
+    assert unavail_resp.status_code == 503
     unavail_body = unavail_resp.json()
     _response_validator().validate(unavail_body)
     assert unavail_body["status"] == "unavailable"
@@ -472,6 +472,53 @@ def test_inspect_image_exif_normalization_validation_and_fail_closed(monkeypatch
         files={"file": ("portrait.jpg", rotated_jpeg, "image/jpeg")},
     )
     assert oob.status_code == 503
+
+
+def test_stale_scanner_blocks_readiness_and_file_inspection(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from openconnect_worker_common.security import clamav
+
+    class StaleSocket:
+        def __enter__(self): return self
+        def __exit__(self, *_args): pass
+        def settimeout(self, _value): pass
+        def connect(self, _path): pass
+        def sendall(self, value): assert value == b"zVERSION\0"
+        def recv(self, _count): return b"ClamAV 1.4.7/100/Mon Jan  1 00:00:00 2001\0"
+
+    monkeypatch.setenv("OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS", "604800")
+    monkeypatch.setattr(clamav, "socket", SimpleNamespace(AF_UNIX=1, SOCK_STREAM=1, socket=lambda *_args: StaleSocket()))
+    monkeypatch.setattr(app_module, "settings", Settings(scan_token="local-test-token", malware_enabled=True,
+                                                         clamav_socket_path=tmp_path / "clamd.sock"))
+    monkeypatch.setattr(app_module, "_malware_inspector_override", None)
+    assert client.get("/health/ready").status_code == 503
+    response = client.post("/internal/v1/inspect/file", headers=AUTH, data={"requestId": REQ_ID},
+                           files={"file": ("fixture.txt", b"safe fixture", "text/plain")})
+    assert response.status_code == 503
+    assert response.json()["status"] == "unavailable"
+    assert response.json()["findings"][0]["reasonCode"] == "clamav_unavailable"
+
+
+def test_malware_readiness_requires_successful_bounded_scan() -> None:
+    class Scanner:
+        def __init__(self, fails: bool) -> None:
+            self.fails = fails
+            self.calls: list[tuple[bytes, float | None]] = []
+
+        def ping(self) -> bool:
+            return True
+
+        def scan(self, content: bytes, *, timeout_seconds: float | None = None) -> None:
+            self.calls.append((content, timeout_seconds))
+            if self.fails:
+                raise MalwareScanUnavailableError("scanner unavailable")
+
+    scanner = Scanner(fails=False)
+    assert SecurityMalwareInspector(None, scanner=scanner).is_ready()  # type: ignore[arg-type]
+    assert scanner.calls == [(b"OpenConnect readiness probe", 2.0)]
+    scanner.fails = True
+    assert not SecurityMalwareInspector(None, scanner=scanner).is_ready()  # type: ignore[arg-type]
 
 
 def test_malware_readiness_rejects_regular_file_and_offloads_blocking_scan(

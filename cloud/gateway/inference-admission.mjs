@@ -51,12 +51,16 @@ export async function withInferenceAdmission({ credential, identity, body, deplo
         requestFingerprint = keyring.compute(fingerprintKeyId, { tenantId: identity.tenantId, applicationId: identity.applicationId,
             capability: 'inference.chat', method: 'POST', route: '/cloud/v1/inference/chat', mediaType: 'application/json', body: raw });
         const fingerprint = requestFingerprint.toString('base64');
+        // The current provider and privacy boundary support only fully screened output.
+        // Preserve the original request fingerprint while binding the claim to the
+        // actual buffered execution sent to the worker.
+        const workerInput = request.input.stream ? { ...request.input, stream: false } : request.input;
         workerPayload = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.inference.worker/v1', requestId: request.requestId,
-            modelId: request.modelId, input: request.input }), 'utf8');
+            modelId: request.modelId, input: workerInput }), 'utf8');
         if (workerPayload.length > 131072) return unavailable();
         key = randomBytes(32);
         proof = createHmac('sha256', key).update(workerPayload).digest();
-        const inspection = await controlPlane.inspectInference(credential, request.requestId, request.input.messages, fingerprintKeyId, fingerprint, signal, traceparent);
+        const inspection = await controlPlane.inspectInference(credential, request.requestId, request.input.messages, fingerprintKeyId, fingerprint, signal, traceparent, request.modelId);
         if (stopped()) return unavailable();
         if (inspection?.allowed !== true) return { status: inspection?.code === 'privacy_blocked' ? 'privacy_blocked' : 'unavailable' };
         quotePayload = Buffer.from(workerPayload);

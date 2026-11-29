@@ -32,7 +32,7 @@ internal sealed class TurnEntityConfiguration(OpenConnectModelOptions m) : OpenC
 }
 internal sealed class EventEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<EventEntity>(m, "Events")
 {
-    public override void Configure(EntityTypeBuilder<EventEntity> b) { Map(b); b.HasKey(x => x.EventId); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.EventType).HasMaxLength(256).IsRequired(); b.HasIndex(x => new { x.TenantScope, x.SessionId, x.Sequence }).IsUnique(); }
+    public override void Configure(EntityTypeBuilder<EventEntity> b) { Map(b); b.HasKey(x => x.EventId); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.EventType).HasMaxLength(256).IsRequired(); b.Property(x => x.TaskId).HasMaxLength(26).IsUnicode(false); b.HasIndex(x => new { x.TenantScope, x.SessionId, x.Sequence }).IsUnique(); }
 }
 internal sealed class OutboxEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<OutboxEntity>(m, "Outbox")
 {

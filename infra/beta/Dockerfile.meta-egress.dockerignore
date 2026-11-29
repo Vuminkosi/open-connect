@@ -1,0 +1,4 @@
+**
+!infra/
+!infra/beta/
+!infra/beta/meta-egress-proxy.mjs

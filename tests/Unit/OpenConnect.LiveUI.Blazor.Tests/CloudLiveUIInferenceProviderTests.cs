@@ -49,6 +49,29 @@ public sealed class CloudLiveUIInferenceProviderTests
     }
 
     [Fact]
+    public async Task AuthorizationRevokedDuringScreeningNeverDispatches()
+    {
+        var fixture = new Fixture();
+        fixture.Authorizer.DenyAfterFirstAuthorization = true;
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Provider.GeneratePlanAsync(fixture.Request));
+
+        Assert.Equal(2, fixture.Authorizer.Calls);
+        Assert.Equal(0, fixture.Transport.Calls);
+    }
+
+    [Fact]
+    public async Task IdentityChangedDuringScreeningNeverDispatches()
+    {
+        var fixture = new Fixture();
+        fixture.Authorizer.ChangeIdentityAfterFirstAuthorization = true;
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Provider.GeneratePlanAsync(fixture.Request));
+
+        Assert.Equal(0, fixture.Transport.Calls);
+    }
+
+    [Fact]
     public async Task UnlistedOrMismatchedActionsNeverReturnAPlan()
     {
         foreach (var response in new[] { "unlisted", "wrong-id", "duplicate-property", "wrong-schema" })
@@ -181,8 +204,16 @@ public sealed class CloudLiveUIInferenceProviderTests
     private sealed class Authorizer(EgressContext context) : ICloudLiveUIHostAuthorizer
     {
         public bool Allowed { get; set; } = true;
-        public ValueTask<EgressContext?> AuthorizeAsync(LiveUIInferenceRequest request, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(Allowed ? context : null);
+        public bool DenyAfterFirstAuthorization { get; set; }
+        public bool ChangeIdentityAfterFirstAuthorization { get; set; }
+        public int Calls { get; private set; }
+        public ValueTask<EgressContext?> AuthorizeAsync(LiveUIInferenceRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            if (Allowed && ChangeIdentityAfterFirstAuthorization && Calls > 1)
+                return ValueTask.FromResult<EgressContext?>(context with { Principal = new PrincipalId(Ulid.NewUlid()) });
+            return ValueTask.FromResult(Allowed && (!DenyAfterFirstAuthorization || Calls == 1) ? context : null);
+        }
     }
 
     private sealed class Transport : ICloudLiveUITransport

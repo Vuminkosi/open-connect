@@ -144,6 +144,33 @@ public sealed class MessagingDeviceEnrollmentTests
         Assert.Equal(401, postRevokeEx.StatusCode);
     }
 
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("revoked_timestamp")]
+    [InlineData("principal")]
+    [InlineData("application")]
+    public async Task RefreshRejectsDeviceWithoutMatchingVerifiedBinding(string mutation)
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 25, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemoryEnrollmentStore();
+        var coordinator = new DeviceEnrollmentCoordinator(store, new AllowEnrollmentAuth(), new StubTokenIssuer(clock), new MessagingCryptoEnvelopeService(clock), clock);
+        var deviceId = new DeviceId(Ulid.NewUlid());
+        var bundle = await CompletePairingAsync(coordinator, deviceId);
+        var device = await store.GetDeviceAsync(_tenant, deviceId);
+        Assert.NotNull(device);
+        var altered = mutation switch
+        {
+            "pending" => device with { Status = DeviceStatus.PendingVerification },
+            "revoked_timestamp" => device with { RevokedAt = clock.GetUtcNow() },
+            "principal" => device with { PrincipalId = _otherUser },
+            "application" => device with { ApplicationId = "other-app" },
+            _ => throw new InvalidOperationException(),
+        };
+        await store.UpsertDeviceAsync(altered);
+        var error = await Assert.ThrowsAsync<MessagingDomainException>(() => coordinator.RotateRefreshTokenAsync(bundle.RefreshToken, deviceId).AsTask());
+        Assert.Equal(ErrorCodes.DeviceRevoked, error.ErrorCode);
+    }
+
     private async Task<MobileTokenBundle> CompletePairingAsync(DeviceEnrollmentCoordinator coordinator, DeviceId deviceId)
     {
         var created = await coordinator.InitiateEnrollmentAsync(_tenant, "crm", _desktopUser, "iss", "sub", new Uri("https://gateway.example/"));

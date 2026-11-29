@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -69,10 +70,28 @@ class _Payload(BaseModel):
     input: _Input
 
 
+@dataclass(frozen=True)
+class ProviderInferenceResult:
+    """A completion with actual input and output usage reported by a provider."""
+
+    output: str
+    input_tokens: int
+    output_tokens: int
+    finish_reason: str | None = None
+
+
+class ProviderUsageUnknown(RuntimeError):
+    """A provider request may have been charged but its usage is unavailable."""
+
+
+class ProviderNotDispatched(RuntimeError):
+    """The provider was not contacted and no provider usage was incurred."""
+
+
 class PreparedInference(Protocol):
     input_tokens: int
 
-    def generate(self, max_output_tokens: int) -> tuple[str, int]:
+    def generate(self, max_output_tokens: int) -> tuple[str, int] | ProviderInferenceResult:
         """Generate with a hard output-token limit and return actual output-token usage."""
         ...
 
@@ -111,7 +130,7 @@ def _invoke_generate(
     max_output_tokens: int,
     cancel_event: threading.Event | None,
     deadline_monotonic: float | None,
-) -> tuple[str, int]:
+) -> tuple[str, int] | ProviderInferenceResult:
     """Call prepared.generate with cooperative cancel/deadline kwargs when supported."""
     try:
         params = inspect.signature(prepared.generate).parameters
@@ -197,38 +216,63 @@ def execute_claimed(
                 return False
             settled = True
             clamped_out = max(0, min(out_tokens, payload.input.maxTokens, max(0, reserved - in_tokens)))
+            if getattr(prepared, "input_is_provider_bound", False) is True:
+                try:
+                    client.observe(envelope.reservationId, envelope.claimId, in_tokens, clamped_out)
+                except Exception:
+                    # Direct settlement can still succeed if observation is temporarily unavailable.
+                    pass
             return bool(client.settle(envelope.reservationId, envelope.claimId, in_tokens, clamped_out))
 
         if _is_aborted():
-            _settle_once(input_tokens, 0)
+            _settle_once(0 if getattr(prepared, "input_is_provider_bound", False) is True else input_tokens, 0)
             return None
 
         try:
-            output, output_tokens = _invoke_generate(
+            generated = _invoke_generate(
                 prepared, payload.input.maxTokens, cancel_event, deadline_monotonic
             )
         except Exception as exc:
+            if isinstance(exc, ProviderNotDispatched):
+                _settle_once(0, 0)
+                return None
             consumed_out = getattr(exc, "output_tokens", 0)
             if type(consumed_out) is not int or consumed_out < 0:
                 consumed_out = 0
-            if _is_aborted() or type(exc).__name__ == "GenerationCancelled":
+            if not isinstance(exc, ProviderUsageUnknown) and (_is_aborted() or type(exc).__name__ == "GenerationCancelled"):
                 _settle_once(input_tokens, consumed_out)
             return None
+
+        if isinstance(generated, ProviderInferenceResult):
+            output, actual_input_tokens, output_tokens = generated.output, generated.input_tokens, generated.output_tokens
+            if type(actual_input_tokens) is not int or not 0 <= actual_input_tokens <= input_tokens:
+                return None
+        else:
+            output, output_tokens = generated
+            actual_input_tokens = input_tokens
 
         if _is_aborted():
             # Withhold output after cancellation/deadline while settling consumed tokens once.
             safe_out = output_tokens if type(output_tokens) is int and output_tokens >= 0 else 0
-            _settle_once(input_tokens, safe_out)
+            _settle_once(actual_input_tokens, safe_out)
             return None
 
         if (not isinstance(output, str) or len(output.encode("utf-8")) > 131072 or type(output_tokens) is not int or
-                not 0 <= output_tokens <= payload.input.maxTokens or input_tokens + output_tokens > reserved):
+                not 0 <= output_tokens <= payload.input.maxTokens or actual_input_tokens + output_tokens > reserved):
             return None
-        if not _settle_once(input_tokens, output_tokens):
+        if not _settle_once(actual_input_tokens, output_tokens):
             return None
-        return {"schemaVersion": "openconnect.cloud.inference.result/v1", "requestId": payload.requestId,
-                "modelId": payload.modelId, "output": output,
-                "usage": {"inputTokens": input_tokens, "outputTokens": output_tokens}}
+        if isinstance(generated, ProviderInferenceResult) and not output:
+            # Provider usage is real, but an empty completion is not an answer.
+            return None
+        result = {"schemaVersion": "openconnect.cloud.inference.result/v1", "requestId": payload.requestId,
+                  "modelId": payload.modelId, "output": output,
+                  "usage": {"inputTokens": actual_input_tokens, "outputTokens": output_tokens}}
+        if isinstance(generated, ProviderInferenceResult) and generated.finish_reason is not None:
+            if generated.finish_reason not in ("stop", "length"):
+                return None
+            result["finishReason"] = generated.finish_reason
+        return result
     except (ValueError, TypeError, UnicodeError, binascii.Error, ValidationError, RecursionError, AttributeError):
         return None
     except Exception:

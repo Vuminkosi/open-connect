@@ -15,11 +15,12 @@ const response = () => ({ schemaVersion: 'openconnect.cloud.inference.result/v1'
 test('worker output and accounting are bounded before egress inspection', () => {
     assert.deepEqual(validateInferenceWorkerResponse(response(), id, 'model', 20, 5),
         { output: 'fixture output', usage: { inputTokens: 10, outputTokens: 3 } });
+    assert.equal(validateInferenceWorkerResponse({ ...response(), finishReason: 'length' }, id, 'model', 20, 5).finishReason, 'length');
     for (const mutate of [
         x => { x.requestId = 'other'; }, x => { x.modelId = 'other'; }, x => { x.extra = true; },
         x => { x.usage.extra = true; }, x => { x.usage.inputTokens = -1; }, x => { x.usage.outputTokens = 6; },
         x => { x.usage.inputTokens = 19; }, x => { x.usage.outputTokens = 1.5; },
-        x => { x.output = 'x'.repeat(131073); },
+        x => { x.output = 'x'.repeat(131073); }, x => { x.finishReason = 'unexpected'; },
     ]) { const value = response(); mutate(value); assert.equal(validateInferenceWorkerResponse(value, id, 'model', 20, 5), null); }
 });
 
@@ -61,6 +62,7 @@ test('dispatcher sends the claimed payload over mutually authenticated TLS', asy
             req.on('data', chunk => chunks.push(chunk));
             req.on('end', () => {
                 received = { authorized: req.client.authorized, path: req.url, authorization: req.headers.authorization,
+                    responseContract: req.headers['x-openconnect-inference-response'],
                     body: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
                 res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(response()));
             });
@@ -73,6 +75,7 @@ test('dispatcher sends the claimed payload over mutually authenticated TLS', asy
         const result = await dispatcher.executeClaimed({ payload, key: Buffer.alloc(32), reservationId: id, claimId: id,
             requestId: id, modelId: 'model', reservedTokens: 20, maxOutputTokens: 5 });
         assert.equal(result.status, 'completed');
+        assert.equal(received.responseContract, 'finish-reason-v1');
         assert.equal(received.authorized, true);
         assert.equal(received.path, '/internal/cloud/v1/inference/execute');
         assert.equal(received.authorization, 'Bearer fixture-token');

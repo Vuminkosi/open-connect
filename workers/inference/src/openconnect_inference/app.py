@@ -193,10 +193,15 @@ def ready() -> dict[str, object]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="model_unavailable",
         )
+    if cfg.inference_provider == "meta-model-api" and not cloud_module.meta_model_visible(
+        origin=cfg.cloud_url or "", api_key=cfg.cloud_api_key or "", model_id=cfg.model_id or "",
+        timeout_s=cfg.cloud_timeout_ms / 1000.0,
+    ):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="model_unavailable")
     return {
         "status": "ready",
         "backend": cfg.backend,
-        "modelLoaded": cfg.model_id is not None,
+        "modelLoaded": False,
         "capabilities": _capabilities(cfg),
         "device": info.effective,
         "deviceRequested": info.requested,
@@ -257,13 +262,35 @@ def _try_cloud_real(cfg: Settings, messages: list, max_tokens: int | None, strea
         "messages": [{"role": m.role, "content": m.content} for m in messages],
         "maxTokens": max_tokens,
     }
+    url = cfg.cloud_url
+    if cfg.inference_provider == "meta-model-api":
+        if not cfg.model_id:
+            raise cloud_module.CloudLegFailed("invalid Meta inference configuration")
+        try:
+            url = cloud_module.validate_meta_origin(url)
+        except cloud_module.CloudConfigError:
+            raise cloud_module.CloudLegFailed("invalid Meta inference configuration") from None
+        url = url.rstrip("/")
+        if not url.endswith("/chat/completions"):
+            url += "/chat/completions"
+        payload = {
+            "model": cfg.model_id,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "store": False,
+        }
+        payload["max_completion_tokens"] = max_tokens if max_tokens is not None else cfg.max_output_tokens
     response = cloud_module.post_json(
-        url=cfg.cloud_url,
+        url=url,
         payload=payload,
         api_key=cfg.cloud_api_key,
         timeout_s=cfg.cloud_timeout_ms / 1000.0,
+        max_attempts=1 if cfg.inference_provider == "meta-model-api" else cloud_module.CLOUD_MAX_ATTEMPTS,
+        expected_status=200 if cfg.inference_provider == "meta-model-api" else None,
     )
-    output = response.get("output")
+    if cfg.inference_provider == "meta-model-api":
+        output, _, _ = cloud_module.parse_meta_chat_response(response, payload["max_completion_tokens"])
+    else:
+        output = response.get("output")
     if not isinstance(output, str) or not output:
         raise cloud_module.CloudLegFailed("cloud leg returned no output")
     return output
@@ -312,9 +339,9 @@ def capabilities() -> CapabilityResponse:
         engine="fake-bounded" if cfg.fake_engine else "real",
         modelId=cfg.model_id,
         modelRevision=cfg.model_revision,
-        modelLoaded=cfg.model_id is not None,
+        modelLoaded=cfg.fake_engine and cfg.model_id is not None,
         capabilities=_capabilities(cfg),
-        privacyMode="strict-local",
+        privacyMode="external-unverified" if not cfg.fake_engine and _cloud_leg_available(cfg) else "strict-local",
     )
 
 

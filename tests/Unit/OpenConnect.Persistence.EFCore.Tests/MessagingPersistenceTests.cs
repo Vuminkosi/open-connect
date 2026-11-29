@@ -304,6 +304,32 @@ public sealed class MessagingPersistenceTests
     }
 
     [Fact]
+    public async Task Device_binding_and_revocation_cannot_be_replaced()
+    {
+        var (conn, db) = await CreateDbAsync();
+        await using var _ = conn;
+        await using var __ = db;
+        var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+        var now = DateTimeOffset.UtcNow;
+        var device = new DeviceRecord(TenantA, AppId, new PrincipalId(Ulid.NewUlid()), new DeviceId(Ulid.NewUlid()),
+            DevicePlatform.Other, "device", "public-key", "fingerprint", DeviceStatus.Verified, now, now);
+        await store.UpsertDeviceAsync(device);
+        await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertDeviceAsync(device with { PrincipalId = new PrincipalId(Ulid.NewUlid()) }).AsTask());
+        await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertDeviceAsync(device with { PublicKeyBase64 = "different-key" }).AsTask());
+        await store.UpsertDeviceAsync(device with { Status = DeviceStatus.Revoked, RevokedAt = now.AddSeconds(1) });
+        await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertDeviceAsync(device).AsTask());
+        await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertDeviceAsync(device with { RevokedAt = now }).AsTask());
+        await store.UpsertDeviceAsync(device with { Status = DeviceStatus.Revoked, RevokedAt = now.AddSeconds(2) });
+        var current = await store.GetDeviceAsync(TenantA, device.DeviceId);
+        Assert.NotNull(current);
+        Assert.Equal(device.PrincipalId, current.PrincipalId);
+        Assert.Equal(device.PublicKeyBase64, current.PublicKeyBase64);
+        Assert.Equal(DeviceStatus.Revoked, current.Status);
+        Assert.NotNull(current.RevokedAt);
+        Assert.Equal(now.AddSeconds(1).ToUnixTimeMilliseconds(), current.RevokedAt.Value.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
     public async Task Enrollment_cas_key_packages_consume_once_and_refresh_family_revocation()
     {
         var (conn, db) = await CreateDbAsync();
@@ -354,6 +380,10 @@ public sealed class MessagingPersistenceTests
         Assert.Null(await store.TryConsumeKeyPackageAsync(TenantA, AppId, device1, now));
 
         // 3. Refresh grant rotation CAS & reuse family revocation
+        await store.UpsertDeviceAsync(new DeviceRecord(TenantA, AppId, principal, device1, DevicePlatform.Other,
+            "device one", "key-one", "fingerprint-one", DeviceStatus.Verified, now, now));
+        await store.UpsertDeviceAsync(new DeviceRecord(TenantB, AppId, principal, device2, DevicePlatform.Other,
+            "device two", "key-two", "fingerprint-two", DeviceStatus.Verified, now, now));
         var grant1 = await store.CreateRefreshGrantAsync(new RefreshGrantRecord(
             TenantA, AppId, new RefreshGrantId(Ulid.NewUlid()), "fam-1", device1, principal,
             "https://idp.example", "sub-1", "mobile", "rt-hash-1", RefreshGrantStatus.Active, now, now.AddDays(7)));

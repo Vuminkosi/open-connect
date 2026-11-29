@@ -34,6 +34,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   # Inference capability
   CLOUD_INFERENCE_EXECUTION_ENABLED: ${CLOUD_INFERENCE_EXECUTION_ENABLED:-true}
   CLOUD_INFERENCE_TOKENIZER_ENABLED: ${CLOUD_INFERENCE_TOKENIZER_ENABLED:-true}
+  CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-local-gguf}
   CLOUD_INFERENCE_ORIGIN: https://worker-inference:8080
   CLOUD_INFERENCE_CA_FILE: /run/openconnect-cloud/inference-ca.crt
   CLOUD_INFERENCE_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
@@ -47,9 +48,9 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
   CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
   CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
-  CLOUD_INFERENCE_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-gguf}
-  CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:?CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED is required}
-  CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:?CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED is required}
+  CLOUD_INFERENCE_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
+  CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
+  CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:-false}
   CLOUD_INFERENCE_MODEL_CONTEXT_TOKENS: ${CLOUD_INFERENCE_MODEL_CONTEXT_TOKENS:-4096}
   CLOUD_INFERENCE_MODEL_THREADS: ${CLOUD_INFERENCE_MODEL_THREADS:-4}
   # LiveUI capability
@@ -66,11 +67,11 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
   CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
   CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
-  CLOUD_LIVEUI_MODEL_DIGEST: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+  CLOUD_LIVEUI_MODEL_DIGEST: sha256:${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
   CLOUD_LIVEUI_MODEL_CONTEXT_TOKENS: ${CLOUD_LIVEUI_MODEL_CONTEXT_TOKENS:-2048}
   # Voice capability
   CLOUD_VOICE_EXECUTION_ENABLED: ${CLOUD_VOICE_EXECUTION_ENABLED:-true}
-  CLOUD_VOICE_ORIGIN: https://worker-tls:8444
+  CLOUD_VOICE_ORIGIN: https://worker-tls:8446
   CLOUD_VOICE_CA_FILE: /run/openconnect-cloud/worker-tls-ca.crt
   CLOUD_VOICE_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
   CLOUD_VOICE_KEY_FILE: /run/openconnect-cloud/gateway-client.key
@@ -82,6 +83,14 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_VOICE_MODEL_ID: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
   CLOUD_VOICE_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
   CLOUD_VOICE_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+  CLOUD_VOICE_SCREEN_ORIGIN: https://worker-tls:8443
+  CLOUD_VOICE_SCREEN_CA_FILE: /run/openconnect-cloud/worker-tls-ca.crt
+  CLOUD_VOICE_SCREEN_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
+  CLOUD_VOICE_SCREEN_KEY_FILE: /run/openconnect-cloud/gateway-client.key
+  CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-cloud/transcription-worker-token
+  CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
+  CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
+  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:?OC_TRANSCRIPTION_MODEL_FINGERPRINT is required}
   OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
 
 services:
@@ -95,7 +104,9 @@ services:
     read_only: true
     mem_limit: 256m
     pids_limit: 128
-    command: ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
+    entrypoint: ["/bin/sh", "/run/openconnect-edge/entrypoint.sh"]
+    environment:
+      OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
     ports:
       - "${OC_BETA_HTTP_PORT:-80}:8080"
       - "${OC_BETA_HTTPS_PORT:-443}:8443"
@@ -103,6 +114,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - ./infra/beta/edge.conf:/etc/nginx/nginx.conf:ro
+      - ./scripts/beta/edge-entrypoint.sh:/run/openconnect-edge/entrypoint.sh:ro
       - ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}:/run/edge-tls:ro
     depends_on:
       waf:
@@ -118,7 +130,7 @@ services:
 
   waf:
     <<: *hardened-defaults
-    image: owasp/modsecurity-crs:4.11-nginx-alpine
+    image: owasp/modsecurity-crs:4.11.0-nginx-alpine-202502070602@sha256:30cfe4e1285ebd127407cb844d812830e802eb83e1593a73ee613d6cfbeb1be7
     user: "101:101"
     mem_limit: 512m
     pids_limit: 128
@@ -144,8 +156,9 @@ services:
       cloud-gateway:
         condition: service_healthy
     networks:
-      - beta-edge
-      - beta-private
+      beta-edge: {}
+      beta-private:
+        ipv4_address: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
       interval: 15s
@@ -176,6 +189,8 @@ services:
       worker-transcription:
         condition: service_healthy
       worker-kokoro:
+        condition: service_healthy
+      worker-kokoro-cloud:
         condition: service_healthy
       worker-realtime-voice:
         condition: service_healthy
@@ -212,6 +227,29 @@ services:
       retries: 15
       start_period: 10s
 
+  database-init:
+    <<: *oneshot-defaults
+    image: postgres:16-alpine
+    user: "70:70"
+    read_only: true
+    mem_limit: 128m
+    pids_limit: 64
+    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "database"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
+      POSTGRES_APP_DB: ${POSTGRES_APP_DB:-openconnect_app}
+    volumes:
+      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - beta-private
+
   cloud-migrate:
     <<: *oneshot-defaults
     build:
@@ -226,8 +264,48 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
     depends_on:
-      postgres:
-        condition: service_healthy
+      database-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-private
+
+  catalog-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: app
+    read_only: true
+    mem_limit: 512m
+    pids_limit: 128
+    entrypoint: ["dotnet", "/app/OpenConnect.Docs.dll", "--bootstrap-beta-catalog"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OC_BETA_CATALOG_MANIFEST_PATH: /config/catalog.json
+      POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
+      OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
+      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
+      CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
+      CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-v1}
+      CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
+      CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
+      CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
+      CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
+      CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
+      CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
+      CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
+      CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
+      CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
+      OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
+      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+    volumes:
+      - ${OC_BETA_CATALOG_MANIFEST_FILE:?OC_BETA_CATALOG_MANIFEST_FILE is required}:/config/catalog.json:ro
+    depends_on:
+      cloud-migrate:
+        condition: service_completed_successfully
     networks:
       - beta-private
 
@@ -245,10 +323,29 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
     depends_on:
-      postgres:
-        condition: service_healthy
+      database-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
+
+  nats-volume-init:
+    <<: *oneshot-defaults
+    image: python:3.12-slim
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    network_mode: none
+    read_only: true
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        owner="$$(stat -c %u /data)";
+        if [ "$$owner" = 1000 ]; then exit 0; fi;
+        if [ "$$owner" != 0 ] || [ -n "$$(ls -A /data)" ]; then
+          echo 'nats-volume-init: existing data has unexpected ownership; preserved' >&2; exit 1;
+        fi;
+        chmod 0700 /data; chown 1000:1000 /data
+    volumes:
+      - oc_beta_nats_data:/data
 
   nats:
     <<: *hardened-defaults
@@ -269,6 +366,9 @@ services:
       - ./infra/beta/nats.conf:/etc/nats/nats.template.conf:ro
       - ./infra/beta/nats-entrypoint.sh:/etc/nats/nats-entrypoint.sh:ro
       - oc_beta_nats_data:/data
+    depends_on:
+      nats-volume-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
@@ -310,9 +410,18 @@ services:
     <<: *oneshot-defaults
     image: python:3.12-slim
     user: "0:0"
+    cap_add: ["CHOWN"]
     network_mode: none
+    read_only: true
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["chown 65532:65532 /data; chmod 0700 /data"]
+    command:
+      - >-
+        owner="$$(stat -c %u:%g /data)";
+        if [ "$$owner" = 65532:65532 ]; then exit 0; fi;
+        if [ "$$owner" != 0:0 ] || [ -n "$$(ls -A /data)" ]; then
+          echo 'minio-volume-init: existing data has unexpected ownership; preserved' >&2; exit 1;
+        fi;
+        chmod 0700 /data; chown 65532:65532 /data
     volumes:
       - oc_beta_minio_data:/data
 
@@ -332,7 +441,11 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,size=32m
     volumes:
-      - oc_beta_minio_data:/data
+      - type: volume
+        source: oc_beta_minio_data
+        target: /data
+        volume:
+          nocopy: true
     depends_on:
       minio-volume-init:
         condition: service_completed_successfully
@@ -366,7 +479,7 @@ services:
       OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
     volumes:
       - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
-      - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}:/run/worker-tls:ro
+      - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}/ca.crt:/run/worker-tls/ca.crt:ro
     depends_on:
       minio:
         condition: service_healthy
@@ -382,33 +495,74 @@ services:
       dockerfile: workers/document-intelligence/Dockerfile
     image: openconnect-worker-document:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "0:0"
+    cap_add: ["CHOWN"]
     network_mode: none
+    read_only: true
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - >-
-        chown 10001:10001 /models /worker-socket;
-        chmod 0750 /models; chmod 0770 /worker-socket;
-        chown 100:101 /clam-socket; chmod 0770 /clam-socket
+        validate() {
+          owner="$$(stat -c %u:%g "$$1")";
+          if [ "$$owner" = "$$2" ]; then return; fi;
+          if [ "$$owner" != 0:0 ] || [ -n "$$(ls -A "$$1")" ]; then
+            echo 'document-volume-init: existing data has unexpected ownership; preserved' >&2; exit 1;
+          fi;
+        };
+        initialize() {
+          owner="$$(stat -c %u:%g "$$1")";
+          if [ "$$owner" = 0:0 ]; then chmod "$$3" "$$1"; chown "$$2" "$$1"; fi;
+        };
+        validate /models 10001:10001; validate /worker-socket 10001:10001; validate /clam-socket 100:101; validate /clam-database 100:101;
+        initialize /models 10001:10001 0750; initialize /worker-socket 10001:10001 0770; initialize /clam-socket 100:101 0770; initialize /clam-database 100:101 0750
     volumes:
       - oc_beta_document_models:/models
       - oc_beta_document_api_socket:/worker-socket
       - oc_beta_clamav_socket:/clam-socket
+      - oc_beta_clamav_database:/clam-database
+
+  clamav-database-init:
+    <<: *oneshot-defaults
+    image: python:3.12-slim
+    user: "100:101"
+    mem_limit: 256m
+    pids_limit: 64
+    network_mode: none
+    read_only: true
+    entrypoint: ["python", "/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
+    volumes:
+      - ./scripts/beta/provision_clamav.py:/scripts/provision_clamav.py:ro
+      - ${OC_BETA_CLAMAV_SOURCE_DIR:?OC_BETA_CLAMAV_SOURCE_DIR is required}:/source:ro
+      - ${OC_BETA_CLAMAV_MANIFEST_FILE:?OC_BETA_CLAMAV_MANIFEST_FILE is required}:/config/signatures.json:ro
+      - oc_beta_clamav_database:/database
+    depends_on:
+      document-volume-init:
+        condition: service_completed_successfully
 
   clamav:
     <<: *hardened-defaults
     image: clamav/clamav:1.4_base@sha256:21622d96b8a7080af7974d99ca60a9e061eff5ff831ed6986d00953fc19ff67f
+    user: "100:101"
+    read_only: true
+    network_mode: none
+    entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/etc/clamav/clamd.conf"]
     mem_limit: 2g
     pids_limit: 128
+    environment:
+      TZ: UTC
     depends_on:
-      document-volume-init:
+      clamav-database-init:
         condition: service_completed_successfully
     volumes:
-      - oc_beta_clamav_database:/var/lib/clamav
+      - type: volume
+        source: oc_beta_clamav_database
+        target: /var/lib/clamav
+        read_only: true
+        volume:
+          nocopy: true
       - oc_beta_clamav_socket:/run/clamav
       - ./workers/document-intelligence/config/clamd.conf:/etc/clamav/clamd.conf:ro
-    networks:
-      - beta-private
-      - beta-egress
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
       test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping", "1"]
       interval: 30s
@@ -442,11 +596,11 @@ services:
       OpenConnect__Cloud__GatewayTrust__ClientCertificateSha256__0: ${CLOUD_GATEWAY_TRUST_CERT_SHA256:?CLOUD_GATEWAY_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
       OpenConnect__Cloud__WorkerTrust__Certificates__0__DeploymentId: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__0__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__0__ClientCertificateSha256: ${CLOUD_INFERENCE_WORKER_CERT_SHA256:?CLOUD_INFERENCE_WORKER_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Certificates__1__DeploymentId: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__1__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__1__ClientCertificateSha256: ${CLOUD_LIVEUI_WORKER_CERT_SHA256:?CLOUD_LIVEUI_WORKER_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Certificates__2__DeploymentId: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__2__ClientCertificateSha256: ${CLOUD_WORKER_TRUST_CERT_SHA256:?CLOUD_WORKER_TRUST_CERT_SHA256 is required}
+      OpenConnect__Cloud__WorkerTrust__Certificates__2__ClientCertificateSha256: ${CLOUD_VOICE_WORKER_CERT_SHA256:?CLOUD_VOICE_WORKER_CERT_SHA256 is required}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__ClientCertificateSha256__0: ${CLOUD_HOST_PRIVACY_CERT_SHA256:?CLOUD_HOST_PRIVACY_CERT_SHA256 is required}
       # Identity provider (OIDC)
@@ -454,6 +608,8 @@ services:
       OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
       OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:?CLOUD_OIDC_CLIENT_ID is required}
       OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:?CLOUD_OIDC_CLIENT_SECRET is required}
+      OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"
       OpenConnect__Cloud__QuotaRecovery__UnconsumedClaimsEnabled: "true"
       # Interactive docs assistant points to the production application-gateway via edge.
@@ -461,14 +617,19 @@ services:
       OpenConnect__Assistant__GatewayUrl: https://${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}/openconnect/v1/
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
       OpenConnect__SecurityWorker__BearerToken: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
+      OpenConnect__SecurityWorker__MutualTlsEnabled: "true"
+      OpenConnect__SecurityWorker__ClientCertificatePath: /run/openconnect-docs-worker/client.crt
+      OpenConnect__SecurityWorker__ClientKeyPath: /run/openconnect-docs-worker/client.key
+      OpenConnect__SecurityWorker__ServerCaPath: /run/openconnect-docs-worker/ca.crt
       OpenConnect__SecurityWorker__RequireAuthenticatedTransport: "true"
       OpenConnect__SecurityWorker__AllowInsecureLoopbackHttpInDevelopment: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
       - ${OC_BETA_DOCS_TLS_DIR:?OC_BETA_DOCS_TLS_DIR is required}:/run/openconnect-docs-tls:ro
+      - ${OC_BETA_DOCS_WORKER_TLS_DIR:?OC_BETA_DOCS_WORKER_TLS_DIR is required}:/run/openconnect-docs-worker:ro
     depends_on:
-      cloud-migrate:
+      catalog-init:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
@@ -504,7 +665,12 @@ services:
       Workers__Security__Endpoint: https://worker-tls:8441
       Workers__IMessaging__Endpoint: https://worker-tls:8442
       Workers__Transcription__Endpoint: https://worker-tls:8443
+      Workers__Transcription__RealtimeLocalOnly: "true"
       Workers__Kokoro__Endpoint: https://worker-tls:8444
+      Workers__MutualTls__Enabled: "true"
+      Workers__MutualTls__ClientCertificatePath: /run/openconnect-app-worker/client.crt
+      Workers__MutualTls__ClientKeyPath: /run/openconnect-app-worker/client.key
+      Workers__MutualTls__ServerCaPath: /run/openconnect-app-worker/ca.crt
       Workers__RealtimeVoice__Endpoint: https://worker-tls:8445
       Workers__Document__SocketPath: /run/openconnect-document/worker.sock
       OpenConnect__Storage__Minio__Endpoint: https://worker-tls:9443
@@ -518,7 +684,13 @@ services:
       # Tool-capable reasoning provider prerequisite (I1)
       OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:?OPENCONNECT_REASONING_ENDPOINT is required}
       OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:?OPENCONNECT_REASONING_MODEL is required}
-      OpenConnect__Assistant__Model__ApiKey: ${OPENCONNECT_REASONING_API_KEY:?OPENCONNECT_REASONING_API_KEY is required}
+      OpenConnect__Assistant__Model__ApiKeyFile: /run/openconnect-app-key/reasoning-api-key
+      OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-key/identity-signing-key
+      OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+      OpenConnect__Assistant__DataProtectionCertificatePath: /run/openconnect-app-key/certificate.pfx
+      OpenConnect__Assistant__DataProtectionCertificatePasswordFile: /run/openconnect-app-key/password
+      OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
       OpenConnect__Cloud__GatewayOrigin: http://cloud-gateway:8091
@@ -529,9 +701,10 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_app_keys:/home/app/.aspnet/DataProtection-Keys
+      - ${OC_BETA_APP_KEY_CERT_DIR:?OC_BETA_APP_KEY_CERT_DIR is required}:/run/openconnect-app-key:ro
       - oc_beta_document_api_socket:/run/openconnect-document:ro
       - ${OC_BETA_HOST_PRIVACY_SECRETS_DIR:?OC_BETA_HOST_PRIVACY_SECRETS_DIR is required}:/run/openconnect-host-privacy:ro
-      - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}:/run/worker-tls:ro
+      - ${OC_BETA_APP_WORKER_TLS_DIR:?OC_BETA_APP_WORKER_TLS_DIR is required}:/run/openconnect-app-worker:ro
     depends_on:
       application-migrate:
         condition: service_completed_successfully
@@ -585,10 +758,10 @@ services:
       - beta-private
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/cloud/v1/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 15s
-      timeout: 5s
+      interval: 30s
+      timeout: 65s
       retries: 10
-      start_period: 20s
+      start_period: 60s
 
   outbox-dispatcher:
     <<: *hardened-defaults
@@ -604,6 +777,7 @@ services:
       DOTNET_ENVIRONMENT: Production
       WorkerHosts__Outbox__Mode: Standalone
       WorkerHosts__Outbox__EmbeddedDispatcherEnabled: "false"
+      WorkerHosts__Outbox__TenantUlid: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:?OC_BETA_OUTBOX_SUPERVISOR_TENANT is required}
       WorkerHosts__Outbox__DatabaseProvider: npgsql
       WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
       WorkerHosts__Outbox__NatsUrl: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
@@ -636,20 +810,23 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-m", "openconnect_worker_common.models.initialize"]
-    environment:
-      OC_MODEL_MANIFEST_PATH: /config/init.json
-      OC_MODEL_CACHE_DIR: /models
-      OC_MODEL_PROVISIONING: ${OC_BETA_MODEL_PROVISIONING:-first-start-if-missing}
-      OC_MODEL_OFFLINE: ${OC_BETA_MODEL_INIT_OFFLINE:-false}
-      OPENCONNECT_CLOUD_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
-      OPENCONNECT_CLOUD_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
-      OPENCONNECT_CLOUD_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+    entrypoint: ["python", "-m", "openconnect_inference.provision_cloud_model"]
+    command:
+      - --source
+      - /input/inference.gguf
+      - --target
+      - /models/inference.gguf
+      - --digest
+      - ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+      - --license-accepted
+      - ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
+      - --artifact-reviewed
+      - ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:-false}
     volumes:
       - oc_beta_inference_models:/models
-      - ${OC_BETA_INFERENCE_INIT_CONFIG:?OC_BETA_INFERENCE_INIT_CONFIG is required}:/config/init.json:ro
+      - ${OC_BETA_INFERENCE_SOURCE_FILE:-/dev/null}:/input/inference.gguf:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   liveui-model-init:
     <<: *oneshot-defaults
@@ -660,19 +837,23 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-c", "import asyncio; from app.settings import Settings; from app.inference import ensure_model; s=Settings.from_environment(); s.validate(); asyncio.run(ensure_model(s))"]
-    environment:
-      MODEL_ENABLED: "true"
-      LIVEUI_ALLOW_MODEL_DOWNLOAD: ${OC_BETA_LIVEUI_INIT_DOWNLOAD:-true}
-      MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
-      MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
-      MODEL_FILENAME: ${CLOUD_LIVEUI_MODEL_FILENAME:-Qwen_Qwen3-0.6B-Q4_K_M.gguf}
-      MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
-      MODEL_PATH: /models/liveui.gguf
+    entrypoint: ["python", "-m", "app.provision_local"]
+    command:
+      - --source
+      - /input/liveui.gguf
+      - --target
+      - /models/liveui.gguf
+      - --digest
+      - ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      - --license-accepted
+      - ${CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED:?CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED is required}
+      - --artifact-reviewed
+      - ${CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED:?CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED is required}
     volumes:
       - oc_beta_liveui_models:/models
+      - ${OC_BETA_LIVEUI_SOURCE_FILE:?OC_BETA_LIVEUI_SOURCE_FILE is required}:/input/liveui.gguf:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   transcription-model-init:
     <<: *oneshot-defaults
@@ -683,19 +864,28 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-m", "openconnect_worker_common.models.initialize"]
-    environment:
-      OC_MODEL_MANIFEST_PATH: /config/init.json
-      OC_MODEL_CACHE_DIR: /models
-      OC_MODEL_PROVISIONING: ${OC_BETA_MODEL_PROVISIONING:-first-start-if-missing}
-      OC_MODEL_OFFLINE: ${OC_BETA_MODEL_INIT_OFFLINE:-false}
-      TRANSCRIPTION_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
-      TRANSCRIPTION_MODEL_DIGEST: ${OC_TRANSCRIPTION_MODEL_DIGEST:?OC_TRANSCRIPTION_MODEL_DIGEST is required}
+    entrypoint: ["python", "-m", "openconnect_transcription.provision_local"]
+    command:
+      - --source
+      - /input/assets
+      - --manifest
+      - /input/manifest.json
+      - --cache
+      - /models
+      - --expected-model-id
+      - ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
+      - --expected-revision
+      - ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
+      - --expected-fingerprint
+      - ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:?OC_TRANSCRIPTION_MODEL_FINGERPRINT is required}
+      - --expected-model-sha256
+      - ${OC_TRANSCRIPTION_MODEL_DIGEST:?OC_TRANSCRIPTION_MODEL_DIGEST is required}
     volumes:
       - oc_beta_transcription_models:/models
-      - ${OC_BETA_TRANSCRIPTION_INIT_CONFIG:?OC_BETA_TRANSCRIPTION_INIT_CONFIG is required}:/config/init.json:ro
+      - ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:?OC_BETA_TRANSCRIPTION_SOURCE_DIR is required}:/input/assets:ro
+      - ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:?OC_BETA_TRANSCRIPTION_MANIFEST_FILE is required}:/input/manifest.json:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   kokoro-model-init:
     <<: *oneshot-defaults
@@ -706,20 +896,21 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-m", "openconnect_worker_common.models.initialize"]
-    environment:
-      OC_MODEL_MANIFEST_PATH: /config/init.json
-      OC_MODEL_CACHE_DIR: /models
-      OC_MODEL_PROVISIONING: ${OC_BETA_MODEL_PROVISIONING:-first-start-if-missing}
-      OC_MODEL_OFFLINE: ${OC_BETA_MODEL_INIT_OFFLINE:-false}
-      OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
-      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
-      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+    entrypoint: ["python", "-m", "openconnect_kokoro.provision_local"]
+    command:
+      - --source
+      - /input/assets
+      - --cache
+      - /models
+      - --model-id
+      - ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      - --model-digest
+      - ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
     volumes:
       - oc_beta_kokoro_models:/models
-      - ${OC_BETA_KOKORO_INIT_CONFIG:?OC_BETA_KOKORO_INIT_CONFIG is required}:/config/init.json:ro
+      - ${OC_BETA_KOKORO_SOURCE_DIR:?OC_BETA_KOKORO_SOURCE_DIR is required}:/input/assets:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   security-model-init:
     <<: *oneshot-defaults
@@ -730,19 +921,20 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-m", "openconnect_worker_common.models.initialize"]
+    entrypoint: ["python", "-m", "openconnect_security.provision_local"]
+    command: ["--source", "/input/security", "--cache", "/models"]
     environment:
-      OC_MODEL_MANIFEST_PATH: /config/init.json
-      OC_MODEL_CACHE_DIR: /models
-      OC_MODEL_PROVISIONING: ${OC_BETA_MODEL_PROVISIONING:-first-start-if-missing}
-      OC_MODEL_OFFLINE: ${OC_BETA_MODEL_INIT_OFFLINE:-false}
-      OC_SECURITY_MODEL_REVISION: ${OC_SECURITY_MODEL_REVISION:?OC_SECURITY_MODEL_REVISION is required}
-      OC_SECURITY_MODEL_DIGEST: ${OC_SECURITY_MODEL_DIGEST:?OC_SECURITY_MODEL_DIGEST is required}
+      OC_SECURITY_GLINER_ENABLED: ${OC_SECURITY_GLINER_ENABLED:-false}
+      OC_SECURITY_DEBERTA_ENABLED: ${OC_SECURITY_DEBERTA_ENABLED:-false}
+      OC_SECURITY_QWEN3GUARD_ENABLED: ${OC_SECURITY_QWEN3GUARD_ENABLED:-false}
+      OC_SECURITY_PADDLEOCR_ENABLED: ${OC_SECURITY_PADDLEOCR_ENABLED:-false}
+      OC_SECURITY_YUNET_ENABLED: ${OC_SECURITY_YUNET_ENABLED:-false}
+      LICENSE_ACCEPTED: ${OC_SECURITY_MODEL_LICENSE_ACCEPTED:-false}
     volumes:
       - oc_beta_security_models:/models
-      - ${OC_BETA_SECURITY_INIT_CONFIG:?OC_BETA_SECURITY_INIT_CONFIG is required}:/config/init.json:ro
+      - ${OC_BETA_SECURITY_SOURCE_DIR:?OC_BETA_SECURITY_SOURCE_DIR is required}:/input/security:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   document-model-init:
     <<: *oneshot-defaults
@@ -753,22 +945,27 @@ services:
     user: "10001:10001"
     mem_limit: 1g
     pids_limit: 128
-    entrypoint: ["python", "-m", "openconnect_worker_common.models.initialize"]
-    environment:
-      OC_MODEL_MANIFEST_PATH: /config/init.json
-      OC_MODEL_CACHE_DIR: /models
-      OC_MODEL_PROVISIONING: ${OC_BETA_MODEL_PROVISIONING:-first-start-if-missing}
-      OC_MODEL_OFFLINE: ${OC_BETA_MODEL_INIT_OFFLINE:-false}
-      OC_DOCUMENT_MODEL_REVISION: ${OC_DOCUMENT_MODEL_REVISION:?OC_DOCUMENT_MODEL_REVISION is required}
-      OC_DOCUMENT_MODEL_DIGEST: ${OC_DOCUMENT_MODEL_DIGEST:?OC_DOCUMENT_MODEL_DIGEST is required}
+    entrypoint: ["python", "-m", "openconnect_document_intelligence.provision_local"]
+    command:
+      - --source
+      - /input/assets
+      - --config
+      - /config/serve.json
+      - --cache
+      - /models
+      - --revision
+      - ${OC_DOCUMENT_MODEL_REVISION:?OC_DOCUMENT_MODEL_REVISION is required}
+      - --digest
+      - ${OC_DOCUMENT_MODEL_DIGEST:?OC_DOCUMENT_MODEL_DIGEST is required}
     depends_on:
       document-volume-init:
         condition: service_completed_successfully
     volumes:
       - oc_beta_document_models:/models
-      - ${OC_BETA_DOCUMENT_INIT_CONFIG:?OC_BETA_DOCUMENT_INIT_CONFIG is required}:/config/init.json:ro
+      - ${OC_BETA_DOCUMENT_SOURCE_DIR:?OC_BETA_DOCUMENT_SOURCE_DIR is required}:/input/assets:ro
+      - ${OC_BETA_DOCUMENT_SERVE_CONFIG:?OC_BETA_DOCUMENT_SERVE_CONFIG is required}:/config/serve.json:ro
     networks:
-      - beta-init-egress
+      - beta-private
 
   realtime-voice-model-init:
     <<: *oneshot-defaults
@@ -802,6 +999,8 @@ services:
     pids_limit: 128
     environment:
       OPENCONNECT_CLOUD_INFERENCE_ENABLED: "true"
+      OPENCONNECT_CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-local-gguf}
+      OPENCONNECT_CLOUD_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-v1}
       OC_WORKER_ENGINE: real
       OPENCONNECT_FAKE_ENGINE: "0"
       OC_ENVIRONMENT: Production
@@ -818,9 +1017,9 @@ services:
       OPENCONNECT_CLOUD_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
       OPENCONNECT_CLOUD_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
       OPENCONNECT_CLOUD_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
-      OPENCONNECT_CLOUD_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-gguf}
-      OPENCONNECT_CLOUD_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:?CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED is required}
-      OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:?CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED is required}
+      OPENCONNECT_CLOUD_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
+      OPENCONNECT_CLOUD_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
+      OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:-false}
       OPENCONNECT_CLOUD_MODEL_CONTEXT_TOKENS: ${CLOUD_INFERENCE_MODEL_CONTEXT_TOKENS:-4096}
       OPENCONNECT_CLOUD_MODEL_THREADS: ${CLOUD_INFERENCE_MODEL_THREADS:-4}
     tmpfs:
@@ -834,9 +1033,9 @@ services:
     networks:
       - beta-private
     healthcheck:
-      test: ["CMD", "python", "-c", "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/authority-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/authority-client.crt','/run/openconnect-cloud/authority-client.key'); urllib.request.urlopen('https://127.0.0.1:8080/health/ready', context=ctx, timeout=5)"]
-      interval: 15s
-      timeout: 5s
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; from pathlib import Path; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/health-client.crt','/run/openconnect-cloud/health-client.key'); token=Path('/run/openconnect-cloud/worker-token').read_text(encoding='ascii').rstrip('\\r\\n'); req=urllib.request.Request('https://worker-inference:8080/internal/cloud/v1/inference/ready', headers={'Authorization':'Bearer '+token}); urllib.request.urlopen(req, context=ctx, timeout=20)"]
+      interval: 30s
+      timeout: 25s
       retries: 10
       start_period: 60s
 
@@ -880,7 +1079,7 @@ services:
     networks:
       - beta-private
     healthcheck:
-      test: ["CMD", "python", "-c", "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/authority-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/authority-client.crt','/run/openconnect-cloud/authority-client.key'); urllib.request.urlopen('https://127.0.0.1:8080/health/ready', context=ctx, timeout=5)"]
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/health-client.crt','/run/openconnect-cloud/health-client.key'); urllib.request.urlopen('https://worker-liveui:8080/health/ready', context=ctx, timeout=5)"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -903,9 +1102,11 @@ services:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       TRANSCRIPTION_BACKEND: ${OC_BETA_TRANSCRIPTION_BACKEND:?OC_BETA_TRANSCRIPTION_BACKEND is required}
+      OC_TRANSCRIPTION_FILE_URL: ""
+      OC_TRANSCRIPTION_MODEL: ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
       TRANSCRIPTION_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
-      TRANSCRIPTION_MAX_AUDIO_BYTES: ${TRANSCRIPTION_MAX_AUDIO_BYTES:-5242880}
-      TRANSCRIPTION_MAX_DURATION_MS: ${TRANSCRIPTION_MAX_DURATION_MS:-60000}
+      TRANSCRIPTION_MAX_AUDIO_BYTES: ${TRANSCRIPTION_MAX_AUDIO_BYTES:-5760044}
+      TRANSCRIPTION_MAX_DURATION_MS: ${TRANSCRIPTION_MAX_DURATION_MS:-120000}
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
@@ -978,13 +1179,53 @@ services:
       OC_KOKORO_VOICE: ${OC_KOKORO_VOICE:-af_heart}
       KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
-      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:-false}
-      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
-      OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
+      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: "false"
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_kokoro_models:/models:ro
+    depends_on:
+      kokoro-model-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-private
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  worker-kokoro-cloud:
+    <<: *hardened-defaults
+    image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "10001:10001"
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    environment:
+      OC_ENVIRONMENT: Production
+      OC_MODEL_CACHE_DIR: /models
+      OC_MODEL_OFFLINE: "true"
+      OC_MODEL_PROVISIONING: verify-existing-only
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      OC_KOKORO_ALLOW_DOWNLOAD: "false"
+      OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      OC_KOKORO_VOICE: ${OC_KOKORO_VOICE:-af_heart}
+      KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
+      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
+      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:?OC_KOKORO_CLOUD_CONSUMPTION_ENABLED is required}
+      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
+      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-cloud/authority-ca.crt
+      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-cloud/authority-client.crt
+      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-cloud/authority-client.key
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - oc_beta_kokoro_models:/models:ro
+      - ${CLOUD_VOICE_WORKER_SECRETS_DIR:?CLOUD_VOICE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
     depends_on:
       kokoro-model-init:
         condition: service_completed_successfully
@@ -1015,6 +1256,8 @@ services:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       OC_SECURITY_RULES_ENABLED: ${OC_SECURITY_RULES_ENABLED:-true}
+      OC_SECURITY_MODEL_MANIFEST_PATH: /input/security/manifests.json
+      LICENSE_ACCEPTED: ${OC_SECURITY_MODEL_LICENSE_ACCEPTED:-false}
       OC_SECURITY_GLINER_ENABLED: ${OC_SECURITY_GLINER_ENABLED:-false}
       OC_SECURITY_DEBERTA_ENABLED: ${OC_SECURITY_DEBERTA_ENABLED:-false}
       OC_SECURITY_QWEN3GUARD_ENABLED: ${OC_SECURITY_QWEN3GUARD_ENABLED:-false}
@@ -1022,11 +1265,13 @@ services:
       OC_SECURITY_YUNET_ENABLED: ${OC_SECURITY_YUNET_ENABLED:-false}
       OC_SECURITY_MALWARE_ENABLED: ${OC_SECURITY_MALWARE_ENABLED:-true}
       OC_SECURITY_CLAMAV_SOCKET: /run/clamav/clamd.sock
+      OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS: ${OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS:-604800}
       OPENCONNECT_SCAN_TOKEN: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_security_models:/models:ro
+      - ${OC_BETA_SECURITY_SOURCE_DIR:?OC_BETA_SECURITY_SOURCE_DIR is required}:/input/security:ro
       - oc_beta_clamav_socket:/run/clamav:ro
     depends_on:
       security-model-init:
@@ -1056,7 +1301,9 @@ services:
       OC_ENVIRONMENT: Production
       OC_IMESSAGING_ENABLED: ${OC_IMESSAGING_ENABLED:-true}
       OC_IMESSAGING_NATS_REQUIRED: "true"
-      OC_IMESSAGING_NATS_URL: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
+      OPENCONNECT_NATS_URL: nats://nats:4222
+      OC_IMESSAGING_NATS_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
+      OC_IMESSAGING_NATS_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
       OC_IMESSAGING_PUSH_MODE: ${OC_IMESSAGING_PUSH_MODE:-direct}
       OC_IMESSAGING_FCM_PROJECT_ID: ${OC_IMESSAGING_FCM_PROJECT_ID:-}
       OC_IMESSAGING_FCM_CREDENTIALS_PATH: /run/imessaging-secrets/fcm-service-account.json
@@ -1094,6 +1341,7 @@ services:
       OC_DOCUMENT_ENABLED: ${OC_DOCUMENT_ENABLED:-true}
       OC_DOCUMENT_ANALYZE_ENABLED: ${OC_DOCUMENT_ANALYZE_ENABLED:-true}
       OC_DOCUMENT_CONFIG_PATH: /config/serve.json
+      OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS: ${OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS:-604800}
       OC_MODEL_CACHE_DIR: /models
       OC_MODEL_OFFLINE: "true"
       HF_HUB_OFFLINE: "1"
@@ -1175,6 +1423,10 @@ networks:
   beta-private:
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: ${OC_BETA_PRIVATE_SUBNET:?OC_BETA_PRIVATE_SUBNET is required}
+          ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:?OC_BETA_PRIVATE_DYNAMIC_RANGE is required}
   beta-egress:
     driver: bridge
   beta-init-egress:

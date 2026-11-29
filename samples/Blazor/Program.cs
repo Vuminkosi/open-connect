@@ -293,6 +293,15 @@ builder.Services.AddOpenConnectMessagingHosting(options =>
 {
     options.Enabled = messagingEnabled;
     options.ApplicationId = TodoDirectorySeed.ApplicationId;
+    var replayKey = builder.Configuration["OpenConnect:Messaging:CursorSigningKey"];
+    if (!string.IsNullOrWhiteSpace(replayKey))
+        options.CursorSigningKey = Convert.FromBase64String(replayKey);
+    options.CursorSigningKeyId = builder.Configuration["OpenConnect:Messaging:CursorSigningKeyId"] ?? "v1";
+    foreach (var previous in builder.Configuration.GetSection("OpenConnect:Messaging:PreviousCursorSigningKeys").GetChildren())
+    {
+        if (!string.IsNullOrWhiteSpace(previous.Value))
+            options.PreviousCursorSigningKeys.Add(previous.Key, Convert.FromBase64String(previous.Value));
+    }
     options.CompanyDisplayName = builder.Configuration["OpenConnect:Messaging:CompanyDisplayName"] ?? "Acme Corp (OpenConnect Todo)";
     options.Issuer = builder.Configuration["OpenConnect:Messaging:Issuer"] ?? "https://openconnect.local";
     options.Audience = builder.Configuration["OpenConnect:Messaging:Audience"] ?? "openconnect-messaging";
@@ -315,7 +324,9 @@ builder.Services.AddSingleton<IMessagingRecipientResolver, TodoMessagingRecipien
 builder.Services.AddScoped<IMessagingAuthorizer, TodoMessagingAuthorizer>();
 builder.Services.AddScoped<IAgentDiscoveryAuthorizer, TodoAgentDiscoveryAuthorizer>();
 builder.Services.AddSingleton<IDeviceEnrollmentAuthorizer, TodoDeviceEnrollmentAuthorizer>();
-builder.Services.AddScoped<IMessagingEventReplayStore, TodoMessagingEventReplayStore>();
+builder.Services.AddScoped<TodoMessagingEventReplayStore>();
+builder.Services.AddScoped<IMessagingEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
+builder.Services.AddScoped<IMessagingCompositeEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
 builder.Services.AddScoped<IMessagingKeyPackageStore, TodoMessagingKeyPackageStore>();
 builder.Services.AddScoped<IMessagingPushRegistrationStore, TodoMessagingPushRegistrationStore>();
 builder.Services.AddScoped<IMessagingAttachmentStore, TodoMessagingAttachmentStore>();

@@ -16,12 +16,12 @@ public sealed record CloudReleaseReadinessReport(
     DateTimeOffset CheckedAtUtc,
     IReadOnlyList<CloudComponentReadiness> Components);
 
-public sealed class CloudReadinessService(IDbContextFactory<CloudControlPlaneDbContext> contextFactory)
+public sealed class CloudReadinessService(IDbContextFactory<CloudControlPlaneDbContext> contextFactory, CloudIdentityDiscoveryProbe? identityProbe = null)
 {
     public async Task<bool> IsReadyAsync(CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await db.Database.CanConnectAsync(cancellationToken) &&
+        return await db.Database.CanConnectAsync(cancellationToken) && db.Database.GetMigrations().Any() &&
             !(await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any();
     }
 
@@ -69,12 +69,22 @@ public sealed class CloudReadinessService(IDbContextFactory<CloudControlPlaneDbC
             trustReady ? "ready" : "misconfigured"));
 
         var oidcConfigured = configuration.GetValue<bool>("OpenConnect:Cloud:Identity:Enabled") &&
-            !string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:Authority"]);
+            Uri.TryCreate(configuration["OpenConnect:Cloud:Identity:Authority"], UriKind.Absolute, out var oidcAuthority) &&
+            oidcAuthority.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(oidcAuthority.UserInfo) &&
+            string.IsNullOrEmpty(oidcAuthority.Query) && string.IsNullOrEmpty(oidcAuthority.Fragment) &&
+            !string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientId"]) &&
+            !string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientSecret"]);
+        var discoveryReady = oidcConfigured && identityProbe is not null &&
+            await identityProbe.IsAvailableAsync(configuration["OpenConnect:Cloud:Identity:Authority"]!, cancellationToken).ConfigureAwait(false);
+        components.Add(new CloudComponentReadiness(
+            "identityDiscovery", oidcConfigured, discoveryReady,
+            !oidcConfigured ? "unconfigured" : identityProbe is null ? "not_verified" : discoveryReady ? "ready" : "unavailable"));
+        // Discovery alone cannot prove sign-in or credential validation succeeds.
         components.Add(new CloudComponentReadiness(
             "identityProvider",
             oidcConfigured,
-            oidcConfigured,
-            oidcConfigured ? "ready" : "unconfigured"));
+            false,
+            oidcConfigured ? "not_verified" : "unconfigured"));
 
         var allReady = components.All(c => c.Ready);
         return new CloudReleaseReadinessReport(
@@ -114,28 +124,46 @@ public static class CloudReleaseConfigurationValidator
                 errors.Add("trust: OpenConnect:Cloud:WorkerTrust:Enabled must be true.");
             if (!hpEnabled)
                 errors.Add("trust: OpenConnect:Cloud:HostPrivacyTrust:Enabled must be true.");
-            if (!oidcEnabled || string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:Authority"]))
-                errors.Add("identity: OpenConnect:Cloud:Identity must be enabled with an Authority.");
+            var authority = configuration["OpenConnect:Cloud:Identity:Authority"];
+            if (!oidcEnabled || !Uri.TryCreate(authority, UriKind.Absolute, out var identityUri) ||
+                identityUri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(identityUri.UserInfo) ||
+                !string.IsNullOrEmpty(identityUri.Query) || !string.IsNullOrEmpty(identityUri.Fragment) ||
+                string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientId"]) ||
+                string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientSecret"]))
+                errors.Add("identity: OpenConnect:Cloud:Identity requires an HTTPS Authority, ClientId, and ClientSecret.");
 
             var gwCerts = configuration.GetSection("OpenConnect:Cloud:GatewayTrust:ClientCertificateSha256").Get<string[]>() ?? [];
             var hpCerts = configuration.GetSection("OpenConnect:Cloud:HostPrivacyTrust:ClientCertificateSha256").Get<string[]>() ?? [];
-            var wkBindings = configuration.GetSection("OpenConnect:Cloud:WorkerTrust:Certificates").Get<CloudWorkerCertificateBinding[]>() ?? [];
+            CloudWorkerCertificateBinding[] wkBindings;
+            try { wkBindings = configuration.GetSection("OpenConnect:Cloud:WorkerTrust:Certificates").Get<CloudWorkerCertificateBinding[]>() ?? []; }
+            catch (InvalidOperationException)
+            {
+                wkBindings = [];
+                errors.Add("trust: WorkerTrust certificate bindings are invalid.");
+            }
 
-            if (gwEnabled && gwCerts.All(string.IsNullOrWhiteSpace))
-                errors.Add("trust: GatewayTrust requires at least one client certificate SHA-256.");
-            if (hpEnabled && hpCerts.All(string.IsNullOrWhiteSpace))
-                errors.Add("trust: HostPrivacyTrust requires at least one client certificate SHA-256.");
-            if (wkEnabled && wkBindings.Length == 0)
-                errors.Add("trust: WorkerTrust requires at least one deployment certificate binding.");
+            if (gwEnabled && (gwCerts.Length is < 1 or > 16 || gwCerts.Any(pin => !IsValidPin(pin)) ||
+                gwCerts.Distinct(StringComparer.OrdinalIgnoreCase).Count() != gwCerts.Length))
+                errors.Add("trust: GatewayTrust requires one to sixteen distinct nonzero SHA-256 hex pins.");
+            if (hpEnabled && (hpCerts.Length is < 1 or > 16 || hpCerts.Any(pin => !IsValidPin(pin)) ||
+                hpCerts.Distinct(StringComparer.OrdinalIgnoreCase).Count() != hpCerts.Length))
+                errors.Add("trust: HostPrivacyTrust requires one to sixteen distinct nonzero SHA-256 hex pins.");
+            var workerBindingCount = configuration.GetSection("OpenConnect:Cloud:WorkerTrust:Certificates").GetChildren().Count();
+            if (wkEnabled && (wkBindings.Length != workerBindingCount || wkBindings.Length is < 1 or > 128 ||
+                wkBindings.Any(binding => binding is null || binding.DeploymentId == Guid.Empty || !IsValidPin(binding.ClientCertificateSha256)) ||
+                wkBindings.Select(binding => binding?.ClientCertificateSha256).Distinct(StringComparer.OrdinalIgnoreCase).Count() != wkBindings.Length))
+                errors.Add("trust: WorkerTrust requires valid deployment IDs and distinct nonzero SHA-256 hex pins.");
 
-            var gwSet = new HashSet<string>(gwCerts.Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.OrdinalIgnoreCase);
-            var wkSet = new HashSet<string>(wkBindings.Select(b => b.ClientCertificateSha256).Where(s => !string.IsNullOrWhiteSpace(s)), StringComparer.OrdinalIgnoreCase);
-            if (hpCerts.Any(c => !string.IsNullOrWhiteSpace(c) && (gwSet.Contains(c) || wkSet.Contains(c))))
-                errors.Add("trust: HostPrivacyTrust certificates must not overlap with GatewayTrust or WorkerTrust.");
+            var gwSet = new HashSet<string>(gwCerts.Where(IsValidPin), StringComparer.OrdinalIgnoreCase);
+            var wkSet = new HashSet<string>(wkBindings.Where(binding => binding is not null && IsValidPin(binding.ClientCertificateSha256)).Select(binding => binding.ClientCertificateSha256), StringComparer.OrdinalIgnoreCase);
+            if (gwSet.Overlaps(wkSet) || hpCerts.Any(pin => IsValidPin(pin) && (gwSet.Contains(pin) || wkSet.Contains(pin))))
+                errors.Add("trust: GatewayTrust, WorkerTrust and HostPrivacyTrust certificates must not overlap.");
         }
 
         return errors;
     }
+    private static bool IsValidPin(string? pin) => pin is { Length: 64 } &&
+        pin.All(Uri.IsHexDigit) && pin.Any(character => character != '0');
 }
 
 public static class CloudDatabaseFailure

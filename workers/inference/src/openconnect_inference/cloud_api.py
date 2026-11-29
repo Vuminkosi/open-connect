@@ -92,6 +92,9 @@ async def ready(request: Request) -> JSONResponse:
     deployment = await run_in_threadpool(client.ready_deployment)
     if deployment is None:
         return _unavailable()
+    from openconnect_inference.cloud_meta_runtime import MetaRuntime
+    if isinstance(runtime, MetaRuntime) and not await run_in_threadpool(runtime.ready):
+        return _unavailable()
     return JSONResponse(
         {
             "status": "ready",
@@ -147,7 +150,11 @@ async def execute(request: Request) -> JSONResponse:
                 await watcher
             except asyncio.CancelledError:
                 pass
-        return JSONResponse(result, headers={"Cache-Control": "no-store"}) if result is not None else _unavailable()
+        if result is None:
+            return _unavailable()
+        if request.headers.getlist("x-openconnect-inference-response") != ["finish-reason-v1"]:
+            result.pop("finishReason", None)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
     except Exception:
         cancel_event.set()
         return _unavailable()

@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from openconnect_inference.cloud import (
     CloudConfigError,
     resolve_route_order,
     validate_cloud_url,
+    validate_meta_origin,
 )
 from openconnect_inference.engine_mode import (
     fake_requested,
@@ -39,6 +41,26 @@ CONTRIBUTOR_CODE = "contributor_approval_required"
 
 class ContributorApprovalError(ValueError):
     """Startup refusal: contributor-tier model without explicit approval."""
+
+
+def _cloud_api_key() -> str | None:
+    """Read a mounted provider key without including its path or contents in errors."""
+    key_file = os.environ.get("INFERENCE_CLOUD_API_KEY_FILE")
+    key_value = os.environ.get("INFERENCE_CLOUD_API_KEY") or None
+    if key_file is not None:
+        if key_value or not Path(key_file).is_absolute():
+            raise CloudConfigError("cloud inference key configuration is invalid")
+        try:
+            with Path(key_file).open("rb") as source:
+                raw = source.read(4097)
+            if len(raw) > 4096:
+                raise ValueError("key too long")
+            key_value = raw.decode("ascii").rstrip("\r\n")
+        except (OSError, UnicodeError, ValueError):
+            raise CloudConfigError("cloud inference key file is unavailable or invalid") from None
+    if key_value is not None and (not key_value or any(char.isspace() or ord(char) < 33 or ord(char) > 126 for char in key_value)):
+        raise CloudConfigError("cloud inference key configuration is invalid")
+    return key_value
 
 
 def contributor_approved(env: Mapping[str, str] | None = None) -> bool:
@@ -181,7 +203,7 @@ class Settings:
             DEFAULT_INFERENCE_API_BASE_URL,
         )
         cloud_url = validate_cloud_url(cloud_url_raw)
-        cloud_key = os.environ.get("INFERENCE_CLOUD_API_KEY") or None
+        cloud_key = _cloud_api_key()
         if cloud_url is not None and not cloud_key:
             raise CloudConfigError(
                 "cloud inference URL is set but INFERENCE_CLOUD_API_KEY is "
@@ -208,6 +230,11 @@ class Settings:
         except ValueError:
             cloud_timeout = 5000
         provider_raw = os.environ.get("OC_INFERENCE_PROVIDER")
+        provider = provider_raw.strip() if provider_raw and provider_raw.strip() else DEFAULT_INFERENCE_PROVIDER
+        if provider not in {"meta-model-api", "custom"}:
+            raise CloudConfigError("unsupported inference provider")
+        if provider == "meta-model-api" and cloud_url is not None:
+            validate_meta_origin(cloud_url)
         return cls(
             worker_token=token if token else None,
             backend=backend,
@@ -240,9 +267,7 @@ class Settings:
             max_tasks=_as_int(os.environ.get("INFERENCE_MAX_TASKS"), 1_000),
             default_lease_ms=_as_int(os.environ.get("INFERENCE_DEFAULT_LEASE_MS"), 30_000),
             provisioning=parse_provisioning(os.environ.get("OC_MODEL_PROVISIONING")),
-            inference_provider=provider_raw.strip()
-            if provider_raw is not None and provider_raw.strip() != ""
-            else DEFAULT_INFERENCE_PROVIDER,
+            inference_provider=provider,
             environment=resolve_environment(),
             model_offline=parse_offline(),
         )

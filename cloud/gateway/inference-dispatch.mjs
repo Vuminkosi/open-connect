@@ -9,14 +9,16 @@ const only = (value, keys) => value !== null && typeof value === 'object' && !Ar
 
 // This validates transport and accounting only; output must still pass gateway egress inspection.
 export function validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens) {
-    if (!only(value, ['schemaVersion', 'requestId', 'modelId', 'output', 'usage']) ||
+    if (!only(value, ['schemaVersion', 'requestId', 'modelId', 'output', 'usage', 'finishReason']) ||
         value.schemaVersion !== 'openconnect.cloud.inference.result/v1' || value.requestId !== requestId || value.modelId !== modelId ||
         typeof value.output !== 'string' || Buffer.byteLength(value.output, 'utf8') > 131072 ||
         !only(value.usage, ['inputTokens', 'outputTokens']) || !Number.isSafeInteger(value.usage.inputTokens) ||
         !Number.isSafeInteger(value.usage.outputTokens) || value.usage.inputTokens < 0 || value.usage.outputTokens < 0 ||
         !Number.isSafeInteger(reservedTokens) || !Number.isSafeInteger(maxOutputTokens) ||
-        value.usage.outputTokens > maxOutputTokens || value.usage.inputTokens + value.usage.outputTokens > reservedTokens) return null;
-    return { output: value.output, usage: { inputTokens: value.usage.inputTokens, outputTokens: value.usage.outputTokens } };
+        value.usage.outputTokens > maxOutputTokens || value.usage.inputTokens + value.usage.outputTokens > reservedTokens ||
+        (value.finishReason !== undefined && !['stop', 'length'].includes(value.finishReason))) return null;
+    return { output: value.output, usage: { inputTokens: value.usage.inputTokens, outputTokens: value.usage.outputTokens },
+        ...(value.finishReason === undefined ? {} : { finishReason: value.finishReason }) };
 }
 
 // This adapter can only carry an already claimed payload to a deployment-owned HTTPS endpoint.
@@ -48,7 +50,8 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                     const outgoing = https.request(new URL('/internal/cloud/v1/inference/execute', url), {
                         method: 'POST', ca, cert: certificate, key: privateKey, rejectUnauthorized: true, signal,
                         headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json', 'content-length': body.length,
-                            accept: 'application/json', 'cache-control': 'no-store', ...(isValidTraceparent(traceparent) ? { traceparent } : {}) },
+                            accept: 'application/json', 'cache-control': 'no-store', 'x-openconnect-inference-response': 'finish-reason-v1',
+                            ...(isValidTraceparent(traceparent) ? { traceparent } : {}) },
                     }, response => {
                         if (response.statusCode !== 200 || response.headers['content-encoding']) { response.destroy(); finish(unavailable()); return; }
                         const chunks = []; let size = 0;

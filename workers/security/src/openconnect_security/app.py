@@ -591,7 +591,7 @@ async def inspect_file(
     requestId: Annotated[UUID, Form(...)],
     policyRevision: Annotated[str | None, Form()] = None,
     expectedSha256: Annotated[str | None, Form()] = None,
-) -> InspectionResponse:
+) -> InspectionResponse | JSONResponse:
     del policyRevision  # Bound by host policy snapshot; echoed in evidence by host.
     _enforce_engine_mode()
     if not settings.malware_enabled:
@@ -673,7 +673,7 @@ async def inspect_file(
         overall_status = "unavailable"
         det_status = "unavailable"
 
-    return InspectionResponse(
+    result = InspectionResponse(
         requestId=requestId,
         modality="file",
         status=overall_status,
@@ -696,6 +696,9 @@ async def inspect_file(
         contentType=mime,
         durationMs=duration_ms,
     )
+    if overall_status == "unavailable":
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=result.model_dump(mode="json"))
+    return result
 
 
 @app.post(

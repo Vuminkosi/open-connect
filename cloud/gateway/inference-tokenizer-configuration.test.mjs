@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inferenceTokenizerFromEnvironment } from './inference-tokenizer-configuration.mjs';
+import { createHash } from 'node:crypto';
 
 const config = { CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_MODEL_PATH: '/models/model.gguf',
     CLOUD_INFERENCE_MODEL_ID: 'model', CLOUD_INFERENCE_MODEL_REVISION: 'revision',
@@ -18,4 +19,27 @@ test('tokenizer is opt-in and requires complete approved model configuration', (
     const tokenizer = inferenceTokenizerFromEnvironment(config);
     assert.equal(typeof tokenizer.quote, 'function');
     tokenizer.dispose();
+});
+
+test('Meta uses its conservative local quote without a GGUF file', async () => {
+    const manifest = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.meta-contract/v1', provider: 'meta-model-api',
+        origin: 'https://api.meta.ai/v1', modelId: 'muse-spark-1.3', modelRevision: 'contract-revision', contextWindow: 1048576 }));
+    const meta = { CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
+        CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1',
+        CLOUD_INFERENCE_MODEL_ID: 'muse-spark-1.3', CLOUD_INFERENCE_MODEL_REVISION: 'contract-revision',
+        CLOUD_INFERENCE_META_CONTRACT_FILE: '/secrets/meta-contract.json', CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(manifest).digest('hex') };
+    const read = () => manifest;
+    const tokenizer = inferenceTokenizerFromEnvironment(meta, read);
+    assert.equal(await tokenizer.ready(), true);
+    assert.equal(typeof tokenizer.quote, 'function');
+    tokenizer.dispose();
+    assert.equal(await tokenizer.ready(), false);
+    assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta, CLOUD_INFERENCE_MODEL_ID: 'other' }, read));
+    assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta, CLOUD_INFERENCE_MODEL_DIGEST: 'invalid' }, read));
+    assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta, CLOUD_INFERENCE_PROVIDER: 'unknown' }, read));
+    assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta, CLOUD_INFERENCE_CONTRACT_VERSION: 'v1' }, read));
+    assert.throws(() => inferenceTokenizerFromEnvironment(meta, () => Buffer.from('changed')));
+    const malicious = Buffer.from(manifest.toString().replace('api.meta.ai', 'attacker.example'));
+    assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta,
+        CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(malicious).digest('hex') }, () => malicious));
 });

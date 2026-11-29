@@ -64,6 +64,42 @@ public sealed class AuthenticatedTaskExecutionTests
         await app.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Worker_does_not_publish_terminal_event_when_durable_state_did_not_match(bool executorFails, bool returnDifferentState)
+    {
+        var executor = new ControlledExecutor { Failure = executorFails ? new InvalidOperationException("fixture") : null };
+        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var app = Build(executor, configureServices: services => services.AddSingleton<ITaskLifecycleStore>(provider =>
+            new RejectedTerminalLifecycleStore(provider.GetRequiredService<InMemoryTaskStore>(), attempted, returnDifferentState)));
+        try
+        {
+            var tenant = new TenantId(Ulid.Parse(Tenant));
+            var principal = new PrincipalId(Ulid.Parse(Principal));
+            var session = app.Services.GetRequiredService<InMemorySessionStore>().Create(tenant, principal);
+            var accepted = await Submit(app, "terminal-race", "message", session.Id.Value.ToString());
+            Assert.Equal(202, accepted.Status);
+            await executor.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            executor.Release.TrySetResult();
+            await attempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var taskId = Ulid.Parse(accepted.Location.Split('/').Last());
+            var active = app.Services.GetRequiredService<ExecutionRuntimeState>().Active;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (active.ContainsKey(taskId)) await Task.Delay(10, timeout.Token);
+            await app.StopAsync();
+            Assert.DoesNotContain(app.Services.GetRequiredService<InMemorySessionStore>().GetEvents(session.Id.Value, 0),
+                item => item.Type is "task.completed" or "task.failed" or "task.cancelled");
+        }
+        finally
+        {
+            executor.Release.TrySetResult();
+            await app.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task Capacity_rejection_does_not_create_task()
     {
@@ -81,6 +117,176 @@ public sealed class AuthenticatedTaskExecutionTests
         Assert.Equal(202, (await Submit(app, "three", "message")).Status);
         Assert.Equal(3, app.Services.GetRequiredService<InMemoryTaskStore>().All().Count);
         await app.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Full_queue_rejects_before_durable_task_or_session_writes()
+    {
+        var executor = new ControlledExecutor();
+        var sessions = new CountingSessions();
+        var tasks = new CountingTasks();
+        var app = Build(executor, capacity: 1, configureServices: services =>
+        {
+            services.AddSingleton<ISessionStore>(sessions);
+            services.AddSingleton<ITaskStore>(tasks);
+            services.AddSingleton<IOpenConnectPersistenceUnitOfWork, InlineUnitOfWork>();
+        });
+        try
+        {
+            Assert.Equal(202, (await Submit(app, "one", "message")).Status);
+            await executor.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(202, (await Submit(app, "two", "message")).Status);
+            Assert.Equal(503, (await Submit(app, "three", "message")).Status);
+            Assert.Equal(2, sessions.Writes);
+            Assert.Equal(2, tasks.Writes);
+        }
+        finally { executor.Release.TrySetResult(); await app.DisposeAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Durable_store_unavailability_returns_503_and_removes_local_work(bool failLookup)
+    {
+        var executor = new ControlledExecutor();
+        var app = Build(executor, configureServices: services =>
+        {
+            services.AddSingleton<ISessionStore>(new CountingSessions());
+            services.AddSingleton<ITaskStore>(new UnavailableTasks(failLookup));
+            services.AddSingleton<IOpenConnectPersistenceUnitOfWork, InlineUnitOfWork>();
+        });
+        try
+        {
+            Assert.Equal(503, (await Submit(app, "one", "message")).Status);
+            Assert.Empty(app.Services.GetRequiredService<InMemoryTaskStore>().All());
+            Assert.Equal(0, app.Services.GetRequiredService<InMemorySessionStore>().Count);
+            Assert.Equal(0, executor.Calls);
+        }
+        finally { executor.Release.TrySetResult(); await app.DisposeAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Caller_cancellation_wrapped_by_storage_error_remains_cancellation(bool failLookup)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var executor = new ControlledExecutor();
+        var app = Build(executor, configureServices: services =>
+        {
+            services.AddSingleton<ISessionStore>(new CountingSessions());
+            services.AddSingleton<ITaskStore>(new CancelingTasks(cancellation, failLookup));
+            services.AddSingleton<IOpenConnectPersistenceUnitOfWork, InlineUnitOfWork>();
+        });
+        try
+        {
+            var dispatcher = app.Services.GetRequiredService<IHostTaskExecutionDispatcher>();
+            var tenant = new TenantId(Ulid.Parse(Tenant));
+            var principal = new PrincipalId(Ulid.Parse(Principal));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                await dispatcher.AcceptAsync(new TaskRequest("one", "message", null), "one", "fingerprint", tenant, principal, cancellation.Token));
+            Assert.Empty(app.Services.GetRequiredService<InMemoryTaskStore>().All());
+            Assert.Equal(0, app.Services.GetRequiredService<InMemorySessionStore>().Count);
+        }
+        finally { executor.Release.TrySetResult(); await app.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task Shutdown_cancels_an_inflight_persistence_admission()
+    {
+        var executor = new ControlledExecutor();
+        var sessions = new CountingSessions();
+        var tasks = new BlockingTasks();
+        var app = Build(executor, capacity: 1, configureServices: services =>
+        {
+            services.AddSingleton<ISessionStore>(sessions);
+            services.AddSingleton<ITaskStore>(tasks);
+            services.AddSingleton<IOpenConnectPersistenceUnitOfWork, InlineUnitOfWork>();
+        });
+        try
+        {
+            var admission = Task.Run(() => Submit(app, "one", "message"));
+            await tasks.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var shutdownStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var shutdown = Task.Run(async () => { shutdownStarted.TrySetResult(); await app.StopAsync(); });
+            await shutdownStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(503, (await admission.WaitAsync(TimeSpan.FromSeconds(5))).Status);
+            executor.Release.TrySetResult();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, tasks.Writes);
+            Assert.Empty(app.Services.GetRequiredService<InMemoryTaskStore>().All());
+            Assert.Equal(0, app.Services.GetRequiredService<InMemorySessionStore>().Count);
+        }
+        finally
+        {
+            tasks.Release.TrySetResult();
+            executor.Release.TrySetResult();
+            await app.DisposeAsync();
+        }
+    }
+
+    private sealed class InlineUnitOfWork : IOpenConnectPersistenceUnitOfWork
+    {
+        public Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) => work(cancellationToken);
+    }
+
+    private sealed class CountingSessions : ISessionStore
+    {
+        public int Writes { get; private set; }
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default) => Task.FromResult<OpenConnect.Abstractions.Persistence.SessionRecord?>(null);
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord> UpsertAsync(OpenConnect.Abstractions.Persistence.SessionRecord record, CancellationToken ct = default) { Writes++; return Task.FromResult(record); }
+    }
+
+    private sealed class CountingTasks : ITaskStore
+    {
+        public int Writes { get; private set; }
+        public Task<TaskRecord> AcceptAsync(TaskAcceptance acceptance, CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            return Task.FromResult(new TaskRecord(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, AgentRunState.Accepted));
+        }
+        public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+        public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+    }
+
+    private sealed class BlockingTasks : ITaskStore
+    {
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Writes { get; private set; }
+        public async Task<TaskRecord> AcceptAsync(TaskAcceptance acceptance, CancellationToken cancellationToken = default)
+        {
+            Writes++;
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return new TaskRecord(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, AgentRunState.Accepted);
+        }
+        public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+        public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+    }
+
+    private sealed class UnavailableTasks(bool failLookup) : ITaskStore
+    {
+        public Task<TaskRecord> AcceptAsync(TaskAcceptance acceptance, CancellationToken cancellationToken = default) => throw new IOException("test storage unavailable");
+        public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+        public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default) =>
+            failLookup ? throw new IOException("test storage unavailable") : Task.FromResult<TaskRecord?>(null);
+    }
+
+    private sealed class CancelingTasks(CancellationTokenSource cancellation, bool failLookup) : ITaskStore
+    {
+        public Task<TaskRecord> AcceptAsync(TaskAcceptance acceptance, CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            throw new IOException("wrapped cancellation");
+        }
+        public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
+        public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default)
+        {
+            if (!failLookup) return Task.FromResult<TaskRecord?>(null);
+            cancellation.Cancel();
+            throw new IOException("wrapped cancellation");
+        }
     }
 
     [Fact]
@@ -218,7 +424,7 @@ public sealed class AuthenticatedTaskExecutionTests
         }
     }
 
-    private static WebApplication Build(ControlledExecutor? executor = null, bool registerExecutor = true, int capacity = 4, int workers = 1, int maxRetainedTasks = 10_000, TaskCompletionSource<TaskRecord>? lifecycleObserver = null, IHostTaskExecutionAuthorizer? authorizer = null)
+    private static WebApplication Build(ControlledExecutor? executor = null, bool registerExecutor = true, int capacity = 4, int workers = 1, int maxRetainedTasks = 10_000, TaskCompletionSource<TaskRecord>? lifecycleObserver = null, IHostTaskExecutionAuthorizer? authorizer = null, Action<IServiceCollection>? configureServices = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
@@ -228,6 +434,7 @@ public sealed class AuthenticatedTaskExecutionTests
         builder.Services.AddSingleton(authorizer ?? new AllowAuthorizer());
         if (registerExecutor)
             builder.Services.AddSingleton<IHostTaskExecutor>(executor ?? new ControlledExecutor());
+        configureServices?.Invoke(builder.Services);
         var app = builder.Build();
         app.MapOpenConnect();
         app.StartAsync().GetAwaiter().GetResult();
@@ -280,6 +487,22 @@ public sealed class AuthenticatedTaskExecutionTests
             if (result?.State is AgentRunState.Cancelled or AgentRunState.Completed or AgentRunState.Failed)
                 terminalTransition.TrySetResult(result);
             return result;
+        }
+    }
+
+    private sealed class RejectedTerminalLifecycleStore(InMemoryTaskStore inner, TaskCompletionSource attempted, bool returnDifferentState) : ITaskLifecycleStore
+    {
+        public Task<TaskRecord?> TransitionAsync(TaskId taskId, TenantId tenantId, PrincipalId principalId,
+            AgentRunState expectedState, AgentRunState newState, CancellationToken cancellationToken = default)
+        {
+            if (newState is AgentRunState.Completed or AgentRunState.Failed)
+            {
+                if (expectedState == AgentRunState.Accepted) return Task.FromResult<TaskRecord?>(null);
+                attempted.TrySetResult();
+                return Task.FromResult<TaskRecord?>(returnDifferentState
+                    ? new(taskId, tenantId, principalId, AgentRunState.Running) : null);
+            }
+            return inner.TransitionAsync(taskId, tenantId, principalId, expectedState, newState, cancellationToken);
         }
     }
 

@@ -17,7 +17,11 @@ public sealed record MessagingWebSocketTicket(
     PrincipalId PrincipalId,
     DeviceId? DeviceId,
     string? AllowedOrigin,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc)
+{
+    /// <summary>Expiry of the credential that authorized this ticket, when applicable.</summary>
+    public DateTimeOffset? CredentialExpiresAtUtc { get; init; }
+}
 
 /// <summary>Short-lived single-use voice admission credential issued upon call acceptance.</summary>
 public sealed record MessagingVoiceAdmission(
@@ -128,6 +132,15 @@ public interface IMessagingEventReplayStore
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>Replays authorized events using independent per-conversation sequence positions.</summary>
+public interface IMessagingCompositeEventReplayStore
+{
+    /// <summary>Returns events in per-conversation sequence order after the supplied positions.</summary>
+    ValueTask<IReadOnlyList<MessagingEventEnvelope>> ReplayAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        IReadOnlyDictionary<string, long> positions, int limit, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Store seam for device push notification registrations (stores protected token handles only).</summary>
 public interface IMessagingPushRegistrationStore
 {
@@ -164,6 +177,14 @@ public interface IMessagingWebSocketTicketService
         string ticket,
         string? requestOrigin,
         CancellationToken cancellationToken = default);
+}
+
+/// <summary>Issues WebSocket tickets that retain the authorizing credential's expiry.</summary>
+public interface IMessagingBoundWebSocketTicketService : IMessagingWebSocketTicketService
+{
+    /// <summary>Issues a single-use ticket bound to credential expiry.</summary>
+    ValueTask<MessagingWebSocketTicket> IssueBoundAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        DeviceId? deviceId, string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Manages user/device-scoped realtime WebSocket connections with bounded queues and immediate revocation teardown.</summary>

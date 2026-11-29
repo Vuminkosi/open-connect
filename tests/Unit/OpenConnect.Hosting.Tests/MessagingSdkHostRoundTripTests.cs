@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -257,6 +258,234 @@ public sealed class MessagingSdkHostRoundTripTests
         // 10. Event replay
         var replay = await sdk.ReplayEventsAsync(aliceProfile, aliceToken);
         Assert.NotNull(replay.Events);
+    }
+
+    [Fact]
+    public async Task Replay_page_size_one_keeps_equal_sequences_from_distinct_conversations()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        var store = (InMemoryConversationAndReplayStore)host.ReplayStore;
+        store.Events.Add(new MessagingEventEnvelope(1, "event-a", "messaging.message.committed", tenant, new ConversationId(Ulid.NewUlid()), 1, "", DateTimeOffset.UtcNow, "{}"));
+        store.Events.Add(new MessagingEventEnvelope(1, "event-b", "messaging.message.committed", tenant, new ConversationId(Ulid.NewUlid()), 1, "", DateTimeOffset.UtcNow, "{}"));
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var first = await client.GetFromJsonAsync<MessagingEventReplayResponse>("openconnect/v1/messaging/events?limit=1", WireJson);
+        Assert.Equal("event-a", Assert.Single(first!.Events).EventId);
+        var second = await client.GetFromJsonAsync<MessagingEventReplayResponse>("openconnect/v1/messaging/events?limit=1&cursor=" + Uri.EscapeDataString(first.NextCursor!), WireJson);
+        Assert.Equal("event-b", Assert.Single(second!.Events).EventId);
+        var third = await client.GetFromJsonAsync<MessagingEventReplayResponse>("openconnect/v1/messaging/events?limit=1&cursor=" + Uri.EscapeDataString(second.NextCursor!), WireJson);
+        Assert.Empty(third!.Events);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(new TenantId(Ulid.NewUlid()), principal, device));
+        var forbidden = await client.GetAsync("openconnect/v1/messaging/events?limit=1&cursor=" + Uri.EscapeDataString(first.NextCursor!));
+        Assert.NotEqual(HttpStatusCode.OK, forbidden.StatusCode);
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var revoked = await client.GetAsync("openconnect/v1/messaging/events?limit=1&cursor=" + Uri.EscapeDataString(first.NextCursor!));
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+    }
+
+    [Fact]
+    public async Task Realtime_ticket_requires_matching_application_and_current_verified_device()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        var token = FormatToken(tenant, principal, device);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token + ":other-app");
+        var wrongApplication = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongApplication.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var valid = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Created, valid.StatusCode);
+        var ticket = await valid.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        Assert.NotNull(ticket);
+        var existing = await host.DeviceStore.GetDeviceAsync(tenant, device);
+        await host.DeviceStore.UpsertDeviceAsync(existing! with { Status = DeviceStatus.PendingVerification });
+        var pending = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Forbidden, pending.StatusCode);
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
+        var revoked = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+        var socketUri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var socket = new ClientWebSocket();
+        await Assert.ThrowsAsync<WebSocketException>(() => socket.ConnectAsync(socketUri, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Verified_device_receives_a_realtime_event_through_single_use_ticket()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        Assert.NotNull(ticket);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        socket.Options.AddSubProtocol(MessagingRealtimeWebSocketHandler.SubProtocol);
+        await socket.ConnectAsync(uri, timeout.Token);
+        Assert.Equal(WebSocketState.Open, socket.State);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
+        var envelope = new MessagingEventEnvelope(1, "event-live", MessagingEventTypes.MessageCommitted, tenant, new ConversationId(Ulid.NewUlid()), 1, "live", DateTimeOffset.UtcNow, "{}");
+        await host.RealtimeHub.PublishToPrincipalAsync(tenant, principal, envelope);
+        var buffer = new byte[8192];
+        var received = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), timeout.Token);
+        var decoded = JsonSerializer.Deserialize<MessagingEventEnvelope>(buffer.AsSpan(0, received.Count), WireJson);
+        Assert.Equal("event-live", decoded?.EventId);
+        using var replayedTicket = new ClientWebSocket();
+        await Assert.ThrowsAsync<WebSocketException>(() => replayedTicket.ConnectAsync(uri, timeout.Token));
+        socket.Abort();
+    }
+
+    [Fact]
+    public async Task Realtime_connection_revalidates_device_revoked_outside_the_local_hub()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(deviceValidationInterval: TimeSpan.FromMilliseconds(100));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(uri, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        // Update the authoritative store directly, without invoking this process's hub revocation method.
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
+        var buffer = new byte[1024];
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
+        Assert.Equal(4403, (int?)close.CloseStatus);
+        Assert.Equal("device_revoked", close.CloseStatusDescription);
+        socket.Abort();
+    }
+
+    [Fact]
+    public async Task Realtime_event_is_not_sent_after_device_revocation()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(deviceValidationInterval: TimeSpan.FromSeconds(30));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(uri, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
+        var envelope = new MessagingEventEnvelope(1, "after-revocation", MessagingEventTypes.MessageCommitted, tenant, new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
+        await host.RealtimeHub.PublishToPrincipalAsync(tenant, principal, envelope);
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
+        Assert.Equal(4403, (int?)close.CloseStatus);
+        socket.Abort();
+    }
+
+    [Fact]
+    public async Task Realtime_connection_closes_retryably_when_device_store_is_unavailable()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(deviceValidationInterval: TimeSpan.FromMilliseconds(100));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(uri, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        host.DeviceStore.FailReads = true;
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
+        Assert.Equal(WebSocketCloseStatus.InternalServerError, close.CloseStatus);
+        Assert.Equal("authorization_unavailable", close.CloseStatusDescription);
+        socket.Abort();
+    }
+
+    [Fact]
+    public async Task Realtime_connection_closes_when_device_store_ignores_cancellation()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(deviceValidationInterval: TimeSpan.FromMilliseconds(100));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var record = await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device));
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(uri, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        var stalled = new TaskCompletionSource<DeviceRecord?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.DeviceStore.StalledRead = stalled;
+        try
+        {
+            var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
+            Assert.Equal(WebSocketMessageType.Close, close.MessageType);
+            Assert.Equal(WebSocketCloseStatus.InternalServerError, close.CloseStatus);
+            Assert.Equal("authorization_unavailable", close.CloseStatusDescription);
+        }
+        finally
+        {
+            stalled.TrySetResult(record);
+            socket.Abort();
+        }
+    }
+
+    [Fact]
+    public async Task Realtime_socket_closes_when_the_ticket_credential_expires()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        var expiry = DateTimeOffset.UtcNow.AddSeconds(3).ToUnixTimeSeconds();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + $":{AppId}:{expiry}");
+        var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(uri, timeout.Token);
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
+        Assert.Equal(4401, (int?)close.CloseStatus);
+        Assert.Equal("credential_expired", close.CloseStatusDescription);
+        socket.Abort();
+        var expiredRequest = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Forbidden, expiredRequest.StatusCode);
     }
 
     [Fact]
@@ -528,6 +757,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public InMemoryAttachmentStore AttachmentStore { get; }
         public InMemoryKeyPackageStore KeyPackageStore { get; }
         public InMemoryPushStore PushStore { get; }
+        public MessagingRealtimeHub RealtimeHub => _app.Services.GetRequiredService<MessagingRealtimeHub>();
+        public IMessagingCompositeEventReplayStore ReplayStore => _app.Services.GetRequiredService<IMessagingCompositeEventReplayStore>();
         public IFollowUpSchedulerCoordinator FollowUpCoordinator => _app.Services.GetRequiredService<IFollowUpSchedulerCoordinator>();
 
         private MessagingHostFixture(
@@ -557,7 +788,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public static async Task<MessagingHostFixture> StartAsync(
             bool registerAuthorizer = true,
             bool registerDeviceStore = true,
-            int maxKeyPackageConsumptionsPerMinute = 60)
+            int maxKeyPackageConsumptionsPerMinute = 60,
+            TimeSpan? deviceValidationInterval = null)
         {
             var authorizer = new TestAuthorizer();
             var recipientResolver = new TestRecipientResolver();
@@ -582,17 +814,20 @@ public sealed class MessagingSdkHostRoundTripTests
             {
                 o.Enabled = true;
                 o.ApplicationId = AppId;
+                o.CursorSigningKey = Enumerable.Repeat((byte)7, 32).ToArray();
                 o.CompanyDisplayName = "Acme Insurance";
                 o.ApplicationDisplayName = "Claims Workspace";
                 o.Issuer = "https://auth.company.example";
                 o.Audience = "openconnect-messaging";
                 o.MaxKeyPackageConsumptionsPerMinute = maxKeyPackageConsumptionsPerMinute;
+                if (deviceValidationInterval is { } interval) o.WebSocketDeviceValidationInterval = interval;
             });
 
             builder.Services.AddSingleton<IMessagingWorkerClient>(new ReadyWorkerClient());
             builder.Services.AddSingleton<IAgentDiscoveryAuthorizer>(agentDiscovery);
             builder.Services.AddSingleton<IMessagingConversationStore>(convStore);
             builder.Services.AddSingleton<IMessagingEventReplayStore>(convStore);
+            builder.Services.AddSingleton<IMessagingCompositeEventReplayStore>(convStore);
             builder.Services.AddSingleton<IMessagingCallStore>(callStore);
             builder.Services.AddSingleton<IFollowUpStore>(followUpStore);
             builder.Services.AddSingleton<IMessagingAttachmentStore>(attachmentStore);
@@ -626,6 +861,7 @@ public sealed class MessagingSdkHostRoundTripTests
             }
 
             var app = builder.Build();
+            app.UseWebSockets();
             app.UseAuthentication();
             app.UseAuthorization();
             app.MapOpenConnectMessaging();
@@ -722,10 +958,13 @@ public sealed class MessagingSdkHostRoundTripTests
                 new("tenant_id", parts[0]),
                 new(ClaimTypes.NameIdentifier, parts[1]),
                 new("sub", parts[1]),
-                new("iss", "https://auth.company.example")
+                new("iss", "https://auth.company.example"),
+                new("application_id", parts.Length >= 4 ? parts[3] : AppId)
             };
             if (parts.Length >= 3)
                 claims.Add(new Claim("device_id", parts[2]));
+            if (parts.Length >= 5)
+                claims.Add(new Claim("exp", parts[4]));
 
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
@@ -819,8 +1058,9 @@ public sealed class MessagingSdkHostRoundTripTests
         }
     }
 
-    private sealed class InMemoryConversationAndReplayStore : IMessagingConversationStore, IMessagingEventReplayStore
+    private sealed class InMemoryConversationAndReplayStore : IMessagingConversationStore, IMessagingEventReplayStore, IMessagingCompositeEventReplayStore
     {
+        public List<MessagingEventEnvelope> Events { get; } = [];
         private readonly ConcurrentDictionary<ConversationId, ConversationRecord> _conversations = new();
         private readonly ConcurrentDictionary<MessageId, MessageRecord> _messages = new();
         private readonly ConcurrentDictionary<(MessageId, DeviceId), MessageReceiptRecord> _receipts = new();
@@ -880,10 +1120,15 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<IReadOnlyList<MessagingEventEnvelope>> ReplayEventsAsync(TenantId tenantId, PrincipalId principalId, DeviceId? deviceId, long afterSequence, int limit, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IReadOnlyList<MessagingEventEnvelope>>([]);
+
+        public ValueTask<IReadOnlyList<MessagingEventEnvelope>> ReplayAsync(TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId, IReadOnlyDictionary<string, long> positions, int limit, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IReadOnlyList<MessagingEventEnvelope>>(Events.Where(e => e.TenantId == tenantId && e.ConversationId is { } c && (!positions.TryGetValue(c.Value.ToString(), out var previous) || e.Sequence > previous)).Take(limit).ToArray());
     }
 
     private sealed class InMemoryDeviceStore : IDeviceEnrollmentStore
     {
+        public volatile bool FailReads;
+        public TaskCompletionSource<DeviceRecord?>? StalledRead;
         private readonly ConcurrentDictionary<EnrollmentId, DeviceEnrollmentRecord> _enrollments = new();
         private readonly ConcurrentDictionary<DeviceId, DeviceRecord> _devices = new();
         private readonly ConcurrentDictionary<RefreshGrantId, RefreshGrantRecord> _grants = new();
@@ -918,6 +1163,8 @@ public sealed class MessagingSdkHostRoundTripTests
         }
 
         public ValueTask<DeviceRecord?> GetDeviceAsync(TenantId tenantId, DeviceId deviceId, CancellationToken cancellationToken = default) =>
+            FailReads ? throw new InvalidOperationException("Device store unavailable") :
+            StalledRead is { } stalled ? new ValueTask<DeviceRecord?>(stalled.Task) :
             ValueTask.FromResult(_devices.TryGetValue(deviceId, out var d) && d.TenantId == tenantId ? d : null);
 
         public ValueTask<IReadOnlyList<DeviceRecord>> ListDevicesAsync(TenantId tenantId, PrincipalId principalId, CancellationToken cancellationToken = default) =>

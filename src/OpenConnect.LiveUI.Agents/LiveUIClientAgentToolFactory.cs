@@ -391,7 +391,7 @@ public static class LiveUIClientAgentToolFactory
             {
                 using var payload = JsonDocument.Parse(response.PayloadJson);
                 if (payload.RootElement.ValueKind == JsonValueKind.Object &&
-                    (expectedResultKind != "action" || IsValidActionReceipt(payload.RootElement)))
+                    (expectedResultKind != "action" || IsValidActionReceipt(payload.RootElement, request)))
                     return payload.RootElement.Clone();
             }
             catch (JsonException) { }
@@ -503,12 +503,15 @@ public static class LiveUIClientAgentToolFactory
                 message
             });
 
-        private static bool IsValidActionReceipt(JsonElement payload)
+        private static bool IsValidActionReceipt(JsonElement payload, ClientInteractionRequest request)
         {
             string? outcomeText = null;
             bool? verified = null;
+            var seenProperties = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in payload.EnumerateObject())
             {
+                if (!seenProperties.Add(property.Name))
+                    return false;
                 if (property.NameEquals("outcome"))
                 {
                     if (outcomeText is not null || property.Value.ValueKind != JsonValueKind.String)
@@ -520,6 +523,36 @@ public static class LiveUIClientAgentToolFactory
                     if (verified is not null || property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         return false;
                     verified = property.Value.GetBoolean();
+                }
+                else if (property.NameEquals("correlationId"))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String ||
+                        !string.Equals(property.Value.GetString(), request.CorrelationId, StringComparison.Ordinal))
+                        return false;
+                }
+                else if (property.NameEquals("operation"))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String ||
+                        !string.Equals(property.Value.GetString(), request.Operation, StringComparison.Ordinal))
+                        return false;
+                }
+                else if (property.NameEquals("targetId") && !string.IsNullOrEmpty(request.TargetId))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String ||
+                        !string.Equals(property.Value.GetString(), request.TargetId, StringComparison.Ordinal))
+                        return false;
+                }
+                else if (property.NameEquals("routeId") && !string.IsNullOrEmpty(request.RouteId))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String ||
+                        !string.Equals(property.Value.GetString(), request.RouteId, StringComparison.Ordinal))
+                        return false;
+                }
+                else if (property.NameEquals("action") && !string.IsNullOrEmpty(request.Action))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String ||
+                        !string.Equals(property.Value.GetString(), request.Action, StringComparison.OrdinalIgnoreCase))
+                        return false;
                 }
             }
             return outcomeText is not null && verified is not null &&

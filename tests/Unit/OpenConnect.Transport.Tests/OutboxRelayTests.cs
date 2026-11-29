@@ -39,15 +39,50 @@ public sealed class OutboxRelayTests
         Assert.Null(broker.MessageId);
     }
 
+    [Fact]
+    public async Task CommittedPublisher_UsesStoredSubjectAndValidatesWorkerAndMessagingSeparately()
+    {
+        var broker = new FakeBroker();
+        var publisher = new CommittedEnvelopePublisher(broker);
+        await publisher.PublishAsync("oc.v1.notifications.inapp", MessageId.ToString("D"), Json);
+        Assert.Equal("oc.v1.notifications.inapp", broker.Subject);
+        Assert.Equal(MessageId.ToString("D"), broker.MessageId);
+
+        const string message = """{"schemaVersion":1,"eventId":"msg-1","type":"messaging.message.committed","conversationId":"conv-1","sequence":1,"occurredAt":"2026-01-01T00:00:00Z","payload":{"messageId":"m-1","protocol":"v1","epoch":1,"ciphertext":"YQ==","nonce":"Yg==","authTag":"Yw==","payloadDigestSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}""";
+        const string subject = "oc.v1.messaging.durable.tenant-1.conv-1";
+        await publisher.PublishAsync(subject, "msg-1", message);
+        Assert.Equal(subject, broker.Subject);
+        Assert.Equal("msg-1", broker.MessageId);
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, "other", message));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, "msg-1", message.Replace("conv-1", "conv-2")));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, "msg-1", message.Replace("\"ciphertext\":", "\"plaintext\":\"private\",\"ciphertext\":")));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, "msg-1", message.Replace("\"ciphertext\":", "\"content\":\"private\",\"ciphertext\":")));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, "msg-1", message.Replace("YQ==", "not-base64!")));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync("oc.v1.messaging.live.tenant-1.gw-1", "msg-1", message));
+        Assert.Equal(2, broker.PublishCount);
+    }
+
+    [Fact]
+    public async Task CommittedPublisher_distinguishes_invalid_envelopes_from_broker_failures()
+    {
+        var publisher = new CommittedEnvelopePublisher(new FakeBroker { Fail = true });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync("oc.v1.notifications.inapp", MessageId.ToString("D"), Json));
+        await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync("oc.v1.notifications.inapp", MessageId.ToString("D"), Json.Replace("\"lease\":{\"leaseId\":\"123e4567-e89b-42d3-a456-426614174001\",\"fencingToken\":1}", "\"lease\":null")));
+    }
+
     private sealed class FakeBroker : IJetStreamPublisher
     {
         public bool Fail { get; init; }
         public string? MessageId { get; private set; }
+        public string? Subject { get; private set; }
+        public int PublishCount { get; private set; }
         public ValueTask PublishAsync(string subject, ReadOnlyMemory<byte> payload, string messageId, CancellationToken cancellationToken)
         {
             if (Fail)
                 throw new InvalidOperationException("No acknowledgement.");
             MessageId = messageId;
+            Subject = subject;
+            PublishCount++;
             return ValueTask.CompletedTask;
         }
     }

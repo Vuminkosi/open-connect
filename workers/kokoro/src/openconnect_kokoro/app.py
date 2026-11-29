@@ -81,7 +81,7 @@ def ready() -> dict[str, object]:
     try:
         cloud_active = configured_client() is not None
     except Exception:
-        cloud_active = True
+        raise HTTPException(status_code=503, detail="cloud_configuration_unavailable") from None
     return {
         "status": "ready",
         "modelReady": True,

@@ -6,7 +6,13 @@ public sealed class EfCloudInferenceTokenSettlementStore(IDbContextFactory<Cloud
 {
     private sealed class UsageRow { public Guid ClaimId { get; set; } public long InputTokens { get; set; } public long OutputTokens { get; set; } }
 
-    public async Task<string> SettleAsync(Guid reservationId, Guid claimId, Guid deploymentId, CloudInferenceTokenUsage usage, CancellationToken cancellationToken)
+    public Task<string> SettleAsync(Guid reservationId, Guid claimId, Guid deploymentId, CloudInferenceTokenUsage usage, CancellationToken cancellationToken) =>
+        ApplyAsync(reservationId, claimId, deploymentId, usage, false, cancellationToken);
+
+    internal Task<string> RecoverAsync(Guid reservationId, Guid claimId, Guid deploymentId, CloudInferenceTokenUsage usage, CancellationToken cancellationToken) =>
+        ApplyAsync(reservationId, claimId, deploymentId, usage, true, cancellationToken);
+
+    private async Task<string> ApplyAsync(Guid reservationId, Guid claimId, Guid deploymentId, CloudInferenceTokenUsage usage, bool recovery, CancellationToken cancellationToken)
     {
         var actual = checked(usage.InputTokens + usage.OutputTokens);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
@@ -22,10 +28,15 @@ public sealed class EfCloudInferenceTokenSettlementStore(IDbContextFactory<Cloud
             return existing is not null && existing.ClaimId == claimId && existing.InputTokens == usage.InputTokens && existing.OutputTokens == usage.OutputTokens && reservation.Actual == actual ? "already_completed" : "conflict";
         }
         if (actual > reservation.Amount) return "overage_requires_reconciliation";
+        var observed = await db.Database.SqlQuery<UsageRow>($"SELECT \"ClaimId\", \"InputTokens\", \"OutputTokens\" FROM cloud.inference_token_observations WHERE \"ReservationId\" = {reservationId}").SingleOrDefaultAsync(cancellationToken);
+        if (observed is not null && (observed.ClaimId != claimId || observed.InputTokens != usage.InputTokens || observed.OutputTokens != usage.OutputTokens)) return "conflict";
+        if (recovery && (observed is null || reservation.ExpiresAt > timeProvider.GetUtcNow().AddMinutes(-5) ||
+            !await db.Database.SqlQuery<bool>($"SELECT \"ExpiresAt\" <= clock_timestamp() - interval '5 minutes' AS \"Value\" FROM cloud.quota_reservations WHERE \"Id\" = {reservationId}").SingleAsync(cancellationToken))) return "unavailable";
         var now = timeProvider.GetUtcNow();
         db.ExecutionCompletions.Add(new CloudExecutionCompletion { ReservationId = reservationId, ClaimId = claimId, Outcome = "completed", CompletedAt = now });
         await db.SaveChangesAsync(cancellationToken);
-        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cloud.inference_token_observations (\"ReservationId\", \"ClaimId\", \"InputTokens\", \"OutputTokens\") VALUES ({reservationId}, {claimId}, {usage.InputTokens}, {usage.OutputTokens})", cancellationToken);
+        if (observed is null)
+            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cloud.inference_token_observations (\"ReservationId\", \"ClaimId\", \"InputTokens\", \"OutputTokens\") VALUES ({reservationId}, {claimId}, {usage.InputTokens}, {usage.OutputTokens})", cancellationToken);
         var finalized = await db.QuotaReservations.Where(x => x.Id == reservationId && x.FinalizedAt == null)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.Actual, actual).SetProperty(y => y.FinalizedAt, now), cancellationToken);
         if (finalized != 1) return "unavailable";

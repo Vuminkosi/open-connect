@@ -48,6 +48,9 @@
     private LiveUIManifest? _installedManifest;
     private LiveUIAgentTools? _agentTools;
     private string? _lastHandledCancellationId;
+    private ComposerSession? _capacityRejectedSession;
+    private long _capacityRejectedGeneration;
+    private string? _capacityRejectedCorrelation;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeInteractions = new(StringComparer.Ordinal);
     private sealed record LiveUISpeechCue(string TargetId, string? MatchText, int StartCharacter, int EndCharacter);
 
@@ -131,15 +134,64 @@
 
         if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty)
             return;
-        if (!InteractionReplayFence.TryBegin(sessionId, correlationId))
+        var connectionId = session!.ConnectionId!;
+        var connectionGeneration = session.ConnectionGeneration;
+        if (!InteractionReplayFence.TryBegin(sessionId, correlationId, session, connectionGeneration, out var fenceOutcome))
+        {
+            if (fenceOutcome != LiveUIReplayFenceOutcome.CapacityExceeded)
+                return;
+            if (!ReferenceEquals(_capacityRejectedSession, session) || _capacityRejectedGeneration != connectionGeneration)
+            {
+                _capacityRejectedSession = session;
+                _capacityRejectedGeneration = connectionGeneration;
+                _capacityRejectedCorrelation = null;
+            }
+            if (!string.Equals(_capacityRejectedCorrelation, request.CorrelationId, StringComparison.Ordinal))
+            {
+                _capacityRejectedCorrelation = request.CorrelationId;
+                _ = InvokeAsync(() => RejectCapacityAsync(session, sessionId, connectionId, connectionGeneration, request, client));
+            }
             return;
+        }
         var cancellation = new CancellationTokenSource();
         if (!_activeInteractions.TryAdd(request.CorrelationId, cancellation))
         {
+            InteractionReplayFence.Complete(sessionId, correlationId);
             cancellation.Dispose();
             return;
         }
-        _ = InvokeAsync(() => ProcessClientInteractionAsync(session!, request, client, cancellation));
+        _ = InvokeAsync(() => ProcessClientInteractionAsync(session, sessionId, correlationId,
+            connectionId, connectionGeneration, request, client, cancellation));
+    }
+
+    private async Task RejectCapacityAsync(ComposerSession session, string sessionId, string connectionId,
+        long connectionGeneration, ClientInteractionRequest request, IOpenConnectClient client)
+    {
+        try
+        {
+            if (!IsCurrentSession(session, sessionId) || !IsCurrentConnection(session, connectionId, connectionGeneration))
+                return;
+            var parsedSessionId = Ulid.Parse(sessionId);
+            var resultKind = request.Operation switch
+            {
+                "infer_plan" => "plan",
+                "get_current_page" or "get_alert" or "get_select_options" => "page",
+                _ => "action"
+            };
+            var payload = resultKind switch
+            {
+                "plan" => JsonSerializer.Serialize(new { outcome = "capacity_exceeded", plan = (object?)null, code = "client_replay_capacity_exceeded" }, JsonOptions),
+                "page" => JsonSerializer.Serialize(new { error = "client_replay_capacity_exceeded" }, JsonOptions),
+                _ => JsonSerializer.Serialize(new { outcome = "Denied", postconditionVerified = false, code = "client_replay_capacity_exceeded" }, JsonOptions)
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client.PostClientInteractionResponseAsync(new SessionId(parsedSessionId),
+                new ClientInteractionResponse(request.CorrelationId, resultKind, payload) { ConnectionId = connectionId }, timeout.Token);
+        }
+        catch (Exception)
+        {
+            // Keep this circuit closed even if the denial could not be delivered.
+        }
     }
 
     private void CancelActiveInteractions()
@@ -370,18 +422,17 @@
     }
 
     private async Task ProcessClientInteractionAsync(ComposerSession originatingSession,
-        ClientInteractionRequest request, IOpenConnectClient client,
-        CancellationTokenSource interactionCancellation)
+        string fenceSessionId, Guid fenceCorrelationId, string connectionId, long connectionGeneration,
+        ClientInteractionRequest request, IOpenConnectClient client, CancellationTokenSource interactionCancellation)
     {
         try
         {
             var cancellationToken = interactionCancellation.Token;
-            var sessionText = originatingSession.SessionId;
-            var connectionId = originatingSession.ConnectionId;
-            var connectionGeneration = originatingSession.ConnectionGeneration;
-            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty ||
-                string.IsNullOrWhiteSpace(sessionText) || string.IsNullOrWhiteSpace(connectionId) ||
-                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal))
+            var sessionText = fenceSessionId;
+            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId != fenceCorrelationId ||
+                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal) ||
+                !IsCurrentSession(originatingSession, sessionText) ||
+                !IsCurrentConnection(originatingSession, connectionId, connectionGeneration))
                 return;
             Ulid sessionId;
             try { sessionId = Ulid.Parse(sessionText); }
@@ -562,6 +613,7 @@
         finally
         {
             _activeInteractions.TryRemove(request.CorrelationId, out _);
+            InteractionReplayFence.Complete(fenceSessionId, fenceCorrelationId);
             interactionCancellation.Dispose();
         }
     }

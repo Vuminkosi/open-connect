@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -20,7 +21,6 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     private readonly OpenConnectTaskExecutionOptions _options;
     private readonly ConcurrentDictionary<string, (string Fingerprint, ExecutionWork Work)> _keys = new(StringComparer.Ordinal);
     private readonly ExecutionRuntimeState _runtime;
-    private readonly object _admissionLock = new();
 
     public HostTaskExecutionDispatcher(ExecutionQueue queue, InMemoryTaskStore store, InMemorySessionStore sessions, IServiceScopeFactory scopeFactory, ExecutionRuntimeState runtime, OpenConnectTaskExecutionOptions options)
     { _queue = queue; _store = store; _sessions = sessions; _scopeFactory = scopeFactory; _runtime = runtime; _options = options; }
@@ -29,23 +29,51 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     {
         cancellationToken.ThrowIfCancellationRequested();
         var scopedKey = $"{tenant.Value}:{principal.Value}:{key}";
-        lock (_admissionLock)
+        lock (_queue.AdmissionGate)
         {
+            if (_queue.Closing || _queue.Shutdown.IsCancellationRequested)
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
             if (_keys.TryGetValue(scopedKey, out var existing))
                 return Task.FromResult(existing.Fingerprint == fingerprint ? new AdmissionResult(ExecutionAdmissionStatus.Accepted, _store.Find(existing.Work.Record.Id.Value) ?? existing.Work.Record) : new AdmissionResult(ExecutionAdmissionStatus.Conflict, null));
             if (_keys.Count >= _options.MaxRetainedTasks)
                 return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
             // Confirm that mandatory dependencies resolve without invoking authorization or execution.
-            using (var scope = _scopeFactory.CreateScope())
+            using var admissionCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _queue.Shutdown.Token);
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
                 if (scope.ServiceProvider.GetService<IHostTaskExecutor>() is null || scope.ServiceProvider.GetService<IHostTaskExecutionAuthorizer>() is null)
                     return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
+                if (scope.ServiceProvider.GetService<ITaskStore>() is { } durableTasks)
+                {
+                    var prior = durableTasks.GetByIdempotencyKeyAsync(key, tenant, principal, admissionCancellation.Token).GetAwaiter().GetResult();
+                    if (prior is not null)
+                        return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Conflict, null));
+                }
+            }
+            catch (OperationCanceledException) when (_queue.Shutdown.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
+            }
+            catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+            {
+                throw new OperationCanceledException("Task admission was canceled.", exception, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+            {
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var createdSession = request.SessionId is null ? _sessions.Create(tenant, principal) : null;
+            if (!_queue.Slots.Wait(0))
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
+            var reservedSlot = true;
+            OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession = null;
             ExecutionWork? work = null;
             TaskRecord? record = null;
             try
             {
+                createdSession = request.SessionId is null ? _sessions.Create(tenant, principal) : null;
                 var session = createdSession?.Id ?? new SessionId(Ulid.Parse(request.SessionId!));
                 record = new TaskRecord(new TaskId(Ulid.NewUlid()), tenant, principal, AgentRunState.Accepted);
                 var input = new HostTaskExecution(record.Id, tenant, principal, session, request.Message ?? string.Empty, key)
@@ -54,7 +82,7 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                     ClientConnectionId = request.BoundConnectionId
                 };
                 work = new ExecutionWork(input, record, new CancellationTokenSource());
-                PersistAcceptedWorkSync(createdSession, record, key, cancellationToken);
+                PersistAcceptedWorkSync(createdSession, record, session, key, admissionCancellation.Token);
                 _store.Put(record);
                 _sessions.AppendEvent(session.Value, "task.accepted", JsonSerializer.Serialize(new { taskId = record.Id.Value.ToString(), state = "accepted" }));
                 _keys[scopedKey] = (fingerprint, work);
@@ -63,7 +91,32 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                     RollbackAdmission(scopedKey, record, work, createdSession);
                     return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
                 }
+                reservedSlot = false;
                 return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Accepted, record));
+            }
+            catch (OperationCanceledException) when (_queue.Shutdown.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                if (record is not null && work is not null)
+                    RollbackAdmission(scopedKey, record, work, createdSession);
+                else if (createdSession is not null)
+                    _sessions.Remove(createdSession.Id.Value);
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
+            }
+            catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+            {
+                if (record is not null && work is not null)
+                    RollbackAdmission(scopedKey, record, work, createdSession);
+                else if (createdSession is not null)
+                    _sessions.Remove(createdSession.Id.Value);
+                throw new OperationCanceledException("Task admission was canceled.", exception, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+            {
+                if (record is not null && work is not null)
+                    RollbackAdmission(scopedKey, record, work, createdSession);
+                else if (createdSession is not null)
+                    _sessions.Remove(createdSession.Id.Value);
+                return Task.FromResult(new AdmissionResult(ExecutionAdmissionStatus.Unavailable, null));
             }
             catch
             {
@@ -73,18 +126,52 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                     _sessions.Remove(createdSession.Id.Value);
                 throw;
             }
+            finally
+            {
+                if (reservedSlot) _queue.Slots.Release();
+            }
         }
     }
 
-    private void PersistAcceptedWorkSync(OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession, TaskRecord record, string key, CancellationToken cancellationToken)
+    private static bool IsStorageUnavailable(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current is DbException or TimeoutException or IOException) return true;
+        return false;
+    }
+
+    private void PersistAcceptedWorkSync(OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession, TaskRecord record, SessionId sessionId, string key, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
-        if (createdSession is not null && scope.ServiceProvider.GetService<ISessionStore>() is { } sessionStore)
-            sessionStore.UpsertAsync(
-                new OpenConnect.Abstractions.Persistence.SessionRecord(createdSession.Id, createdSession.TenantId, createdSession.PrincipalId, 1),
-                cancellationToken).GetAwaiter().GetResult();
-        if (scope.ServiceProvider.GetService<ITaskStore>() is { } taskStore)
-            taskStore.AcceptAsync(new TaskAcceptance(record.Id, record.TenantId, record.PrincipalId, key), cancellationToken).GetAwaiter().GetResult();
+        var sessionStore = scope.ServiceProvider.GetService<ISessionStore>();
+        var taskStore = scope.ServiceProvider.GetService<ITaskStore>();
+        var journal = scope.ServiceProvider.GetService<IEventJournal>();
+        var unitOfWork = scope.ServiceProvider.GetService<IOpenConnectPersistenceUnitOfWork>();
+        if (taskStore is not null && unitOfWork is null && (journal is not null || (createdSession is not null && sessionStore is not null)))
+            throw new InvalidOperationException("Atomic task and session persistence is unavailable.");
+
+        async Task<bool> PersistAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (createdSession is not null && sessionStore is not null)
+                await sessionStore.UpsertAsync(
+                    new OpenConnect.Abstractions.Persistence.SessionRecord(createdSession.Id, createdSession.TenantId, createdSession.PrincipalId, 1)
+                    { CreatedAt = createdSession.CreatedAt }, ct).ConfigureAwait(false);
+            if (taskStore is not null)
+            {
+                var accepted = await taskStore.AcceptAsync(new TaskAcceptance(record.Id, record.TenantId, record.PrincipalId, key) { SessionId = sessionId }, ct).ConfigureAwait(false);
+                if (accepted.Id != record.Id)
+                    throw new InvalidOperationException("The task identity was already accepted by persistent storage.");
+                if (journal is not null)
+                    await journal.AppendAsync(HostTaskEvents.Create(sessionId, record.Id, AgentRunState.Accepted), ct).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        if (unitOfWork is not null && taskStore is not null && (journal is not null || (createdSession is not null && sessionStore is not null)))
+            unitOfWork.ExecuteAsync(PersistAsync, cancellationToken).GetAwaiter().GetResult();
+        else
+            PersistAsync(cancellationToken).GetAwaiter().GetResult();
     }
 
     private void RollbackAdmission(string scopedKey, TaskRecord record, ExecutionWork work, OpenConnect.Hosting.AspNetCore.SessionRecord? createdSession)
@@ -114,11 +201,12 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                 using (var scope = _scopeFactory.CreateScope())
                 {
                     var lifecycle = scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>();
-                    transitioned = await lifecycle.TransitionAsync(record.Id, record.TenantId, record.PrincipalId, AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
-                    if (!ReferenceEquals(lifecycle, _store) && transitioned is not null)
+                    transitioned = await HostTaskEvents.TransitionAsync(scope.ServiceProvider, lifecycle, _store, queued.Input,
+                        AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
+                    if (!ReferenceEquals(lifecycle, _store) && transitioned?.State == AgentRunState.Cancelled)
                         await _store.TransitionAsync(record.Id, record.TenantId, record.PrincipalId, AgentRunState.Accepted, AgentRunState.Cancelled, cancellationToken);
                 }
-                if (transitioned is not null)
+                if (transitioned?.State == AgentRunState.Cancelled)
                     await HostTaskEvents.PublishAsync(_sessions, queued.Input, AgentRunState.Cancelled, CancellationToken.None);
                 return transitioned ?? await _store.GetAsync(taskId, cancellationToken);
             }
@@ -138,8 +226,18 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
     private readonly ILogger<HostTaskExecutionWorker> _logger;
     private readonly ExecutionRuntimeState _runtime;
     private readonly InMemorySessionStore _sessions;
-    public HostTaskExecutionWorker(ExecutionQueue queue, InMemoryTaskStore store, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions)
-    { _queue = queue; _store = store; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions; }
+    private readonly CancellationTokenRegistration _shutdownRegistration;
+    public HostTaskExecutionWorker(ExecutionQueue queue, InMemoryTaskStore store, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions, IHostApplicationLifetime lifetime)
+    {
+        _queue = queue; _store = store; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions;
+        _shutdownRegistration = lifetime.ApplicationStopping.Register(queue.Shutdown.Cancel);
+    }
+
+    public override void Dispose()
+    {
+        _shutdownRegistration.Dispose();
+        base.Dispose();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -149,11 +247,18 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        _queue.Channel.Writer.TryComplete();
+        // Interrupt cooperative database work before waiting for the admission lock.
+        _queue.Shutdown.Cancel();
+        lock (_queue.AdmissionGate)
+        {
+            _queue.Closing = true;
+            _queue.Channel.Writer.TryComplete();
+        }
         while (_queue.Channel.Reader.TryRead(out var pending))
         {
+            _queue.Slots.Release();
             await WorkCancellation.For(pending).CancelAsync(pending);
-            if (await TransitionAsync(pending, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None) is not null)
+            if ((await TransitionAsync(pending, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None))?.State == AgentRunState.Cancelled)
                 await PublishEventAsync(pending.Input, AgentRunState.Cancelled, CancellationToken.None);
             await WorkCancellation.For(pending).DisposeAsync(pending);
         }
@@ -166,9 +271,10 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
         {
             await foreach (var work in _queue.Channel.Reader.ReadAllAsync(stoppingToken))
             {
+                _queue.Slots.Release();
                 if (work.Cancellation.IsCancellationRequested)
                 {
-                    if (await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None) is not null)
+                    if ((await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None))?.State == AgentRunState.Cancelled)
                         await PublishEventAsync(work.Input, AgentRunState.Cancelled, CancellationToken.None);
                     await WorkCancellation.For(work).DisposeAsync(work);
                     continue;
@@ -183,7 +289,7 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
                     await auth.AuthorizeAsync(work.Input, linked.Token);
                     if (work.Cancellation.IsCancellationRequested)
                     {
-                        if (await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None) is not null)
+                        if ((await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None))?.State == AgentRunState.Cancelled)
                             await PublishEventAsync(work.Input, AgentRunState.Cancelled, CancellationToken.None);
                         continue;
                     }
@@ -192,7 +298,7 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
                     {
                         if (running?.State == AgentRunState.Running)
                         {
-                            if (await TransitionAsync(work, AgentRunState.Running, AgentRunState.Cancelled, CancellationToken.None) is not null)
+                            if ((await TransitionAsync(work, AgentRunState.Running, AgentRunState.Cancelled, CancellationToken.None))?.State == AgentRunState.Cancelled)
                                 await PublishEventAsync(work.Input, AgentRunState.Cancelled, CancellationToken.None);
                         }
                         continue;
@@ -200,22 +306,24 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
                     await PublishEventAsync(work.Input, AgentRunState.Running, stoppingToken);
                     await executor.ExecuteAsync(work.Input, linked.Token);
                     var terminalState = work.Cancellation.IsCancellationRequested ? AgentRunState.Cancelled : AgentRunState.Completed;
-                    await TransitionAsync(work, AgentRunState.Running, terminalState, stoppingToken);
-                    await PublishEventAsync(work.Input, terminalState, stoppingToken);
+                    var terminal = await TransitionAsync(work, AgentRunState.Running, terminalState, stoppingToken);
+                    if (terminal?.State == terminalState)
+                        await PublishEventAsync(work.Input, terminalState, stoppingToken);
                 }
                 catch (OperationCanceledException) when (work.Cancellation.IsCancellationRequested || stoppingToken.IsCancellationRequested)
                 {
                     var cancelled = await TransitionAsync(work, AgentRunState.Running, AgentRunState.Cancelled, CancellationToken.None)
                         ?? await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Cancelled, CancellationToken.None);
-                    if (cancelled is not null)
+                    if (cancelled?.State == AgentRunState.Cancelled)
                         await PublishEventAsync(work.Input, AgentRunState.Cancelled, CancellationToken.None);
                 }
                 catch (Exception exception)
                 {
                     _logger.LogWarning("Host task execution failed for task {TaskId}; failure type {FailureType}.", work.Record.Id.Value, exception.GetType().Name);
-                    if (await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Failed, CancellationToken.None) is null)
-                        await TransitionAsync(work, AgentRunState.Running, AgentRunState.Failed, CancellationToken.None);
-                    await PublishEventAsync(work.Input, AgentRunState.Failed, CancellationToken.None);
+                    var failed = await TransitionAsync(work, AgentRunState.Accepted, AgentRunState.Failed, CancellationToken.None)
+                        ?? await TransitionAsync(work, AgentRunState.Running, AgentRunState.Failed, CancellationToken.None);
+                    if (failed?.State == AgentRunState.Failed)
+                        await PublishEventAsync(work.Input, AgentRunState.Failed, CancellationToken.None);
                 }
                 finally
                 {
@@ -231,8 +339,8 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var lifecycle = scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>();
-        var result = await lifecycle.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, expected, state, cancellationToken);
-        if (!ReferenceEquals(lifecycle, _store) && result is not null)
+        var result = await HostTaskEvents.TransitionAsync(scope.ServiceProvider, lifecycle, _store, work.Input, expected, state, cancellationToken);
+        if (!ReferenceEquals(lifecycle, _store) && result?.State == state)
             await _store.TransitionAsync(work.Record.Id, work.Record.TenantId, work.Record.PrincipalId, expected, state, cancellationToken);
         return result;
     }
@@ -243,6 +351,29 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
 
 internal static class HostTaskEvents
 {
+    public static EventRecord Create(SessionId sessionId, TaskId taskId, AgentRunState state) =>
+        new(sessionId, 0, "task." + state.ToString().ToLowerInvariant(),
+            JsonSerializer.Serialize(new { taskId = taskId.Value.ToString(), state = state.ToString().ToLowerInvariant() }))
+        { TaskId = taskId.Value.ToString() };
+
+    public static async Task<TaskRecord?> TransitionAsync(IServiceProvider services, ITaskLifecycleStore lifecycle,
+        InMemoryTaskStore localStore, HostTaskExecution input, AgentRunState expected, AgentRunState state, CancellationToken cancellationToken)
+    {
+        var journal = services.GetService<IEventJournal>();
+        var unitOfWork = services.GetService<IOpenConnectPersistenceUnitOfWork>();
+        if (ReferenceEquals(lifecycle, localStore) || journal is null)
+            return await lifecycle.TransitionAsync(input.TaskId, input.TenantId, input.PrincipalId, expected, state, cancellationToken).ConfigureAwait(false);
+        if (unitOfWork is null)
+            throw new InvalidOperationException("Atomic task event persistence is unavailable.");
+        return await unitOfWork.ExecuteAsync(async ct =>
+        {
+            var result = await lifecycle.TransitionAsync(input.TaskId, input.TenantId, input.PrincipalId, expected, state, ct).ConfigureAwait(false);
+            if (result?.State == state)
+                await journal.AppendAsync(Create(input.SessionId, input.TaskId, state), ct).ConfigureAwait(false);
+            return result;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     public static Task PublishAsync(InMemorySessionStore sessions, HostTaskExecution input, AgentRunState state, CancellationToken cancellationToken)
         => sessions.AppendEventAsync(input.SessionId.Value, "task." + state.ToString().ToLowerInvariant(), JsonSerializer.Serialize(new { taskId = input.TaskId.Value.ToString(), state = state.ToString().ToLowerInvariant() }), cancellationToken);
 }

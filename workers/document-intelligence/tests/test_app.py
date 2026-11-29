@@ -243,6 +243,31 @@ def test_signed_duplicate_fields_are_rejected_before_scanning(client, monkeypatc
     assert submit(client, bad_tenant).status_code == 422
 
 
+def test_stale_scanner_blocks_readiness_and_document_execution(client, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from openconnect_worker_common.security import clamav
+    from openconnect_worker_common.security.clamav import ClamAvScanner
+
+    class StaleSocket:
+        def __enter__(self): return self
+        def __exit__(self, *_args): pass
+        def settimeout(self, _value): pass
+        def connect(self, _path): pass
+        def sendall(self, value): assert value == b"zVERSION\0"
+        def recv(self, _count): return b"ClamAV 1.4.7/100/Mon Jan  1 00:00:00 2001\0"
+
+    monkeypatch.setenv("OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS", "604800")
+    monkeypatch.setattr(clamav, "socket", SimpleNamespace(AF_UNIX=1, SOCK_STREAM=1, socket=lambda *_args: StaleSocket()))
+    scanner, ocr = ClamAvScanner(tmp_path / "clamd.sock"), Ocr()
+    monkeypatch.setattr(app_module.app.state, "runtime", app_module.Runtime(scanner, ocr, DocumentAnalyzer(scanner, ocr)))
+    assert client.get("/health/ready").status_code == 503
+    assert client.get("/internal/v1/capabilities", headers={"Authorization": "Bearer test-token"}).json() == {"capabilities": []}
+    response = submit(client, request_body())
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "capability_unavailable"
+
+
 def test_missing_sandbox_does_not_advertise_or_execute(client, monkeypatch):
     monkeypatch.setattr(app_module, "_sandbox_ready", lambda: False)
     assert client.get("/health/ready").status_code == 503

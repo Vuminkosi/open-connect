@@ -146,6 +146,7 @@ public sealed class MessagingRealtimeWebSocketTests
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
         [
             new Claim("tenant_id", tenant.Value.ToString()),
+            new Claim("application_id", "openconnect"),
             new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
             new Claim("device_id", device.Value.ToString())
         ], "Test"));
@@ -170,12 +171,81 @@ public sealed class MessagingRealtimeWebSocketTests
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
         [
             new Claim("tenant_id", tenant.Value.ToString()),
+            new Claim("application_id", "openconnect"),
             new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString())
         ], "Test"));
 
         await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public void Application_binding_requires_consistent_authenticated_claims()
+    {
+        static ClaimsPrincipal Principal(params Claim[] claims) => new(new ClaimsIdentity(claims, "Test"));
+        Assert.False(MessagingIdentityBinding.HasApplication(Principal(), "app"));
+        Assert.True(MessagingIdentityBinding.HasApplication(Principal(new Claim("application_id", "app"), new Claim("app_id", "app")), "app"));
+        Assert.False(MessagingIdentityBinding.HasApplication(Principal(new Claim("application_id", "app"), new Claim("azp", "other")), "app"));
+        Assert.False(MessagingIdentityBinding.HasApplication(new ClaimsPrincipal(new ClaimsIdentity([new Claim("application_id", "app")])), "app"));
+    }
+
+    [Fact]
+    public void Credential_expiry_requires_valid_consistent_unix_time_claims()
+    {
+        static ClaimsPrincipal Principal(params Claim[] claims) => new(new ClaimsIdentity(claims, "Test"));
+        Assert.True(MessagingIdentityBinding.TryGetCredentialExpiry(Principal(), out var absent));
+        Assert.Null(absent);
+        Assert.True(MessagingIdentityBinding.TryGetCredentialExpiry(Principal(new Claim("exp", "2000000000")), out var expiry));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(2000000000), expiry);
+        Assert.False(MessagingIdentityBinding.TryGetCredentialExpiry(Principal(new Claim("exp", "bad")), out _));
+        Assert.False(MessagingIdentityBinding.TryGetCredentialExpiry(Principal(new Claim("exp", "2000000000"), new Claim("exp", "2000000001")), out _));
+    }
+
+    [Fact]
+    public async Task HandleAsync_RejectsTicketIssuedForDifferentApplication()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(o => { o.Enabled = true; o.ApplicationId = "app"; });
+        using var sp = services.BuildServiceProvider();
+        var tickets = sp.GetRequiredService<IMessagingWebSocketTicketService>();
+        var ticket = await tickets.IssueAsync(new TenantId(Ulid.NewUlid()), "other-app", new PrincipalId(Ulid.NewUlid()), null, null);
+        var context = new DefaultHttpContext { RequestServices = sp };
+        context.Request.QueryString = new QueryString("?ticket=" + ticket.Ticket);
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(new FakeWebSocketFeature());
+        await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task HandleAsync_RejectsAuthenticatedPrincipalWithoutApplicationClaim()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(o => o.Enabled = true);
+        using var sp = services.BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = sp };
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(new FakeWebSocketFeature());
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tenant_id", Ulid.NewUlid().ToString()),
+            new Claim(ClaimTypes.NameIdentifier, Ulid.NewUlid().ToString())], "Test"));
+        await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public void Device_validation_capacity_fails_closed_and_recovers_after_lease_release()
+    {
+        var gate = new MessagingDeviceValidationGate(2);
+        using var first = gate.TryAcquire();
+        var second = gate.TryAcquire();
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Null(gate.TryAcquire());
+        second!.Dispose();
+        second.Dispose();
+        using var recovered = gate.TryAcquire();
+        Assert.NotNull(recovered);
+        Assert.Null(gate.TryAcquire());
     }
 
     private sealed class FakeWebSocketFeature : Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature

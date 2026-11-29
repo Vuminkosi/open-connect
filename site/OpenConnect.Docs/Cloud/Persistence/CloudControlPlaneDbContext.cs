@@ -286,6 +286,8 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
                 .HasForeignKey(x => new { x.TenantId, x.ApplicationId }).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.TenantId, x.ApplicationId });
         });
+
+        modelBuilder.ConfigureCloudSecurityEvidence();
     }
 }
 

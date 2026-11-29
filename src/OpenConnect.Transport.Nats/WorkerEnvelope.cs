@@ -21,7 +21,7 @@ public sealed record WorkerEnvelope(string SchemaVersion, Guid MessageId, string
             throw new JsonException("Unsupported envelope version.");
         var envelope = JsonSerializer.Deserialize<WorkerEnvelope>(json, SerializerOptions) ?? throw new JsonException("Envelope is required.");
         if (envelope.MessageId == Guid.Empty || string.IsNullOrWhiteSpace(envelope.TaskId) ||
-            string.IsNullOrWhiteSpace(envelope.Kind) || envelope.Lease.LeaseId == Guid.Empty || envelope.Lease.FencingToken < 1 ||
+            string.IsNullOrWhiteSpace(envelope.Kind) || envelope.Lease is null || envelope.Lease.LeaseId == Guid.Empty || envelope.Lease.FencingToken < 1 ||
             string.IsNullOrWhiteSpace(envelope.PayloadRef) || envelope.PayloadRef.Length > 2048 || envelope.ExpiresAt <= envelope.IssuedAt)
             throw new JsonException("Envelope fields are invalid.");
         return envelope;

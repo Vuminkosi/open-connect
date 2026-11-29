@@ -4,7 +4,7 @@ import { streamWithPrivacyHoldback, STREAM_SCHEMA_VERSION } from './inference-ex
 
 const SSN_REGEX = /\b\d{3}-\d{2}-\d{4}\b/;
 
-test('I2: first permitted delta reaches consumer before generation completes', async () => {
+test('I2: output is buffered until generation completes and full screening passes', async () => {
   let releaseSecond;
   const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
 
@@ -25,14 +25,15 @@ test('I2: first permitted delta reaches consumer before generation completes', a
   const started = await iter.next();
   assert.equal(started.value.kind, 'started');
   assert.equal(started.value.schemaVersion, STREAM_SCHEMA_VERSION);
-  assert.equal(started.value.mode, 'streaming');
-
-  // First delta MUST arrive while source is still blocked on secondGate.
-  const firstDelta = await iter.next();
-  assert.equal(firstDelta.value.kind, 'delta');
-  assert.equal(firstDelta.value.delta, 'Hello safe');
-
+  assert.equal(started.value.mode, 'buffered');
+  let received = false;
+  const pending = iter.next().then(result => { received = true; return result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(received, false);
   releaseSecond();
+  const firstDelta = await pending;
+  assert.equal(firstDelta.value.kind, 'delta');
+  assert.equal(firstDelta.value.delta, 'Hello safe world! More safe text.');
   const rest = [];
   for await (const ev of iter) rest.push(ev);
 
@@ -40,6 +41,21 @@ test('I2: first permitted delta reaches consumer before generation completes', a
   assert.deepEqual(rest.at(-1).usage, { inputTokens: 10, outputTokens: 8 });
   const combined = firstDelta.value.delta + rest.filter((e) => e.kind === 'delta').map((e) => e.delta).join('');
   assert.equal(combined, 'Hello safe world! More safe text.');
+});
+
+test('I2: sensitive content longer than a holdback is never partially released', async () => {
+  const secret = 'x'.repeat(100) + '@example.test';
+  async function* source() {
+    yield { delta: secret.slice(0, 100) };
+    yield { delta: secret.slice(100) };
+  }
+  const events = [];
+  for await (const event of streamWithPrivacyHoldback(source(), {
+    inspectText: async text => text.includes(secret) ? { allowed: false, code: 'privacy_blocked' } : { allowed: true, code: 'allowed' },
+    requestId: 'req', claimId: 'claim', modelId: 'model', holdbackChars: 8,
+  })) events.push(event);
+  assert.equal(events.some(event => event.kind === 'delta'), false);
+  assert.equal(events.at(-1).errorCode, 'privacy_blocked');
 });
 
 test('I2: split-across-chunks PII is blocked by holdback window before any protected fragment escapes', async () => {

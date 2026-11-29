@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.LiveUI;
 using OpenConnect.LiveUI.Inference;
@@ -16,20 +18,33 @@ internal interface IDocumentationWorkerPlanner
 
 internal sealed class DocumentationWorkerPlanner(IServiceProvider services) : IDocumentationWorkerPlanner
 {
-    public Task<LiveUIInferenceAvailability> GetAvailabilityAsync(CancellationToken cancellationToken) =>
-        services.GetService<LocalWorkerLiveUIInferenceProvider>()?.GetAvailabilityAsync(cancellationToken) ??
-        Task.FromResult(new LiveUIInferenceAvailability(LiveUIInferenceProviderKind.LocalWorker,
+    public Task<LiveUIInferenceAvailability> GetAvailabilityAsync(CancellationToken cancellationToken)
+    {
+        if (services.GetService<CloudLiveUIInferenceProvider>() is { } cloudProvider)
+            return cloudProvider.GetAvailabilityAsync(cancellationToken);
+        if (services.GetService<LocalWorkerLiveUIInferenceProvider>() is { } localProvider)
+            return localProvider.GetAvailabilityAsync(cancellationToken);
+        return Task.FromResult(new LiveUIInferenceAvailability(LiveUIInferenceProviderKind.Gateway,
             LiveUIInferenceAvailabilityStatus.Unavailable, Reason: "worker_not_configured"));
+    }
 
-    public Task<LiveUIInferenceResult> GenerateAsync(LiveUIInferenceRequest request, CancellationToken cancellationToken) =>
-        services.GetService<LocalWorkerLiveUIInferenceProvider>()?.GeneratePlanAsync(request, cancellationToken) ??
-        Task.FromResult(new LiveUIInferenceResult(LiveUIInferenceProviderKind.LocalWorker, null, "worker_unavailable"));
+    public Task<LiveUIInferenceResult> GenerateAsync(LiveUIInferenceRequest request, CancellationToken cancellationToken)
+    {
+        if (services.GetService<CloudLiveUIInferenceProvider>() is { } cloudProvider)
+            return cloudProvider.GeneratePlanAsync(request, cancellationToken);
+        if (services.GetService<LocalWorkerLiveUIInferenceProvider>() is { } localProvider)
+            return localProvider.GeneratePlanAsync(request, cancellationToken);
+        return Task.FromResult(new LiveUIInferenceResult(LiveUIInferenceProviderKind.Gateway, null, "worker_unavailable"));
+    }
 }
 
 internal sealed record DocumentationPlanResult(int Status, GatewayLiveUIInferenceResponse? Response = null);
 
 internal sealed class DocumentationLiveUIPlanner(
-    InMemorySessionStore sessions, IPrivacyFirewall firewall, IDocumentationWorkerPlanner worker)
+    InMemorySessionStore sessions,
+    IPrivacyFirewall firewall,
+    IDocumentationWorkerPlanner worker,
+    ISessionStore? durableSessions = null)
 {
     public async Task<DocumentationPlanResult> GenerateAsync(GatewayLiveUIInferenceRequest? envelope,
         ClaimsPrincipal principal, CancellationToken cancellationToken)
@@ -56,8 +71,18 @@ internal sealed class DocumentationLiveUIPlanner(
             sessionId = Ulid.Parse(input.SessionId);
         }
         catch (FormatException) { return new(StatusCodes.Status404NotFound); }
+
+        var tenantId = new TenantId(tenant);
+        var principalId = new PrincipalId(subject);
+        var typedSessionId = new SessionId(sessionId);
         var session = sessions.Get(sessionId);
-        if (session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != subject)
+        var authorizedSession = session is not null && session.TenantId == tenantId && session.PrincipalId == principalId;
+        if (!authorizedSession && durableSessions is not null)
+        {
+            var durable = await durableSessions.GetAsync(typedSessionId, tenantId, principalId, cancellationToken);
+            authorizedSession = durable is not null && durable.TenantId == tenantId && durable.PrincipalId == principalId;
+        }
+        if (!authorizedSession)
             return new(StatusCodes.Status404NotFound);
         if (!firewall.Enabled) return new(StatusCodes.Status403Forbidden);
 
@@ -65,17 +90,17 @@ internal sealed class DocumentationLiveUIPlanner(
         {
             var request = input with { RequestId = envelope.RequestId, ExecutionId = envelope.ExecutionId };
             var screened = await LiveUIWorkerPrivacyScreen.PrepareAsync(request, firewall,
-                new EgressContext(session.TenantId, session.PrincipalId, session.Id, EgressDestination.Worker), cancellationToken);
+                new EgressContext(tenantId, principalId, typedSessionId, EgressDestination.Worker), cancellationToken);
             var result = await worker.GenerateAsync(screened, cancellationToken);
-            if (result.Provider != LiveUIInferenceProviderKind.LocalWorker)
+            if (result.Provider is not (LiveUIInferenceProviderKind.LocalWorker or LiveUIInferenceProviderKind.Gateway))
                 return new(StatusCodes.Status503ServiceUnavailable);
             if (result.Plan is { } plan && (result.Outcome != "completed" || plan.Actions is null || plan.Actions.Any(action => action is null ||
                 action.Type is null || action.TargetId is null) ||
                 !new LiveUIActionPlanValidator().Validate(screened, plan, 8, out _)))
-                result = new(LiveUIInferenceProviderKind.LocalWorker, null, "invalid_plan");
+                result = new(result.Provider, null, "invalid_plan");
             if (result.Plan is { } validPlan)
                 await PrivacyJsonInspection.DemandUnchangedAsync(firewall, JsonSerializer.SerializeToElement(validPlan),
-                    new EgressContext(session.TenantId, session.PrincipalId, session.Id, EgressDestination.Output), cancellationToken);
+                    new EgressContext(tenantId, principalId, typedSessionId, EgressDestination.Output), cancellationToken);
             return new(StatusCodes.Status200OK, new GatewayLiveUIInferenceResponse(envelope.RequestId, envelope.ExecutionId, result));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

@@ -21,6 +21,11 @@ OpenConnect.Transport.Nats.AgentEvents.JetStreamAgentEventSubscriptionV2.Subscri
 OpenConnect.Transport.Nats.AgentEvents.OutboxEventPublisher
 OpenConnect.Transport.Nats.AgentEvents.OutboxEventPublisher.OutboxEventPublisher(OpenConnect.Transport.Nats.IJetStreamPublisher! publisher) -> void
 OpenConnect.Transport.Nats.AgentEvents.OutboxEventPublisher.PublishAsync(OpenConnect.Abstractions.CommittedAgentEvent! committedEvent, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Transport.Nats.CommittedEnvelopePublisher
+OpenConnect.Transport.Nats.CommittedEnvelopePublisher.CommittedEnvelopePublisher(OpenConnect.Transport.Nats.IJetStreamPublisher! broker) -> void
+OpenConnect.Transport.Nats.CommittedEnvelopePublisher.PublishAsync(string! subject, string! eventId, string! payload, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+OpenConnect.Transport.Nats.CommittedEnvelopeValidationException
+OpenConnect.Transport.Nats.CommittedEnvelopeValidationException.CommittedEnvelopeValidationException(string! message, System.Exception! innerException) -> void
 OpenConnect.Transport.Nats.IJetStreamPublisher
 OpenConnect.Transport.Nats.IJetStreamPublisher.PublishAsync(string! subject, System.ReadOnlyMemory<byte> payload, string! messageId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 OpenConnect.Transport.Nats.IOutboxRelaySource

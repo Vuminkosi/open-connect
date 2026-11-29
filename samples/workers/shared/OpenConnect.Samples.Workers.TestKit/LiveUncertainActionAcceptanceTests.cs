@@ -26,7 +26,7 @@ public sealed class LiveUncertainActionAcceptanceTests
     public async Task Real_agent_can_use_sdk_visible_change_check_for_a_form_submission()
     {
         var chat = new ChatClient(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")!,
-            new ApiKeyCredential(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")!),
+            new ApiKeyCredential(LiveProviderConfiguration.GetApiKey()!),
             new OpenAIClientOptions { Endpoint = new Uri(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")!) });
         using var vault = new TokenVault(RandomNumberGenerator.GetBytes(32));
         var gate = new EgressGate(new PrivacyFirewall(Options.Create(new PrivacyOptions()),
@@ -61,7 +61,7 @@ public sealed class LiveUncertainActionAcceptanceTests
     public async Task Real_agent_does_not_repeat_an_action_when_its_receipt_is_lost()
     {
         var chat = new ChatClient(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_MODEL")!,
-            new ApiKeyCredential(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_API_KEY")!),
+            new ApiKeyCredential(LiveProviderConfiguration.GetApiKey()!),
             new OpenAIClientOptions { Endpoint = new Uri(Environment.GetEnvironmentVariable("OPENCONNECT_LIVEUI_REAL_PROVIDER_ENDPOINT")!) });
         using var vault = new TokenVault(RandomNumberGenerator.GetBytes(32));
         var gate = new EgressGate(new PrivacyFirewall(Options.Create(new PrivacyOptions()),

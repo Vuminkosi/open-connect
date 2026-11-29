@@ -29,6 +29,61 @@ public sealed class DurableBridgeIntegrationTests
     private const string ExpectedArgs = "args-hash-1";
     private const string ExpectedToolRev = "tool-rev-7";
 
+    [Fact]
+    public async Task Session_creation_uses_one_persistence_unit_for_mapping_and_session()
+    {
+        var local = new InMemorySessionStore();
+        var mapping = new FakeSessionUuidStore();
+        var unit = new RecordingUnitOfWork();
+        var sessions = new RecordingSessionStore(unit);
+        using var services = new ServiceCollection().AddLogging().AddSingleton<ISessionUuidMappingStore>(mapping)
+            .AddSingleton<ISessionStore>(sessions).AddSingleton<IOpenConnectPersistenceUnitOfWork>(unit).BuildServiceProvider();
+        var response = await InvokeCreateSessionAsync(local, services);
+        Assert.Equal(201, response.Status);
+        Assert.True(unit.Executed);
+        Assert.NotNull(sessions.Record);
+        Assert.Single(mapping.PublicIds);
+        Assert.Equal(sessions.Record!.Id, await mapping.ResolveAsync(mapping.PublicIds[0], sessions.Record.TenantId, sessions.Record.PrincipalId));
+    }
+
+    [Fact]
+    public async Task Session_creation_fails_closed_when_durable_unit_of_work_is_missing()
+    {
+        var local = new InMemorySessionStore();
+        var mapping = new FakeSessionUuidStore();
+        var unit = new RecordingUnitOfWork();
+        using var services = new ServiceCollection().AddLogging().AddSingleton<ISessionUuidMappingStore>(mapping)
+            .AddSingleton<ISessionStore>(new RecordingSessionStore(unit)).BuildServiceProvider();
+        var response = await InvokeCreateSessionAsync(local, services);
+        Assert.Equal(503, response.Status);
+        Assert.Empty(mapping.PublicIds);
+    }
+
+    private sealed class RecordingUnitOfWork : IOpenConnectPersistenceUnitOfWork
+    {
+        public bool Executed { get; private set; }
+        public bool Active { get; private set; }
+        public async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+        {
+            Executed = true;
+            Active = true;
+            try { return await work(cancellationToken); }
+            finally { Active = false; }
+        }
+    }
+
+    private sealed class RecordingSessionStore(RecordingUnitOfWork unit) : ISessionStore
+    {
+        public OpenConnect.Abstractions.Persistence.SessionRecord? Record { get; private set; }
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default) => Task.FromResult(Record);
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord> UpsertAsync(OpenConnect.Abstractions.Persistence.SessionRecord record, CancellationToken ct = default)
+        {
+            Assert.True(unit.Active);
+            Record = record;
+            return Task.FromResult(record);
+        }
+    }
+
     // ---- Session UUID mapping: durable resolve ----
 
     [Fact]

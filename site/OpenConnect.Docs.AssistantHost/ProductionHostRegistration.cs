@@ -1,4 +1,6 @@
 using System.ClientModel;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -12,6 +14,7 @@ using OpenConnect.Core;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
+using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Hosting.AspNetCore.Protection;
@@ -19,6 +22,7 @@ using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
+using OpenConnect.Persistence.EFCore.Messaging;
 
 namespace OpenConnect.Docs.AssistantHost;
 
@@ -33,15 +37,24 @@ internal static class ProductionHostRegistration
         if (configureDb is null && (string.IsNullOrWhiteSpace(connectionString) || IsPlaceholder(connectionString)))
             throw new InvalidOperationException("Production application host requires a durable ConnectionStrings:Default database connection.");
 
-        var signingKey = config["OpenConnect:Assistant:Identity:SigningKey"]
-            ?? config["OPENCONNECT_WORKER_SIGNING_KEY"];
-        if (string.IsNullOrWhiteSpace(signingKey) || IsPlaceholder(signingKey) || signingKey.Length < 16)
-            throw new InvalidOperationException("Production application host requires a non-placeholder identity signing key.");
+        var signingKeyPath = config["OpenConnect:Assistant:Identity:SigningKeyFile"];
+        var signingKey = string.IsNullOrWhiteSpace(signingKeyPath)
+            ? config["OpenConnect:Assistant:Identity:SigningKey"]
+            : File.ReadAllText(signingKeyPath).Trim();
+        var workerSigningKey = config["OPENCONNECT_WORKER_SIGNING_KEY"];
+        if (string.IsNullOrWhiteSpace(signingKey) || IsPlaceholder(signingKey) ||
+            System.Text.Encoding.UTF8.GetByteCount(signingKey) < 32 ||
+            (!string.IsNullOrWhiteSpace(workerSigningKey) && string.Equals(signingKey, workerSigningKey, StringComparison.Ordinal)))
+            throw new InvalidOperationException("Production application host requires a separate non-placeholder identity signing key of at least 32 bytes.");
 
         var endpoint = config["OpenConnect:Assistant:Model:Endpoint"];
         var model = config["OpenConnect:Assistant:Model:ModelId"] ?? config["OpenConnect:Assistant:Model:Name"];
-        var apiKey = config["OpenConnect:Assistant:Model:ApiKey"];
+        var apiKeyPath = config["OpenConnect:Assistant:Model:ApiKeyFile"];
+        var apiKey = string.IsNullOrWhiteSpace(apiKeyPath)
+            ? config["OpenConnect:Assistant:Model:ApiKey"]
+            : File.ReadAllText(apiKeyPath).TrimEnd('\r', '\n');
         if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(apiKey) || IsPlaceholder(apiKey) ||
+            apiKey.Any(char.IsWhiteSpace) || apiKey.Any(char.IsControl) ||
             !Uri.TryCreate(endpoint, UriKind.Absolute, out var modelEndpoint) ||
             modelEndpoint.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
@@ -55,12 +68,35 @@ internal static class ProductionHostRegistration
             ?? "/home/app/.aspnet/DataProtection-Keys";
         if (string.IsNullOrWhiteSpace(keysPath))
             throw new InvalidOperationException("Production application host requires a persistent DataProtectionKeysPath.");
+        var certificatePath = config["OpenConnect:Assistant:DataProtectionCertificatePath"];
+        var passwordPath = config["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"];
+        if (string.IsNullOrWhiteSpace(certificatePath) || string.IsNullOrWhiteSpace(passwordPath))
+            throw new InvalidOperationException("Production application host requires a key protection certificate and password file.");
+        var protectionCertificate = LoadProtectionCertificate(certificatePath, passwordPath, requireCurrent: true);
+        var decryptionCertificates = new List<X509Certificate2> { protectionCertificate };
+        var previousDirectory = config["OpenConnect:Assistant:DataProtectionPreviousCertificatesPath"];
+        if (!string.IsNullOrWhiteSpace(previousDirectory))
+        {
+            try
+            {
+                var previousFiles = Directory.GetFiles(previousDirectory, "*.pfx");
+                if (previousFiles.Length == 0)
+                    throw new InvalidOperationException("No previous certificates were found.");
+                foreach (var previousFile in previousFiles)
+                    decryptionCertificates.Add(LoadProtectionCertificate(previousFile, previousFile + ".password", requireCurrent: false));
+            }
+            catch
+            {
+                foreach (var certificate in decryptionCertificates) certificate.Dispose();
+                throw;
+            }
+        }
         Directory.CreateDirectory(keysPath);
 
         builder.Services.Configure<ForwardedHeadersOptions>(options =>
         {
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-            options.ForwardLimit = 2;
+            CloudForwardedHeaders.Configure(options, config["OpenConnect:Assistant:Forwarding:TrustedProxyAddress"],
+                config["OpenConnect:Assistant:Forwarding:PublicHost"]);
         });
 
         builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
@@ -75,10 +111,13 @@ internal static class ProductionHostRegistration
                 ProductionAuthenticationHandler.SchemeName, _ => { });
         builder.Services.AddAuthorization();
 
-        // Persistent Data Protection keys (never ephemeral in Production).
+        builder.Services.AddSingleton(protectionCertificate);
+        // Persistent keys are encrypted with a separately mounted private certificate.
         builder.Services.AddDataProtection()
             .SetApplicationName("OpenConnect.ApplicationGateway")
-            .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+            .PersistKeysToFileSystem(new DirectoryInfo(keysPath))
+            .ProtectKeysWithCertificate(protectionCertificate)
+            .UnprotectKeysWithAnyCertificate(decryptionCertificates.ToArray());
 
         // Durable EF Core persistence registered BEFORE task execution so EF stores are authoritative.
         builder.Services.AddDbContext<OpenConnectDbContext>(options =>
@@ -86,7 +125,7 @@ internal static class ProductionHostRegistration
             if (configureDb is not null)
                 configureDb(options);
             else
-                options.UseNpgsql(connectionString);
+                options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName));
         });
         builder.Services.AddOpenConnectEntityFramework<OpenConnectDbContext>(options =>
         {
@@ -94,6 +133,7 @@ internal static class ProductionHostRegistration
             options.Migrations = OpenConnectMigrationMode.Manual;
             options.ValidateSchema = OpenConnectSchemaValidationMode.None;
         });
+        builder.Services.AddOpenConnectMessagingPersistence<OpenConnectDbContext>();
 
         builder.Services.AddOpenConnect(options => options.Privacy.Enabled = true);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
@@ -116,7 +156,7 @@ internal static class ProductionHostRegistration
             throw new InvalidOperationException("--migrate-only requires a valid ConnectionStrings:Default.");
 
         var optionsBuilder = new DbContextOptionsBuilder<OpenConnectDbContext>();
-        optionsBuilder.UseNpgsql(connectionString);
+        optionsBuilder.UseNpgsql(connectionString, npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName));
         await using var db = new OpenConnectDbContext(optionsBuilder.Options);
         var migrations = db.Database.GetMigrations();
         if (!migrations.Any())
@@ -132,5 +172,28 @@ internal static class ProductionHostRegistration
                lc.Contains("placeholder", StringComparison.Ordinal) ||
                lc.Contains("dev_password", StringComparison.Ordinal) ||
                lc.Contains("do-not-use", StringComparison.Ordinal);
+    }
+
+    private static X509Certificate2 LoadProtectionCertificate(string certificatePath, string passwordPath, bool requireCurrent)
+    {
+        try
+        {
+            var password = File.ReadAllText(passwordPath).TrimEnd('\r', '\n');
+            if (string.IsNullOrWhiteSpace(password) || IsPlaceholder(password))
+                throw new InvalidOperationException("Invalid certificate password.");
+            var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, password, X509KeyStorageFlags.EphemeralKeySet);
+            using var key = certificate.GetRSAPrivateKey();
+            if (key is null || key.KeySize < 2048 || (requireCurrent &&
+                (DateTime.UtcNow < certificate.NotBefore.ToUniversalTime() || DateTime.UtcNow >= certificate.NotAfter.ToUniversalTime())))
+            {
+                certificate.Dispose();
+                throw new InvalidOperationException("Invalid key protection certificate.");
+            }
+            return certificate;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException or InvalidOperationException)
+        {
+            throw new InvalidOperationException("Production application host key protection certificate is unavailable or invalid.", exception);
+        }
     }
 }

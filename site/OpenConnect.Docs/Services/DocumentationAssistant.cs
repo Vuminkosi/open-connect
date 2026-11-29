@@ -16,7 +16,10 @@ using OpenConnect.Docs.Services.AnalyticsDemo;
 
 namespace OpenConnect.Docs.Services;
 
-public sealed record DocumentationAssistantAvailability(bool Configured);
+public sealed record DocumentationAssistantAvailability(bool Configured)
+{
+    public string Status => Configured ? "configured" : "unavailable";
+}
 
 public static class DocumentationAssistant
 {
@@ -66,7 +69,7 @@ public static class DocumentationAssistant
                 services.AddOpenConnectVoiceBridge(options =>
                 {
                     options.GatewayBaseAddress = gateway!;
-                    options.AllowLoopbackHttp = true;
+                    options.AllowLoopbackHttp = environment.IsDevelopment();
                 });
                 services.AddScoped<DocumentationGatewayVisitorIdentity>();
                 if (localVoiceReadiness)

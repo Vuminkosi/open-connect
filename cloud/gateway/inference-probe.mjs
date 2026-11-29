@@ -4,7 +4,9 @@ import { isValidTraceparent } from './trace-context.mjs';
 
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-export function createInferenceProbe({ origin, ca, certificate, privateKey, workerToken, deploymentId, modelId, modelRevision, modelDigest, timeoutMs = 5000 }) {
+// Worker readiness checks the control plane and then the external provider;
+// each may take up to five seconds before the worker can respond.
+export function createInferenceProbe({ origin, ca, certificate, privateKey, workerToken, deploymentId, modelId, modelRevision, modelDigest, timeoutMs = 15000 }) {
     const url = new URL(origin);
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
         !ca || !certificate || !privateKey || typeof workerToken !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(workerToken) ||

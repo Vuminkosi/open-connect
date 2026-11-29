@@ -15,6 +15,34 @@ using OpenConnect.Privacy.Worker;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var validateBetaAll = args.Contains("--validate-beta-all", StringComparer.OrdinalIgnoreCase);
+var validateBetaCatalog = validateBetaAll || args.Contains("--validate-beta-catalog", StringComparer.OrdinalIgnoreCase);
+if (validateBetaCatalog || args.Contains("--bootstrap-beta-catalog", StringComparer.OrdinalIgnoreCase))
+{
+    var manifestPath = builder.Configuration["OC_BETA_CATALOG_MANIFEST_PATH"];
+    if (string.IsNullOrWhiteSpace(manifestPath) || !Path.IsPathFullyQualified(manifestPath))
+        throw new InvalidOperationException("Beta catalog bootstrap configuration is incomplete.");
+    var buffer = new byte[32769];
+    await using var stream = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+    var length = 0;
+    while (length < buffer.Length)
+    {
+        var read = await stream.ReadAsync(buffer.AsMemory(length));
+        if (read == 0) break;
+        length += read;
+    }
+    var deployments = CloudBetaCatalogBootstrap.Parse(buffer.AsMemory(0, length), CloudBetaCatalogBootstrap.Expectations(builder.Configuration));
+    var connection = CloudBetaCatalogBootstrap.ValidateCloudConnection(builder.Configuration, required: !validateBetaCatalog);
+    if (validateBetaAll) CloudBetaCatalogBootstrap.ValidateBootstrapDatabaseTargets(builder.Configuration);
+    if (validateBetaCatalog) return;
+    var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>().UseNpgsql(connection).Options;
+    await using var db = new CloudControlPlaneDbContext(options);
+    if ((await db.Database.GetPendingMigrationsAsync()).Any())
+        throw new InvalidOperationException("Cloud database migrations must be applied before catalog bootstrap.");
+    await CloudBetaCatalogBootstrap.ApplyAsync(db, deployments, CancellationToken.None);
+    return;
+}
+
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {
     var migrateConnection = builder.Configuration.GetConnectionString("CloudControlPlane");
@@ -30,8 +58,8 @@ if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-    options.ForwardLimit = 2;
+    CloudForwardedHeaders.Configure(options, builder.Configuration["OpenConnect:Cloud:Forwarding:TrustedProxyAddress"],
+        builder.Configuration["OpenConnect:Cloud:Forwarding:PublicHost"]);
 });
 var gatewayTrustSection = builder.Configuration.GetSection("OpenConnect:Cloud:GatewayTrust");
 CloudGatewayClientTrust? gatewayTrust = null;
@@ -126,8 +154,18 @@ if (Uri.TryCreate(securityWorkerEndpointRaw, UriKind.Absolute, out var securityW
         RequireAuthenticatedTransport = securityWorkerSection.GetValue("RequireAuthenticatedTransport", true),
         AllowInsecureLoopbackHttpInDevelopment = securityWorkerSection.GetValue("AllowInsecureLoopbackHttpInDevelopment", false),
     };
-    builder.Services.AddSingleton<ISecurityWorkerClient>(sp =>
-        new HttpSecurityWorkerClient(workerClientOptions, timeProvider: sp.GetRequiredService<TimeProvider>()));
+    if (securityWorkerSection.GetValue<bool>("MutualTlsEnabled"))
+    {
+        builder.Services.AddSingleton<SecurityWorkerMtlsTransport>();
+        builder.Services.AddSingleton<ISecurityWorkerClient>(sp =>
+            new HttpSecurityWorkerClient(workerClientOptions, sp.GetRequiredService<SecurityWorkerMtlsTransport>().Handler,
+                sp.GetRequiredService<TimeProvider>()));
+    }
+    else
+    {
+        builder.Services.AddSingleton<ISecurityWorkerClient>(sp =>
+            new HttpSecurityWorkerClient(workerClientOptions, timeProvider: sp.GetRequiredService<TimeProvider>()));
+    }
 }
 builder.Services.AddScoped<CloudSecurityEvidenceQueryService>();
 builder.Services.AddSingleton<SecurityPlaygroundRuntimeService>();
@@ -139,6 +177,7 @@ var cloudDatabaseConnection = builder.Configuration.GetConnectionString("CloudCo
 if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
 {
     builder.Services.AddDbContextFactory<CloudControlPlaneDbContext>(options => options.UseNpgsql(cloudDatabaseConnection));
+    builder.Services.AddPersistentCloudSecurityEvidence<CloudControlPlaneDbContext>();
     builder.Services.AddScoped<ICloudTenantStore, EfCloudTenantStore>();
     builder.Services.AddScoped<ICloudInvitationStore, EfCloudInvitationStore>();
     builder.Services.AddScoped<CloudInvitationService>();
@@ -204,8 +243,11 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<ICloudLiveUIUnclaimedRecoveryStore, EfCloudLiveUIUnclaimedRecoveryStore>();
     builder.Services.AddScoped<ICloudLiveUIUnconsumedRecoveryStore, EfCloudLiveUIUnconsumedRecoveryStore>();
     builder.Services.AddScoped<CloudLiveUIObservedRecovery>();
+    builder.Services.AddScoped<CloudInferenceObservedRecovery>();
     builder.Services.AddScoped<ICloudLiveUIReconciliationReader, EfCloudLiveUIReconciliationReader>();
     builder.Services.AddScoped<CloudLiveUIReconciliation>();
+    builder.Services.AddScoped<ICloudInferenceReconciliationReader, EfCloudInferenceReconciliationReader>();
+    builder.Services.AddScoped<CloudInferenceReconciliation>();
     builder.Services.AddScoped<ICloudUnconsumedClaimRecoveryStore, EfCloudUnconsumedClaimRecoveryStore>();
     builder.Services.AddScoped<CloudUnconsumedClaimRecovery>();
     if (builder.Configuration.GetValue<bool>("OpenConnect:Cloud:QuotaRecovery:UnconsumedClaimsEnabled"))
@@ -218,11 +260,14 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
         builder.Services.AddHostedService<CloudQuotaRecoveryWorker>();
         builder.Services.AddHostedService<CloudLiveUIUnclaimedRecoveryWorker>();
         builder.Services.AddHostedService<CloudLiveUIObservedRecoveryWorker>();
+        builder.Services.AddHostedService<CloudInferenceObservedRecoveryWorker>();
     }
     builder.Services.AddScoped<ICloudRegionPolicyStore, EfCloudRegionPolicyStore>();
     builder.Services.AddScoped<CloudRegionPolicyService>();
     builder.Services.AddScoped<ICloudInferenceModelPolicyStore, EfCloudInferenceModelPolicyStore>();
     builder.Services.AddScoped<CloudInferenceModelPolicyService>();
+    builder.Services.AddScoped<CloudExternalInferenceApprovals>();
+    builder.Services.AddScoped<CloudExternalInferencePrivacyEvidence>();
     builder.Services.AddScoped<ICloudCatalogRegionsStore, EfCloudCatalogRegionsStore>();
     builder.Services.AddScoped<CloudCatalogRegionsService>();
     builder.Services.AddScoped<CloudOperatorCatalogRegionsService>();
@@ -242,6 +287,7 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<CloudInferenceConsumptionService>();
     builder.Services.AddScoped<ICloudInferenceTokenSettlementStore, EfCloudInferenceTokenSettlementStore>();
     builder.Services.AddScoped<CloudInferenceTokenSettlement>();
+    builder.Services.AddScoped<CloudInferenceTokenObservation>();
     builder.Services.AddScoped<ICloudWorkerReadinessStore, EfCloudWorkerReadinessStore>();
     builder.Services.AddScoped<CloudWorkerReadiness>();
     builder.Services.AddScoped<ICloudExecutionCompletionStore, EfCloudExecutionCompletionStore>();
@@ -259,6 +305,8 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<ICloudKnowledgeEmbeddingDeploymentReader, EfCloudKnowledgeEmbeddingDeploymentReader>();
     builder.Services.AddScoped<CloudClassificationDeploymentService>();
     builder.Services.AddScoped<CloudOperatorDeploymentService>();
+    builder.Services.AddHttpClient<CloudIdentityDiscoveryProbe>()
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
     builder.Services.AddScoped<CloudReadinessService>();
 }
 builder.Services.AddCloudIdentityProviders(cloudOidc);
@@ -377,6 +425,7 @@ if (workerTrust is not null)
 }
 app.MapCloudControlPlaneEndpoints(cloudOidc["Authority"], !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 app.MapCloudLiveUIReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
+app.MapCloudInferenceReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 app.MapCloudIdentityEndpoints(cloudIdentityEnabled, googleIdentityEnabled);
 
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));

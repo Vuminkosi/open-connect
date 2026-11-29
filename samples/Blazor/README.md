@@ -187,6 +187,13 @@ dotnet run --project samples/Blazor/OpenConnect.Samples.Blazor.csproj --urls htt
 | `OpenConnect__Messaging__Worker__Endpoint` | Private loopback or internal HTTP/HTTPS URL for `workers/imessaging`. |
 | `OpenConnect__Messaging__Worker__BearerToken` | Shared bearer token matching `workers/imessaging`. |
 | `OpenConnect__Messaging__Worker__SigningKey` | Shared HMAC signing key (>= 32 bytes) for worker command authentication. |
+| `OpenConnect__Messaging__CursorSigningKey` | Base64-encoded, persistent HMAC key containing at least 32 random bytes. Required for event replay; protect it as a secret and use the same key across instances. |
+| `OpenConnect__Messaging__CursorSigningKeyId` | Identifier of the active replay signing key; defaults to `v1`. |
+| `OpenConnect__Messaging__PreviousCursorSigningKeys__<key-id>` | Base64-encoded previous key retained to verify cursors during key rotation. |
+
+Realtime ticket issuance, direct WebSocket admission, and replay require an authenticated application claim (`application_id`, `app_id`, or `azp`) matching the configured application. Device-bound requests also require a currently verified device owned by the principal.
+
+Replay returns an unavailable response when its signing key is missing. Composite replay cursors are scoped to the tenant, application, principal, and device; retain the previous key under its old identifier during rotation to keep existing cursors valid. The sample currently supports up to 100 active conversations for replay and rejects older single-sequence replay cursors.
 
 If the worker is unconfigured, unreachable, or has outage injection enabled from `/diagnostics`, the sample reports honest `not_configured`, `unreachable`, or `degraded_outage_injected` status without fabricating readiness.
 

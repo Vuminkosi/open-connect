@@ -1,12 +1,25 @@
+using System.Security.Cryptography;
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
+using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
+using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Privacy;
@@ -16,22 +29,172 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class ProductionHostG2Tests
 {
-    private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2";
+    private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
 
     [Fact]
-    public async Task MigrationCommand_RejectsMissingMigrationAssemblyWithoutCreatingSchema()
+    public async Task ProductionReadiness_RequiresActualReasoningClientToReportReady()
     {
-        var builder = CreateProductionBuilder(new Dictionary<string, string?>
+        var services = new ServiceCollection();
+        var client = new ReasoningClient();
+        services.AddSingleton<IChatClient>(client);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.False(await ProductionReadiness.IsReasoningReadyAsync(provider, CancellationToken.None));
+        client.Ready = true;
+        Assert.True(await ProductionReadiness.IsReasoningReadyAsync(provider, CancellationToken.None));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await ProductionReadiness.IsReasoningReadyAsync(provider, canceled.Token));
+    }
+
+    private sealed class ReasoningClient : IProductionReasoningClient
+    {
+        public bool Ready { get; set; }
+        public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
         {
-            ["ConnectionStrings:Default"] = "Host=127.0.0.1;Database=unused;Username=unused;Password=unused"
-        });
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => ProductionHostRegistration.RunMigrationsOnlyAsync(builder));
-        Assert.Contains("migrations are unavailable", exception.Message);
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Ready);
+        }
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 
     [Fact]
-    public void ProductionHost_StartsOnlyWithDurableStoresAndIdentity()
+    public void ProductionReadiness_RequiresMessagingToBeEnabled()
+    {
+        using var missing = new ServiceCollection().BuildServiceProvider();
+        Assert.False(ProductionReadiness.IsMessagingEnabled(missing));
+
+        var services = new ServiceCollection();
+        services.AddOptions<MessagingHostingOptions>();
+        using var disabled = services.BuildServiceProvider();
+        Assert.False(ProductionReadiness.IsMessagingEnabled(disabled));
+
+        services.Configure<MessagingHostingOptions>(options => options.Enabled = true);
+        using var enabled = services.BuildServiceProvider();
+        Assert.True(ProductionReadiness.IsMessagingEnabled(enabled));
+    }
+
+    [Fact]
+    public async Task ProductionReadiness_RejectsProcessLocalRevocationEvenWhenDatabaseIsReachable()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton<IIdentityRevocationStore, InMemoryIdentityRevocationStore>();
+        services.AddDbContext<OpenConnectDbContext>(options => options.UseSqlite(connection));
+        using var provider = services.BuildServiceProvider();
+        using (var scope = provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenConnectDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            Assert.True(await db.Database.CanConnectAsync());
+        }
+        Assert.False(await ProductionReadiness.IsReadyAsync(provider, CancellationToken.None));
+    }
+
+    [Fact]
+    public void ProductionHost_RequiresSeparateIdentityKeyInsteadOfWorkerFallback()
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = "Host=database;Database=app;Username=app;Password=valid-password",
+            ["OPENCONNECT_WORKER_SIGNING_KEY"] = ValidSigningKey
+        };
+        var missing = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+        Assert.Contains("identity signing key", missing.Message);
+        settings["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey;
+        var reused = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+        Assert.Contains("identity signing key", reused.Message);
+        settings["OpenConnect:Assistant:Identity:SigningKey"] = "short-but-non-placeholder";
+        var weak = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+        Assert.Contains("identity signing key", weak.Message);
+    }
+
+    [Fact]
+    public void ProductionHost_ReadsIdentityKeyFromProtectedFile()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, ValidSigningKey);
+            var builder = CreateProductionBuilder(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = "Host=database;Database=app;Username=app;Password=valid-password",
+                ["OPENCONNECT_WORKER_SIGNING_KEY"] = "different-worker-signing-key-123456",
+                ["OpenConnect:Assistant:Identity:SigningKeyFile"] = path,
+                ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
+                ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
+                ["OpenConnect:Assistant:Model:ApiKey"] = "model-key-9876543210"
+            });
+            var error = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(builder));
+            Assert.Contains("key protection certificate", error.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ProductionHost_ReadsReasoningKeyFromFileAndDoesNotFallBackWhenInvalid()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var settings = new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = "Host=database;Database=app;Username=app;Password=valid-password",
+                ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+                ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
+                ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
+                ["OpenConnect:Assistant:Model:ApiKey"] = "valid-fallback-key-9876543210",
+                ["OpenConnect:Assistant:Model:ApiKeyFile"] = path,
+            };
+            File.WriteAllText(path, "file-key-9876543210\n");
+            var valid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+            Assert.Contains("key protection certificate", valid.Message);
+            File.WriteAllText(path, "bad key\n");
+            var invalid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+            Assert.Contains("reasoning model", invalid.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ProductionHost_RejectsMissingKeyProtectionCertificate()
+    {
+        var builder = CreateProductionBuilder(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = "Host=database;Database=app;Username=app;Password=valid-password",
+            ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+            ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
+            ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
+            ["OpenConnect:Assistant:Model:ApiKey"] = "sk-prod-valid-key-9876543210"
+        });
+        var error = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(builder));
+        Assert.Contains("key protection certificate", error.Message);
+    }
+
+    [Fact]
+    public void ApplicationMigration_IsDiscoverableAndMatchesTheCurrentModel()
+    {
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>()
+            .UseNpgsql("Host=127.0.0.1;Database=unused;Username=unused;Password=unused",
+                npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName))
+            .Options;
+        using var db = new OpenConnectDbContext(options);
+        Assert.Equal(2, db.Database.GetMigrations().Count());
+        Assert.False(db.Database.HasPendingModelChanges());
+        var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
+        Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
+        Assert.Contains("__EFMigrationsHistory", sql);
+    }
+
+    [Fact]
+    public async Task ProductionHost_StartsOnlyWithDurableStoresAndIdentity()
     {
         // Missing DB connection string fails closed.
         var missingDbBuilder = CreateProductionBuilder(new Dictionary<string, string?>
@@ -61,11 +224,16 @@ public sealed class ProductionHostG2Tests
         {
             var dbPath = Path.Combine(tempDir, "app.db");
             var keysPath = Path.Combine(tempDir, "keys");
+            var (certificatePath, passwordPath) = EnsureTestCertificate(tempDir);
             var validBuilder = CreateProductionBuilder(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = $"Data Source={dbPath}",
                 ["OpenConnect:Assistant:DataProtectionKeysPath"] = keysPath,
+                ["OpenConnect:Assistant:DataProtectionCertificatePath"] = certificatePath,
+                ["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"] = passwordPath,
                 ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+                ["OpenConnect:Assistant:Forwarding:TrustedProxyAddress"] = "172.30.41.10",
+                ["OpenConnect:Assistant:Forwarding:PublicHost"] = "beta.example.test",
                 ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
                 ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
                 ["OpenConnect:Assistant:Model:ApiKey"] = "sk-prod-valid-key-9876543210",
@@ -84,7 +252,14 @@ public sealed class ProductionHostG2Tests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILiveUIHostExecutionInputsFactory>());
+            Assert.False(await ProductionReadiness.IsReasoningReadyAsync(scope.ServiceProvider, CancellationToken.None));
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>());
+            Assert.IsAssignableFrom<IAtomicDeviceRevocationStore>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentStore>());
+            Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
+            var forwarded = scope.ServiceProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
+            Assert.Contains(IPAddress.Parse("172.30.41.10"), forwarded.KnownProxies);
+            Assert.Contains("beta.example.test", forwarded.AllowedHosts);
+            Assert.Equal(1, forwarded.ForwardLimit);
         }
         finally
         {
@@ -123,6 +298,10 @@ public sealed class ProductionHostG2Tests
                 Assert.Equal(NativeAgentSessionSaveOutcome.Saved, outcome);
             }
 
+            var keyXml = File.ReadAllText(Assert.Single(Directory.GetFiles(keysPath, "*.xml")));
+            Assert.Contains("encryptedSecret", keyXml);
+            Assert.DoesNotContain("<masterKey", keyXml);
+
             // Host instance 2 (simulated restart): reload from same DB and persistent Data Protection keys.
             {
                 var builder2 = CreateValidSqliteBuilder(dbPath, keysPath);
@@ -142,6 +321,48 @@ public sealed class ProductionHostG2Tests
         {
             TryDeleteDirectory(tempDir);
         }
+    }
+
+    [Fact]
+    public void DataProtection_RotationRequiresRetainedPreviousCertificate()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oc-g2-rotation-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var keys = Path.Combine(tempDir, "keys");
+            var oldDirectory = Path.Combine(tempDir, "old");
+            var newDirectory = Path.Combine(tempDir, "new");
+            var previousDirectory = Path.Combine(tempDir, "previous");
+            Directory.CreateDirectory(oldDirectory);
+            Directory.CreateDirectory(newDirectory);
+            Directory.CreateDirectory(previousDirectory);
+            var (oldCertificate, oldPassword) = EnsureTestCertificate(oldDirectory);
+            var (newCertificate, newPassword) = EnsureTestCertificate(newDirectory);
+            Assert.Throws<InvalidOperationException>(() => CreateValidSqliteBuilder(
+                Path.Combine(tempDir, "app.db"), keys, newCertificate, newPassword, previousDirectory));
+            File.Copy(oldCertificate, Path.Combine(previousDirectory, "old.pfx"));
+            File.Copy(oldPassword, Path.Combine(previousDirectory, "old.pfx.password"));
+
+            string ciphertext;
+            using (var app = CreateValidSqliteBuilder(Path.Combine(tempDir, "app.db"), keys, oldCertificate, oldPassword).Build())
+                ciphertext = app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("rotation-test").Protect("sensitive");
+
+            using (var app = CreateValidSqliteBuilder(Path.Combine(tempDir, "app.db"), keys, newCertificate, newPassword).Build())
+                Assert.Throws<CryptographicException>(() => app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("rotation-test").Unprotect(ciphertext));
+
+            using (var app = CreateValidSqliteBuilder(Path.Combine(tempDir, "app.db"), keys, newCertificate, newPassword, previousDirectory).Build())
+            {
+                Assert.Equal("sensitive", app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("rotation-test").Unprotect(ciphertext));
+                var key = app.Services.GetRequiredService<IKeyManager>().CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+                var xml = XDocument.Load(Path.Combine(keys, $"key-{key.KeyId:D}.xml"));
+                var embedded = Assert.Single(xml.Descendants(), element => element.Name.LocalName == "X509Certificate");
+                using var actual = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(embedded.Value));
+                using var expected = X509CertificateLoader.LoadPkcs12FromFile(newCertificate, File.ReadAllText(newPassword));
+                Assert.Equal(expected.Thumbprint, actual.Thumbprint);
+            }
+        }
+        finally { TryDeleteDirectory(tempDir); }
     }
 
     [Fact]
@@ -173,7 +394,7 @@ public sealed class ProductionHostG2Tests
             // Tenant B cannot read Tenant A's session even with the exact same SessionId and PrincipalId.
             Assert.Null(await store.GetAsync(bindingB));
 
-            // Forged/tampered token with mismatched Cloud GUID -> Host ULID is rejected by ProductionIdentityExchange.
+            // A token with a tampered signature is rejected by ProductionIdentityExchange.
             var exchange = scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>();
             var validToken = exchange.IssueToken(Guid.NewGuid(), "app-1", principal, "docs.assistant", DateTimeOffset.UtcNow.AddMinutes(10));
             var tamperedToken = validToken[..^4] + "AAAA";
@@ -183,6 +404,35 @@ public sealed class ProductionHostG2Tests
         {
             TryDeleteDirectory(tempDir);
         }
+    }
+
+    [Fact]
+    public void SignedIdentityGrant_RejectsMismatchedTenantRepresentation()
+    {
+        var exchange = new ProductionIdentityExchange(ValidSigningKey, new InMemoryIdentityRevocationStore());
+        var cloudTenant = Guid.NewGuid();
+        var token = exchange.IssueToken(cloudTenant, "app-1", new PrincipalId(Ulid.NewUlid()),
+            "docs.assistant", DateTimeOffset.UtcNow.AddMinutes(5));
+        var payload = token.Split('.')[0].Replace('-', '+').Replace('_', '/');
+        payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Convert.FromBase64String(payload))!.AsObject();
+
+        static string Encode(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        static string Sign(System.Text.Json.Nodes.JsonObject value)
+        {
+            var body = Encode(System.Text.Encoding.UTF8.GetBytes(value.ToJsonString()));
+            var signature = HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ValidSigningKey), System.Text.Encoding.ASCII.GetBytes(body));
+            return body + "." + Encode(signature);
+        }
+
+        json["CloudTenantId"] = cloudTenant.ToString("N");
+        Assert.True(exchange.TryValidate(Sign(json), out var equivalent));
+        Assert.Equal(CloudTenantIdentity.ToHostTenantId(cloudTenant), equivalent!.HostTenantId);
+        json["HostTenantId"] = CloudTenantIdentity.ToHostTenantId(Guid.NewGuid()).Value.ToString();
+        Assert.False(exchange.TryValidate(Sign(json), out _));
+        json["HostTenantId"] = CloudTenantIdentity.ToHostTenantId(cloudTenant).Value.ToString();
+        json["Exp"] = long.MaxValue;
+        Assert.False(exchange.TryValidate(Sign(json), out _));
     }
 
     [Fact]
@@ -232,12 +482,17 @@ public sealed class ProductionHostG2Tests
         return builder;
     }
 
-    private static WebApplicationBuilder CreateValidSqliteBuilder(string dbPath, string keysPath)
+    private static WebApplicationBuilder CreateValidSqliteBuilder(string dbPath, string keysPath, string? certificatePath = null, string? passwordPath = null, string? previousDirectory = null)
     {
+        if (certificatePath is null || passwordPath is null)
+            (certificatePath, passwordPath) = EnsureTestCertificate(Path.GetDirectoryName(keysPath)!);
         var builder = CreateProductionBuilder(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Default"] = $"Data Source={dbPath}",
             ["OpenConnect:Assistant:DataProtectionKeysPath"] = keysPath,
+            ["OpenConnect:Assistant:DataProtectionCertificatePath"] = certificatePath,
+            ["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"] = passwordPath,
+            ["OpenConnect:Assistant:DataProtectionPreviousCertificatesPath"] = previousDirectory,
             ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
             ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
             ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
@@ -247,6 +502,22 @@ public sealed class ProductionHostG2Tests
             builder,
             options => options.UseSqlite($"Data Source={dbPath}"));
         return builder;
+    }
+
+    private static (string CertificatePath, string PasswordPath) EnsureTestCertificate(string directory)
+    {
+        var certificatePath = Path.Combine(directory, "protection.pfx");
+        var passwordPath = Path.Combine(directory, "protection-password");
+        if (!File.Exists(certificatePath))
+        {
+            const string password = "temporary-key-protection-password";
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=OpenConnect Test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+            File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx, password));
+            File.WriteAllText(passwordPath, password);
+        }
+        return (certificatePath, passwordPath);
     }
 
     private static void TryDeleteDirectory(string path)

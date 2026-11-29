@@ -6,7 +6,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs" Link="Identity/DocumentationGatewayVisitorTokens.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs" Link="Identity/CloudForwardedHeaders.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs" Link="Voice/SecurityWorkerMtlsTransport.cs" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="OpenAI" />
     <ProjectReference Include="../../src/OpenConnect.LiveUI.Hosting/OpenConnect.LiveUI.Hosting.csproj" />

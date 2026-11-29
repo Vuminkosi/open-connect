@@ -108,7 +108,7 @@ public sealed class MessagingCursorCodec
 }
 
 /// <summary>In-memory single-use short-lived WebSocket ticket store with atomic consumption and expiry.</summary>
-public sealed class InMemoryMessagingWebSocketTicketService : IMessagingWebSocketTicketService
+public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWebSocketTicketService
 {
     private readonly ConcurrentDictionary<string, MessagingWebSocketTicket> _tickets = new(StringComparer.Ordinal);
     private readonly IOptions<MessagingHostingOptions> _options;
@@ -129,9 +129,17 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingWebSocke
         DeviceId? deviceId,
         string? allowedOrigin,
         CancellationToken cancellationToken = default)
+        => IssueBoundAsync(tenantId, applicationId, principalId, deviceId, allowedOrigin, null, cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<MessagingWebSocketTicket> IssueBoundAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
+        if (credentialExpiresAtUtc <= now)
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Credential has expired.", 401);
         PurgeExpired(now);
 
         var lifetime = _options.Value.WebSocketTicketLifetime;
@@ -147,7 +155,7 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingWebSocke
             principalId,
             deviceId,
             string.IsNullOrWhiteSpace(allowedOrigin) ? null : allowedOrigin.Trim(),
-            now.Add(lifetime));
+            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc };
 
         _tickets[token] = ticket;
         return ValueTask.FromResult(ticket);
@@ -166,7 +174,7 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingWebSocke
             return ValueTask.FromResult<MessagingWebSocketTicket?>(null);
 
         var now = _timeProvider.GetUtcNow();
-        if (now >= record.ExpiresAtUtc)
+        if (now >= record.ExpiresAtUtc || record.CredentialExpiresAtUtc <= now)
             return ValueTask.FromResult<MessagingWebSocketTicket?>(null);
 
         if (record.AllowedOrigin is not null &&
@@ -180,7 +188,7 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingWebSocke
     {
         foreach (var kvp in _tickets)
         {
-            if (now >= kvp.Value.ExpiresAtUtc)
+            if (now >= kvp.Value.ExpiresAtUtc || kvp.Value.CredentialExpiresAtUtc <= now)
                 _tickets.TryRemove(kvp.Key, out _);
         }
     }

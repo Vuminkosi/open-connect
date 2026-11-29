@@ -33,6 +33,8 @@ public sealed class EfCloudExecutionClaimStore(IDbContextFactory<CloudControlPla
         {
             if (workerPayloadFingerprint is not { Length: 32 } || !await EfCloudInferenceModelAdmission.LockAllowedAsync(db, tenantId, inferenceModelId, cancellationToken) || inferenceDeployment?.IsValid() != true)
                 return new("unavailable");
+            if (!await CloudExternalInferenceApprovals.LockModelApprovalAsync(db, tenantId, applicationId, inferenceModelId, cancellationToken))
+                return new("unavailable");
             selectedDeployment = await EfCloudInferenceDeploymentAdmission.LockEligibleAsync(db, tenantId, capabilities, inferenceModelId!, inferenceDeployment, cancellationToken);
             if (selectedDeployment is null) return new("unavailable");
         }
@@ -50,6 +52,9 @@ public sealed class EfCloudExecutionClaimStore(IDbContextFactory<CloudControlPla
         if (await db.ExecutionClaims.AnyAsync(x => x.ReservationId == reservationId, cancellationToken)) return new("already_claimed");
         if (capabilityId == "inference.chat" && !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db,
                 tenantId, applicationId, reservation.RequestId, fingerprintKeyId, fingerprint, cancellationToken)) return new("unavailable");
+        if (capabilityId == "inference.chat" && inferenceModelId == CloudExternalInferenceApprovals.MetaModel &&
+            !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db, tenantId, applicationId, reservation.RequestId,
+                inferenceModelId, fingerprintKeyId, fingerprint, cancellationToken)) return new("unavailable");
         if (capabilityId == "analytics.analyze" && !await EfCloudAnalyticsPrivacyAdmission.IsAllowedAsync(db,
                 tenantId, applicationId, reservation.RequestId, fingerprintKeyId, fingerprint, cancellationToken)) return new("unavailable");
         if (capabilityId == "knowledge.embed" && !await EfCloudKnowledgeEmbeddingPrivacyAdmission.IsAllowedAsync(db,

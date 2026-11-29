@@ -59,6 +59,11 @@ public sealed class LiveUIProviderClientInteractionTests
         await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 1,
             ClientInteractionEventTypes.Request, JsonSerializer.Serialize(request, OpenConnectHttpJson.CreateOptions()))));
         rendered.WaitForAssertion(() => Assert.NotNull(client.Response));
+        var replayFence = context.Services.GetRequiredService<LiveUIInteractionReplayFence>();
+        rendered.WaitForAssertion(() => Assert.Equal(1, replayFence.ClearSession(Session)));
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 2,
+            ClientInteractionEventTypes.Response, JsonSerializer.Serialize(client.Response, OpenConnectHttpJson.CreateOptions()))));
+        Assert.Null(session.PendingClientInteraction);
         using var payload = JsonDocument.Parse(client.Response!.PayloadJson);
         Assert.Equal(inspectAllowed && selectAllowed, payload.RootElement.TryGetProperty("options", out _));
         Assert.Equal(inspectAllowed && selectAllowed ? 1 : 0, module.Invocations.Count(invocation => invocation.Identifier == "readSelectOptions"));
@@ -376,6 +381,138 @@ public sealed class LiveUIProviderClientInteractionTests
             Assert.NotNull(router.Request);
             Assert.Contains(router.Request.Capabilities, item => item.TargetId == "oc.runtime.discovered");
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Capacity_denial_closes_the_connection_even_after_capacity_returns(bool failFirstDelivery)
+    {
+        await using var context = new BunitContext();
+        var client = new RecordingClient { FailDelivery = failFirstDelivery };
+        var fence = new LiveUIInteractionReplayFence(TimeProvider.System, TimeSpan.FromMinutes(15), 1);
+        var existing = Guid.NewGuid();
+        Assert.True(fence.TryBegin(Session, existing));
+        context.Services.AddOpenConnectLiveUIBlazor();
+        context.Services.AddScoped(_ => fence);
+        context.Services.AddScoped<IOpenConnectClient>(_ => client);
+        var session = new ComposerSession();
+        session.AttachSession(Session);
+        session.RegisterConnection("test-connection", Session);
+        var rendered = context.Render<CascadingValue<ComposerSession>>(parameters => parameters
+            .Add(component => component.Value, session)
+            .Add(component => component.ChildContent, builder =>
+            {
+                builder.OpenComponent<OpenConnectLiveUIProvider>(0);
+                builder.AddAttribute(1, nameof(OpenConnectLiveUIProvider.Manifest), CreateManifest());
+                builder.CloseComponent();
+            }));
+        var request = new ClientInteractionRequest(Guid.NewGuid().ToString("D"), "navigate", RouteId: "todo.home")
+        { ConnectionId = "test-connection" };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 1,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(request, OpenConnectHttpJson.CreateOptions()))));
+        rendered.WaitForAssertion(() => Assert.Equal(1, client.ResponseCount));
+        if (!failFirstDelivery)
+        {
+            Assert.Equal(request.CorrelationId, client.Response?.CorrelationId);
+            using var payload = JsonDocument.Parse(client.Response!.PayloadJson);
+            Assert.Equal("Denied", payload.RootElement.GetProperty("outcome").GetString());
+            Assert.Equal("client_replay_capacity_exceeded", payload.RootElement.GetProperty("code").GetString());
+        }
+        client.FailDelivery = false;
+        var activeReplay = request with { CorrelationId = existing.ToString("D") };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 2,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(activeReplay, OpenConnectHttpJson.CreateOptions()))));
+        Assert.Equal(1, client.ResponseCount);
+        fence.Complete(Session, existing);
+        Assert.Equal(1, fence.ClearSession(Session));
+        var next = request with { CorrelationId = Guid.NewGuid().ToString("D") };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 3,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(next, OpenConnectHttpJson.CreateOptions()))));
+        rendered.WaitForAssertion(() => Assert.Equal(next.CorrelationId, client.Response?.CorrelationId));
+        Assert.Equal(2, client.ResponseCount);
+        Assert.Equal(0, fence.TrackedCount);
+
+        await rendered.InvokeAsync(() => session.RegisterConnection("new-connection", Session));
+        var fresh = request with { CorrelationId = Guid.NewGuid().ToString("D"), ConnectionId = "new-connection" };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 4,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(fresh, OpenConnectHttpJson.CreateOptions()))));
+        rendered.WaitForAssertion(() => Assert.Equal(1, fence.TrackedCount));
+    }
+
+    [Fact]
+    public async Task Providers_sharing_a_circuit_do_not_reopen_it_after_capacity_returns()
+    {
+        await using var context = new BunitContext();
+        var client = new RecordingClient();
+        var fence = new LiveUIInteractionReplayFence(TimeProvider.System, TimeSpan.FromMinutes(15), 1);
+        var existing = Guid.NewGuid();
+        Assert.True(fence.TryBegin(Session, existing));
+        context.Services.AddOpenConnectLiveUIBlazor();
+        context.Services.AddScoped(_ => fence);
+        context.Services.AddScoped<IOpenConnectClient>(_ => client);
+        var session = new ComposerSession();
+        session.AttachSession(Session);
+        session.RegisterConnection("test-connection", Session);
+        var rendered = context.Render<CascadingValue<ComposerSession>>(parameters => parameters
+            .Add(component => component.Value, session)
+            .Add(component => component.ChildContent, builder =>
+            {
+                builder.OpenComponent<OpenConnectLiveUIProvider>(0);
+                builder.AddAttribute(1, nameof(OpenConnectLiveUIProvider.Manifest), CreateManifest());
+                builder.CloseComponent();
+                builder.OpenComponent<OpenConnectLiveUIProvider>(2);
+                builder.AddAttribute(3, nameof(OpenConnectLiveUIProvider.Manifest), CreateManifest());
+                builder.CloseComponent();
+            }));
+        var first = new ClientInteractionRequest(Guid.NewGuid().ToString("D"), "navigate", RouteId: "todo.home")
+        { ConnectionId = "test-connection" };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 1,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(first, OpenConnectHttpJson.CreateOptions()))));
+        rendered.WaitForAssertion(() => Assert.Equal(2, client.ResponseCount));
+        fence.Complete(Session, existing);
+        Assert.Equal(1, fence.ClearSession(Session));
+        var second = first with { CorrelationId = Guid.NewGuid().ToString("D") };
+        await rendered.InvokeAsync(() => session.ApplyEvent(new EventRecord(new SessionId(Ulid.Parse(Session)), 2,
+            ClientInteractionEventTypes.Request, JsonSerializer.Serialize(second, OpenConnectHttpJson.CreateOptions()))));
+        rendered.WaitForAssertion(() => Assert.Equal(4, client.ResponseCount));
+        Assert.Equal(0, fence.TrackedCount);
+        using var payload = JsonDocument.Parse(client.Response!.PayloadJson);
+        Assert.Equal("Denied", payload.RootElement.GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task Provider_rejects_a_queued_interaction_after_connection_generation_changes()
+    {
+        await using var context = new BunitContext();
+        var client = new RecordingClient();
+        context.Services.AddOpenConnectLiveUIBlazor();
+        context.Services.AddScoped<IOpenConnectClient>(_ => client);
+        var session = new ComposerSession();
+        session.AttachSession(Session);
+        session.RegisterConnection("test-connection", Session);
+        var rendered = context.Render<CascadingValue<ComposerSession>>(parameters => parameters
+            .Add(component => component.Value, session)
+            .Add(component => component.ChildContent, builder =>
+            {
+                builder.OpenComponent<OpenConnectLiveUIProvider>(0);
+                builder.AddAttribute(1, nameof(OpenConnectLiveUIProvider.Manifest), CreateManifest());
+                builder.CloseComponent();
+            }));
+        var provider = rendered.FindComponent<OpenConnectLiveUIProvider>().Instance;
+        var id = Guid.NewGuid();
+        var fence = context.Services.GetRequiredService<LiveUIInteractionReplayFence>();
+        Assert.True(fence.TryBegin(Session, id));
+        var oldGeneration = session.ConnectionGeneration;
+        session.RegisterConnection("test-connection", Session);
+        var request = new ClientInteractionRequest(id.ToString("D"), "get_current_page") { ConnectionId = "test-connection" };
+        var method = typeof(OpenConnectLiveUIProvider).GetMethod("ProcessClientInteractionAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        using var cancellation = new CancellationTokenSource();
+        await rendered.InvokeAsync(async () => await (Task)method.Invoke(provider,
+            [session, Session, id, "test-connection", oldGeneration, request, client, cancellation])!);
+        Assert.Null(client.Response);
+        Assert.Equal(1, fence.ClearSession(Session));
     }
 
     [Fact]
@@ -957,10 +1094,14 @@ public sealed class LiveUIProviderClientInteractionTests
     {
         public SessionId? SessionId { get; private set; }
         public ClientInteractionResponse? Response { get; private set; }
+        public int ResponseCount { get; private set; }
+        public bool FailDelivery { get; set; }
 
         public Task PostClientInteractionResponseAsync(SessionId sessionId, ClientInteractionResponse response,
             CancellationToken cancellationToken = default)
         {
+            ResponseCount++;
+            if (FailDelivery) throw new HttpRequestException("Delivery failed.");
             SessionId = sessionId;
             Response = response;
             return Task.CompletedTask;

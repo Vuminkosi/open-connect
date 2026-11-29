@@ -48,8 +48,7 @@ builder.Services.AddRateLimiter(options =>
         }));
 });
 builder.Services.AddHttpClient("openconnect-kokoro", client => client.Timeout = TimeSpan.FromSeconds(60));
-builder.Services.AddHttpClient<DocumentationVoiceReadiness>()
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
+VoiceReadinessRegistration.AddVoiceReadiness(builder.Services, builder.Configuration);
 builder.Services.Configure<OpenConnectVoiceOptions>(options =>
 {
     var enabled = builder.Configuration.GetValue<bool>("OpenConnect:Assistant:EnableContinuousVoice");
@@ -139,21 +138,9 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
 {
     if (isDevelopment)
         return Results.Ok(new { status = "ready", mode = "development" });
-    using var scope = services.CreateScope();
-    var db = scope.ServiceProvider.GetService<OpenConnectDbContext>();
-    var nativeStore = scope.ServiceProvider.GetService<INativeAgentSessionStore>();
-    if (db is null || nativeStore is null or LocalNativeSessionStore)
-        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-    try
-    {
-        if (!await db.Database.CanConnectAsync(cancellationToken))
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        return Results.Ok(new { status = "ready", mode = "production", durable = true });
-    }
-    catch
-    {
-        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-    }
+    return await ProductionReadiness.IsReadyAsync(services, cancellationToken)
+        ? Results.Ok(new { status = "ready", mode = "production" })
+        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
 app.MapGet("/internal/docs/voice/model-ready", async (HttpContext context, DocumentationVoiceReadiness readiness, CancellationToken cancellationToken) =>

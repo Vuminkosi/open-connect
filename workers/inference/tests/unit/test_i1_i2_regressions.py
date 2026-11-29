@@ -159,9 +159,15 @@ def test_cloud_ready_reports_loaded_model_and_operations(monkeypatch) -> None:
     monkeypatch.setenv("OPENCONNECT_WORKER_TOKEN", "test-inference-token")
     monkeypatch.delenv("OPENCONNECT_WORKER_TOKEN_FILE", raising=False)
     monkeypatch.setattr(cloud_api, "configured_client", lambda: _FakeConsumptionClient())
+    monkeypatch.setattr(app_module, "settings", dataclasses.replace(
+        app_module.settings, backend="python-transformers", fake_engine=False,
+        model_device="cpu", cloud_url=None, cloud_api_key=None,
+    ))
     app_module.app.state.cloud_inference_runtime = runtime
     try:
         tc = TestClient(app_module.app)
+        # The legacy provider has no configured backend; this does not describe the dedicated Cloud runtime.
+        assert tc.get("/health/ready").status_code == 503
         resp = tc.get("/internal/cloud/v1/inference/ready", headers=AUTH)
         assert resp.status_code == 200
         body = resp.json()

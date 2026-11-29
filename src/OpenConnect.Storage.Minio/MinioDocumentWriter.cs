@@ -26,6 +26,7 @@ public sealed class MinioDocumentWriter
     private readonly Func<ReadOnlyMemory<byte>, CancellationToken, Task> _scan;
     private readonly Func<string, byte[], CancellationToken, Task<string>> _write;
     private readonly Func<string, string, CancellationToken, Task<Stream>> _read;
+    private readonly Func<string, string, CancellationToken, Task>? _deleteVersion;
 
     /// <summary>The host must authorize retention for the authenticated operation and configure a private, protected bucket.</summary>
     public MinioDocumentWriter(IMinioClient client, string bucket, ClamAvScanner scanner,
@@ -53,11 +54,11 @@ public sealed class MinioDocumentWriter
             if (!IsSuccessfulUpload(upload, key, bytes.Length))
                 throw new InvalidOperationException("Document storage is unavailable.");
             var stat = await client.StatObjectAsync(new StatObjectArgs().WithBucket(bucket).WithObject(key), token).ConfigureAwait(false);
-            if (stat is null || stat.DeleteMarker || stat.Size != bytes.Length || string.IsNullOrEmpty(stat.VersionId) || stat.VersionId == "null" ||
-                !MatchingEntityTags(upload.Etag, stat.ETag))
-                throw new InvalidOperationException("Document storage is unavailable.");
-            return stat.VersionId;
+            return await VerifyObservedVersionAsync(key, bytes.Length, upload.Etag, stat?.VersionId, stat?.ETag,
+                stat?.Size, stat?.DeleteMarker ?? true, token).ConfigureAwait(false);
         };
+        _deleteVersion = (key, version, token) =>
+            client.RemoveObjectAsync(new RemoveObjectArgs().WithBucket(bucket).WithObject(key).WithVersionId(version), token);
     }
 
     internal static bool IsSuccessfulUpload(PutObjectResponse? response, string key, int size) =>
@@ -72,10 +73,30 @@ public sealed class MinioDocumentWriter
             string.Equals(uploaded, observed, StringComparison.Ordinal);
     }
 
+    internal async Task<string> VerifyObservedVersionAsync(string key, long expectedSize, string? uploadedTag,
+        string? observedVersion, string? observedTag, long? observedSize, bool deleteMarker, CancellationToken cancellationToken)
+    {
+        string? ownedVersion = !deleteMarker && !string.IsNullOrEmpty(observedVersion) && observedVersion != "null" &&
+            MatchingEntityTags(uploadedTag, observedTag) ? observedVersion : null;
+        try
+        {
+            if (ownedVersion is null || observedSize != expectedSize)
+                throw new InvalidOperationException("Document storage is unavailable.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return ownedVersion;
+        }
+        catch
+        {
+            await TryCompensateOrphanVersionAsync(key, ownedVersion).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     internal MinioDocumentWriter(Func<string, CancellationToken, ValueTask<bool>> authorize,
         Func<ReadOnlyMemory<byte>, CancellationToken, Task> scan, Func<string, byte[], CancellationToken, Task<string>> write,
-        Func<string, string, CancellationToken, Task<Stream>> read)
-    { _authorize = authorize; _scan = scan; _write = write; _read = read; }
+        Func<string, string, CancellationToken, Task<Stream>> read,
+        Func<string, string, CancellationToken, Task>? deleteVersion = null)
+    { _authorize = authorize; _scan = scan; _write = write; _read = read; _deleteVersion = deleteVersion; }
 
     /// <summary>Stores one scanned snapshot; authorization and retention policy remain the host's responsibility.</summary>
     public async Task<MinioDocumentReference> StoreAsync(string tenantId, ReadOnlyMemory<byte> content, CancellationToken cancellationToken = default)
@@ -99,20 +120,44 @@ public sealed class MinioDocumentWriter
             var objectId = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             var tenantHash = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(tenantId))).ToLowerInvariant();
             var key = $"v1/tenants/{tenantHash}/documents/{objectId}";
+            string? writtenVersion = null;
             try
             {
-                var version = await _write(key, bytes, token).ConfigureAwait(false);
+                writtenVersion = await _write(key, bytes, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                await using var verified = await _read(key, version, token).ConfigureAwait(false);
+                await using var verified = await _read(key, writtenVersion, token).ConfigureAwait(false);
                 var readDigest = await SHA256.HashDataAsync(verified, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (verified.Length != bytes.Length || !CryptographicOperations.FixedTimeEquals(digest, readDigest))
                     throw new InvalidOperationException("Document storage verification failed.");
-                return new MinioDocumentReference(objectId, Convert.ToHexString(digest).ToLowerInvariant(), bytes.Length, version);
+                return new MinioDocumentReference(objectId, Convert.ToHexString(digest).ToLowerInvariant(), bytes.Length, writtenVersion);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch { throw new InvalidOperationException("Document storage is unavailable."); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                await TryCompensateOrphanVersionAsync(key, writtenVersion).ConfigureAwait(false);
+                throw;
+            }
+            catch
+            {
+                await TryCompensateOrphanVersionAsync(key, writtenVersion).ConfigureAwait(false);
+                throw new InvalidOperationException("Document storage is unavailable.");
+            }
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private async Task TryCompensateOrphanVersionAsync(string key, string? versionId)
+    {
+        if (_deleteVersion is null || string.IsNullOrWhiteSpace(versionId))
+            return;
+        try
+        {
+            using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await _deleteVersion(key, versionId, cleanupCts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort orphan cleanup; never mask the original verification or cancellation failure.
+        }
     }
 }

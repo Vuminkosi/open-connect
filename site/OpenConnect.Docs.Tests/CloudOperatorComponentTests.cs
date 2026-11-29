@@ -63,6 +63,9 @@ public sealed class CloudOperatorComponentTests : BunitContext
         var component = Render<OperatorDeployments>();
         component.WaitForAssertion(() => Assert.Contains(capability, component.Markup));
         component.Find("#operator-capability").Change(capability);
+        Assert.Contains("Model or provider contract SHA-256 digest", component.Markup);
+        Assert.Equal("deployment-digest-help", component.Find("#deployment-model-digest").GetAttribute("aria-describedby"));
+        Assert.Contains("does not verify hosted model weights", component.Find("#deployment-digest-help").TextContent);
         component.Find("#deployment-endpoint").Change("deployment-" + Guid.NewGuid().ToString("N"));
         component.Find("#deployment-region").Change("region-a");
         component.Find("#deployment-contract").Change("v1");

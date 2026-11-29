@@ -67,7 +67,12 @@ public sealed record CloudChatResponse(
     string ModelId,
     string TraceId,
     string Output,
-    CloudTokenUsage Usage);
+    CloudTokenUsage Usage)
+{
+    /// <summary>Provider completion status, when supplied by the gateway.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FinishReason { get; init; }
+}
 
 public enum CloudChatStreamEventKind
 {
@@ -90,7 +95,12 @@ public sealed record CloudChatStreamEvent(
     CloudTokenUsage? Usage = null,
     string? Mode = null,
     string? ErrorCode = null,
-    string? ErrorReason = null);
+    string? ErrorReason = null)
+{
+    /// <summary>Provider completion status on a buffered terminal event, when available.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FinishReason { get; init; }
+}
 
 public sealed record CloudLiveUIAvailableAction(
     string Target,

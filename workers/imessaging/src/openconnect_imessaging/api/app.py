@@ -10,7 +10,9 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Header, HTTPException, Request, status
@@ -44,6 +46,7 @@ from openconnect_imessaging.routing.router import MessageRouter
 from openconnect_imessaging.security.auth import (
     EventDedupCache,
     ReplayCache,
+    ReplayCacheCapacityError,
     verify_bearer_and_hmac,
     verify_timestamp_window,
 )
@@ -68,6 +71,8 @@ def create_app(
     nats_transport = transport or MessagingNatsTransport(
         NatsSettings(url=cfg.nats_url),
         max_queue_depth=cfg.max_queue_depth,
+        user=cfg.nats_user,
+        password=cfg.nats_password,
     )
     inapp_adapter = InAppChannelAdapter(enabled=cfg.enabled)
 
@@ -97,12 +102,36 @@ def create_app(
     relay = relay_registry or PushRelayRegistry()
     metrics = MetricsRegistry()
 
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        connection_task: asyncio.Task[None] | None = None
+        if cfg.enabled and cfg.nats_required and transport is None:
+            async def connect_until_ready() -> None:
+                while True:
+                    try:
+                        await nats_transport.connect()
+                        return
+                    except Exception as exc:  # noqa: BLE001 - retry while readiness remains false
+                        logger.warning("imessaging broker connection failed: %s", type(exc).__name__)
+                        await asyncio.sleep(5)
+
+            connection_task = asyncio.create_task(connect_until_ready())
+        try:
+            yield
+        finally:
+            if connection_task is not None:
+                connection_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await connection_task
+            await nats_transport.drain_and_close()
+
     api = FastAPI(
         title="OpenConnect IMessaging Worker",
         version=__version__,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=_lifespan,
     )
 
     # Expose internal collaborators on app.state for tests / inspection.
@@ -130,7 +159,7 @@ def create_app(
         return liveness()
 
     @api.get("/health/ready")
-    def health_ready() -> JSONResponse:
+    async def health_ready() -> JSONResponse:
         if not cfg.enabled:
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -149,7 +178,7 @@ def create_app(
                     "capabilities": [],
                 },
             )
-        if cfg.nats_required and not nats_transport.is_available:
+        if cfg.nats_required and not await nats_transport.is_ready_async():
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={
@@ -170,7 +199,7 @@ def create_app(
         )
 
     @api.get("/internal/v1/capabilities")
-    def get_capabilities(
+    async def get_capabilities(
         authorization: str | None = Header(default=None),
     ) -> CapabilitiesResponse:
         if not cfg.enabled:
@@ -184,6 +213,8 @@ def create_app(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="unauthorized",
             )
+        if cfg.nats_required and not await nats_transport.is_ready_async():
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="broker_unavailable")
         descriptors = [
             CapabilityDescriptor(
                 schemaVersion="openconnect.v1",
@@ -282,7 +313,15 @@ def create_app(
 
         ttl = max(1.0, (envelope.expiresAt - now).total_seconds())
         nonce_key = f"exec:{envelope.tenantId}:{envelope.nonce}"
-        if not replay_cache.check_and_record(nonce_key, ttl_seconds=ttl):
+        try:
+            fresh = replay_cache.check_and_record(nonce_key, ttl_seconds=ttl)
+        except ReplayCacheCapacityError as exc:
+            metrics.increment("execute.replay_cache_overloaded")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="replay_cache_overloaded",
+            ) from exc
+        if not fresh:
             metrics.increment("execute.replay_rejected")
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -291,7 +330,7 @@ def create_app(
 
         typed = envelope.typed_payload()
         if isinstance(typed, RoutePayload):
-            resp_status, result = router.route(envelope.tenantId, typed)
+            resp_status, result = await router.route(envelope.tenantId, typed)
         elif isinstance(typed, PresencePayload):
             lease = presence.upsert(
                 tenant_id=envelope.tenantId,
@@ -311,7 +350,7 @@ def create_app(
                 processedAt=datetime.now(UTC),
             )
         elif isinstance(typed, SignalPayload):
-            resp_status, result = signaling.dispatch(envelope.tenantId, typed)
+            resp_status, result = await signaling.dispatch(envelope.tenantId, typed)
         elif isinstance(typed, PushDispatchPayload):
             resp_status, result = _handle_push_dispatch(
                 tenant_id=envelope.tenantId,
@@ -401,7 +440,15 @@ def create_app(
 
         ttl = max(1.0, (relay_req.expiresAt - now).total_seconds())
         nonce_key = f"relay:{relay_req.tenantId}:{relay_req.applicationId}:{relay_req.nonce}"
-        if not replay_cache.check_and_record(nonce_key, ttl_seconds=ttl):
+        try:
+            fresh = replay_cache.check_and_record(nonce_key, ttl_seconds=ttl)
+        except ReplayCacheCapacityError as exc:
+            metrics.increment("relay.replay_cache_overloaded")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="replay_cache_overloaded",
+            ) from exc
+        if not fresh:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="nonce_replayed",
@@ -458,7 +505,9 @@ def _handle_push_dispatch(
     dedup_cache: EventDedupCache,
 ) -> tuple[str, ExecuteResult]:
     now = datetime.now(UTC)
-    if not dedup_cache.is_first_seen(tenant_id, payload.eventId):
+    target = f"push:{payload.provider}:{payload.registrationHandle}"
+    claim = dedup_cache.try_claim_target(tenant_id, payload.eventId, target)
+    if claim == "duplicate":
         return (
             "deduplicated",
             ExecuteResult(
@@ -469,9 +518,22 @@ def _handle_push_dispatch(
                 processedAt=now,
             ),
         )
+    if claim in {"in_flight", "capacity"}:
+        return (
+            "degraded",
+            ExecuteResult(
+                eventId=payload.eventId,
+                dispatchedCount=0,
+                failedTargets=[payload.registrationHandle],
+                providerStatus="queued",
+                reasonCode="delivery_in_flight" if claim == "in_flight" else "delivery_capacity",
+                processedAt=now,
+            ),
+        )
 
     provider = providers.get(payload.provider)
     if provider is None or not provider.is_ready():
+        dedup_cache.mark_failed(tenant_id, payload.eventId, target)
         return (
             "degraded",
             ExecuteResult(
@@ -485,6 +547,7 @@ def _handle_push_dispatch(
         )
 
     if not payload.targetToken:
+        dedup_cache.mark_failed(tenant_id, payload.eventId, target)
         return (
             "rejected",
             ExecuteResult(
@@ -497,11 +560,16 @@ def _handle_push_dispatch(
             ),
         )
 
-    delivery = provider.send_wakeup(
-        target_token=payload.targetToken,
-        payload=payload.pushPayload,
-    )
+    try:
+        delivery = provider.send_wakeup(
+            target_token=payload.targetToken,
+            payload=payload.pushPayload,
+        )
+    except BaseException:
+        dedup_cache.mark_failed(tenant_id, payload.eventId, target)
+        raise
     if delivery.status == PushProviderStatus.SENT:
+        dedup_cache.mark_completed(tenant_id, payload.eventId, target)
         return (
             "accepted",
             ExecuteResult(
@@ -512,6 +580,7 @@ def _handle_push_dispatch(
                 processedAt=now,
             ),
         )
+    dedup_cache.mark_failed(tenant_id, payload.eventId, target)
     return (
         "degraded",
         ExecuteResult(

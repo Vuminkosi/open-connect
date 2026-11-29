@@ -1,0 +1,32 @@
+{
+  "manifest": {
+    "workerKind": "document-intelligence",
+    "modelId": "tesseract-ocr/tessdata_fast",
+    "immutableRevision": "65727574746368696e672d656e672d342e312e30",
+    "license": "apache-2.0",
+    "assets": [
+      {
+        "relativePath": "eng.traineddata",
+        "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        "sizeBytes": 4113088,
+        "kind": "weights"
+      }
+    ]
+  },
+  "resourceRequest": {
+    "memoryMb": 1024,
+    "vramMb": 0,
+    "cpuMillicores": 1000,
+    "gpuRequired": false
+  },
+  "resourceBudget": {
+    "memoryMbAvailable": 2048,
+    "vramMbAvailable": 0,
+    "cpuMillicoresAvailable": 2000,
+    "gpuAvailable": false
+  },
+  "tesseractPath": "/usr/bin/tesseract",
+  "clamSocket": "/run/clamav/clamd.ctl",
+  "licenseAccepted": true,
+  "commercialUse": true
+}

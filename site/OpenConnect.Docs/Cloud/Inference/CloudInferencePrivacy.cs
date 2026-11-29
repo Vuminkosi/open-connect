@@ -6,7 +6,7 @@ using OpenConnect.Privacy.Policy;
 namespace OpenConnect.Docs.Cloud;
 
 public sealed record CloudInferencePrivacyMessage(string Role, string Content);
-public sealed record CloudInferencePrivacyRequest(CloudInferencePrivacyMessage[] Messages);
+public sealed record CloudInferencePrivacyRequest(CloudInferencePrivacyMessage[] Messages, string? ModelId = null);
 
 public interface ICloudInferencePrivacyEvidenceStore
 {
@@ -18,7 +18,14 @@ public sealed class CloudInferencePrivacyService(ISecurityDetector? detector)
 {
     private readonly PrivacyFirewall _firewall = new(Options.Create(new PrivacyOptions()), new PolicyEngine(detector));
 
-    public async Task<CloudPrivacyDecision> EvaluateAsync(CloudCredentialIdentity identity, Guid requestId, IReadOnlyList<CloudInferencePrivacyMessage> messages, CancellationToken cancellationToken)
+    public Task<CloudPrivacyDecision> EvaluateAsync(CloudCredentialIdentity identity, Guid requestId, IReadOnlyList<CloudInferencePrivacyMessage> messages, CancellationToken cancellationToken) =>
+        EvaluateAsync(identity, requestId, messages, EgressDestination.Worker, cancellationToken);
+
+    public Task<CloudPrivacyDecision> EvaluateExternalAsync(CloudCredentialIdentity identity, Guid requestId, IReadOnlyList<CloudInferencePrivacyMessage> messages, CancellationToken cancellationToken) =>
+        EvaluateAsync(identity, requestId, messages, EgressDestination.ExternalModel, cancellationToken);
+
+    private async Task<CloudPrivacyDecision> EvaluateAsync(CloudCredentialIdentity identity, Guid requestId, IReadOnlyList<CloudInferencePrivacyMessage> messages,
+        EgressDestination destination, CancellationToken cancellationToken)
     {
         if (identity.TenantId == Guid.Empty || identity.ApplicationId == Guid.Empty || requestId == Guid.Empty || messages is null || messages.Count is < 1 or > 64 ||
             messages.Any(x => x is null || x.Role is not ("system" or "user" or "assistant" or "tool") || x.Content is null || x.Content.Length > 32768) ||
@@ -27,7 +34,7 @@ public sealed class CloudInferencePrivacyService(ISecurityDetector? detector)
         {
             if (!_firewall.Enabled) return new(false, "detector_unavailable");
             var context = new EgressContext(new TenantId(ToUlid(identity.TenantId)), new PrincipalId(ToUlid(identity.ApplicationId)),
-                new SessionId(ToUlid(requestId)), EgressDestination.Worker);
+                new SessionId(ToUlid(requestId)), destination);
             // Check individual messages and the unseparated sequence to catch sensitive values split between messages.
             foreach (var content in messages.Select(x => x.Content).Append(string.Concat(messages.Select(x => x.Content))))
             {

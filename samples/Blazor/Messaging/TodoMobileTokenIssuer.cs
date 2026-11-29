@@ -158,6 +158,7 @@ public sealed class TodoMobileTokenIssuer : IMobileTokenIssuer
             new(ClaimTypes.NameIdentifier, principalId.Value.ToString()),
             new("sub", principalId.Value.ToString()),
             new("device_id", deviceId.Value.ToString()),
+            new("exp", payload.Exp.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("app_id", payload.AppId),
             new("iss", payload.Iss),
             new("aud", payload.Aud),

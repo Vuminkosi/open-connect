@@ -1,0 +1,59 @@
+# Meta inference overlay. The beta preflight remains the release gate.
+services:
+  inference-model-init:
+    profiles: [local-inference]
+
+  meta-egress:
+    build:
+      context: .
+      dockerfile: infra/beta/Dockerfile.meta-egress
+    image: openconnect-meta-egress:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "1000:1000"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    mem_limit: 128m
+    pids_limit: 64
+    volumes:
+      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+    networks:
+      - beta-meta-private
+      - beta-egress
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  cloud-gateway:
+    environment:
+      CLOUD_INFERENCE_PROVIDER: meta-model-api
+      CLOUD_INFERENCE_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
+    volumes: !override
+      - ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
+
+  worker-inference:
+    environment:
+      OPENCONNECT_CLOUD_INFERENCE_PROVIDER: meta-model-api
+      OPENCONNECT_CLOUD_META_ORIGIN: https://api.meta.ai/v1
+      OPENCONNECT_CLOUD_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
+      OPENCONNECT_CLOUD_META_API_KEY_FILE: /run/openconnect-meta/api-key
+      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+    volumes: !override
+      - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
+      - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
+      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+    depends_on: !override
+      meta-egress:
+        condition: service_healthy
+    networks:
+      - beta-private
+      - beta-meta-private
+
+networks:
+  beta-meta-private:
+    driver: bridge
+    internal: true

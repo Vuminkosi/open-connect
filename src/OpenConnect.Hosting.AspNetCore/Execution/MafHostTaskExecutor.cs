@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Agents.Execution;
+using OpenConnect.Privacy;
 
 namespace OpenConnect.Hosting.AspNetCore.Execution;
 
@@ -44,7 +46,8 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
                 if (durableSessions is not null)
                 {
                     var durable = await durableSessions.GetAsync(task.SessionId, task.TenantId, task.PrincipalId, cancellationToken).ConfigureAwait(false);
-                    matched = durable is not null && durable.TenantId == task.TenantId && durable.PrincipalId == task.PrincipalId;
+                    matched = durable is not null && durable.Id == task.SessionId && durable.TenantId == task.TenantId &&
+                        durable.PrincipalId == task.PrincipalId && _sessions.TryRestore(durable);
                 }
             }
             if (!matched)
@@ -83,6 +86,38 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
                 linkedCancellation.Token.ThrowIfCancellationRequested();
                 if (await execution.IsExecutionRevoked(execution.Context, linkedCancellation.Token).ConfigureAwait(false))
                     throw new UnauthorizedAccessException("The task execution was revoked before response publication.");
+                if (_scopeFactory is not null)
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    if (scope.ServiceProvider.GetService<IEventJournal>() is { } journal)
+                    {
+                        var gate = scope.ServiceProvider.GetService<IEgressGate>()
+                            ?? throw new PrivacyBlockedException("Response persistence is unavailable.");
+                        EgressDecision decision;
+                        try
+                        {
+                            decision = await gate.EvaluateAsync(response.Text,
+                                new EgressContext(task.TenantId, task.PrincipalId, task.SessionId, EgressDestination.Output),
+                                linkedCancellation.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (linkedCancellation.IsCancellationRequested) { throw; }
+                        catch { throw new PrivacyBlockedException("Response persistence was blocked by privacy policy."); }
+                        if (decision is null || !decision.Allowed ||
+                            decision.Action is not (SecurityPolicyAction.Allow or SecurityPolicyAction.Mask or SecurityPolicyAction.Redact) ||
+                            !string.Equals(decision.SanitizedContent, response.Text, StringComparison.Ordinal))
+                            throw new PrivacyBlockedException("Response persistence was blocked by privacy policy.");
+                        if (await execution.IsExecutionRevoked(execution.Context, linkedCancellation.Token).ConfigureAwait(false))
+                            throw new UnauthorizedAccessException("The task execution was revoked before response publication.");
+                        // The durable stream stores the complete, screened reply as one delta;
+                        // transient voice deltas remain process-local and are not replayed.
+                        var payload = JsonSerializer.Serialize(new { data = response.Text, taskId = task.TaskId.Value.ToString() });
+                        if (journal is not IConditionalTaskEventJournal conditional)
+                            throw new InvalidOperationException("Atomic task output persistence is unavailable.");
+                        if (!await conditional.AppendIfRunningAsync(new EventRecord(task.SessionId, 0, "message.delta", payload)
+                            { TaskId = task.TaskId.Value.ToString() }, task.TenantId, task.PrincipalId, linkedCancellation.Token).ConfigureAwait(false))
+                            throw new InvalidOperationException("The task is no longer running.");
+                    }
+                }
                 await _sessions.AppendTaskEventAsync(task.SessionId.Value, task.TaskId, "message", response.Text,
                     linkedCancellation.Token).ConfigureAwait(false);
             }

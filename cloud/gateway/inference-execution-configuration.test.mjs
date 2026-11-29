@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inferenceExecutionFromEnvironment } from './inference-execution-configuration.mjs';
+import { inferenceTokenizerFromEnvironment } from './inference-tokenizer-configuration.mjs';
+import { createHash } from 'node:crypto';
 
 const config = { CLOUD_INFERENCE_EXECUTION_ENABLED: 'true', CLOUD_INFERENCE_ORIGIN: 'https://worker',
     CLOUD_INFERENCE_CA_FILE: '/secrets/ca', CLOUD_INFERENCE_CERT_FILE: '/secrets/cert', CLOUD_INFERENCE_KEY_FILE: '/secrets/key',
@@ -20,4 +22,20 @@ test('inference execution is opt-in and requires tokenizer, authority, deploymen
     const execution = inferenceExecutionFromEnvironment(config, {}, tokenizer, read);
     assert.equal(execution.deployment.modelRevision, 'revision');
     execution.keyring.dispose();
+});
+
+test('Meta execution can use the context-bound quote with explicit provider configuration', async () => {
+    const manifest = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.meta-contract/v1', provider: 'meta-model-api',
+        origin: 'https://api.meta.ai/v1', modelId: 'muse-spark-1.3', modelRevision: 'revision', contextWindow: 1048576 }));
+    const meta = { ...config, CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
+        CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1',
+        CLOUD_INFERENCE_MODEL_ID: 'muse-spark-1.3', CLOUD_INFERENCE_META_CONTRACT_FILE: '/secrets/meta-contract.json',
+        CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(manifest).digest('hex') };
+    const tokenizer = inferenceTokenizerFromEnvironment(meta, () => manifest);
+    const execution = inferenceExecutionFromEnvironment(meta, {}, tokenizer, read);
+    try {
+        assert.equal(await execution.tokenizer.ready(), true);
+        assert.equal(execution.quote, tokenizer.quote);
+        assert.equal(execution.deployment.modelRevision, meta.CLOUD_INFERENCE_MODEL_REVISION);
+    } finally { execution.keyring.dispose(); tokenizer.dispose(); }
 });

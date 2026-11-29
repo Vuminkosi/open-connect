@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Persistence.EFCore.Configuration;
+using OpenConnect.Persistence.EFCore.Outbox;
 using OpenConnect.Persistence.EFCore.Stores;
 using OpenConnect.Persistence.EFCore.Transactions;
 
@@ -40,6 +41,7 @@ public static class OpenConnectEfServiceCollectionExtensions
         services.TryAddScoped<ITaskLifecycleStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
         services.TryAddScoped<OpenConnect.Abstractions.IEventJournal, EfEventJournal<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.IOutboxStore, EfOutboxStore<TContext>>();
+        services.TryAddScoped<IClaimedOutboxDispatcher, ClaimedOutboxDispatcher<TContext>>();
         services.TryAddScoped<ISessionStore, EfSessionStore<TContext>>();
         services.TryAddScoped<ILeaseStore, EfLeaseStore<TContext>>();
         services.TryAddScoped<IApprovalStore, EfApprovalStore<TContext>>();

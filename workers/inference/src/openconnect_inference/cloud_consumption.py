@@ -1,4 +1,4 @@
-"""Private worker-to-control-plane claim consumption; no retry after ambiguity."""
+"""Private worker-to-control-plane claim consumption and usage settlement."""
 
 from __future__ import annotations
 
@@ -111,7 +111,15 @@ class CloudConsumptionClient:
 
 
     def settle(self, reservation_id: str, claim_id: str, input_tokens: int, output_tokens: int) -> bool:
-        """Record terminal usage once. An ambiguous response must not be treated as settled."""
+        """Record terminal usage, retrying one ambiguous transport failure idempotently."""
+        return self._record_usage(reservation_id, claim_id, input_tokens, output_tokens, "completion", {"completed", "already_completed"})
+
+    def observe(self, reservation_id: str, claim_id: str, input_tokens: int, output_tokens: int) -> bool:
+        """Persist reported usage before settlement for recovery after worker loss."""
+        return self._record_usage(reservation_id, claim_id, input_tokens, output_tokens, "observation", {"observed", "already_observed"})
+
+    def _record_usage(self, reservation_id: str, claim_id: str, input_tokens: int, output_tokens: int,
+                      operation: str, accepted: set[str]) -> bool:
         try:
             reservation, claim = UUID(reservation_id), UUID(claim_id)
             if (reservation.int == 0 or claim.int == 0 or type(input_tokens) is not int or
@@ -120,23 +128,28 @@ class CloudConsumptionClient:
                 return False
         except (TypeError, ValueError, AttributeError):
             return False
-        connection = http.client.HTTPSConnection(self._host, self._port, context=self._context, timeout=self._timeout)
-        try:
-            path = f"/cloud/internal/v1/inference/quota/reservations/{reservation}/claims/{claim}/completion"
-            body = json.dumps({"inputTokens": input_tokens, "outputTokens": output_tokens}, separators=(",", ":")).encode("utf-8")
-            connection.request("POST", path, body=body, headers={"Cache-Control": "no-store", "Content-Type": "application/json"})
-            response = connection.getresponse()
-            if response.status != 200 or response.getheader("Content-Encoding") is not None:
+        path = f"/cloud/internal/v1/inference/quota/reservations/{reservation}/claims/{claim}/{operation}"
+        body = json.dumps({"inputTokens": input_tokens, "outputTokens": output_tokens}, separators=(",", ":")).encode("utf-8")
+        for _ in range(2):
+            connection = http.client.HTTPSConnection(self._host, self._port, context=self._context, timeout=self._timeout)
+            try:
+                connection.request("POST", path, body=body, headers={"Cache-Control": "no-store", "Content-Type": "application/json"})
+                response = connection.getresponse()
+                if response.status != 200 or response.getheader("Content-Encoding") is not None:
+                    return False
+                raw = response.read(4097)
+                if len(raw) > 4096:
+                    return False
+                value = json.loads(raw, object_pairs_hook=_unique_object)
+                return (isinstance(value, dict) and set(value) == {"status"} and
+                        isinstance(value["status"], str) and value["status"] in accepted)
+            except (OSError, http.client.HTTPException):
+                continue
+            except (ValueError, UnicodeError):
                 return False
-            raw = response.read(4097)
-            if len(raw) > 4096:
-                return False
-            value = json.loads(raw, object_pairs_hook=_unique_object)
-            return value in ({"status": "completed"}, {"status": "already_completed"})
-        except (OSError, http.client.HTTPException, ValueError, UnicodeError):
-            return False
-        finally:
-            connection.close()
+            finally:
+                connection.close()
+        return False
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:

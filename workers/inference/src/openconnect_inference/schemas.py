@@ -80,7 +80,7 @@ class CapabilityResponse(BaseModel):
     modelRevision: str | None = None
     modelLoaded: bool
     capabilities: list[str]
-    privacyMode: Literal["strict-local"] = "strict-local"
+    privacyMode: Literal["strict-local", "external-unverified"] = "strict-local"
 
 
 class TaskClaimRequest(BaseModel):

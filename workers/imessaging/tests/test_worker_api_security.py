@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import secrets
+import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
+import nats
+import pytest
 from fastapi.testclient import TestClient
+from nats.js.api import StorageType
+from nats.js.errors import NotFoundError
 from openconnect_worker_common.security.signing import sign_bytes
 from openconnect_worker_common.transport.nats import NatsSettings
 
@@ -20,11 +28,126 @@ from openconnect_imessaging.notifications.relay import (
     RelayTenantCredential,
 )
 from openconnect_imessaging.realtime.presence import PresenceStore
+from openconnect_imessaging.security.auth import EventDedupCache
 from openconnect_imessaging.transport.nats_transport import MessagingNatsTransport
 
 TEST_TOKEN = "imsg-worker-secret-token-0123456789"
 TEST_KEY_V1 = bytes.fromhex("11" * 32)
 TEST_KEY_V2 = bytes.fromhex("22" * 32)
+
+
+def test_nats_environment_and_connection_pass_credentials_without_url_interpolation(monkeypatch) -> None:
+    monkeypatch.setenv("OPENCONNECT_NATS_URL", "nats://broker:4222")
+    monkeypatch.setenv("OC_IMESSAGING_NATS_USER", "worker")
+    monkeypatch.setenv("OC_IMESSAGING_NATS_PASSWORD", "p@ss:word")
+    settings = Settings.from_environment()
+    assert settings.nats_url == "nats://broker:4222"
+    captured = {}
+
+    class FakeJetStream:
+        async def stream_info(self, name):
+            assert name == "OC_MESSAGING"
+            return SimpleNamespace(config=SimpleNamespace(storage=StorageType.FILE, subjects=["oc.v1.messaging.durable.>"]))
+
+    class FakeConnection:
+        is_connected = True
+
+        def jetstream(self):
+            return FakeJetStream()
+
+        async def drain(self):
+            pass
+
+    async def fake_connect(**kwargs):
+        captured.update(kwargs)
+        return FakeConnection()
+
+    monkeypatch.setattr(nats, "connect", fake_connect)
+    transport = MessagingNatsTransport(
+        NatsSettings(url=settings.nats_url), user=settings.nats_user, password=settings.nats_password
+    )
+
+    async def exercise():
+        await transport.connect()
+        assert transport.is_available
+        assert await transport.is_ready_async()
+        await transport.drain_and_close()
+        assert not transport.is_available
+
+    asyncio.run(exercise())
+    assert captured["servers"] == ["nats://broker:4222"]
+    assert captured["user"] == "worker"
+    assert captured["password"] == "p@ss:word"
+    assert captured["max_reconnect_attempts"] == -1
+    with pytest.raises(ValueError):
+        MessagingNatsTransport(NatsSettings(), user="worker")
+
+
+@pytest.mark.skipif(not os.getenv("OC_TEST_IMESSAGING_NATS_URL"), reason="disposable NATS server not configured")
+def test_real_nats_worker_readiness_live_fanout_and_durable_ack() -> None:
+    async def exercise():
+        url = os.environ["OC_TEST_IMESSAGING_NATS_URL"]
+        user = os.environ["OC_TEST_IMESSAGING_NATS_USER"]
+        password = os.environ["OC_TEST_IMESSAGING_NATS_PASSWORD"]
+        nc = await nats.connect(servers=[url], user=user, password=password)
+        js = nc.jetstream()
+        # The test server must be disposable and the stream absent; never replace an existing stream.
+        try:
+            await js.stream_info("OC_MESSAGING")
+        except NotFoundError:
+            pass
+        else:
+            await nc.close()
+            raise AssertionError("OC_MESSAGING already exists; use a disposable NATS server")
+        await js.add_stream(name="OC_MESSAGING", subjects=["oc.v1.messaging.durable.>"])
+        try:
+            subscription = await nc.subscribe("oc.v1.messaging.live.tenant-a.gw-1")
+            await nc.flush()
+            cfg = _enabled_settings(nats_required=True, nats_url=url, nats_user=user, nats_password=password)
+            with TestClient(create_app(settings=cfg)) as client:
+                deadline = time.monotonic() + 10
+                while client.get("/health/ready").status_code != 200 and time.monotonic() < deadline:
+                    await asyncio.sleep(0.05)
+                assert client.get("/health/ready").status_code == 200
+                body = _route_envelope(event_id="live-broker-event")
+                response = client.post("/internal/v1/execute", content=body, headers=_signed_headers(body))
+                assert response.json()["status"] == "accepted"
+                message = await subscription.next_msg(timeout=3)
+                assert json.loads(message.data)["eventId"] == "live-broker-event"
+                await js.delete_stream("OC_MESSAGING")
+                assert client.get("/health/ready").status_code == 503
+                assert client.get("/internal/v1/capabilities", headers={"Authorization": f"Bearer {TEST_TOKEN}"}).status_code == 503
+                await js.add_stream(name="OC_MESSAGING", subjects=["wrong.subject.>"])
+                assert client.get("/health/ready").status_code == 503
+                await js.delete_stream("OC_MESSAGING")
+                await js.add_stream(name="OC_MESSAGING", subjects=["oc.v1.messaging.durable.>"])
+                assert client.get("/health/ready").status_code == 200
+
+            transport = MessagingNatsTransport(NatsSettings(url=url), user=user, password=password)
+            await transport.connect()
+            await transport.publish_durable_async("tenant-a", "event", {"eventId": "durable-event"})
+            stored = await js.get_last_msg("OC_MESSAGING", "oc.v1.messaging.durable.tenant-a.event")
+            assert json.loads(stored.data)["eventId"] == "durable-event"
+            await transport.drain_and_close()
+        finally:
+            await js.delete_stream("OC_MESSAGING")
+            await nc.drain()
+
+    asyncio.run(exercise())
+
+
+def test_delivery_cache_preserves_active_claims_and_unexpired_completions_at_capacity() -> None:
+    now = [0.0]
+    cache = EventDedupCache(max_entries=2, clock=lambda: now[0])
+    assert cache.try_claim_target("tenant", "event-1", "gateway") == "claimed"
+    cache.mark_completed("tenant", "event-1", "gateway", ttl_seconds=10)
+    assert cache.try_claim_target("tenant", "event-2", "gateway", ttl_seconds=1) == "claimed"
+    now[0] = 2
+    assert cache.try_claim_target("tenant", "event-2", "gateway") == "in_flight"
+    assert cache.try_claim_target("tenant", "event-3", "gateway") == "capacity"
+    assert cache.try_claim_target("tenant", "event-1", "gateway") == "duplicate"
+    now[0] = 11
+    assert cache.try_claim_target("tenant", "event-3", "gateway") == "claimed"
 
 
 def _signed_headers(
@@ -163,7 +286,8 @@ def test_capabilities_advertises_fcm_only_when_configured_and_ready() -> None:
 
 
 def test_execute_rejects_bad_hmac_tampering_malformed_body_replay_and_expiry() -> None:
-    app = create_app(settings=_enabled_settings(max_body_bytes=4096))
+    transport = MessagingNatsTransport(NatsSettings(), allow_in_memory_queue=True)
+    app = create_app(settings=_enabled_settings(max_body_bytes=4096), transport=transport)
     client = TestClient(app)
 
     # Bad HMAC signature
@@ -250,7 +374,7 @@ def test_execute_rejects_bad_hmac_tampering_malformed_body_replay_and_expiry() -
 
 
 def test_route_deduplicates_duplicate_event_and_handles_queue_overflow() -> None:
-    transport = MessagingNatsTransport(NatsSettings(), max_queue_depth=1)
+    transport = MessagingNatsTransport(NatsSettings(), max_queue_depth=1, allow_in_memory_queue=True)
     app = create_app(settings=_enabled_settings(max_queue_depth=1), transport=transport)
     client = TestClient(app)
 
@@ -277,6 +401,39 @@ def test_route_deduplicates_duplicate_event_and_handles_queue_overflow() -> None
     queued = transport.drain_queued()
     assert len(queued) == 1
     assert queued[0].subject == "oc.v1.messaging.live.tenant-a.gw-1"
+
+
+def test_route_awaits_broker_and_retries_after_publish_failure() -> None:
+    class Broker:
+        is_connected = True
+        fail = True
+        published = 0
+        flushed = 0
+
+        async def publish(self, subject: str, payload: bytes) -> None:
+            if self.fail:
+                raise OSError("broker unavailable")
+            self.published += 1
+
+        async def flush(self, *, timeout: int) -> None:
+            self.flushed += 1
+
+    broker = Broker()
+    transport = MessagingNatsTransport(NatsSettings())
+    transport._nc = broker
+    transport._connected = True
+    client = TestClient(create_app(settings=_enabled_settings(), transport=transport))
+
+    first = _route_envelope(event_id="evt-retry")
+    response = client.post("/internal/v1/execute", content=first, headers=_signed_headers(first))
+    assert response.json()["status"] == "degraded"
+    assert response.json()["result"]["reasonCode"] == "broker_unavailable"
+
+    broker.fail = False
+    retry = _route_envelope(event_id="evt-retry")
+    response = client.post("/internal/v1/execute", content=retry, headers=_signed_headers(retry))
+    assert response.json()["status"] == "accepted"
+    assert (broker.published, broker.flushed) == (1, 1)
 
 
 def test_presence_ttl_and_per_device_isolation() -> None:

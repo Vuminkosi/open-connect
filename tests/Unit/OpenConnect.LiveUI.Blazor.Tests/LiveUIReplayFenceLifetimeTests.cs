@@ -18,6 +18,7 @@ public sealed class LiveUIReplayFenceLifetimeTests
             Assert.True(fence.TryBegin("session-long", correlationId, out var outcome));
             Assert.Equal(LiveUIReplayFenceOutcome.Allowed, outcome);
             fence.Complete("session-long", correlationId);
+            clock.Advance(TimeSpan.FromSeconds(1));
         }
 
         Assert.True(fence.TrackedCount <= 4096);
@@ -54,10 +55,55 @@ public sealed class LiveUIReplayFenceLifetimeTests
         Assert.False(fence.TryBegin("s1", Guid.NewGuid(), out var capOutcome));
         Assert.Equal(LiveUIReplayFenceOutcome.CapacityExceeded, capOutcome);
 
-        // Completing one frees capacity for the next fresh interaction.
+        // Completion retains replay protection until its tombstone expires.
         fence.Complete("s1", c1);
+        Assert.False(fence.TryBegin("s1", Guid.NewGuid(), out var stillFull));
+        Assert.Equal(LiveUIReplayFenceOutcome.CapacityExceeded, stillFull);
+        Assert.False(fence.TryBegin("s1", c1, out var duplicate));
+        Assert.Equal(LiveUIReplayFenceOutcome.Duplicate, duplicate);
+        clock.Advance(TimeSpan.FromMinutes(16));
         Assert.True(fence.TryBegin("s1", Guid.NewGuid(), out var allowed));
         Assert.Equal(LiveUIReplayFenceOutcome.Allowed, allowed);
+    }
+
+    [Fact]
+    public void CapacityRejection_IsSharedByProvidersAndFencedByConnectionGeneration()
+    {
+        var fence = new LiveUIInteractionReplayFence(TimeProvider.System, TimeSpan.FromMinutes(15), 1);
+        var circuit = new object();
+        var existing = Guid.NewGuid();
+        Assert.True(fence.TryBegin("s1", existing, circuit, 1, out _));
+        Assert.False(fence.TryBegin("s1", Guid.NewGuid(), circuit, 1, out var capacity));
+        Assert.Equal(LiveUIReplayFenceOutcome.CapacityExceeded, capacity);
+        Assert.False(fence.TryBegin("s1", existing, circuit, 1, out var duplicate));
+        Assert.Equal(LiveUIReplayFenceOutcome.Duplicate, duplicate);
+        fence.Complete("s1", existing);
+        Assert.Equal(1, fence.ClearSession("s1"));
+        Parallel.For(0, 32, _ =>
+        {
+            Assert.False(fence.TryBegin("s1", Guid.NewGuid(), circuit, 1, out var result));
+            Assert.Equal(LiveUIReplayFenceOutcome.CapacityExceeded, result);
+        });
+        Assert.True(fence.TryBegin("s1", Guid.NewGuid(), circuit, 2, out _));
+        Assert.False(fence.TryBegin("s1", Guid.NewGuid(), circuit, 1, out var stale));
+        Assert.Equal(LiveUIReplayFenceOutcome.Duplicate, stale);
+    }
+
+    [Fact]
+    public void ClearSession_DoesNotLetOldQueueEntriesRemoveReusedCorrelation()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
+        var fence = new LiveUIInteractionReplayFence(clock, TimeSpan.FromMinutes(15), maxEntries: 2);
+        var id = Guid.NewGuid();
+        Assert.True(fence.TryBegin("s1", id));
+        fence.Complete("s1", id);
+        Assert.Equal(1, fence.ClearSession("s1"));
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.True(fence.TryBegin("s1", id));
+        fence.Complete("s1", id);
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.False(fence.TryBegin("s1", id, out var outcome));
+        Assert.Equal(LiveUIReplayFenceOutcome.Duplicate, outcome);
     }
 
     private sealed class ManualClock(DateTimeOffset initial) : TimeProvider
