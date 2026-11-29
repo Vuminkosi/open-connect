@@ -74,6 +74,13 @@ def _unavailable() -> JSONResponse:
     return JSONResponse(status_code=503, content={"status": "unavailable"}, headers={"Cache-Control": "no-store"})
 
 
+def _runtime_provider_stats(runtime: object) -> dict[str, object] | None:
+    stats_fn = getattr(runtime, "provider_stats", None)
+    if callable(stats_fn):
+        return stats_fn()
+    return None
+
+
 @router.get("/internal/cloud/v1/inference/ready")
 async def ready(request: Request) -> JSONResponse:
     if not _authorized(request):
@@ -92,22 +99,61 @@ async def ready(request: Request) -> JSONResponse:
     deployment = await run_in_threadpool(client.ready_deployment)
     if deployment is None:
         return _unavailable()
-    from openconnect_inference.cloud_meta_runtime import MetaRuntime
-    if isinstance(runtime, MetaRuntime) and not await run_in_threadpool(runtime.ready):
+    ready_fn = getattr(runtime, "ready", None)
+    if callable(ready_fn) and not await run_in_threadpool(ready_fn):
         return _unavailable()
+    payload: dict[str, object] = {
+        "status": "ready",
+        "deploymentId": deployment,
+        "modelId": runtime.model_id,
+        "modelRevision": runtime.model_revision,
+        "modelDigest": runtime.model_digest,
+        "operations": ["chat"],
+        "activeExecutions": active_executions(),
+        "maxConcurrency": 1,
+    }
+    stats = _runtime_provider_stats(runtime)
+    if stats is not None:
+        payload["providers"] = stats
     return JSONResponse(
-        {
-            "status": "ready",
-            "deploymentId": deployment,
-            "modelId": runtime.model_id,
-            "modelRevision": runtime.model_revision,
-            "modelDigest": runtime.model_digest,
-            "operations": ["chat"],
-            "activeExecutions": active_executions(),
-            "maxConcurrency": 1,
-        },
+        payload,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/internal/cloud/v1/inference/providers/stats")
+async def provider_stats(request: Request) -> JSONResponse:
+    if not _authorized(request):
+        return JSONResponse(status_code=401, content={"status": "unauthorized"})
+    runtime = getattr(request.app.state, "cloud_inference_runtime", None)
+    if not cloud_enabled() or runtime is None:
+        return _unavailable()
+    stats = _runtime_provider_stats(runtime)
+    if stats is None:
+        provider_name = getattr(runtime, "provider_name", "local-gguf")
+        stats = {
+            "primaryProvider": provider_name,
+            "fallbackEnabled": False,
+            "fallbackProviders": [],
+            "fallbackActivations": 0,
+            "fallbackSuccesses": 0,
+            "fallbackFailures": 0,
+            "terminalDenials": 0,
+            "providers": {
+                provider_name: {
+                    "name": provider_name,
+                    "circuitState": "closed",
+                    "healthy": True,
+                    "failureRate": 0.0,
+                    "consecutiveFailures": 0,
+                    "totalRequests": 0,
+                    "totalSuccesses": 0,
+                    "totalFailures": 0,
+                    "lastError": None,
+                }
+            },
+        }
+    return JSONResponse(stats, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/internal/cloud/v1/inference/execute")
@@ -152,9 +198,24 @@ async def execute(request: Request) -> JSONResponse:
                 pass
         if result is None:
             return _unavailable()
-        if request.headers.getlist("x-openconnect-inference-response") != ["finish-reason-v1"]:
+        response_headers = {"Cache-Control": "no-store"}
+        executed_provider = result.get("executedProvider")
+        fallback_used = result.get("fallbackUsed")
+        if isinstance(executed_provider, str):
+            response_headers["X-OpenConnect-Executed-Provider"] = executed_provider
+        if isinstance(fallback_used, bool):
+            response_headers["X-OpenConnect-Fallback-Used"] = "true" if fallback_used else "false"
+
+        response_modes = request.headers.getlist("x-openconnect-inference-response")
+        if response_modes == ["finish-reason-v1"]:
+            # Strict finish-reason-v1 dispatchers allow only schemaVersion, requestId,
+            # modelId, output, usage, and finishReason in the JSON body.
+            result.pop("executedProvider", None)
+            result.pop("fallbackUsed", None)
+            result.pop("toolCalls", None)
+        elif response_modes != ["provider-meta-v1"]:
             result.pop("finishReason", None)
-        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        return JSONResponse(result, headers=response_headers)
     except Exception:
         cancel_event.set()
         return _unavailable()

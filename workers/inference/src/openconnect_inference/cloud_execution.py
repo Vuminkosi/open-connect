@@ -53,6 +53,9 @@ class _Message(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     role: Literal["system", "user", "assistant", "tool"]
     content: str = Field(max_length=32768)
+    tool_call_id: str | None = Field(default=None, max_length=256)
+    name: str | None = Field(default=None, max_length=256)
+    tool_calls: list[dict[str, object]] | None = Field(default=None, max_length=64)
 
 
 class _Input(BaseModel):
@@ -60,6 +63,9 @@ class _Input(BaseModel):
     messages: list[_Message] = Field(min_length=1, max_length=64)
     maxTokens: int = Field(ge=1, le=4096)
     stream: bool
+    tools: list[dict[str, object]] | None = Field(default=None, max_length=64)
+    tool_choice: str | dict[str, object] | None = None
+    response_format: dict[str, object] | None = None
 
 
 class _Payload(BaseModel):
@@ -78,6 +84,9 @@ class ProviderInferenceResult:
     input_tokens: int
     output_tokens: int
     finish_reason: str | None = None
+    tool_calls: tuple[dict[str, object], ...] | None = None
+    executed_provider: str | None = None
+    fallback_used: bool = False
 
 
 class ProviderUsageUnknown(RuntimeError):
@@ -123,6 +132,28 @@ def _decode(value: str) -> bytes:
 def _valid_id(value: str) -> bool:
     parsed = UUID(value)
     return parsed.int != 0 and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value) is not None
+
+
+def _invoke_prepare(
+    runtime: InferenceRuntime,
+    payload: _Payload,
+    *,
+    claim_id: str,
+    reservation_id: str,
+) -> PreparedInference:
+    """Call runtime.prepare with epoch identifiers when supported."""
+    try:
+        params = inspect.signature(runtime.prepare).parameters
+    except (TypeError, ValueError):
+        params = {}
+    kwargs: dict[str, object] = {}
+    if "claim_id" in params:
+        kwargs["claim_id"] = claim_id
+    if "reservation_id" in params:
+        kwargs["reservation_id"] = reservation_id
+    if kwargs:
+        return runtime.prepare(payload, **kwargs)  # type: ignore[call-arg]
+    return runtime.prepare(payload)
 
 
 def _invoke_generate(
@@ -193,7 +224,12 @@ def execute_claimed(
             return None
         if _is_aborted():
             return None
-        prepared = runtime.prepare(payload)
+        prepared = _invoke_prepare(
+            runtime,
+            payload,
+            claim_id=envelope.claimId,
+            reservation_id=envelope.reservationId,
+        )
         input_tokens = prepared.input_tokens
         if type(input_tokens) is not int or input_tokens < 0:
             return None
@@ -239,7 +275,13 @@ def execute_claimed(
             consumed_out = getattr(exc, "output_tokens", 0)
             if type(consumed_out) is not int or consumed_out < 0:
                 consumed_out = 0
-            if not isinstance(exc, ProviderUsageUnknown) and (_is_aborted() or type(exc).__name__ == "GenerationCancelled"):
+            ambiguous_provider_error = isinstance(exc, ProviderUsageUnknown) or type(exc).__name__ in (
+                "ProviderTransientError",
+                "ProviderAuthError",
+                "CloudPolicyDenied",
+                "CommittedToolActionError",
+            )
+            if not ambiguous_provider_error and (_is_aborted() or type(exc).__name__ == "GenerationCancelled"):
                 _settle_once(input_tokens, consumed_out)
             return None
 
@@ -262,16 +304,32 @@ def execute_claimed(
             return None
         if not _settle_once(actual_input_tokens, output_tokens):
             return None
-        if isinstance(generated, ProviderInferenceResult) and not output:
-            # Provider usage is real, but an empty completion is not an answer.
+        has_tool_calls = (
+            isinstance(generated, ProviderInferenceResult)
+            and bool(payload.input.tools)
+            and bool(generated.tool_calls)
+        )
+        if isinstance(generated, ProviderInferenceResult) and not output and not has_tool_calls:
+            # Provider usage is real, but an empty completion without tool calls is not an answer.
             return None
-        result = {"schemaVersion": "openconnect.cloud.inference.result/v1", "requestId": payload.requestId,
-                  "modelId": payload.modelId, "output": output,
-                  "usage": {"inputTokens": actual_input_tokens, "outputTokens": output_tokens}}
-        if isinstance(generated, ProviderInferenceResult) and generated.finish_reason is not None:
-            if generated.finish_reason not in ("stop", "length"):
-                return None
-            result["finishReason"] = generated.finish_reason
+        result: dict[str, object] = {
+            "schemaVersion": "openconnect.cloud.inference.result/v1",
+            "requestId": payload.requestId,
+            "modelId": payload.modelId,
+            "output": output,
+            "usage": {"inputTokens": actual_input_tokens, "outputTokens": output_tokens},
+        }
+        if isinstance(generated, ProviderInferenceResult):
+            if generated.finish_reason is not None:
+                allowed_reasons = ("stop", "length", "tool_calls") if has_tool_calls else ("stop", "length")
+                if generated.finish_reason not in allowed_reasons:
+                    return None
+                result["finishReason"] = generated.finish_reason
+            if has_tool_calls and generated.tool_calls is not None:
+                result["toolCalls"] = list(generated.tool_calls)
+            if generated.executed_provider is not None:
+                result["executedProvider"] = generated.executed_provider
+                result["fallbackUsed"] = generated.fallback_used
         return result
     except (ValueError, TypeError, UnicodeError, binascii.Error, ValidationError, RecursionError, AttributeError):
         return None

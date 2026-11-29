@@ -58,6 +58,8 @@ def _cloud_api_key() -> str | None:
             key_value = raw.decode("ascii").rstrip("\r\n")
         except (OSError, UnicodeError, ValueError):
             raise CloudConfigError("cloud inference key file is unavailable or invalid") from None
+    elif key_value is None:
+        key_value = os.environ.get("OpenConnect__ApiKey") or None
     if key_value is not None and (not key_value or any(char.isspace() or ord(char) < 33 or ord(char) > 126 for char in key_value)):
         raise CloudConfigError("cloud inference key configuration is invalid")
     return key_value
@@ -195,8 +197,13 @@ class Settings:
         # INFERENCE_CLOUD_URL is the deprecated alias (OC_ wins). Either set
         # means the cloud leg is configured. A configured URL without a key
         # from a secret mount fails closed at startup.
+        primary_url_raw = os.environ.get("OC_INFERENCE_API_BASE_URL")
+        if primary_url_raw is None:
+            alias_url = os.environ.get("OpenConnect__ApiUrl")
+            if alias_url is not None and alias_url.strip() != "":
+                primary_url_raw = alias_url
         cloud_url_raw = _resolve_with_default(
-            os.environ.get("OC_INFERENCE_API_BASE_URL"),
+            primary_url_raw,
             os.environ.get("INFERENCE_CLOUD_URL"),
             "INFERENCE_CLOUD_URL",
             "OC_INFERENCE_API_BASE_URL",
@@ -211,8 +218,13 @@ class Settings:
             )
         # Contributor tier requires explicit operator approval of the
         # contributor data-use terms (see contributor_gate_blocks).
+        primary_model_raw = os.environ.get("OC_INFERENCE_MODEL")
+        if primary_model_raw is None or primary_model_raw.strip() == "":
+            alias_model = os.environ.get("OpenConnect__ReasoningModel")
+            if alias_model is not None and alias_model.strip() != "":
+                primary_model_raw = alias_model
         model_id = _resolve_alias(
-            os.environ.get("OC_INFERENCE_MODEL"),
+            primary_model_raw,
             os.environ.get("INFERENCE_MODEL_ID"),
             "INFERENCE_MODEL_ID",
             "OC_INFERENCE_MODEL",
