@@ -57,6 +57,7 @@ COPY scripts/beta/bootstrap_meta_token.py /app/bootstrap/bootstrap_meta_token.py
 COPY scripts/beta/bootstrap_meta_key.py /app/bootstrap/bootstrap_meta_key.py
 COPY scripts/beta/bootstrap_pki.py /app/bootstrap/bootstrap_pki.py
 COPY scripts/beta/bootstrap_pki_exports.py /app/bootstrap/bootstrap_pki_exports.py
+COPY scripts/beta/bootstrap_pki_orchestrator.py /app/bootstrap/bootstrap_pki_orchestrator.py
 COPY scripts/beta/bootstrap_assets.py /app/bootstrap/bootstrap_assets.py
 COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py /app/bootstrap/scripts/
 COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml /app/bootstrap/infra/

@@ -162,13 +162,12 @@ def _pfx(state: Path, role: str, secret: bytes) -> tuple[bytes, bytes]:
 
 
 def publish(state: Path, output: Path, role: str, group: int = 10001, *,
-            validated: bool = False, password_key: Path | None = None) -> None:
+            password_key: Path | None = None) -> None:
     if role not in ROLES and role not in PFX_ROLES:
         raise ValueError("pki_export_path_invalid")
     if not output.is_absolute() or any(p.is_symlink() for p in (output, *output.parents)):
         raise ValueError("pki_export_path_invalid")
-    if not validated:
-        _validate(state)
+    _validate(state)
     if role in PFX_ROLES:
         if (password_key is None or password_key.is_symlink() or not password_key.is_file() or
                 password_key.stat().st_uid != 0 or password_key.stat().st_mode & 0o077):
