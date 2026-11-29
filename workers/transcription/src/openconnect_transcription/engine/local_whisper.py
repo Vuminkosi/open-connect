@@ -25,15 +25,17 @@ def load_model(cfg, device: str):
 def load_verified_model(cfg, device: str):
     """Load a verified local revision; never resolve a model ID over the network."""
     global _loaded_key, _loaded_model
-    if cfg.backend != "local-model" or cfg.fake_engine or not cfg.model_id or not cfg.model_revision:
+    local_model_id = getattr(cfg, "local_model_id", None) or cfg.model_id
+    local_model_revision = getattr(cfg, "local_model_revision", None) or cfg.model_revision
+    if cfg.backend != "local-model" or cfg.fake_engine or not local_model_id or not local_model_revision:
         return None
     try:
         manifest_path = Path(cfg.model_dir) / "model-manifest.json"
         if manifest_path.stat().st_size > 1_048_576:
             return None
         manifest = RuntimeModelManifest.model_validate_json(manifest_path.read_bytes())
-        if (manifest.workerKind != "transcription" or manifest.modelId != cfg.model_id or
-                manifest.immutableRevision != cfg.model_revision):
+        if (manifest.workerKind != "transcription" or manifest.modelId != local_model_id or
+                manifest.immutableRevision != local_model_revision):
             return None
         assets = {asset.relativePath for asset in manifest.assets}
         if not {"model.bin", "config.json", "tokenizer.json"}.issubset(assets):

@@ -162,6 +162,8 @@ class Settings:
     streaming_partial_cadence_ms: int = 400
     streaming_window_ms: int = 15_000
     local_fallback_enabled: bool = DEFAULT_LOCAL_FALLBACK_ENABLED
+    local_model_id: str | None = None
+    local_model_revision: str | None = None
     meta_proxy_token: str | None = None
     circuit_breaker_failure_threshold: int = 3
     circuit_breaker_recovery_seconds: float = 30.0
@@ -292,6 +294,8 @@ class Settings:
                 ),
             ),
             local_fallback_enabled=local_fallback_enabled,
+            local_model_id=os.environ.get("OC_TRANSCRIPTION_LOCAL_MODEL_ID") or None,
+            local_model_revision=os.environ.get("OC_TRANSCRIPTION_LOCAL_MODEL_REVISION") or None,
             meta_proxy_token=meta_proxy_token,
             circuit_breaker_failure_threshold=max(
                 1,

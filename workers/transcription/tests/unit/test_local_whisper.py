@@ -54,6 +54,15 @@ def test_verified_local_model_is_loaded_offline_and_transcribes(provisioned, mon
     assert len(calls) == 1
 
 
+def test_fallback_uses_its_own_verified_model_identity(provisioned, monkeypatch):
+    cfg, _ = provisioned
+    cfg = dataclasses.replace(cfg, model_id="muse-voice-transcribe-1.0", model_revision="meta-v1",
+                              local_model_id="local/whisper", local_model_revision="v1")
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda *args, **kwargs: object())
+    assert local_whisper.load_model(cfg, "cpu") is not None
+    assert local_whisper.load_model(dataclasses.replace(cfg, local_model_revision="wrong"), "cpu") is None
+
+
 @pytest.mark.parametrize("rate,channels", [(8000, 1), (16000, 2), (24000, 1), (48000, 2)])
 def test_audio_is_resampled_to_mono_16khz(rate, channels):
     class Model:
