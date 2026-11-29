@@ -1,7 +1,10 @@
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import sys
@@ -13,6 +16,54 @@ import bootstrap_pki_exports as exports
 
 @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "requires Linux root for ownership checks")
 class BootstrapPkiExportTests(unittest.TestCase):
+    def test_real_mtls_accepts_gateway_and_rejects_other_worker_health_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pki.initialize(root / "pki")
+            state = root / "pki/state"
+            for role in ("cloud-gateway", "inference", "liveui"):
+                exports.publish(state, root / role, role)
+            inference, gateway, liveui = (root / role / "current" for role in ("inference", "cloud-gateway", "liveui"))
+            server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server.load_cert_chain(inference / "server.crt", inference / "server.key")
+            server.load_verify_locations(inference / "gateway-client-ca.crt")
+            server.verify_mode = ssl.CERT_REQUIRED
+
+            def attempt(client_cert: Path, client_key: Path) -> bool:
+                listener = socket.socket()
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                listener.settimeout(5)
+                results = []
+
+                def serve():
+                    try:
+                        conn, _ = listener.accept()
+                        with conn, server.wrap_socket(conn, server_side=True) as secured:
+                            secured.sendall(b"accepted")
+                        results.append(True)
+                    except (ssl.SSLError, OSError):
+                        results.append(False)
+                    finally:
+                        listener.close()
+
+                thread = threading.Thread(target=serve)
+                thread.start()
+                context = ssl.create_default_context(cafile=str(gateway / "worker-server-ca.crt"))
+                context.load_cert_chain(client_cert, client_key)
+                try:
+                    with socket.create_connection(listener.getsockname(), timeout=5) as raw:
+                        with context.wrap_socket(raw, server_hostname="worker-inference") as secured:
+                            secured.recv(8)
+                except (ssl.SSLError, OSError):
+                    pass
+                thread.join(timeout=10)
+                self.assertFalse(thread.is_alive())
+                return results == [True]
+
+            self.assertTrue(attempt(gateway / "inference-client.crt", gateway / "inference-client.key"))
+            self.assertFalse(attempt(liveui / "health-client.crt", liveui / "health-client.key"))
+
     def test_pfx_certificates_are_stable_password_protected_and_distinct(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
