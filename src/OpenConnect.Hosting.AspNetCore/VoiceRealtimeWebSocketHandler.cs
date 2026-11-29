@@ -62,7 +62,7 @@ internal static class VoiceRealtimeWebSocketHandler
         }
 
         using var browser = await context.WebSockets.AcceptWebSocketAsync("openconnect.voice.v1").ConfigureAwait(false);
-        var egressDecision = VoiceAudioEgressPolicy.Evaluate(context.RequestServices);
+        var egressDecision = VoiceAudioEgressPolicy.Evaluate(context.RequestServices, new TenantId(tenant));
         if (!egressDecision.LiveTranscriptionAllowed)
         {
             await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, egressDecision.ErrorCode ?? ErrorCodes.CapabilityUnavailable, cancellationToken).ConfigureAwait(false);

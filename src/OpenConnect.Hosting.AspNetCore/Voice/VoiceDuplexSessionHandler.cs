@@ -1036,7 +1036,7 @@ internal static class VoiceDuplexSessionHandler
 
         private async Task<string> EnsureSttReadyAsync(CancellationToken ct)
         {
-            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices);
+            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices, _tenant);
             if (!egressDecision.LiveTranscriptionAllowed)
             {
                 return "disabled";
@@ -1081,7 +1081,7 @@ internal static class VoiceDuplexSessionHandler
 
         private async Task StartSttUtteranceAsync(string captureId, long speechEpoch, CancellationToken ct)
         {
-            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices);
+            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices, _tenant);
             if (!egressDecision.LiveTranscriptionAllowed)
             {
                 return;
