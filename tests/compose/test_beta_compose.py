@@ -435,6 +435,23 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_waf_is_published_with_rules_and_no_host_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        waf = json.loads(result.stdout)["services"]["waf"]
+        self.assertEqual("vuminkosimatibe/openconnect-waf:latest", waf["image"])
+        self.assertEqual("On", waf["environment"]["MODSEC_RULE_ENGINE"])
+        self.assertFalse(any(mount["type"] == "bind" for mount in waf.get("volumes", [])))
+        dockerfile = (ROOT / "infra/beta/Dockerfile.waf").read_text(encoding="utf-8")
+        self.assertIn("owasp/modsecurity-crs:", dockerfile)
+        self.assertIn("infra/beta/waf-crs-exclusions.conf", dockerfile)
+        self.assertIn("infra/beta/waf.conf", dockerfile)
+        workflow = (ROOT / ".github/workflows/docker_release.yml").read_text(encoding="utf-8")
+        self.assertIn("name: openconnect-waf, context: '.', dockerfile: infra/beta/Dockerfile.waf", workflow)
+
     def test_production_edge_and_worker_tls_use_packaged_configuration(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",

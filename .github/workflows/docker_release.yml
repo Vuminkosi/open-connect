@@ -112,6 +112,7 @@ jobs:
           - { name: openconnect-application-gateway, context: '.', dockerfile: site/OpenConnect.Docs.AssistantHost/Dockerfile }
           - { name: openconnect-docs, context: '.', dockerfile: site/OpenConnect.Docs/Dockerfile }
           - { name: openconnect-meta-egress, context: '.', dockerfile: infra/beta/Dockerfile.meta-egress }
+          - { name: openconnect-waf, context: '.', dockerfile: infra/beta/Dockerfile.waf }
           - { name: openconnect-beta-acceptance, context: '.', dockerfile: samples/workers/shared/OpenConnect.Samples.Workers.TestKit/Dockerfile }
     steps:
       - name: Check out source

@@ -139,7 +139,8 @@ services:
 
   waf:
     <<: *hardened-defaults
-    image: owasp/modsecurity-crs:4.11.0-nginx-alpine-202502070602@sha256:30cfe4e1285ebd127407cb844d812830e802eb83e1593a73ee613d6cfbeb1be7
+    image: vuminkosimatibe/openconnect-waf:latest
+    pull_policy: always
     user: "101:101"
     mem_limit: 256m
     cpus: 0.50
@@ -155,9 +156,6 @@ services:
       MODSEC_REQ_BODY_NOFILES_LIMIT: "262144"
       MODSEC_AUDIT_ENGINE: "RelevantOnly"
       MODSEC_AUDIT_LOG_PARTS: "AZ"
-    volumes:
-      - ./infra/beta/waf-crs-exclusions.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
-      - ./infra/beta/waf.conf:/etc/nginx/templates/conf.d/default.conf.template:ro
     depends_on:
       documentation-site:
         condition: service_healthy

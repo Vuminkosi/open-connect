@@ -1,0 +1,5 @@
+**
+!infra/
+!infra/beta/
+!infra/beta/waf-crs-exclusions.conf
+!infra/beta/waf.conf
