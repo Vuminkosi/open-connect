@@ -34,7 +34,11 @@ class _ApprovedRedirect(urllib.request.HTTPRedirectHandler):
 def download(target: Path, digest: str, *, model_id: str, revision: str, filename: str,
              license_accepted: bool, artifact_reviewed: bool, attempts: int = 3) -> None:
     """Fetch an approved immutable model, verify it, and atomically publish it."""
-    if (not license_accepted or not artifact_reviewed or not re.fullmatch(r"[0-9a-f]{64}", digest) or
+    if not license_accepted:
+        raise ValueError("liveui_model_license_not_accepted")
+    if not artifact_reviewed:
+        raise ValueError("liveui_model_artifact_not_reviewed")
+    if (not re.fullmatch(r"[0-9a-f]{64}", digest) or
             not re.fullmatch(r"[0-9a-f]{40}", revision) or
             not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", model_id) or
             not re.fullmatch(r"[A-Za-z0-9_.-]+\.gguf", filename) or

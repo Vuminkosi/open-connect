@@ -7,6 +7,23 @@ import app.provision_local as importer
 from app.provision_local import provision
 
 
+@pytest.mark.parametrize(
+    ("accepted", "reviewed", "reason"),
+    [(False, True, "liveui_model_license_not_accepted"),
+     (True, False, "liveui_model_artifact_not_reviewed")],
+)
+def test_download_requires_model_approvals_before_network(tmp_path, monkeypatch, accepted, reviewed, reason):
+    def unexpected_network(*args, **kwargs):
+        pytest.fail("network access before model approval")
+
+    monkeypatch.setattr(importer.urllib.request, "build_opener", unexpected_network)
+    with pytest.raises(ValueError, match=reason):
+        importer.download(tmp_path / "model.gguf", "a" * 64, model_id="owner/model",
+                          revision="b" * 40, filename="model.gguf",
+                          license_accepted=accepted, artifact_reviewed=reviewed)
+    assert not list(tmp_path.iterdir())
+
+
 def test_download_verifies_retries_recovers_and_reuses_cache(tmp_path, monkeypatch):
     target = tmp_path / "model.gguf"
     target.write_bytes(b"corrupt")
