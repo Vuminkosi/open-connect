@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "beta"))
 import bootstrap_pki_exports as exports
@@ -29,9 +30,11 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
             roles = (*exports.ROLES, *exports.PFX_ROLES)
             for role in roles:
                 (outputs / role).mkdir()
-            orchestrator.initialize(root / "secrets", root / "pki", outputs)
+            existing = {name: str(uuid.uuid4()) for name in ("inference", "liveui", "voice")}
+            orchestrator.initialize(root / "secrets", root / "pki", outputs, existing)
             revisions = {role: os.readlink(outputs / role / "current") for role in roles}
             password = (root / "secrets/state/secrets/certificate-password").read_bytes()
+            self.assertEqual(existing, orchestrator.bootstrap_deployment_bindings.initialize(root / "secrets"))
             for role in roles:
                 current = outputs / role / "current"
                 self.assertTrue(current.is_symlink())
