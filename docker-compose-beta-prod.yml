@@ -414,19 +414,21 @@ services:
     mem_limit: 256m
     cpus: 0.50
     pids_limit: 256
-    entrypoint: ["/bin/sh", "/etc/nats/nats-entrypoint.sh"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/infra/nats-entrypoint.sh"]
     environment:
       NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
       NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
       NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
       NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}
+      NATS_TEMPLATE_PATH: /bootstrap-assets/current/infra/nats.conf
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     volumes:
-      - ./infra/beta/nats.conf:/etc/nats/nats.template.conf:ro
-      - ./infra/beta/nats-entrypoint.sh:/etc/nats/nats-entrypoint.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_nats_data:/data
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       nats-volume-init:
         condition: service_completed_successfully
     networks:

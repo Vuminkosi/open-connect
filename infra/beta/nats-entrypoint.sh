@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-template=/etc/nats/nats.template.conf
-rendered=/tmp/nats.conf
+template="${NATS_TEMPLATE_PATH:-/etc/nats/nats.template.conf}"
+rendered="${NATS_RENDERED_CONFIG:-/tmp/nats.conf}"
 
 [ -r "$template" ] || {
   echo "nats-entrypoint: configuration template is not readable" >&2

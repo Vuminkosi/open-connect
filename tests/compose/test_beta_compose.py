@@ -435,6 +435,19 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_nats_uses_packaged_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        nats = json.loads(result.stdout)["services"]["nats"]
+        self.assertEqual("/bootstrap-assets/current/infra/nats.conf", nats["environment"]["NATS_TEMPLATE_PATH"])
+        self.assertIn("/bootstrap-assets/current/infra/nats-entrypoint.sh", nats["entrypoint"])
+        self.assertEqual("service_completed_successfully", nats["depends_on"]["bootstrap-assets-init"]["condition"])
+        mount = next(m for m in nats["volumes"] if m["target"] == "/bootstrap-assets")
+        self.assertTrue(mount["read_only"])
+
     def test_production_bootstrap_assets_supply_telemetry_and_initializers(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
