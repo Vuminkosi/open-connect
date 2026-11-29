@@ -92,7 +92,7 @@ class BootstrapStateTests(unittest.TestCase):
             env = dict(os.environ, OPENCONNECT_BOOTSTRAP_STATE_DIR=str(root))
             result = subprocess.run([sys.executable, str(MODULE)], env=env, capture_output=True, timeout=30)
             self.assertNotEqual(0, result.returncode)
-            self.assertEqual(b"bootstrap_state_unavailable", result.stderr.strip())
+            self.assertEqual(b"bootstrap_secret_missing", result.stderr.strip())
             self.assertNotIn(sentinel, result.stdout + result.stderr)
 
 

@@ -159,5 +159,12 @@ if __name__ == "__main__":
     try:
         initialize(Path(os.environ.get("OPENCONNECT_BOOTSTRAP_STATE_DIR", "/bootstrap")))
         print("bootstrap_state_ready")
+    except ValueError as exc:
+        code = str(exc)
+        if not re.fullmatch(r"bootstrap_[a-z_]{1,80}", code):
+            code = "bootstrap_state_invalid"
+        raise SystemExit(code) from None
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise SystemExit("bootstrap_state_io_unavailable") from None
     except Exception:
         raise SystemExit("bootstrap_state_unavailable") from None

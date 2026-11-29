@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -92,5 +93,12 @@ if __name__ == "__main__":
         publish(Path(os.environ.get("OPENCONNECT_BOOTSTRAP_ASSETS_SOURCE", "/app/bootstrap")),
                 Path(os.environ.get("OPENCONNECT_BOOTSTRAP_ASSETS_DIR", "/bootstrap-assets")))
         print("bootstrap_assets_ready")
+    except ValueError as exc:
+        code = str(exc)
+        if not re.fullmatch(r"bootstrap_[a-z_]{1,80}", code):
+            code = "bootstrap_assets_invalid"
+        raise SystemExit(code) from None
+    except OSError:
+        raise SystemExit("bootstrap_assets_io_unavailable") from None
     except Exception:
         raise SystemExit("bootstrap_assets_unavailable") from None

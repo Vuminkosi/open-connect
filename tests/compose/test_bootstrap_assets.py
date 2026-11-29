@@ -80,6 +80,20 @@ class BootstrapAssetsTests(unittest.TestCase):
             self.assertEqual(b"bootstrap_assets_ready", result.stdout.strip())
             self.assertNotIn(sentinel, result.stdout + result.stderr)
 
+    def test_entrypoint_reports_missing_asset_without_exposing_paths(self):
+        with tempfile.TemporaryDirectory(prefix="private-fixture-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            self.make_source(source)
+            (source / assets.ASSETS[0]).unlink()
+            env = dict(os.environ, OPENCONNECT_BOOTSTRAP_ASSETS_SOURCE=str(source),
+                       OPENCONNECT_BOOTSTRAP_ASSETS_DIR=str(root / "target"))
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "beta" / "bootstrap_assets.py")],
+                                    env=env, capture_output=True, timeout=30)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(b"bootstrap_asset_unavailable", result.stderr.strip())
+            self.assertNotIn(os.fsencode(directory), result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
