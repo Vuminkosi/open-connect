@@ -46,7 +46,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_INFERENCE_CERT_FILE: /run/openconnect-pki-cloud/current/inference-client.crt
   CLOUD_INFERENCE_KEY_FILE: /run/openconnect-pki-cloud/current/inference-client.key
   CLOUD_INFERENCE_TOKEN_FILE: /run/openconnect-cloud/inference-worker-token
-  CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
+  CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
   CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
   CLOUD_INFERENCE_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
@@ -67,7 +67,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_LIVEUI_CERT_FILE: /run/openconnect-pki-cloud/current/liveui-client.crt
   CLOUD_LIVEUI_KEY_FILE: /run/openconnect-pki-cloud/current/liveui-client.key
   CLOUD_LIVEUI_TOKEN_FILE: /run/openconnect-cloud/liveui-worker-token
-  CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
+  CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:-}
   CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
   CLOUD_LIVEUI_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
@@ -82,7 +82,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_VOICE_CERT_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.crt
   CLOUD_VOICE_KEY_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.key
   CLOUD_VOICE_TOKEN_FILE: /run/openconnect-cloud/kokoro-worker-token
-  CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+  CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
   CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
   CLOUD_VOICE_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
@@ -293,6 +293,7 @@ services:
       - oc_beta_pki_docs_server:/exports/docs-server
       - oc_beta_pki_host_privacy:/exports/host-privacy
       - oc_beta_pki_app_protection:/exports/app-data-protection
+      - oc_beta_pki_bindings:/exports/deployment-bindings
     depends_on:
       meta-token-init:
         condition: service_completed_successfully
@@ -395,37 +396,42 @@ services:
     image: vuminkosimatibe/openconnect-docs:latest
     pull_policy: always
     user: app
+    group_add: ["10001"]
     read_only: true
     mem_limit: 512m
     pids_limit: 128
     entrypoint: ["dotnet", "/app/OpenConnect.Docs.dll", "--bootstrap-beta-catalog"]
     environment:
+      OPENCONNECT_GENERATED_CONFIG: /run/openconnect-bindings/current/settings.json
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
       OC_BETA_CATALOG_MANIFEST_PATH: /config/catalog.json
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
-      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
+      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
       CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
       CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
       CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
       CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
       CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
-      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
+      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:-}
       CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
       CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
       CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
       CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
       CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
-      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
       CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
       CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
       OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
       OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
       OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
     volumes:
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
       - ${OC_BETA_CATALOG_MANIFEST_FILE:?OC_BETA_CATALOG_MANIFEST_FILE is required}:/config/catalog.json:ro
     depends_on:
+      pki-init:
+        condition: service_completed_successfully
       cloud-migrate:
         condition: service_completed_successfully
     networks:
@@ -869,9 +875,11 @@ services:
     pids_limit: 128
     environment:
       <<: *cloud-gateway-environment
+      OPENCONNECT_DEPLOYMENT_BINDINGS_FILE: /run/openconnect-bindings/current/settings.json
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
       - oc_beta_pki_cloud_gateway:/run/openconnect-pki-cloud:ro
       - ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}:/run/openconnect-cloud:ro
       - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
@@ -1391,6 +1399,7 @@ services:
     cpus: 0.75
     pids_limit: 128
     environment:
+      OPENCONNECT_DEPLOYMENT_BINDINGS_FILE: /run/openconnect-bindings/current/settings.json
       OC_ENVIRONMENT: Production
       OC_MODEL_CACHE_DIR: /models
       OC_MODEL_OFFLINE: "true"
@@ -1403,7 +1412,7 @@ services:
       KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
       OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:?OC_KOKORO_CLOUD_CONSUMPTION_ENABLED is required}
-      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
       OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
       OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki/current/authority-ca.crt
       OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-pki/current/authority-client.crt
@@ -1411,6 +1420,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
       - oc_beta_pki_voice:/run/openconnect-pki:ro
       - oc_beta_kokoro_models:/models:ro
     depends_on:
@@ -1663,3 +1673,4 @@ volumes:
   oc_beta_pki_docs_server:
   oc_beta_pki_host_privacy:
   oc_beta_pki_app_protection:
+  oc_beta_pki_bindings:

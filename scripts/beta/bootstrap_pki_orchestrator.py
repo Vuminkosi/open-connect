@@ -53,8 +53,12 @@ def _settings(state: Path, deployment_ids: dict[str, str], secret: bytes) -> dic
             "DataProtectionCertificatePasswordFile": "/run/openconnect-pki-app/current/password",
         },
     }}
+    bindings = {"CLOUD_INFERENCE_DEPLOYMENT_ID": deployment_ids["inference"],
+                "CLOUD_LIVEUI_DEPLOYMENT_ID": deployment_ids["liveui"],
+                "CLOUD_VOICE_DEPLOYMENT_ID": deployment_ids["voice"]}
     return {"docs-server": json.dumps(docs, sort_keys=True, separators=(",", ":")).encode("ascii"),
-            "app-data-protection": json.dumps(app, sort_keys=True, separators=(",", ":")).encode("ascii")}
+            "app-data-protection": json.dumps(app, sort_keys=True, separators=(",", ":")).encode("ascii"),
+            "deployment-bindings": json.dumps(bindings, sort_keys=True, separators=(",", ":")).encode("ascii")}
 
 
 def initialize(state_root: Path, pki_root: Path, exports_root: Path,
@@ -63,7 +67,7 @@ def initialize(state_root: Path, pki_root: Path, exports_root: Path,
     if (not exports_root.is_absolute() or not exports_root.is_dir() or
             any(p.is_symlink() for p in (exports_root, *exports_root.parents))):
         raise ValueError("pki_orchestration_path_invalid")
-    roles = (*bootstrap_pki_exports.ROLES, *bootstrap_pki_exports.PFX_ROLES)
+    roles = (*bootstrap_pki_exports.ROLES, *bootstrap_pki_exports.PFX_ROLES, *bootstrap_pki_exports.DATA_ROLES)
     for role in roles:
         output = exports_root / role
         if not output.is_dir() or output.is_symlink():

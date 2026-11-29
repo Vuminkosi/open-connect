@@ -30,7 +30,7 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
             root = Path(directory)
             outputs = root / "outputs"
             outputs.mkdir()
-            for role in (*exports.ROLES, *exports.PFX_ROLES):
+            for role in (*exports.ROLES, *exports.PFX_ROLES, *exports.DATA_ROLES):
                 (outputs / role).mkdir()
             with self.assertRaisesRegex(ValueError, "pki_existing_trust_import_required"):
                 orchestrator.initialize(root / "secrets", root / "pki", outputs,
@@ -43,7 +43,7 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
             root = Path(directory)
             outputs = root / "outputs"
             outputs.mkdir()
-            roles = (*exports.ROLES, *exports.PFX_ROLES)
+            roles = (*exports.ROLES, *exports.PFX_ROLES, *exports.DATA_ROLES)
             for role in roles:
                 (outputs / role).mkdir()
             existing = {name: str(uuid.uuid4()) for name in ("inference", "liveui", "voice")}
@@ -53,6 +53,10 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
             self.assertEqual(existing, orchestrator.bootstrap_deployment_bindings.initialize(root / "secrets"))
             docs = json.loads((outputs / "docs-server/current/settings.json").read_bytes())
             app = json.loads((outputs / "app-data-protection/current/settings.json").read_bytes())
+            bindings = json.loads((outputs / "deployment-bindings/current/settings.json").read_bytes())
+            self.assertEqual(existing["inference"], bindings["CLOUD_INFERENCE_DEPLOYMENT_ID"])
+            self.assertEqual(existing["liveui"], bindings["CLOUD_LIVEUI_DEPLOYMENT_ID"])
+            self.assertEqual(existing["voice"], bindings["CLOUD_VOICE_DEPLOYMENT_ID"])
             self.assertEqual((outputs / "docs-server/current/password").read_text(),
                              docs["Kestrel"]["Certificates"]["Default"]["Password"])
             self.assertEqual((outputs / "host-privacy/current/password").read_text(),

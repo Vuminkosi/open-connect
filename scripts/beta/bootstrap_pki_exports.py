@@ -82,6 +82,7 @@ PFX_ROLES = {
     "host-privacy": ("privacy-authority-client", "authority-client", "client.pfx"),
     "app-data-protection": ("data-protection", None, "certificate.pfx"),
 }
+DATA_ROLES = frozenset({"deployment-bindings"})
 
 
 def _regular_bytes(path: Path, maximum: int = 32768) -> bytes:
@@ -171,7 +172,7 @@ def _pfx(state: Path, role: str, secret: bytes) -> tuple[bytes, bytes]:
 
 def publish(state: Path, output: Path, role: str, group: int = 10001, *,
             password_key: Path | None = None, settings: bytes | None = None) -> None:
-    if role not in ROLES and role not in PFX_ROLES:
+    if role not in ROLES and role not in PFX_ROLES and role not in DATA_ROLES:
         raise ValueError("pki_export_path_invalid")
     if not output.is_absolute() or any(p.is_symlink() for p in (output, *output.parents)):
         raise ValueError("pki_export_path_invalid")
@@ -182,10 +183,12 @@ def publish(state: Path, output: Path, role: str, group: int = 10001, *,
             raise ValueError("pki_export_password_invalid")
         bundle, password = _pfx(state, role, _regular_bytes(password_key, 43))
         contents = {PFX_ROLES[role][2]: bundle, "password": password}
-    else:
+    elif role in ROLES:
         contents = {name: _regular_bytes(state / source) for name, source in ROLES[role].items()}
+    else:
+        contents = {}
     if settings is not None:
-        if role not in {"docs-server", "app-data-protection"} or not 0 < len(settings) <= 65536:
+        if role not in {"docs-server", "app-data-protection", *DATA_ROLES} or not 0 < len(settings) <= 65536:
             raise ValueError("pki_export_settings_invalid")
         try:
             if not isinstance(json.loads(settings), dict):
@@ -193,6 +196,8 @@ def publish(state: Path, output: Path, role: str, group: int = 10001, *,
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise ValueError("pki_export_settings_invalid") from None
         contents["settings.json"] = settings
+    if not contents:
+        raise ValueError("pki_export_settings_invalid")
     manifest = json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in contents.items()},
                           sort_keys=True, separators=(",", ":")).encode("ascii")
     revision = hashlib.sha256(manifest).hexdigest()

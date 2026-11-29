@@ -448,7 +448,7 @@ class BetaComposeTopologyTests(unittest.TestCase):
         targets = {mount["target"] for mount in init["volumes"]}
         self.assertIn("/bootstrap-pki", targets)
         roles = {"cloud-gateway", "inference", "liveui", "voice", "worker-tls", "worker-server-trust", "docs-worker",
-                 "app-worker", "docs-server", "host-privacy", "app-data-protection"}
+                 "app-worker", "docs-server", "host-privacy", "app-data-protection", "deployment-bindings"}
         self.assertTrue({"/exports/" + role for role in roles} <= targets)
         for name in ("cloud-gateway", "worker-inference", "worker-liveui", "worker-kokoro-cloud",
                      "worker-tls", "storage-init", "documentation-site", "application-gateway"):
@@ -473,6 +473,16 @@ class BetaComposeTopologyTests(unittest.TestCase):
                          services["documentation-site"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
         self.assertEqual("/run/openconnect-pki-app/current/settings.json",
                          services["application-gateway"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+        for name in ("cloud-gateway", "worker-kokoro-cloud", "catalog-init"):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-bindings")
+            self.assertTrue(mount["read_only"], name)
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["cloud-gateway"]["environment"]["OPENCONNECT_DEPLOYMENT_BINDINGS_FILE"])
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["worker-kokoro-cloud"]["environment"]["OPENCONNECT_DEPLOYMENT_BINDINGS_FILE"])
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["catalog-init"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
 
     def test_production_meta_key_is_delivered_only_to_provider_workers(self) -> None:
         result = subprocess.run(
