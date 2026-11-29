@@ -125,6 +125,7 @@ public sealed class RealtimeVoiceClientTests
             }
         });
 
+        await socket.ReceiveStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         // Trigger the writer fault.
         await session.SendAudioAsync(new byte[32]);
         await faultTriggered.Task.WaitAsync(TimeSpan.FromSeconds(2));
@@ -141,14 +142,23 @@ public sealed class RealtimeVoiceClientTests
 
         await Assert.ThrowsAsync<WebSocketException>(async () => await session.EndUtteranceAsync());
 
-        // ReadEventsAsync must also terminate cleanly rather than hanging forever.
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        // The reader reports the transport fault whether it started before or after the writer failed.
+        await Assert.ThrowsAsync<WebSocketException>(async () =>
             await readTask.WaitAsync(TimeSpan.FromSeconds(2)));
+
+        await Assert.ThrowsAsync<WebSocketException>(async () =>
+        {
+            await foreach (var _ in session.ReadEventsAsync())
+            {
+            }
+        });
     }
 
     private sealed class ControlledWebSocket(Func<ReadOnlyMemory<byte>, WebSocketMessageType, CancellationToken, Task> onSend) : WebSocket
     {
         private WebSocketState _state = WebSocketState.Open;
+
+        public TaskCompletionSource ReceiveStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override WebSocketCloseStatus? CloseStatus => null;
         public override string? CloseStatusDescription => null;
@@ -173,12 +183,14 @@ public sealed class RealtimeVoiceClientTests
 
         public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
         {
+            ReceiveStarted.TrySetResult();
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true);
         }
 
         public override async ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken)
         {
+            ReceiveStarted.TrySetResult();
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return new ValueWebSocketReceiveResult(0, WebSocketMessageType.Close, true);
         }

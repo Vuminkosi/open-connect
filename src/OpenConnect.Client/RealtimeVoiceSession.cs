@@ -130,7 +130,15 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
             ValueWebSocketReceiveResult result;
             do
             {
-                result = await _socket.ReceiveAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+                try
+                {
+                    result = await _socket.ReceiveAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    ThrowIfTransportFaulted();
+                    throw;
+                }
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     yield break;
@@ -182,6 +190,8 @@ public sealed class RealtimeVoiceSession : IRealtimeVoiceSession
                 yield return controlEvent;
             }
         }
+
+        ThrowIfTransportFaulted();
     }
 
     /// <inheritdoc />
