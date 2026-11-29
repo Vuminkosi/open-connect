@@ -222,7 +222,12 @@ services:
     cpus: 0.25
     pids_limit: 64
     volumes:
-      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+      - type: bind
+        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
+        target: /run/openconnect-meta/proxy-token
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - beta-meta-private
       - beta-egress
@@ -1072,7 +1077,12 @@ services:
       - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
       - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
       - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+      - type: bind
+        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
+        target: /run/openconnect-meta/proxy-token
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       meta-egress:
         condition: service_healthy
@@ -1182,7 +1192,12 @@ services:
     volumes:
       - oc_beta_transcription_models:/models:ro
       - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+      - type: bind
+        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
+        target: /run/openconnect-meta/proxy-token
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       meta-egress:
         condition: service_healthy
