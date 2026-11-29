@@ -59,6 +59,7 @@ COPY scripts/beta/bootstrap_postgres.py /app/bootstrap/bootstrap_postgres.py
 COPY scripts/beta/bootstrap_nats.py /app/bootstrap/bootstrap_nats.py
 COPY scripts/beta/bootstrap_minio_root.py /app/bootstrap/bootstrap_minio_root.py
 COPY scripts/beta/bootstrap_minio_app.py /app/bootstrap/bootstrap_minio_app.py
+COPY scripts/beta/bootstrap_worker_secrets.py /app/bootstrap/bootstrap_worker_secrets.py
 COPY scripts/beta/bootstrap_meta_key.py /app/bootstrap/bootstrap_meta_key.py
 COPY scripts/beta/bootstrap_pki.py /app/bootstrap/bootstrap_pki.py
 COPY scripts/beta/bootstrap_pki_exports.py /app/bootstrap/bootstrap_pki_exports.py
@@ -66,7 +67,7 @@ COPY scripts/beta/bootstrap_pki_orchestrator.py /app/bootstrap/bootstrap_pki_orc
 COPY scripts/beta/meta_defaults.py /app/bootstrap/meta_defaults.py
 COPY scripts/beta/bootstrap_catalog_manifest.py /app/bootstrap/bootstrap_catalog_manifest.py
 COPY scripts/beta/bootstrap_assets.py /app/bootstrap/bootstrap_assets.py
-COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py /app/bootstrap/scripts/
+COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py scripts/beta/worker_secrets_exec.py /app/bootstrap/scripts/
 COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/worker-tls-production.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml infra/beta/meta-provider-contract.json /app/bootstrap/infra/
 COPY workers/document-intelligence/config/clamd.conf workers/document-intelligence/config/beta.json /app/bootstrap/document/
 COPY --chown=app:app site/OpenConnect.Docs/entrypoint.sh /app/entrypoint.sh

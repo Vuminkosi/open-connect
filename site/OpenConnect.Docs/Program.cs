@@ -17,6 +17,10 @@ var builder = WebApplication.CreateBuilder(args);
 GeneratedBootstrapConfiguration.Add(builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
 OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
     Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "ConnectionStrings:CloudControlPlane");
+OpenConnect.Bootstrap.WorkerSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_SCAN_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_SIGNING_KEY_FILE"));
 
 var validateBetaAll = args.Contains("--validate-beta-all", StringComparer.OrdinalIgnoreCase);
 var validateBetaCatalog = validateBetaAll || args.Contains("--validate-beta-catalog", StringComparer.OrdinalIgnoreCase);

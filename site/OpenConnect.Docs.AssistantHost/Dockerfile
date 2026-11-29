@@ -9,6 +9,7 @@ COPY site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs site/OpenCon
 COPY site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/MinioSecretConfiguration.cs site/OpenConnect.Docs/Cloud/MinioSecretConfiguration.cs
+COPY site/OpenConnect.Docs/Cloud/WorkerSecretConfiguration.cs site/OpenConnect.Docs/Cloud/WorkerSecretConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs
 COPY site/OpenConnect.Docs/Content/ site/OpenConnect.Docs/Content/
 COPY site/OpenConnect.Docs.AssistantHost/ site/OpenConnect.Docs.AssistantHost/

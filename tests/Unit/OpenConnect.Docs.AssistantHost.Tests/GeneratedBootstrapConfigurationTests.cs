@@ -9,6 +9,28 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class GeneratedBootstrapConfigurationTests
 {
     [Fact]
+    public void WorkerSecretsLoadFromFilesIntoTheCorrectConsumerSettings()
+    {
+        var token = Path.GetTempFileName();
+        var scanner = Path.GetTempFileName();
+        var signing = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(token, "worker-token-12345");
+            File.WriteAllText(scanner, "scanner-token-12345");
+            File.WriteAllText(signing, new string('a', 64));
+            var config = new ConfigurationManager();
+            WorkerSecretConfiguration.Add(config, token, scanner, signing);
+            Assert.Equal("worker-token-12345", config["OPENCONNECT_WORKER_TOKEN"]);
+            Assert.Equal("scanner-token-12345", config["OpenConnect:SecurityWorker:BearerToken"]);
+            Assert.Equal(new string('a', 64), config["OPENCONNECT_WORKER_SIGNING_KEY"]);
+            File.WriteAllText(signing, "invalid-signing-key");
+            Assert.Throws<InvalidOperationException>(() => WorkerSecretConfiguration.Add(config, token, scanner, signing));
+        }
+        finally { File.Delete(token); File.Delete(scanner); File.Delete(signing); }
+    }
+
+    [Fact]
     public void MinioIdentityIsLoadedOnlyFromBothProtectedFiles()
     {
         var access = Path.GetTempFileName();
