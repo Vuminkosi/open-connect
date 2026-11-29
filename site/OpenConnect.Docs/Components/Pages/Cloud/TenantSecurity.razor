@@ -47,8 +47,8 @@
     <label for="security-to">Through date (UTC)</label><input id="security-to" type="date" value="@_toDate" @onchange="e => _toDate = e.Value?.ToString()" disabled="@(!_interactive || _loading)" />
     <button class="button" type="button" disabled="@(!_interactive || _loading)" @onclick="ApplyDatesAsync">Apply dates</button>
 </div>
-@if (_loading) { <p role="status">Loading security observations…</p> }
-else if (_status is not null) { <p role="status">@_status</p> }
+@if (_loading) { <div class="fw-status-banner fw-banner-loading" role="status">Loading security observations and firewall telemetry…</div> }
+else if (_status is not null) { <div class="fw-status-banner fw-banner-alert" role="status">@_status</div> }
 else if (_page is not null)
 {
     @if (_trafficStats is not null)
@@ -273,7 +273,19 @@ else if (_page is not null)
                         <dt>Observed at (UTC)</dt><dd>@observation.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</dd>
                         <dt>Application ID</dt><dd><code>@observation.ApplicationId</code></dd>
                         <dt>Request ID</dt><dd><code>@observation.RequestId</code></dd>
-                        <dt>Trace ID</dt><dd><code>@observation.TraceId</code></dd>
+                        <dt>Trace ID</dt>
+                        <dd>
+                            @if (!string.IsNullOrWhiteSpace(observation.TraceId))
+                            {
+                                <button type="button" class="fw-trace-link" disabled="@(!_interactive || _traceLoading)" @onclick="() => LoadTraceAsync(observation.TraceId)">
+                                    <code>@observation.TraceId</code> (inspect trace)
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="fw-muted">Not recorded</span>
+                            }
+                        </dd>
                         <dt>Cloud action</dt><dd>@ActionLabel(observation.Outcome)</dd>
                         <dt>Detected categories</dt>
                         <dd>
@@ -311,7 +323,19 @@ else if (_page is not null)
                         <dt>Observed at (UTC)</dt><dd>@item.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</dd>
                         <dt>Application ID</dt><dd><code>@item.ApplicationId</code></dd>
                         <dt>Request ID</dt><dd><code>@item.RequestId</code></dd>
-                        <dt>Trace ID</dt><dd><code>@item.TraceId</code></dd>
+                        <dt>Trace ID</dt>
+                        <dd>
+                            @if (!string.IsNullOrWhiteSpace(item.TraceId))
+                            {
+                                <button type="button" class="fw-trace-link" disabled="@(!_interactive || _traceLoading)" @onclick="() => LoadTraceAsync(item.TraceId)">
+                                    <code>@item.TraceId</code> (inspect trace)
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="fw-muted">Not recorded</span>
+                            }
+                        </dd>
                         <dt>Action</dt><dd>@(item.Outcome == "allowed" ? "Allowed by the privacy check; execution is not confirmed." : "Content was blocked at this boundary.")</dd>
                         <dt>Detected categories</dt><dd>
                             @if (item.Categories.Count == 0) { <span>None recorded.</span> }
@@ -342,7 +366,19 @@ else if (_page is not null)
                         <dt>Observed at (UTC)</dt><dd>@item.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</dd>
                         <dt>Application ID</dt><dd><code>@item.ApplicationId</code></dd>
                         <dt>Request ID</dt><dd><code>@item.RequestId</code></dd>
-                        <dt>Trace ID</dt><dd><code>@item.TraceId</code></dd>
+                        <dt>Trace ID</dt>
+                        <dd>
+                            @if (!string.IsNullOrWhiteSpace(item.TraceId))
+                            {
+                                <button type="button" class="fw-trace-link" disabled="@(!_interactive || _traceLoading)" @onclick="() => LoadTraceAsync(item.TraceId)">
+                                    <code>@item.TraceId</code> (inspect trace)
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="fw-muted">Not recorded</span>
+                            }
+                        </dd>
                         <dt>Action</dt><dd>@(item.Outcome == "allowed" ? "Allowed by the privacy check; execution is not confirmed." : "Content was blocked at this boundary.")</dd>
                         <dt>Detected categories</dt><dd>
                             @if (item.Categories.Count == 0) { <span>None recorded.</span> }
@@ -452,6 +488,7 @@ else if (_page is not null)
 @code {
     private const int PageSize = 20;
     [Parameter] public Guid TenantId { get; set; }
+    [SupplyParameterFromQuery(Name = "traceId")] public string? InitialTraceId { get; set; }
     private CloudPrivacyObservationPage? _page;
     private CloudPrivacyStatistics? _statistics;
     private CloudHostPrivacyObservationPage? _hostPage;
@@ -495,12 +532,14 @@ else if (_page is not null)
         AuthenticationStateProvider.AuthenticationStateChanged -= OnAuthenticationStateChanged;
     }
 
-    protected override Task OnParametersSetAsync()
+    protected override async Task OnParametersSetAsync()
     {
         _fromDate = _toDate = null; _from = _to = null;
         _history.Clear(); _history.Add(null); _pageIndex = 0;
         _hostHistory.Clear(); _hostHistory.Add(null); _hostPageIndex = 0;
-        return LoadAsync(null, 0);
+        await LoadAsync(null, 0);
+        if (!string.IsNullOrWhiteSpace(InitialTraceId) && _page is not null)
+            await LoadTraceAsync(InitialTraceId);
     }
 
     protected override void OnAfterRender(bool firstRender) { if (firstRender) { _interactive = true; StateHasChanged(); } }
