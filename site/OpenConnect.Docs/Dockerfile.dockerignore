@@ -123,3 +123,5 @@ site/OpenConnect.Docs/generated/
 !scripts/beta/bootstrap_outbox.py
 
 !scripts/beta/bootstrap_public_certificate.py
+
+!scripts/beta/bootstrap_acme.py

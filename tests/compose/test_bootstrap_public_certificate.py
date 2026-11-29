@@ -71,6 +71,14 @@ class PublicCertificatePublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "public_certificate_output_invalid"):
             self.publish()
 
+    def test_existing_public_certificate_can_be_imported(self):
+        legacy = self.root / "legacy"
+        legacy.mkdir()
+        (legacy / "server.crt").write_bytes((self.live / "fullchain.pem").read_bytes())
+        (legacy / "server.key").write_bytes((self.live / "privkey.pem").read_bytes())
+        public_certificate.publish(legacy, self.output, self.host, ca_bundle=self.ca, group=os.getgid(), imported=True)
+        self.assertTrue((self.output / "current/server.key").is_file())
+
     def test_mismatched_private_key_is_rejected(self):
         self._run("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048",
                   "-out", str(self.live / "privkey.pem"))

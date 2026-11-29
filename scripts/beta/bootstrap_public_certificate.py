@@ -36,13 +36,15 @@ def _read_bounded(path: Path, root: Path, maximum: int) -> bytes:
 
 
 def publish(source: Path, output: Path, hostname: str, *, ca_bundle: Path = Path("/etc/ssl/certs/ca-certificates.crt"),
-            group: int = 101) -> None:
+            group: int = 101, imported: bool = False) -> None:
     if not HOST.fullmatch(hostname) or not source.is_absolute() or not output.is_absolute():
         raise ValueError("public_certificate_configuration_invalid")
     if any(path.is_symlink() for path in (source, *source.parents, output, *output.parents)):
         raise ValueError("public_certificate_configuration_invalid")
-    certificate = _read_bounded(source / "live" / hostname / "fullchain.pem", source, 131072)
-    private_key = _read_bounded(source / "live" / hostname / "privkey.pem", source, 32768)
+    cert_path = source / "server.crt" if imported else source / "live" / hostname / "fullchain.pem"
+    key_path = source / "server.key" if imported else source / "live" / hostname / "privkey.pem"
+    certificate = _read_bounded(cert_path, source, 131072)
+    private_key = _read_bounded(key_path, source, 32768)
     output.mkdir(mode=0o750, parents=True, exist_ok=True)
     if not output.is_dir() or output.stat().st_uid != 0:
         raise ValueError("public_certificate_output_invalid")
