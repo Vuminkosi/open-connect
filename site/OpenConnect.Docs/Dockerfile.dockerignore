@@ -117,3 +117,5 @@ site/OpenConnect.Docs/generated/
 **/*.p12
 **/*.pem
 **/*.key
+
+!scripts/beta/freshclam-entrypoint.sh

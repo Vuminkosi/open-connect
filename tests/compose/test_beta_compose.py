@@ -870,9 +870,35 @@ class BetaComposeTopologyTests(unittest.TestCase):
             self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
             mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
             self.assertTrue(mount["read_only"])
-        self.assertIn("/bootstrap-assets/current/scripts/provision_clamav.py", services["clamav-database-init"]["entrypoint"])
+        self.assertIn("/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", services["clamav-database-init"]["entrypoint"])
+        self.assertEqual({"beta-clamav-private"}, set(services["clamav-database-init"]["networks"]))
+        self.assertEqual({"beta-clamav-private", "beta-egress"}, set(services["clamav-egress"]["networks"]))
+        self.assertEqual("clamav", services["clamav-egress"]["environment"]["OC_EGRESS_TARGET"])
+        self.assertTrue(all(mount["type"] != "bind" for mount in services["clamav-database-init"]["volumes"]))
+        self.assertEqual("none", services["clamav"]["network_mode"])
+        self.assertEqual("service_healthy", services["clamav-refresh"]["depends_on"]["clamav"]["condition"])
         self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["entrypoint"])
         self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["healthcheck"]["test"])
+
+    def test_production_clamav_offline_override_requires_existing_read_only_files(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "-f", str(ROOT / "docker-compose-beta-offline-clamav.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        importer = services["clamav-database-init"]
+        self.assertEqual("none", importer["network_mode"])
+        self.assertNotIn("clamav-egress", importer["depends_on"])
+        self.assertIn("/bootstrap-assets/current/scripts/provision_clamav.py", importer["entrypoint"])
+        for target in ("/source", "/config/signatures.json"):
+            mount = next(m for m in importer["volumes"] if m["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        self.assertNotIn("clamav-refresh", services)
+        self.assertNotIn("clamav-egress", services)
 
     def test_meta_proxy_token_binds_never_create_host_paths(self) -> None:
         for compose in (COMPOSE_FILE,):

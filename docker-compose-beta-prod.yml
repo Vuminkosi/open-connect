@@ -410,6 +410,33 @@ services:
       timeout: 5s
       retries: 5
 
+  clamav-egress:
+    <<: *hardened-defaults
+    image: vuminkosimatibe/openconnect-meta-egress:latest
+    pull_policy: always
+    user: "1000:1000"
+    group_add: ["10001"]
+    environment:
+      OC_META_EGRESS_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
+      OC_EGRESS_TARGET: clamav
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    volumes:
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+    networks:
+      - beta-clamav-private
+      - beta-egress
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   # ===========================================================================
   # 2. Core Stateful Infrastructure (PostgreSQL, NATS JetStream, MinIO, ClamAV)
   # ===========================================================================
@@ -928,23 +955,53 @@ services:
 
   clamav-database-init:
     <<: *oneshot-defaults
-    image: python:3.12-slim
+    image: clamav/clamav:1.4_base@sha256:21622d96b8a7080af7974d99ca60a9e061eff5ff831ed6986d00953fc19ff67f
     user: "100:101"
-    mem_limit: 256m
+    group_add: ["10001"]
+    mem_limit: 2g
     pids_limit: 64
-    network_mode: none
     read_only: true
-    entrypoint: ["python", "/bootstrap-assets/current/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", "initialize"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
-      - ${OC_BETA_CLAMAV_SOURCE_DIR:?OC_BETA_CLAMAV_SOURCE_DIR is required}:/source:ro
-      - ${OC_BETA_CLAMAV_MANIFEST_FILE:?OC_BETA_CLAMAV_MANIFEST_FILE is required}:/config/signatures.json:ro
-      - oc_beta_clamav_database:/database
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+      - oc_beta_clamav_database:/var/lib/clamav
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
       document-volume-init:
         condition: service_completed_successfully
+      document-model-init:
+        condition: service_completed_successfully
+      clamav-egress:
+        condition: service_healthy
+    networks:
+      - beta-clamav-private
+
+  clamav-refresh:
+    <<: *hardened-defaults
+    image: clamav/clamav:1.4_base@sha256:21622d96b8a7080af7974d99ca60a9e061eff5ff831ed6986d00953fc19ff67f
+    user: "100:101"
+    group_add: ["10001"]
+    mem_limit: 2g
+    pids_limit: 64
+    read_only: true
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", "refresh"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+      - oc_beta_clamav_database:/var/lib/clamav
+    depends_on:
+      clamav:
+        condition: service_healthy
+      clamav-egress:
+        condition: service_healthy
+    networks:
+      - beta-clamav-private
 
   clamav:
     <<: *hardened-defaults
@@ -2004,6 +2061,9 @@ networks:
         - subnet: ${OC_BETA_PRIVATE_SUBNET:?OC_BETA_PRIVATE_SUBNET is required}
           ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:?OC_BETA_PRIVATE_DYNAMIC_RANGE is required}
   beta-meta-private:
+    driver: bridge
+    internal: true
+  beta-clamav-private:
     driver: bridge
     internal: true
   beta-egress:
