@@ -41,7 +41,12 @@ public static class OpenConnectEfServiceCollectionExtensions
         services.TryAddScoped<ITaskLifecycleStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
         services.TryAddScoped<OpenConnect.Abstractions.IEventJournal, EfEventJournal<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.IOutboxStore, EfOutboxStore<TContext>>();
-        services.TryAddScoped<IClaimedOutboxDispatcher, ClaimedOutboxDispatcher<TContext>>();
+        // A persistence-only host can write outbox rows without running a dispatch worker.
+        // Resolving the dispatcher still requires a publisher before any rows can be claimed.
+        services.TryAddScoped<IClaimedOutboxDispatcher>(provider => new ClaimedOutboxDispatcher<TContext>(
+            provider.GetRequiredService<TContext>(),
+            provider.GetRequiredService<IOptions<OpenConnectEfOptions>>(),
+            provider.GetRequiredService<ICommittedOutboxPublisher>()));
         services.TryAddScoped<ISessionStore, EfSessionStore<TContext>>();
         services.TryAddScoped<ILeaseStore, EfLeaseStore<TContext>>();
         services.TryAddScoped<IApprovalStore, EfApprovalStore<TContext>>();

@@ -21,6 +21,7 @@ public static class MessagingHostingServiceCollectionExtensions
         services.TryAddSingleton<IMessagingWebSocketTicketService, InMemoryMessagingWebSocketTicketService>();
         services.TryAddSingleton<MessagingRealtimeHub>();
         services.TryAddSingleton<IMessagingRealtimeHub>(sp => sp.GetRequiredService<MessagingRealtimeHub>());
+        services.TryAddSingleton<InMemorySessionStore>();
         services.TryAddSingleton<IMessagingVoiceAdmissionBroker, DefaultMessagingVoiceAdmissionBroker>();
         services.TryAddSingleton<IMessagingAttachmentReservationStore, InMemoryMessagingAttachmentReservationStore>();
         services.TryAddSingleton<IMessagingKeyPackageRateLimiter, InMemoryMessagingKeyPackageRateLimiter>();
