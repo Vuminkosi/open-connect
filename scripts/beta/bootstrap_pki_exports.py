@@ -62,6 +62,9 @@ ROLES = {
         "ca.crt": "authorities/worker-server/ca.crt",
         "client-ca.crt": "authorities/worker-tls-client/ca.crt",
     },
+    "worker-server-trust": {
+        "ca.crt": "authorities/worker-server/ca.crt",
+    },
     "docs-worker": {
         "client.crt": "identities/docs-worker-client/tls.crt",
         "client.key": "identities/docs-worker-client/tls.key",

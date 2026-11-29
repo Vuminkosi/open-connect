@@ -70,6 +70,7 @@ cloud/gateway/*.test.mjs
 !infra/beta/waf.conf
 !infra/beta/waf-crs-exclusions.conf
 !infra/beta/worker-tls.conf
+!infra/beta/worker-tls-production.conf
 !infra/beta/nats.conf
 !infra/beta/nats-entrypoint.sh
 !infra/beta/otel-collector.yaml

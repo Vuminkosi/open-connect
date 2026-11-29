@@ -61,7 +61,7 @@ COPY scripts/beta/bootstrap_pki_exports.py /app/bootstrap/bootstrap_pki_exports.
 COPY scripts/beta/bootstrap_pki_orchestrator.py /app/bootstrap/bootstrap_pki_orchestrator.py
 COPY scripts/beta/bootstrap_assets.py /app/bootstrap/bootstrap_assets.py
 COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py /app/bootstrap/scripts/
-COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml /app/bootstrap/infra/
+COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/worker-tls-production.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml /app/bootstrap/infra/
 COPY workers/document-intelligence/config/clamd.conf workers/document-intelligence/config/beta.json /app/bootstrap/document/
 COPY --chown=app:app site/OpenConnect.Docs/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh

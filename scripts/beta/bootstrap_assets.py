@@ -15,7 +15,7 @@ from bootstrap_state import _lock, _sync_directory
 ASSETS = (
     "scripts/bootstrap.sh", "scripts/edge-entrypoint.sh", "scripts/provision_clamav.py",
     "infra/edge.conf", "infra/waf.conf", "infra/waf-crs-exclusions.conf",
-    "infra/worker-tls.conf", "infra/nats.conf", "infra/nats-entrypoint.sh",
+    "infra/worker-tls.conf", "infra/worker-tls-production.conf", "infra/nats.conf", "infra/nats-entrypoint.sh",
     "infra/otel-collector.yaml", "document/clamd.conf", "document/beta.json",
 )
 

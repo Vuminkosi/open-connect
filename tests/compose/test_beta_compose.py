@@ -435,6 +435,45 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_pki_is_scoped_to_each_service(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        init = services["pki-init"]
+        self.assertEqual("none", init["network_mode"])
+        self.assertEqual("service_completed_successfully", init["depends_on"]["meta-token-init"]["condition"])
+        targets = {mount["target"] for mount in init["volumes"]}
+        self.assertIn("/bootstrap-pki", targets)
+        roles = {"cloud-gateway", "inference", "liveui", "voice", "worker-tls", "worker-server-trust", "docs-worker",
+                 "app-worker", "docs-server", "host-privacy", "app-data-protection"}
+        self.assertTrue({"/exports/" + role for role in roles} <= targets)
+        for name in ("cloud-gateway", "worker-inference", "worker-liveui", "worker-kokoro-cloud",
+                     "worker-tls", "storage-init", "documentation-site", "application-gateway"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["pki-init"]["condition"])
+            self.assertFalse(any(mount["target"] == "/bootstrap-pki" for mount in service.get("volumes", [])))
+            pki_volumes = [mount for mount in service["volumes"] if "pki_" in mount["source"]]
+            self.assertTrue(pki_volumes, name)
+            self.assertTrue(all(mount["read_only"] for mount in pki_volumes), name)
+        cloud = services["cloud-gateway"]["environment"]
+        self.assertNotEqual(cloud["CLOUD_INFERENCE_CERT_FILE"], cloud["CLOUD_LIVEUI_CERT_FILE"])
+        self.assertNotEqual(cloud["CLOUD_INFERENCE_CERT_FILE"], cloud["CLOUD_AUTHORITY_CERT_FILE"])
+        for name in ("worker-inference", "worker-liveui", "worker-kokoro-cloud"):
+            env = services[name]["environment"]
+            self.assertEqual("/run/openconnect-pki/current/authority-ca.crt", env["OPENCONNECT_CLOUD_AUTHORITY_CA_FILE"])
+            self.assertEqual("/run/openconnect-pki/current/authority-client.crt", env["OPENCONNECT_CLOUD_WORKER_CERT_FILE"])
+            self.assertEqual("/run/openconnect-pki/current/authority-client.key", env["OPENCONNECT_CLOUD_WORKER_KEY_FILE"])
+        storage = services["storage-init"]
+        trust = next(mount for mount in storage["volumes"] if mount["target"] == "/run/worker-tls")
+        self.assertTrue(trust["source"].endswith("oc_beta_pki_worker_trust"))
+        self.assertEqual("/run/openconnect-pki-docs/current/settings.json",
+                         services["documentation-site"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+        self.assertEqual("/run/openconnect-pki-app/current/settings.json",
+                         services["application-gateway"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+
     def test_production_meta_key_is_delivered_only_to_provider_workers(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
@@ -484,7 +523,11 @@ class BetaComposeTopologyTests(unittest.TestCase):
         edge, proxy = services["edge"], services["worker-tls"]
         self.assertEqual("/bootstrap-assets/current/infra/edge.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
         self.assertIn("/bootstrap-assets/current/scripts/edge-entrypoint.sh", edge["entrypoint"])
-        self.assertIn("/bootstrap-assets/current/infra/worker-tls.conf", proxy["command"])
+        self.assertIn("/bootstrap-assets/current/infra/worker-tls-production.conf", proxy["command"])
+        standard = (ROOT / "infra/beta/worker-tls.conf").read_text(encoding="utf-8")
+        production = (ROOT / "infra/beta/worker-tls-production.conf").read_text(encoding="utf-8")
+        self.assertEqual(standard, production.replace("/run/worker-tls/current/", "/run/worker-tls/"))
+        self.assertIn("ssl_verify_client on;", production)
         for name, service in (("edge", edge), ("worker-tls", proxy)):
             self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
             mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")

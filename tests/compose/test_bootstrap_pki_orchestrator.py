@@ -25,6 +25,19 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
             self.assertFalse((root / "secrets").exists())
             self.assertFalse((root / "pki").exists())
 
+    def test_existing_pins_without_pki_are_never_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outputs = root / "outputs"
+            outputs.mkdir()
+            for role in (*exports.ROLES, *exports.PFX_ROLES):
+                (outputs / role).mkdir()
+            with self.assertRaisesRegex(ValueError, "pki_existing_trust_import_required"):
+                orchestrator.initialize(root / "secrets", root / "pki", outputs,
+                                        existing_pins={"gateway-authority-client": "a" * 64})
+            self.assertFalse((root / "pki").exists())
+            self.assertFalse((root / "secrets").exists())
+
     def test_initializes_all_volumes_and_preserves_existing_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -44,6 +57,8 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
                              docs["Kestrel"]["Certificates"]["Default"]["Password"])
             self.assertEqual((outputs / "host-privacy/current/password").read_text(),
                              app["OpenConnect"]["CloudPrivacy"]["CertificatePassword"])
+            for trust in ("GatewayTrust", "WorkerTrust", "HostPrivacyTrust"):
+                self.assertIs(docs["OpenConnect"]["Cloud"][trust]["Enabled"], True)
             worker_entries = docs["OpenConnect"]["Cloud"]["WorkerTrust"]["Certificates"]
             self.assertEqual([existing[name] for name in ("inference", "liveui", "voice")],
                              [entry["DeploymentId"] for entry in worker_entries])
@@ -52,13 +67,26 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
                 der = subprocess.run(["openssl", "x509", "-in", str(cert), "-outform", "DER"],
                                      capture_output=True, check=True).stdout
                 self.assertEqual(hashlib.sha256(der).hexdigest(), entry["ClientCertificateSha256"])
+            for section, identity in (("GatewayTrust", "gateway-authority-client"),
+                                      ("HostPrivacyTrust", "privacy-authority-client")):
+                cert = root / "pki/state/identities" / identity / "tls.crt"
+                der = subprocess.run(["openssl", "x509", "-in", str(cert), "-outform", "DER"],
+                                     capture_output=True, check=True).stdout
+                self.assertEqual([hashlib.sha256(der).hexdigest()],
+                                 docs["OpenConnect"]["Cloud"][section]["ClientCertificateSha256"])
             for role in roles:
                 current = outputs / role / "current"
                 self.assertTrue(current.is_symlink())
                 self.assertNotIn("ca.key", {path.name for path in current.iterdir()})
-            orchestrator.initialize(root / "secrets", root / "pki", outputs)
+            gateway_pin = docs["OpenConnect"]["Cloud"]["GatewayTrust"]["ClientCertificateSha256"][0]
+            orchestrator.initialize(root / "secrets", root / "pki", outputs,
+                                    existing_pins={"gateway-authority-client": gateway_pin})
             self.assertEqual(revisions, {role: os.readlink(outputs / role / "current") for role in roles})
             self.assertEqual(password, (root / "secrets/state/secrets/certificate-password").read_bytes())
+            with self.assertRaisesRegex(ValueError, "pki_existing_pin_conflict"):
+                orchestrator.initialize(root / "secrets", root / "pki", outputs,
+                                        existing_pins={"gateway-authority-client": "a" * 64})
+            self.assertEqual(revisions, {role: os.readlink(outputs / role / "current") for role in roles})
 
 
 if __name__ == "__main__":
