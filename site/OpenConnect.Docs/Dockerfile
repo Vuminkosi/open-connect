@@ -56,6 +56,7 @@ COPY --from=build --chown=app:app /out-assistant/ /app/assistant/
 COPY --chown=app:app cloud/gateway/*.mjs /app/gateway/
 COPY scripts/beta/bootstrap_state.py /app/bootstrap/bootstrap_state.py
 COPY scripts/beta/bootstrap_outbox.py /app/bootstrap/bootstrap_outbox.py
+COPY scripts/beta/bootstrap_public_certificate.py /app/bootstrap/bootstrap_public_certificate.py
 COPY scripts/beta/bootstrap_deployment_bindings.py /app/bootstrap/bootstrap_deployment_bindings.py
 COPY scripts/beta/bootstrap_meta_token.py /app/bootstrap/bootstrap_meta_token.py
 COPY scripts/beta/bootstrap_postgres.py /app/bootstrap/bootstrap_postgres.py

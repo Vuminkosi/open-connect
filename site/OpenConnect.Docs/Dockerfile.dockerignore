@@ -121,3 +121,5 @@ site/OpenConnect.Docs/generated/
 !scripts/beta/freshclam-entrypoint.sh
 
 !scripts/beta/bootstrap_outbox.py
+
+!scripts/beta/bootstrap_public_certificate.py
