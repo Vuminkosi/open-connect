@@ -21,7 +21,10 @@ export function createMetaEgressProxy({ token, dial = () => net.connect({ host: 
     server.headersTimeout = 5000;
     server.requestTimeout = 10000;
     server.on('connect', (request, client, head) => {
-        const reject = status => { client.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
+        const reject = status => {
+            const challenge = status.startsWith('407 ') ? 'Proxy-Authenticate: Basic realm="OpenConnect Meta Relay"\r\n' : '';
+            client.end(`HTTP/1.1 ${status}\r\n${challenge}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+        };
         const credentials = request.rawHeaders.filter((_, index) => index % 2 === 0 && request.rawHeaders[index].toLowerCase() === 'proxy-authorization');
         const supplied = Buffer.from(request.headers['proxy-authorization'] ?? '');
         if (credentials.length !== 1 || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {

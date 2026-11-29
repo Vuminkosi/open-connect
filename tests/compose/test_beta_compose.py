@@ -436,8 +436,12 @@ def build_clean_subprocess_env() -> dict[str, str]:
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
     def test_production_application_identity_uses_persistent_secret_volume(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_APP_KEY_CERT_DIR", None)
+        env_file = self._tmp_path / "generated-app-identity.env"
+        write_env_file(env_file, values)
         result = subprocess.run(
-            ["docker", "compose", "--env-file", str(self._env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
              "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
             capture_output=True, text=True, check=True,
         )
@@ -453,6 +457,12 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("/run/openconnect-app-identity/identity-signing-key",
                          application["environment"]["OpenConnect__Assistant__Identity__SigningKeyFile"])
         self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-app-identity")["read_only"])
+        self.assertEqual("/run/openconnect-meta-api/api-key", application["environment"]["OpenConnect__Assistant__Model__ApiKeyFile"])
+        self.assertEqual("http://meta-egress:8080", application["environment"]["OPENCONNECT_META_PROXY_URL"])
+        self.assertEqual("true", str(application["environment"]["OPENCONNECT_META_PROXY_REQUIRED"]).lower())
+        self.assertEqual("/run/openconnect-meta-token/proxy-token", application["environment"]["OPENCONNECT_META_PROXY_TOKEN_FILE"])
+        self.assertEqual({"beta-private", "beta-meta-private"}, set(application["networks"]))
+        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-meta-api")["read_only"])
 
     def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
         values = dict(self._env_values)

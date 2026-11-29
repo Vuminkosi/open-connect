@@ -33,6 +33,7 @@ test('Meta egress relay requires a secret and forbids unapproved destinations', 
         ]) {
             const result = await connect(proxy.address().port, target, credential);
             assert.equal(result.response.statusCode, status);
+            if (status === 407) assert.match(result.response.headers['proxy-authenticate'], /^Basic realm=/);
             result.socket.destroy();
         }
         assert.equal(dials, 0);

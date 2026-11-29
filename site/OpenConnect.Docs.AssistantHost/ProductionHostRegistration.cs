@@ -179,6 +179,8 @@ internal static class ProductionHostRegistration
             }
         });
         builder.Services.AddSingleton(reasoningConfig);
+        builder.Services.AddSingleton(_ => new MetaProxyTransport(config, reasoningConfig.Endpoint,
+            required: config.GetValue<bool>("OPENCONNECT_META_PROXY_REQUIRED")));
         builder.Services.AddSingleton(voicePipelineConfig);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
         builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 64; options.MaxRetainedTasks = 4096; });
@@ -188,10 +190,11 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-        builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(
+        builder.Services.AddSingleton<IChatClient>(services => new ChatClient(
             reasoningConfig.ModelId,
             new ApiKeyCredential(reasoningConfig.ApiKey),
-            new OpenAIClientOptions { Endpoint = reasoningConfig.Endpoint }).AsIChatClient());
+            new OpenAIClientOptions { Endpoint = reasoningConfig.Endpoint,
+                Transport = new System.ClientModel.Primitives.HttpClientPipelineTransport(services.GetRequiredService<MetaProxyTransport>().Client) }).AsIChatClient());
         builder.Services.AddOpenConnectLiveUIHostExecution();
     }
 
