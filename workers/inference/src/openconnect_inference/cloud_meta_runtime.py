@@ -330,6 +330,10 @@ class MetaRuntime:
     def prepare(self, payload: _Payload, *, allow_stream: bool = False) -> MetaPrepared:
         if payload.modelId != self.model_id or (payload.input.stream and not allow_stream):
             raise ValueError("unsupported Meta request")
+        # The provider currently accepts only auto when a tool choice is supplied.
+        # Do not weaken a required or named choice by silently converting it to auto.
+        if payload.input.tool_choice is not None and payload.input.tool_choice != "auto":
+            raise ValueError("unsupported Meta tool choice")
         return MetaPrepared(
             payload,
             self._url,

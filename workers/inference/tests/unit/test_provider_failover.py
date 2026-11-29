@@ -118,6 +118,15 @@ def test_meta_ambiguous_failure_does_not_retry_or_switch_provider(monkeypatch, s
     assert calls == ["meta"]
 
 
+@pytest.mark.parametrize("choice", ["required", "none", {"type": "function", "function": {"name": "add"}}])
+def test_meta_rejects_unsupported_tool_choice_before_claim_consumption(choice):
+    payload = _payload(tool_choice=choice, tools=[{"type": "function", "function": {"name": "add"}}])
+    client = _StubClient()
+    result = execute_claimed(_envelope(payload), runtime=_meta_runtime(), client=client)
+    assert result is None
+    assert client.calls == []
+
+
 def test_meta_streaming_sse_deltas_with_cancellation_and_deadline(monkeypatch):
     sse_lines = [
         b'data: {"model":"muse-spark-1.3-contributor","choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n',
