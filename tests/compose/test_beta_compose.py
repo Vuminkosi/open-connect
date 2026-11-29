@@ -435,6 +435,30 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_release_renderer_produces_valid_digest_pinned_compose(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("render_release_bundle", ROOT / "scripts/beta/render_release_bundle.py")
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+        source = (ROOT / "docker-compose-beta-prod.yml").read_text(encoding="utf-8")
+        names = {match.group(2) for match in renderer.IMAGE.finditer(source)}
+        revision = "a" * 40
+        records = [{"name": name, "digest": "sha256:" + hashlib.sha256(name.encode()).hexdigest(),
+                    "revision": revision, "version": "1.2.9"} for name in names]
+        rendered, metadata = renderer.render(source, records, revision)
+        compose_file = self._tmp_path / "pinned-release.yml"
+        compose_file.write_text(rendered, encoding="utf-8")
+        result = subprocess.run(["docker", "compose", "--env-file", str(self._env_file), "-f", str(compose_file),
+                                 "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+                                capture_output=True, text=True, check=True)
+        services = json.loads(result.stdout)["services"]
+        for name, service in services.items():
+            image = service.get("image", "")
+            if "vuminkosimatibe/openconnect-" in image:
+                self.assertRegex(image, r"^docker\.io/vuminkosimatibe/openconnect-[a-z0-9-]+:1\.2\.9@sha256:[0-9a-f]{64}$", name)
+        self.assertEqual(names, set(metadata["images"]))
+
     def test_production_pki_is_scoped_to_each_service(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
