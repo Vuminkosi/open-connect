@@ -8,7 +8,7 @@ public sealed class CloudExternalInferencePrivacyEvidence(IDbContextFactory<Clou
         byte[] fingerprint, string outcome, string traceId, CancellationToken cancellationToken)
     {
         if (identity.TenantId == Guid.Empty || identity.ApplicationId == Guid.Empty || requestId == Guid.Empty ||
-            modelId != CloudExternalInferenceApprovals.MetaModel || !CloudRequestFingerprint.IsValidKeyId(fingerprintKeyId) ||
+            !CloudExternalInferenceApprovals.IsMetaModel(modelId) || !CloudRequestFingerprint.IsValidKeyId(fingerprintKeyId) ||
             fingerprint is not { Length: 32 } || outcome is not ("allowed" or "privacy_blocked" or "detector_unavailable") ||
             traceId.Length != 32 || traceId.Any(c => c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')))
             throw new ArgumentException("Invalid external inference privacy observation.");

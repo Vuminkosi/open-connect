@@ -56,7 +56,7 @@ public sealed class EfCloudInferenceAccessStore(IDbContextFactory<CloudControlPl
         if (!CloudRequestFingerprint.IsValidKeyId(reservation.FingerprintKeyId) || reservation.RequestFingerprint is not { Length: 32 } ||
             !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db, identity.TenantId, identity.ApplicationId, reservation.RequestId,
                 reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return false;
-        if (modelId == CloudExternalInferenceApprovals.MetaModel && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
+        if (CloudExternalInferenceApprovals.IsMetaModel(modelId) && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
                 identity.TenantId, identity.ApplicationId, reservation.RequestId, modelId, reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return false;
         await transaction.CommitAsync(cancellationToken);
         return true;

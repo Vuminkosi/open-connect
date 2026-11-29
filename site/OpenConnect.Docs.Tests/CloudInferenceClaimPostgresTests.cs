@@ -235,60 +235,60 @@ public sealed class CloudInferenceClaimPostgresTests
             await using (var db = await factory.CreateDbContextAsync())
             {
                 db.WorkerDeployments.Add(new CloudWorkerDeployment { Id = metaId, CapabilityId = "inference.chat", EndpointReference = metaReference,
-                    Transport = "https-mtls", Region = "region-a", ContractVersion = CloudExternalInferenceApprovals.MetaContract, ModelId = CloudExternalInferenceApprovals.MetaModel,
+                    Transport = "https-mtls", Region = "region-a", ContractVersion = CloudExternalInferenceApprovals.MetaContract, ModelId = CloudExternalInferenceApprovals.MetaContributorModel,
                     ModelRevision = "revision-1", ModelDigest = "sha256:" + new string('a', 64), ImageDigest = "sha256:" + new string('b', 64),
                     Enabled = true, ConcurrencyLimit = 2 });
                 await db.SaveChangesAsync();
             }
-            Assert.Equal("succeeded", (await policies.PutAsync(owner, tenant.Id, ["registry/model-a", CloudExternalInferenceApprovals.MetaModel], 5, default)).Status);
+            Assert.Equal("succeeded", (await policies.PutAsync(owner, tenant.Id, ["registry/model-a", CloudExternalInferenceApprovals.MetaContributorModel], 5, default)).Status);
             var metaReservation = await Reserve();
             Task<CloudExecutionClaimResult> ClaimMeta() => claims.ClaimAsync(credential, tenant.Id, app.Id, metaReservation, "inference.chat", "key",
-                new byte[32], null, default, workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+                new byte[32], null, default, workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaContributorModel, inferenceDeployment: metaMatch);
             Assert.Equal("unavailable", (await ClaimMeta()).Status);
             var approvals = new CloudExternalInferenceApprovals(factory, TimeProvider.System);
             Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
-                CloudExternalInferenceApprovals.MetaModel, true, 0, default)).Status);
+                CloudExternalInferenceApprovals.MetaContributorModel, true, 0, default)).Status);
             Assert.Equal("unavailable", (await ClaimMeta()).Status);
             Guid metaRequest;
             await using (var db = await factory.CreateDbContextAsync()) metaRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == metaReservation)).RequestId;
             var externalEvidence = new CloudExternalInferencePrivacyEvidence(factory, TimeProvider.System);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", Enumerable.Repeat((byte)1, 32).ToArray(), "allowed", new string('a', 32), default);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", Enumerable.Repeat((byte)1, 32).ToArray(), "allowed", new string('a', 32), default);
             Assert.Equal("unavailable", (await ClaimMeta()).Status);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "privacy_blocked", new string('a', 32), default);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "privacy_blocked", new string('a', 32), default);
             Assert.Equal("unavailable", (await ClaimMeta()).Status);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "allowed", new string('a', 32), default);
             await privacyEvidence.AppendAsync(machine, metaRequest, "key", new byte[32], "allowed", new string('b', 32), default);
             Assert.Equal("unavailable", (await ClaimMeta()).Status);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('b', 32), default);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "allowed", new string('b', 32), default);
             var metaClaim = await ClaimMeta();
             Assert.Equal("claimed", metaClaim.Status);
             Assert.True(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId!.Value, default));
             Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
-                CloudExternalInferenceApprovals.MetaModel, false, 1, default)).Status);
+                CloudExternalInferenceApprovals.MetaContributorModel, false, 1, default)).Status);
             Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
             Assert.Equal("unavailable", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
             Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
-                CloudExternalInferenceApprovals.MetaModel, true, 2, default)).Status);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "privacy_blocked", new string('b', 32), default);
+                CloudExternalInferenceApprovals.MetaContributorModel, true, 2, default)).Status);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "privacy_blocked", new string('b', 32), default);
             Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
             Assert.Equal("unavailable", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
-            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('b', 32), default);
+            await externalEvidence.AppendAsync(machine, metaRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "allowed", new string('b', 32), default);
             Assert.Equal("consumed", (await consumption.ConsumeAsync(metaReservation, metaClaim.ClaimId.Value, metaId, new byte[32], default)).Status);
             if (Environment.GetEnvironmentVariable("OC_RUN_PYTHON_BOUNDARY_TESTS") == "1")
             {
                 var executionReservation = await Reserve();
                 Guid executionRequest;
                 await using (var db = await factory.CreateDbContextAsync()) executionRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == executionReservation)).RequestId;
-                await externalEvidence.AppendAsync(machine, executionRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+                await externalEvidence.AppendAsync(machine, executionRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "allowed", new string('a', 32), default);
                 var payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     schemaVersion = "openconnect.cloud.inference.worker/v1", requestId = executionRequest,
-                    modelId = CloudExternalInferenceApprovals.MetaModel,
+                    modelId = CloudExternalInferenceApprovals.MetaContributorModel,
                     input = new { messages = new[] { new { role = "user", content = "fixture" } }, maxTokens = 4, stream = false }
                 });
                 var proof = HMACSHA256.HashData(new byte[32], payload);
                 var executionClaim = await claims.ClaimAsync(credential, tenant.Id, app.Id, executionReservation, "inference.chat", "key", new byte[32], null, default,
-                    workerPayloadFingerprint: proof, inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+                    workerPayloadFingerprint: proof, inferenceModelId: CloudExternalInferenceApprovals.MetaContributorModel, inferenceDeployment: metaMatch);
                 Assert.Equal("claimed", executionClaim.Status);
                 await VerifyPythonExecutionEndpointAsync(factory, executionReservation, executionClaim.ClaimId!.Value, metaId, payload);
                 await using var executionDb = await factory.CreateDbContextAsync();
@@ -298,13 +298,13 @@ public sealed class CloudInferenceClaimPostgresTests
             var unknownReservation = await Reserve();
             Guid unknownRequest;
             await using (var db = await factory.CreateDbContextAsync()) unknownRequest = (await db.QuotaReservations.SingleAsync(x => x.Id == unknownReservation)).RequestId;
-            await externalEvidence.AppendAsync(machine, unknownRequest, CloudExternalInferenceApprovals.MetaModel, "key", new byte[32], "allowed", new string('a', 32), default);
+            await externalEvidence.AppendAsync(machine, unknownRequest, CloudExternalInferenceApprovals.MetaContributorModel, "key", new byte[32], "allowed", new string('a', 32), default);
             var unknownClaim = await claims.ClaimAsync(credential, tenant.Id, app.Id, unknownReservation, "inference.chat", "key", new byte[32], null, default,
-                workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaModel, inferenceDeployment: metaMatch);
+                workerPayloadFingerprint: new byte[32], inferenceModelId: CloudExternalInferenceApprovals.MetaContributorModel, inferenceDeployment: metaMatch);
             Assert.Equal("claimed", unknownClaim.Status);
             Assert.Equal("consumed", (await consumption.ConsumeAsync(unknownReservation, unknownClaim.ClaimId!.Value, metaId, new byte[32], default)).Status);
             Assert.Equal("succeeded", (await approvals.PutAsync(owner, tenant.Id, app.Id, CloudExternalInferenceApprovals.MetaProvider,
-                CloudExternalInferenceApprovals.MetaModel, false, 3, default)).Status);
+                CloudExternalInferenceApprovals.MetaContributorModel, false, 3, default)).Status);
             Assert.False(await access.IsClaimAllowedAsync(machine, metaReservation, metaClaim.ClaimId.Value, default));
             var observation = new CloudInferenceTokenObservation(factory);
             Assert.Equal("unavailable", await observation.ObserveAsync(metaReservation, metaClaim.ClaimId.Value, Guid.NewGuid(), new(2, 1), default));

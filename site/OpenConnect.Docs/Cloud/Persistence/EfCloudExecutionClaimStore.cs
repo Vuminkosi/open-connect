@@ -52,7 +52,7 @@ public sealed class EfCloudExecutionClaimStore(IDbContextFactory<CloudControlPla
         if (await db.ExecutionClaims.AnyAsync(x => x.ReservationId == reservationId, cancellationToken)) return new("already_claimed");
         if (capabilityId == "inference.chat" && !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db,
                 tenantId, applicationId, reservation.RequestId, fingerprintKeyId, fingerprint, cancellationToken)) return new("unavailable");
-        if (capabilityId == "inference.chat" && inferenceModelId == CloudExternalInferenceApprovals.MetaModel &&
+        if (capabilityId == "inference.chat" && CloudExternalInferenceApprovals.IsMetaModel(inferenceModelId) &&
             !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db, tenantId, applicationId, reservation.RequestId,
                 inferenceModelId, fingerprintKeyId, fingerprint, cancellationToken)) return new("unavailable");
         if (capabilityId == "analytics.analyze" && !await EfCloudAnalyticsPrivacyAdmission.IsAllowedAsync(db,

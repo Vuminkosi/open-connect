@@ -63,19 +63,19 @@ public static class CloudInferencePrivacyEndpoints
                 if (result.Code == "invalid_request") return Results.BadRequest();
                 // The two observations must share a fresh correlation per inspection,
                 // even when a caller reuses a distributed trace across retries.
-                var traceId = input.ModelId == CloudExternalInferenceApprovals.MetaModel
+                var traceId = CloudExternalInferenceApprovals.IsMetaModel(input.ModelId)
                     ? Guid.NewGuid().ToString("N")
                     : Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
                 try
                 {
                     await context.RequestServices.GetRequiredService<ICloudInferencePrivacyEvidenceStore>()
                         .AppendAsync(authorization.Identity, requestId, keys.ToString(), fingerprint, result.Code, traceId, cancellationToken);
-                    if (result.Allowed && input.ModelId == CloudExternalInferenceApprovals.MetaModel)
+                    if (result.Allowed && CloudExternalInferenceApprovals.IsMetaModel(input.ModelId))
                     {
                         result = await context.RequestServices.GetRequiredService<CloudInferencePrivacyService>()
                             .EvaluateExternalAsync(authorization.Identity, requestId, input.Messages, cancellationToken);
                         await context.RequestServices.GetRequiredService<CloudExternalInferencePrivacyEvidence>()
-                            .AppendAsync(authorization.Identity, requestId, input.ModelId, keys.ToString(), fingerprint, result.Code, traceId, cancellationToken);
+                            .AppendAsync(authorization.Identity, requestId, input.ModelId!, keys.ToString(), fingerprint, result.Code, traceId, cancellationToken);
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

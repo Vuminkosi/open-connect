@@ -1,5 +1,6 @@
 using System.Data;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -16,11 +17,14 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
 {
     public const string MetaProvider = "meta-model-api";
     public const string MetaModel = "muse-spark-1.3";
+    public const string MetaContributorModel = "muse-spark-1.3-contributor";
     public const string MetaContract = "meta-contract-v1";
 
+    public static bool IsMetaModel([NotNullWhen(true)] string? modelId) => modelId is MetaModel or MetaContributorModel;
+
     internal static Task<bool> LockModelApprovalAsync(CloudControlPlaneDbContext db, Guid tenantId, Guid applicationId,
-        string? modelId, CancellationToken cancellationToken) => modelId == MetaModel
-        ? LockAllowedAsync(db, tenantId, applicationId, MetaProvider, modelId, cancellationToken)
+        string? modelId, CancellationToken cancellationToken) => IsMetaModel(modelId)
+        ? LockAllowedAsync(db, tenantId, applicationId, MetaProvider, modelId!, cancellationToken)
         : Task.FromResult(true);
 
     private sealed class ApprovalRow

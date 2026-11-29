@@ -41,7 +41,7 @@ public sealed class CloudDeploymentRegistry(ICloudDeploymentStore store)
         ValidModel(deployment) && ValidHostedContract(deployment) && Digest(deployment.ImageDigest) && deployment.ConcurrencyLimit is >= 1 and <= 100000;
 
     private static bool ValidHostedContract(CloudWorkerDeployment deployment) =>
-        deployment.ModelId == CloudExternalInferenceApprovals.MetaModel
+        CloudExternalInferenceApprovals.IsMetaModel(deployment.ModelId)
             ? deployment.CapabilityId == "inference.chat" && deployment.ContractVersion == CloudExternalInferenceApprovals.MetaContract
             : deployment.ContractVersion != CloudExternalInferenceApprovals.MetaContract;
 

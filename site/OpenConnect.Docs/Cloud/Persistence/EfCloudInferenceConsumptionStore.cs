@@ -57,7 +57,7 @@ public sealed class EfCloudInferenceConsumptionStore(IDbContextFactory<CloudCont
         if (!CloudRequestFingerprint.IsValidKeyId(reservation.FingerprintKeyId) || reservation.RequestFingerprint is not { Length: 32 } ||
             !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db, claim.TenantId, claim.ApplicationId, reservation.RequestId,
                 reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return new("unavailable");
-        if (modelId == CloudExternalInferenceApprovals.MetaModel && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
+        if (CloudExternalInferenceApprovals.IsMetaModel(modelId) && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
                 claim.TenantId, claim.ApplicationId, reservation.RequestId, modelId, reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return new("unavailable");
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cloud.execution_consumptions (\"ReservationId\", \"ClaimId\", \"DeploymentId\", \"ConsumedAt\") VALUES ({reservationId}, {claimId}, {deploymentId}, {now}) ON CONFLICT (\"ReservationId\") DO NOTHING", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
