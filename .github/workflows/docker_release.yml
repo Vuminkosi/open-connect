@@ -9,7 +9,7 @@
 #
 # Version rule (mirrors release.yml):
 #   - Tag push refs/tags/vX.Y.Z (e.g. v1.1.0) -> build that X.Y.Z.
-#     Tag MUST be valid SemVer after stripping the leading `v` or the run fails.
+#     The version must be SemVer without build metadata because Docker tags cannot contain '+'.
 #   - Manual dispatch publish=true REQUIRES an explicit version: either run
 #     from a v* tag or pass `version` input (validated SemVer). Without an
 #     explicit version the run fails before building (no draft is ever pushed).
@@ -124,7 +124,8 @@ jobs:
         id: resolve-version
         shell: pwsh
         run: |
-          $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+          # Docker tags cannot contain SemVer build metadata (+...).
+          $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$'
           $ref = '${{ github.ref }}'
           $inputVersion = '${{ inputs.version }}'.Trim()
           $wantsPublish = '${{ inputs.publish }}' -eq 'true'
@@ -169,6 +170,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build image (push only when armed)
+        id: image-build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }}
@@ -176,6 +178,10 @@ jobs:
           push: ${{ inputs.publish == true }}
           no-cache: true
           tags: ${{ steps.resolve-tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.resolve-version.outputs.version }}
 
       - name: Dry-run summary (no push)
         if: ${{ inputs.publish != true }}
