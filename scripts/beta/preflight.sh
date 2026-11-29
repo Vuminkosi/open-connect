@@ -411,8 +411,6 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     if [ -z "$security_source" ] || [ ! -d "$security_source" ]; then
         fail "OC_BETA_SECURITY_SOURCE_DIR must identify a local security bundle directory"
     fi
-    document_source="$(get_var OC_BETA_DOCUMENT_SOURCE_DIR)"
-    document_config="$(get_var OC_BETA_DOCUMENT_SERVE_CONFIG)"
     clamav_source="$(get_var OC_BETA_CLAMAV_SOURCE_DIR)"
     clamav_manifest="$(get_var OC_BETA_CLAMAV_MANIFEST_FILE)"
     if [ -z "$clamav_source" ] || [ ! -d "$clamav_source" ]; then
@@ -421,12 +419,22 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     if [ -z "$clamav_manifest" ] || [ ! -f "$clamav_manifest" ] || [ ! -r "$clamav_manifest" ] || [ ! -s "$clamav_manifest" ]; then
         fail "OC_BETA_CLAMAV_MANIFEST_FILE must identify a readable, non-empty manifest"
     fi
-    if [ -z "$document_source" ] || [ ! -d "$document_source" ]; then
-        fail "OC_BETA_DOCUMENT_SOURCE_DIR must identify a local OCR asset directory"
-    fi
-    if [ -z "$document_config" ] || [ ! -r "$document_config" ] || [ ! -s "$document_config" ]; then
-        fail "OC_BETA_DOCUMENT_SERVE_CONFIG must identify a readable, non-empty configuration"
-    fi
+    document_mode="$(get_var OC_DOCUMENT_PROVISIONING_MODE)"
+    document_mode="${document_mode:-first-start-if-missing}"
+    case "$document_mode" in
+        first-start-if-missing|verify-existing-only) ;;
+        operator-import)
+            document_source="$(get_var OC_BETA_DOCUMENT_SOURCE_DIR)"
+            document_config="$(get_var OC_BETA_DOCUMENT_SERVE_CONFIG)"
+            if [ -z "$document_source" ] || [ ! -d "$document_source" ]; then
+                fail "OC_BETA_DOCUMENT_SOURCE_DIR must identify a local OCR asset directory"
+            fi
+            if [ -z "$document_config" ] || [ ! -r "$document_config" ] || [ ! -s "$document_config" ]; then
+                fail "OC_BETA_DOCUMENT_SERVE_CONFIG must identify a readable, non-empty configuration"
+            fi
+            ;;
+        *) fail "OC_DOCUMENT_PROVISIONING_MODE is invalid" ;;
+    esac
     liveui_mode="$(get_var OC_BETA_LIVEUI_PROVISIONING_MODE)"
     liveui_mode="${liveui_mode:-first-start-if-missing}"
     case "$liveui_mode" in

@@ -1,6 +1,48 @@
 # Optional offline import for the LiveUI model. Set the provisioning mode to
 # operator-import and supply the verified source file before starting.
 services:
+  document-model-init:
+    command:
+      - --mode
+      - operator-import
+      - --source
+      - /input/assets
+      - --config
+      - /config/serve.json
+      - --cache
+      - /models
+      - --revision
+      - ${OC_DOCUMENT_MODEL_REVISION:?OC_DOCUMENT_MODEL_REVISION is required}
+      - --digest
+      - ${OC_DOCUMENT_MODEL_DIGEST:?OC_DOCUMENT_MODEL_DIGEST is required}
+    volumes:
+      - type: bind
+        source: ${OC_BETA_DOCUMENT_SOURCE_DIR:?OC_BETA_DOCUMENT_SOURCE_DIR is required}
+        target: /input/assets
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OC_BETA_DOCUMENT_SERVE_CONFIG:?OC_BETA_DOCUMENT_SERVE_CONFIG is required}
+        target: /config/serve.json
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      beta-init-egress: !reset null
+      beta-private: {}
+
+  worker-document:
+    environment:
+      OC_DOCUMENT_CONFIG_PATH: /config/serve.json
+    volumes:
+      - type: bind
+        source: ${OC_BETA_DOCUMENT_SERVE_CONFIG:?OC_BETA_DOCUMENT_SERVE_CONFIG is required}
+        target: /config/serve.json
+        read_only: true
+        bind:
+          create_host_path: false
+
   kokoro-model-init:
     command:
       - --mode

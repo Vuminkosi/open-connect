@@ -1008,25 +1008,27 @@ services:
     pids_limit: 128
     entrypoint: ["python", "-m", "openconnect_document_intelligence.provision_local"]
     command:
+      - --mode
+      - ${OC_DOCUMENT_PROVISIONING_MODE:-first-start-if-missing}
       - --source
       - /input/assets
       - --config
-      - /config/serve.json
+      - /app/workers/document-intelligence/config/beta.json
       - --cache
       - /models
       - --revision
-      - ${OC_DOCUMENT_MODEL_REVISION:?OC_DOCUMENT_MODEL_REVISION is required}
+      - ${OC_DOCUMENT_MODEL_REVISION:-923915d4ced2a7235221788285785a29c4a42d4a}
       - --digest
-      - ${OC_DOCUMENT_MODEL_DIGEST:?OC_DOCUMENT_MODEL_DIGEST is required}
+      - ${OC_DOCUMENT_MODEL_DIGEST:-7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2}
     depends_on:
       document-volume-init:
         condition: service_completed_successfully
+      kokoro-model-init:
+        condition: service_completed_successfully
     volumes:
       - oc_beta_document_models:/models
-      - ${OC_BETA_DOCUMENT_SOURCE_DIR:?OC_BETA_DOCUMENT_SOURCE_DIR is required}:/input/assets:ro
-      - ${OC_BETA_DOCUMENT_SERVE_CONFIG:?OC_BETA_DOCUMENT_SERVE_CONFIG is required}:/config/serve.json:ro
     networks:
-      - beta-private
+      - beta-init-egress
 
   realtime-voice-model-init:
     <<: *oneshot-defaults
@@ -1448,7 +1450,7 @@ services:
     environment:
       OC_DOCUMENT_ENABLED: ${OC_DOCUMENT_ENABLED:-true}
       OC_DOCUMENT_ANALYZE_ENABLED: ${OC_DOCUMENT_ANALYZE_ENABLED:-true}
-      OC_DOCUMENT_CONFIG_PATH: /config/serve.json
+      OC_DOCUMENT_CONFIG_PATH: /app/workers/document-intelligence/config/beta.json
       OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS: ${OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS:-604800}
       OC_MODEL_CACHE_DIR: /models
       OC_MODEL_OFFLINE: "true"
@@ -1465,7 +1467,6 @@ services:
       - oc_beta_document_models:/models:ro
       - oc_beta_document_api_socket:/run/openconnect
       - oc_beta_clamav_socket:/run/clamav:ro
-      - ${OC_BETA_DOCUMENT_SERVE_CONFIG:?OC_BETA_DOCUMENT_SERVE_CONFIG is required}:/config/serve.json:ro
     depends_on:
       document-model-init:
         condition: service_completed_successfully

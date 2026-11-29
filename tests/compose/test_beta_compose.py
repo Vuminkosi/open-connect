@@ -435,6 +435,17 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_document_initializer_is_isolated_and_uses_packaged_configuration(self) -> None:
+        initializer = self.default_config["services"]["document-model-init"]
+        self.assertIn("first-start-if-missing", initializer["command"])
+        self.assertIn("beta-init-egress", initializer.get("networks") or {})
+        self.assertFalse(any(mount.get("target") in ("/input/assets", "/config/serve.json")
+                             for mount in initializer["volumes"]))
+        worker = self.default_config["services"]["worker-document"]
+        self.assertEqual("none", worker["network_mode"])
+        self.assertEqual("/app/workers/document-intelligence/config/beta.json",
+                         worker["environment"]["OC_DOCUMENT_CONFIG_PATH"])
+
     def test_liveui_initializer_downloads_without_a_host_model_mount(self) -> None:
         initializer = self.default_config["services"]["liveui-model-init"]
         self.assertIn("first-start-if-missing", initializer["command"])
@@ -1394,8 +1405,8 @@ assert opener.open(base, timeout=5).status == 200
         self.assertNotIn("beta-init-egress", security_init.get("networks") or {})
         document_init = self.default_config["services"]["document-model-init"]
         self.assertEqual(["python", "-m", "openconnect_document_intelligence.provision_local"], document_init["entrypoint"])
-        self.assertTrue(any(mount.get("target") == "/input/assets" and mount.get("read_only") for mount in document_init["volumes"]))
-        self.assertNotIn("beta-init-egress", document_init.get("networks") or {})
+        self.assertFalse(any(mount.get("target") == "/input/assets" for mount in document_init["volumes"]))
+        self.assertIn("beta-init-egress", document_init.get("networks") or {})
         initializer = self.default_config["services"]["transcription-model-init"]
         self.assertEqual(["python", "-m", "openconnect_transcription.provision_local"], initializer["entrypoint"])
         self.assertIn("--expected-fingerprint", initializer["command"])
@@ -1404,8 +1415,8 @@ assert opener.open(base, timeout=5).status == 200
         self.assertNotIn("beta-init-egress", initializer.get("networks") or {})
         kokoro_init = self.default_config["services"]["kokoro-model-init"]
         self.assertEqual(["python", "-m", "openconnect_kokoro.provision_local"], kokoro_init["entrypoint"])
-        self.assertTrue(any(mount.get("target") == "/input/assets" and mount.get("read_only") for mount in kokoro_init["volumes"]))
-        self.assertNotIn("beta-init-egress", kokoro_init.get("networks") or {})
+        self.assertFalse(any(mount.get("target") == "/input/assets" for mount in kokoro_init["volumes"]))
+        self.assertIn("beta-init-egress", kokoro_init.get("networks") or {})
         self.assertEqual("sha256:" + self._env_values["CLOUD_LIVEUI_MODEL_SHA256"],
                          self.default_config["services"]["cloud-gateway"]["environment"]["CLOUD_LIVEUI_MODEL_DIGEST"])
         self.assertEqual(self._env_values["CLOUD_LIVEUI_MODEL_SHA256"],
