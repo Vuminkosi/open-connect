@@ -11,6 +11,24 @@ import bootstrap_minio_root as bootstrap
 
 @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "requires root ownership checks")
 class MinioRootBootstrapTests(unittest.TestCase):
+    def test_application_identity_is_separate_and_stable_with_existing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, root_output, app_output, data = (root / name for name in ("state", "root", "app", "data"))
+            data.mkdir()
+            bootstrap.publish(state, root_output, data)
+            (data / ".minio.sys").mkdir()
+            root_user = (root_output / "access-key").read_text(encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "minio_app_root_identity_forbidden"):
+                bootstrap.publish(state, app_output, data, root_user, "legacy-password", role="app", forbidden_user=root_user)
+            self.assertFalse((state / "minio-app-identity.json").exists())
+            bootstrap.publish(state, app_output, data, role="app")
+            self.assertNotEqual((root_output / "access-key").read_bytes(), (app_output / "access-key").read_bytes())
+            self.assertNotEqual((root_output / "secret-key").read_bytes(), (app_output / "secret-key").read_bytes())
+            app_secret = (app_output / "secret-key").read_bytes()
+            bootstrap.publish(state, app_output, data, role="app")
+            self.assertEqual(app_secret, (app_output / "secret-key").read_bytes())
+
     def test_fresh_root_identity_is_unique_stable_and_restricted(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

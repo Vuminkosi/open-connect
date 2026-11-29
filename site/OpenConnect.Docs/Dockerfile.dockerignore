@@ -59,6 +59,7 @@ cloud/gateway/*.test.mjs
 !scripts/beta/bootstrap_postgres.py
 !scripts/beta/bootstrap_nats.py
 !scripts/beta/bootstrap_minio_root.py
+!scripts/beta/bootstrap_minio_app.py
 !scripts/beta/bootstrap_meta_key.py
 !scripts/beta/bootstrap_pki.py
 !scripts/beta/bootstrap_pki_exports.py

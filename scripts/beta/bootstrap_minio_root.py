@@ -28,13 +28,16 @@ def _write(target: Path, value: bytes, mode: int, group: int) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = "", legacy_password: str = "") -> None:
+def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = "", legacy_password: str = "",
+            *, role: str = "root", forbidden_user: str = "") -> None:
+    if role not in {"root", "app"}:
+        raise ValueError("minio_identity_invalid")
     paths = (state_root, output, data_root)
     if any(not path.is_absolute() or any(p.is_symlink() for p in (path, *path.parents)) for path in paths):
         raise ValueError("minio_path_invalid")
     if not data_root.is_dir():
         raise ValueError("minio_data_invalid")
-    selection = state_root / "minio-root-identity.json"
+    selection = state_root / f"minio-{role}-identity.json"
     targets = (output / "access-key", output / "secret-key")
     if (selection.exists() or selection.is_symlink() or any(t.exists() or t.is_symlink() for t in targets)) and not (state_root / "state").is_dir():
         raise ValueError("minio_state_missing")
@@ -44,7 +47,7 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
         raise ValueError("minio_permissions_invalid")
     os.chown(output, 0, 10001)
     os.chmod(output, 0o750)
-    lock = state_root / ".minio-root.lock"
+    lock = state_root / f".minio-{role}.lock"
     if lock.is_symlink():
         raise ValueError("minio_path_invalid")
     with _lock(lock):
@@ -63,16 +66,21 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
                 raise ValueError("minio_state_invalid")
             if (legacy_user and legacy_user != identity["user"]) or (legacy_password and legacy_password != identity["password"]):
                 raise ValueError("minio_identity_conflict")
+            if forbidden_user and identity["user"] == forbidden_user:
+                raise ValueError("minio_app_root_identity_forbidden")
         else:
             if any(t.exists() for t in targets):
                 raise ValueError("minio_state_missing")
-            if bool(legacy_user) != bool(legacy_password) or (any(data_root.iterdir()) and not legacy_user):
+            if bool(legacy_user) != bool(legacy_password) or (role == "root" and any(data_root.iterdir()) and not legacy_user):
                 raise ValueError("minio_existing_credentials_required")
             deployment = json.loads((state_root / "state/identity.json").read_bytes())["deployment"].replace("-", "")
-            user = legacy_user or "oc" + deployment[:18]
-            password = legacy_password or (state_root / "state/secrets/minio-root-password").read_text(encoding="ascii")
+            user = legacy_user or ("oc" if role == "root" else "oa") + deployment[:18]
+            secret_name = "minio-root-password" if role == "root" else "minio-app-secret"
+            password = legacy_password or (state_root / "state/secrets" / secret_name).read_text(encoding="ascii")
             if not TOKEN.fullmatch(user) or "=" in user or not TOKEN.fullmatch(password) or len(password) < 8 or user == password:
                 raise ValueError("minio_credential_invalid")
+            if forbidden_user and user == forbidden_user:
+                raise ValueError("minio_app_root_identity_forbidden")
             identity = {"user": user, "password": password}
             _write(selection, json.dumps(identity, separators=(",", ":")).encode("ascii"), 0o600, 0)
         for target, value in zip(targets, (identity["user"], identity["password"])):
