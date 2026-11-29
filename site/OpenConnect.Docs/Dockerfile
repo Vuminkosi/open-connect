@@ -1,3 +1,5 @@
+FROM busybox:1.36.1-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213 AS health-tools
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /repo
 COPY Directory.Build.props Directory.Packages.props global.json dotnet-tools.json docfx.json ./
@@ -69,6 +71,7 @@ COPY scripts/beta/bootstrap_pki_orchestrator.py /app/bootstrap/bootstrap_pki_orc
 COPY scripts/beta/meta_defaults.py /app/bootstrap/meta_defaults.py
 COPY scripts/beta/bootstrap_catalog_manifest.py /app/bootstrap/bootstrap_catalog_manifest.py
 COPY scripts/beta/bootstrap_assets.py /app/bootstrap/bootstrap_assets.py
+COPY --from=health-tools /bin/busybox /app/bootstrap/bin/busybox
 COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py scripts/beta/worker_secrets_exec.py /app/bootstrap/scripts/
 COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/worker-tls-production.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml infra/beta/meta-provider-contract.json /app/bootstrap/infra/
 COPY workers/document-intelligence/config/clamd.conf workers/document-intelligence/config/beta.json /app/bootstrap/document/

@@ -1964,7 +1964,7 @@ services:
     networks:
       - beta-private
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      test: ["CMD", "/bootstrap-assets/current/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
       interval: 15s
       timeout: 5s
       retries: 5

@@ -843,6 +843,21 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_telemetry_uses_packaged_runtime_health_probe(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        telemetry = json.loads(result.stdout)["services"]["telemetry"]
+        probe = telemetry["healthcheck"]["test"]
+        self.assertEqual(["CMD", "/bootstrap-assets/current/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"], probe)
+        self.assertTrue(next(m for m in telemetry["volumes"] if m["target"] == "/bootstrap-assets")["read_only"])
+        self.assertEqual("service_completed_successfully", telemetry["depends_on"]["bootstrap-assets-init"]["condition"])
+        config = (ROOT / "infra/beta/otel-collector.yaml").read_text(encoding="utf-8")
+        self.assertIn("limit_mib: 128", config)
+        self.assertIn("spike_limit_mib: 32", config)
+
     def test_production_clamav_uses_packaged_bootstrap_assets(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
