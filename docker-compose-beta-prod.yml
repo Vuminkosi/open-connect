@@ -1130,7 +1130,6 @@ services:
       LICENSE_ACCEPTED: ${OC_SECURITY_MODEL_LICENSE_ACCEPTED:-false}
     volumes:
       - oc_beta_security_models:/models
-      - ${OC_BETA_SECURITY_SOURCE_DIR:?OC_BETA_SECURITY_SOURCE_DIR is required}:/input/security:ro
     networks:
       - beta-private
 
@@ -1532,7 +1531,6 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_security_models:/models:ro
-      - ${OC_BETA_SECURITY_SOURCE_DIR:?OC_BETA_SECURITY_SOURCE_DIR is required}:/input/security:ro
       - oc_beta_clamav_socket:/run/clamav:ro
     depends_on:
       security-model-init:
