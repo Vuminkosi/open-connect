@@ -1858,7 +1858,7 @@ services:
     entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
     command: ["uvicorn", "openconnect_kokoro.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
-    mem_limit: 512m
+    mem_limit: 1024m
     cpus: 0.75
     pids_limit: 128
     environment:
@@ -1902,7 +1902,7 @@ services:
     entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
     command: ["uvicorn", "openconnect_kokoro.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
-    mem_limit: 512m
+    mem_limit: 1024m
     cpus: 0.75
     pids_limit: 128
     environment:
