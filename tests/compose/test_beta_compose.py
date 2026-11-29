@@ -344,6 +344,9 @@ def build_valid_sanitized_env(base_dir: Path) -> dict[str, str]:
         "CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED": "true",
         "OC_BETA_INFERENCE_SOURCE_FILE": str(init_cfg),
         "OC_BETA_LIVEUI_SOURCE_FILE": str(init_cfg),
+        "OC_BETA_META_CONTRACT_FILE": str(init_cfg),
+        "OC_BETA_META_API_KEY_FILE": str(init_cfg),
+        "OC_BETA_META_PROXY_TOKEN_FILE": str(init_cfg),
         "CLOUD_INFERENCE_MODEL_FORMAT": "chatml",
         "CLOUD_INFERENCE_MODEL_PATH": "/models/inference.gguf",
         "CLOUD_LIVEUI_EXECUTION_ENABLED": "true",
@@ -351,6 +354,7 @@ def build_valid_sanitized_env(base_dir: Path) -> dict[str, str]:
         "CLOUD_LIVEUI_DEPLOYMENT_ID": "22222222-2222-2222-2222-222222222222",
         "CLOUD_LIVEUI_MODEL_ID": "bartowski/Qwen_Qwen3-0.6B-GGUF",
         "CLOUD_LIVEUI_MODEL_REVISION": "60b85c0e3d8fe0f6474f406922a26d12aca4550d",
+        "CLOUD_LIVEUI_MODEL_FILENAME": "Qwen_Qwen3-0.6B-Q4_K_M.gguf",
         "CLOUD_LIVEUI_MODEL_SHA256": "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14",
         "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED": "true",
         "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED": "true",
@@ -431,6 +435,14 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_liveui_initializer_downloads_without_a_host_model_mount(self) -> None:
+        initializer = self.default_config["services"]["liveui-model-init"]
+        self.assertIn("first-start-if-missing", initializer["command"])
+        self.assertIn("beta-init-egress", initializer.get("networks") or {})
+        self.assertFalse(any(mount.get("target") == "/input/liveui.gguf" for mount in initializer["volumes"]))
+        worker = self.default_config["services"]["worker-liveui"]
+        self.assertNotIn("beta-init-egress", worker.get("networks") or {})
+
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="oc-beta-compose-test-")
@@ -1365,8 +1377,8 @@ assert opener.open(base, timeout=5).status == 200
         self.assertEqual(self._env_values["OC_TRANSCRIPTION_MODEL_FINGERPRINT"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"])
         liveui_init = self.default_config["services"]["liveui-model-init"]
         self.assertEqual(["python", "-m", "app.provision_local"], liveui_init["entrypoint"])
-        self.assertTrue(any(mount.get("target") == "/input/liveui.gguf" and mount.get("read_only") for mount in liveui_init["volumes"]))
-        self.assertNotIn("beta-init-egress", liveui_init.get("networks") or {})
+        self.assertFalse(any(mount.get("target") == "/input/liveui.gguf" for mount in liveui_init["volumes"]))
+        self.assertIn("beta-init-egress", liveui_init.get("networks") or {})
         inference_init = self.default_config["services"]["inference-model-init"]
         self.assertEqual(["python", "-m", "openconnect_inference.provision_cloud_model"], inference_init["entrypoint"])
         self.assertTrue(any(mount.get("target") == "/input/inference.gguf" and mount.get("read_only") for mount in inference_init["volumes"]))
