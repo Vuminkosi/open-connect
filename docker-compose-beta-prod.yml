@@ -932,6 +932,8 @@ services:
     pids_limit: 128
     entrypoint: ["python", "-m", "openconnect_kokoro.provision_local"]
     command:
+      - --mode
+      - ${OC_BETA_KOKORO_PROVISIONING_MODE:-first-start-if-missing}
       - --source
       - /input/assets
       - --cache
@@ -942,9 +944,11 @@ services:
       - ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
     volumes:
       - oc_beta_kokoro_models:/models
-      - ${OC_BETA_KOKORO_SOURCE_DIR:?OC_BETA_KOKORO_SOURCE_DIR is required}:/input/assets:ro
+    depends_on:
+      liveui-model-init:
+        condition: service_completed_successfully
     networks:
-      - beta-private
+      - beta-init-egress
 
   security-model-init:
     <<: *oneshot-defaults

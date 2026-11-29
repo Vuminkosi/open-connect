@@ -1,8 +1,39 @@
 import hashlib
+import io
 
 import pytest
 
 import openconnect_kokoro.provision_local as importer
+
+
+def test_download_recovers_corrupt_cache_and_reuses_verified_files(tmp_path, monkeypatch):
+    payload = b"approved model"
+    digest = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(importer, "ARTIFACT_URLS", {"model.pth": ("unused", digest)})
+    monkeypatch.setattr(importer, "MODEL_SHA256", digest)
+    target = tmp_path / "model.pth"
+    target.write_bytes(b"corrupt")
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                raise OSError("interrupted")
+            return io.BytesIO(payload)
+
+    monkeypatch.setattr(importer.urllib.request, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(importer.time, "sleep", lambda _: None)
+    importer.download(tmp_path, importer.MODEL_ID, "sha256:" + digest)
+    assert target.read_bytes() == payload
+    assert len(calls) == 2
+    importer.download(tmp_path, importer.MODEL_ID, "sha256:" + digest)
+    assert len(calls) == 2
+    assert list(tmp_path.iterdir()) == [target]
+    importer.verify(tmp_path, importer.MODEL_ID, "sha256:" + digest)
+    target.write_bytes(b"corrupt-again")
+    with pytest.raises(ValueError, match="digest"):
+        importer.verify(tmp_path, importer.MODEL_ID, "sha256:" + digest)
 
 
 def test_import_verifies_every_asset_before_changing_cache(tmp_path, monkeypatch):

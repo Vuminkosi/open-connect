@@ -16,6 +16,12 @@ already verified cache. For an offline file import, set
 source must already exist. The import verifies the configured digest and does
 not overwrite an existing different artifact.
 
-Kokoro, enabled security detectors, document intelligence and ClamAV currently
-use their separate provisioning configuration; this LiveUI initializer does not
-provision those assets.
+The Kokoro initializer follows LiveUI in the startup sequence and downloads its
+model, configuration and supported voice artifacts from the pinned Kokoro
+revision. Each artifact is verified before atomic publication; valid cached
+files are reused. Set `OC_BETA_KOKORO_PROVISIONING_MODE=verify-existing-only`
+for cache-only startup, or set it to `operator-import` and provide
+`OC_BETA_KOKORO_SOURCE_DIR` when using the operator-import override.
+
+Enabled security detectors, document intelligence and ClamAV currently use
+their separate provisioning configuration.

@@ -451,10 +451,18 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
             fail "Meta provider contract or secret files are invalid"
         fi
     fi
-    kokoro_source="$(get_var OC_BETA_KOKORO_SOURCE_DIR)"
-    if [ -z "$kokoro_source" ] || [ ! -d "$kokoro_source" ]; then
-        fail "OC_BETA_KOKORO_SOURCE_DIR must identify a local model asset directory"
-    fi
+    kokoro_mode="$(get_var OC_BETA_KOKORO_PROVISIONING_MODE)"
+    kokoro_mode="${kokoro_mode:-first-start-if-missing}"
+    case "$kokoro_mode" in
+        first-start-if-missing|verify-existing-only) ;;
+        operator-import)
+            kokoro_source="$(get_var OC_BETA_KOKORO_SOURCE_DIR)"
+            if [ -z "$kokoro_source" ] || [ ! -d "$kokoro_source" ]; then
+                fail "OC_BETA_KOKORO_SOURCE_DIR must identify a local model asset directory"
+            fi
+            ;;
+        *) fail "OC_BETA_KOKORO_PROVISIONING_MODE is invalid" ;;
+    esac
     transcription_source="$(get_var OC_BETA_TRANSCRIPTION_SOURCE_DIR)"
     transcription_manifest="$(get_var OC_BETA_TRANSCRIPTION_MANIFEST_FILE)"
     if [ -z "$transcription_source" ] || [ ! -d "$transcription_source" ]; then
