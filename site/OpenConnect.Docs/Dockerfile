@@ -57,7 +57,7 @@ COPY --chown=app:app cloud/gateway/*.mjs /app/gateway/
 COPY scripts/beta/bootstrap_state.py /app/bootstrap/bootstrap_state.py
 COPY scripts/beta/bootstrap_outbox.py /app/bootstrap/bootstrap_outbox.py
 COPY scripts/beta/bootstrap_public_certificate.py /app/bootstrap/bootstrap_public_certificate.py
-COPY scripts/beta/bootstrap_acme.py /app/bootstrap/bootstrap_acme.py
+COPY scripts/beta/bootstrap_acme.py scripts/beta/acme-renew.sh /app/bootstrap/
 COPY scripts/beta/bootstrap_deployment_bindings.py /app/bootstrap/bootstrap_deployment_bindings.py
 COPY scripts/beta/bootstrap_meta_token.py /app/bootstrap/bootstrap_meta_token.py
 COPY scripts/beta/bootstrap_postgres.py /app/bootstrap/bootstrap_postgres.py
@@ -75,8 +75,8 @@ COPY scripts/beta/meta_defaults.py /app/bootstrap/meta_defaults.py
 COPY scripts/beta/bootstrap_catalog_manifest.py /app/bootstrap/bootstrap_catalog_manifest.py
 COPY scripts/beta/bootstrap_assets.py /app/bootstrap/bootstrap_assets.py
 COPY --from=health-tools /bin/busybox /app/bootstrap/bin/busybox
-COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py scripts/beta/worker_secrets_exec.py scripts/beta/freshclam-entrypoint.sh /app/bootstrap/scripts/
-COPY infra/beta/edge.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/worker-tls-production.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml infra/beta/meta-provider-contract.json /app/bootstrap/infra/
+COPY scripts/beta/bootstrap.sh scripts/beta/edge-entrypoint.sh scripts/beta/provision_clamav.py scripts/beta/worker_secrets_exec.py scripts/beta/freshclam-entrypoint.sh scripts/beta/edge-acme-entrypoint.sh /app/bootstrap/scripts/
+COPY infra/beta/edge.conf infra/beta/edge-production.conf infra/beta/acme-http.conf infra/beta/waf.conf infra/beta/waf-crs-exclusions.conf infra/beta/worker-tls.conf infra/beta/worker-tls-production.conf infra/beta/nats.conf infra/beta/nats-entrypoint.sh infra/beta/otel-collector.yaml infra/beta/meta-provider-contract.json /app/bootstrap/infra/
 COPY workers/document-intelligence/config/clamd.conf workers/document-intelligence/config/beta.json /app/bootstrap/document/
 COPY --chown=app:app site/OpenConnect.Docs/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh

@@ -111,25 +111,21 @@ services:
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 128
-    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-entrypoint.sh"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-acme-entrypoint.sh"]
     environment:
       OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
-      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/edge.conf
+      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/edge-production.conf
     ports:
-      - "${OC_BETA_HTTP_PORT:-80}:8080"
       - "${OC_BETA_HTTPS_PORT:-443}:8443"
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
-      - type: bind
-        source: ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}
-        target: /run/edge-tls
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_edge_public_tls:/run/edge-tls:ro
     depends_on:
       bootstrap-assets-init:
+        condition: service_completed_successfully
+      public-cert-init:
         condition: service_completed_successfully
       waf:
         condition: service_healthy
@@ -141,6 +137,83 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  acme-http:
+    <<: *hardened-defaults
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    user: "101:101"
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-entrypoint.sh"]
+    environment:
+      OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/acme-http.conf
+    ports:
+      - "${OC_BETA_HTTP_PORT:-80}:8080"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_acme_challenge:/var/acme:ro
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  public-cert-init: &public-cert-init
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_acme.py"]
+    environment:
+      OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m
+    volumes:
+      - type: volume
+        source: oc_beta_acme_state
+        target: /etc/letsencrypt
+        volume: { nocopy: true }
+      - type: volume
+        source: oc_beta_acme_challenge
+        target: /var/acme
+        volume: { nocopy: true }
+      - type: volume
+        source: oc_beta_edge_public_tls
+        target: /edge-tls
+        volume: { nocopy: true }
+      - type: bind
+        source: ${OC_BETA_EDGE_TLS_DIR:-/dev/null}
+        target: /legacy
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      acme-http:
+        condition: service_healthy
+    networks:
+      - beta-init-egress
+
+  public-cert-renew:
+    <<: *public-cert-init
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/app/bootstrap/acme-renew.sh"]
+    depends_on:
+      public-cert-init:
+        condition: service_completed_successfully
+      acme-http:
+        condition: service_healthy
 
   waf:
     <<: *hardened-defaults
@@ -2129,6 +2202,9 @@ volumes:
   oc_beta_bootstrap_state:
   oc_beta_meta_proxy_token:
   oc_beta_bootstrap_assets:
+  oc_beta_acme_state:
+  oc_beta_acme_challenge:
+  oc_beta_edge_public_tls:
   oc_beta_meta_api_key:
   oc_beta_worker_token:
   oc_beta_scan_token:

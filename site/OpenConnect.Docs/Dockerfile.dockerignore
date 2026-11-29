@@ -125,3 +125,8 @@ site/OpenConnect.Docs/generated/
 !scripts/beta/bootstrap_public_certificate.py
 
 !scripts/beta/bootstrap_acme.py
+
+!infra/beta/edge-production.conf
+!infra/beta/acme-http.conf
+!scripts/beta/edge-acme-entrypoint.sh
+!scripts/beta/acme-renew.sh

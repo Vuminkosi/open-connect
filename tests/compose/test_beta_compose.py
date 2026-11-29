@@ -798,8 +798,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         )
         services = json.loads(result.stdout)["services"]
         edge, proxy = services["edge"], services["worker-tls"]
-        self.assertEqual("/bootstrap-assets/current/infra/edge.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
-        self.assertIn("/bootstrap-assets/current/scripts/edge-entrypoint.sh", edge["entrypoint"])
+        self.assertEqual("/bootstrap-assets/current/infra/edge-production.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
+        self.assertIn("/bootstrap-assets/current/scripts/edge-acme-entrypoint.sh", edge["entrypoint"])
         self.assertIn("/bootstrap-assets/current/infra/worker-tls-production.conf", proxy["command"])
         standard = (ROOT / "infra/beta/worker-tls.conf").read_text(encoding="utf-8")
         production = (ROOT / "infra/beta/worker-tls-production.conf").read_text(encoding="utf-8")
@@ -876,11 +876,37 @@ class BetaComposeTopologyTests(unittest.TestCase):
              str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
             cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
         )
-        edge = json.loads(result.stdout)["services"]["edge"]
+        services = json.loads(result.stdout)["services"]
+        edge = services["edge"]
         mount = next(m for m in edge["volumes"] if m["target"] == "/run/edge-tls")
-        self.assertEqual("bind", mount["type"])
+        self.assertEqual("volume", mount["type"])
         self.assertTrue(mount["read_only"])
-        self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        legacy = next(m for m in services["public-cert-init"]["volumes"] if m["target"] == "/legacy")
+        self.assertEqual("bind", legacy["type"])
+        self.assertTrue(legacy["read_only"])
+        self.assertFalse(legacy.get("bind", {}).get("create_host_path", False))
+        self.assertEqual("service_completed_successfully", edge["depends_on"]["public-cert-init"]["condition"])
+        self.assertEqual("service_healthy", services["public-cert-init"]["depends_on"]["acme-http"]["condition"])
+        self.assertEqual("service_completed_successfully", services["public-cert-renew"]["depends_on"]["public-cert-init"]["condition"])
+        standard = (ROOT / "infra/beta/edge.conf").read_text(encoding="utf-8")
+        production = (ROOT / "infra/beta/edge-production.conf").read_text(encoding="utf-8")
+        self.assertEqual(standard, production.replace("/run/edge-tls/current/", "/run/edge-tls/"))
+
+    def test_production_acme_does_not_require_a_host_certificate(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_EDGE_TLS_DIR", None)
+        env_file = self._tmp_path / "automatic-acme.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        legacy = next(m for m in services["public-cert-init"]["volumes"] if m["target"] == "/legacy")
+        self.assertEqual("/dev/null", legacy["source"])
+        self.assertEqual("80", str(services["acme-http"]["ports"][0]["published"]))
+        self.assertEqual("443", str(services["edge"]["ports"][0]["published"]))
 
     def test_production_firebase_credentials_are_optional_and_do_not_create_host_paths(self) -> None:
         values = dict(self._env_values)
