@@ -11,15 +11,93 @@
 @inject ILogger<Overview> Logger
 
 <PageTitle>Cloud overview | OpenConnect</PageTitle>
-<section class="hero cloud-hero">
-    <p class="eyebrow">Authenticated workspace</p>
-    <h1>OpenConnect Cloud</h1>
-    <p>Cloud administration is separate from public documentation. Service entitlements, usage, and security evidence appear only when their control-plane sources are connected.</p>
-    @if (_isOperator) { <p><a href="/cloud/operator">Manage worker deployments</a> · <a href="/cloud/operator/availability">Manage service availability</a> · <a href="/cloud/operator/regions">Manage catalog regions</a> · <a href="/cloud/operator/entitlements">Manage entitlements</a> · <a href="/cloud/operator/liveui-reconciliation">View unresolved LiveUI usage</a></p> }
+
+<section class="hero cloud-hero ov-hero">
+    <div class="ov-hero-top">
+        <div>
+            <p class="eyebrow">Authenticated workspace</p>
+            <h1>OpenConnect Cloud</h1>
+            <p class="ov-lead">Cloud administration is separate from public documentation. Service entitlements, usage, and security evidence appear only when their control-plane sources are connected.</p>
+        </div>
+        @if (_readiness is not null)
+        {
+            <div class="ov-readiness-badge @(_readiness.Ready ? "ov-badge-ready" : "ov-badge-degraded")" role="status" aria-label="Operational readiness status">
+                <span class="ov-status-dot" aria-hidden="true"></span>
+                <span>Control plane: @FormatReadinessLabel(_readiness.Status)</span>
+            </div>
+        }
+        else if (!_readinessLoading && _readinessUnavailable)
+        {
+            <div class="ov-readiness-badge ov-badge-neutral" role="status" aria-label="Operational readiness status">
+                <span class="ov-status-dot" aria-hidden="true"></span>
+                <span>Readiness: not configured</span>
+            </div>
+        }
+    </div>
+    @if (_isOperator)
+    {
+        <nav class="ov-operator-bar" aria-label="Operator controls">
+            <span class="ov-operator-label">Operator</span>
+            <a href="/cloud/operator">Manage worker deployments</a>
+            <a href="/cloud/operator/availability">Manage service availability</a>
+            <a href="/cloud/operator/regions">Manage catalog regions</a>
+            <a href="/cloud/operator/entitlements">Manage entitlements</a>
+            <a href="/cloud/operator/liveui-reconciliation">View unresolved LiveUI usage</a>
+        </nav>
+    }
 </section>
-<section aria-labelledby="organizations-title">
-    <h2 id="organizations-title">Organizations</h2>
-    <p><a href="/cloud/invitations/accept">Accept an invitation</a></p>
+
+<section class="ov-readiness-panel" aria-labelledby="readiness-title">
+    <div class="ov-section-header">
+        <div>
+            <h2 id="readiness-title">Operational readiness</h2>
+            <p class="ov-muted">Live control-plane dependency checks separated from configured entitlements.</p>
+        </div>
+        @if (_readiness is not null)
+        {
+            <span class="ov-timestamp">Checked @_readiness.CheckedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss") UTC</span>
+        }
+    </div>
+    @if (_readinessLoading)
+    {
+        <p class="ov-muted" role="status">Checking control-plane readiness…</p>
+    }
+    else if (_readinessError is not null)
+    {
+        <p class="ov-muted" role="status">@_readinessError</p>
+    }
+    else if (_readiness is not null)
+    {
+        <div class="ov-component-grid">
+            @foreach (var component in _readiness.Components)
+            {
+                <div class="ov-component-card @GetComponentChipClass(component)">
+                    <div class="ov-component-head">
+                        <span class="ov-component-name">@FormatComponentName(component.Component)</span>
+                        <span class="ov-component-state">@FormatComponentStatus(component.Status)</span>
+                    </div>
+                    <span class="ov-component-meta">
+                        @(component.Configured ? "Configured" : "Not configured") · @(component.Ready ? "Verified ready" : "Not verified ready")
+                    </span>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <p class="ov-muted">Readiness diagnostics are unavailable because the Cloud readiness service is not registered in this host.</p>
+    }
+</section>
+
+<section class="ov-section" aria-labelledby="organizations-title">
+    <div class="ov-section-header">
+        <div>
+            <h2 id="organizations-title">Organizations</h2>
+            <p class="ov-muted">Select an organization to manage applications, credentials, security telemetry, and usage.</p>
+        </div>
+        <a class="button" href="/cloud/invitations/accept">Accept an invitation</a>
+    </div>
+
     @if (_loading)
     {
         <p role="status">Loading organizations…</p>
@@ -36,69 +114,135 @@
     {
         <p>No organizations are connected to your account yet. Create one to begin.</p>
     }
+
     @if (_tenants.Count > 0)
     {
-        <ul class="cloud-list">
+        <ul class="cloud-list ov-tenant-grid">
             @foreach (var tenant in _tenants)
             {
-                <li>
-                    <strong>@tenant.Name</strong> <span>Role: @tenant.Role</span>
-                    <a href="/cloud/tenants/@tenant.Id/applications">Applications</a>
-                    <a href="/cloud/tenants/@tenant.Id/services">Services</a>
-                    <a href="/cloud/tenants/@tenant.Id/regions">Allowed regions</a>
-                    <a href="/cloud/tenants/@tenant.Id/inference-models">Inference model policy</a>
-                    @if (tenant.Role is "Owner" or "Administrator" or "SecurityAnalyst")
-                    {
-                        <a href="/cloud/tenants/@tenant.Id/security">Security observations</a>
-                    }
-                    @if (tenant.Role is "Owner" or "Administrator" or "BillingReader")
-                    {
-                        <a href="/cloud/tenants/@tenant.Id/quotas">Quotas</a>
-                        <a href="/cloud/tenants/@tenant.Id/usage">Usage</a>
-                    }
-                    @if (tenant.Role is "Owner" or "Administrator")
-                    {
-                        <a href="/cloud/tenants/@tenant.Id/members">Members</a>
-                    }
+                <li class="ov-tenant-card">
+                    <div class="ov-tenant-head">
+                        <strong>@tenant.Name</strong>
+                        <span class="ov-role-pill">Role: @tenant.Role</span>
+                    </div>
+                    <div class="ov-tenant-links">
+                        <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/applications">Applications</a>
+                        <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/services">Services</a>
+                        <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/regions">Allowed regions</a>
+                        <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/inference-models">Inference model policy</a>
+                        @if (tenant.Role is "Owner" or "Administrator" or "SecurityAnalyst")
+                        {
+                            <a class="ov-nav-link ov-nav-link-accent" href="/cloud/tenants/@tenant.Id/security">Security observations</a>
+                            <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/security/host-reports">Host privacy reports</a>
+                        }
+                        @if (tenant.Role is "Owner" or "Administrator" or "BillingReader")
+                        {
+                            <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/quotas">Quotas</a>
+                            <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/usage">Usage</a>
+                        }
+                        @if (tenant.Role is "Owner" or "Administrator")
+                        {
+                            <a class="ov-nav-link" href="/cloud/tenants/@tenant.Id/members">Members</a>
+                        }
+                    </div>
                 </li>
             }
         </ul>
     }
+
     @if (_controlPlane is not null)
     {
-        <EditForm Model="_newTenant" OnValidSubmit="CreateTenantAsync" FormName="create-cloud-tenant">
-            <DataAnnotationsValidator />
-            <label for="cloud-tenant-name">New organization name</label>
-            <InputText id="cloud-tenant-name" @bind-Value="_newTenant.Name" maxlength="200" disabled="@(!_interactive || _saving)" />
-            <ValidationMessage For="() => _newTenant.Name" />
-            <button class="button primary" type="submit" disabled="@(_saving || !_interactive)">Create organization</button>
-        </EditForm>
+        <div class="ov-create-box">
+            <EditForm Model="_newTenant" OnValidSubmit="CreateTenantAsync" FormName="create-cloud-tenant">
+                <DataAnnotationsValidator />
+                <div class="ov-create-row">
+                    <div class="ov-field">
+                        <label for="cloud-tenant-name">New organization name</label>
+                        <InputText id="cloud-tenant-name" @bind-Value="_newTenant.Name" maxlength="200" placeholder="e.g. Contoso AI Platform" disabled="@(!_interactive || _saving)" />
+                        <ValidationMessage For="() => _newTenant.Name" />
+                    </div>
+                    <button class="button primary" type="submit" disabled="@(_saving || !_interactive)">Create organization</button>
+                </div>
+            </EditForm>
+        </div>
     }
 </section>
-<section class="cards cloud-status" aria-label="Cloud service status">
-    <article><h2>Service catalog</h2><p>Open an organization's services to review entitlements, selections and platform availability. Applications also need an authorized credential and a ready deployment.</p></article>
-    <article><h2>Security evidence</h2><p>Authorized security roles can review recorded observations for each organization when evidence is available.</p></article>
+
+<section class="cards cloud-status ov-quick-cards" aria-label="Cloud service status">
+    <article class="ov-quick-card">
+        <h2>Security &amp; firewall telemetry</h2>
+        <p>Inspect privacy firewall traffic statistics, trace-correlated decisions, and host privacy reports. Authorized security roles can review recorded observations for each organization when evidence is available.</p>
+        @if (_primarySecurityTenant is not null)
+        {
+            <div class="ov-card-actions">
+                <a href="/cloud/tenants/@_primarySecurityTenant.Id/security">Open firewall telemetry</a>
+                <a href="/cloud/tenants/@_primarySecurityTenant.Id/security/host-reports">Host privacy reports</a>
+            </div>
+        }
+    </article>
+    <article class="ov-quick-card">
+        <h2>Applications &amp; credentials</h2>
+        <p>Register applications, issue scoped credentials, and verify active deployments before sending traffic to OpenConnect Cloud.</p>
+        @if (_primaryTenant is not null)
+        {
+            <div class="ov-card-actions">
+                <a href="/cloud/tenants/@_primaryTenant.Id/applications">Manage applications &amp; credentials</a>
+            </div>
+        }
+    </article>
+    <article class="ov-quick-card">
+        <h2>Service catalog</h2>
+        <p>Open an organization's services to review entitlements, selections and platform availability. Applications also need an authorized credential and a ready deployment.</p>
+        @if (_primaryTenant is not null)
+        {
+            <div class="ov-card-actions">
+                <a href="/cloud/tenants/@_primaryTenant.Id/services">Review service catalog</a>
+            </div>
+        }
+    </article>
+    <article class="ov-quick-card">
+        <h2>Usage &amp; quotas</h2>
+        <p>Track metered consumption, active quota ceilings, and tenant billing posture from connected control-plane ledgers.</p>
+        @if (_primaryBillingTenant is not null)
+        {
+            <div class="ov-card-actions">
+                <a href="/cloud/tenants/@_primaryBillingTenant.Id/usage">View usage</a>
+                <a href="/cloud/tenants/@_primaryBillingTenant.Id/quotas">Review quotas</a>
+            </div>
+        }
+    </article>
 </section>
 
 @code {
     private readonly TenantForm _newTenant = new();
     private CloudControlPlaneService? _controlPlane;
     private IReadOnlyList<CloudTenantSummary> _tenants = [];
+    private CloudReleaseReadinessReport? _readiness;
+    private bool _readinessLoading = true;
+    private bool _readinessUnavailable;
+    private string? _readinessError;
     private bool _loading = true;
     private bool _saving;
     private bool _interactive;
     private bool _isOperator;
+    private string? _status;
+
+    private CloudTenantSummary? _primaryTenant => _tenants.FirstOrDefault();
+    private CloudTenantSummary? _primarySecurityTenant => _tenants.FirstOrDefault(t => t.Role is "Owner" or "Administrator" or "SecurityAnalyst");
+    private CloudTenantSummary? _primaryBillingTenant => _tenants.FirstOrDefault(t => t.Role is "Owner" or "Administrator" or "BillingReader");
 
     protected override void OnAfterRender(bool firstRender)
     {
         if (firstRender) { _interactive = true; StateHasChanged(); }
     }
-    private string? _status;
 
     protected override async Task OnInitializedAsync()
     {
         _isOperator = OperatorAccess.IsAllowed((await AuthenticationStateProvider.GetAuthenticationStateAsync()).User);
         _controlPlane = Services.GetService(typeof(CloudControlPlaneService)) as CloudControlPlaneService;
+
+        await LoadReadinessAsync();
+
         if (_controlPlane is null)
         {
             _status = "The Cloud control plane is not configured. Organization data is unavailable.";
@@ -107,6 +251,34 @@
         }
 
         await ReloadTenantsAsync();
+    }
+
+    private async Task LoadReadinessAsync()
+    {
+        _readinessLoading = true;
+        _readinessError = null;
+        _readinessUnavailable = false;
+        try
+        {
+            var readinessService = Services.GetService(typeof(CloudReadinessService)) as CloudReadinessService;
+            if (readinessService is null)
+            {
+                _readinessUnavailable = true;
+                return;
+            }
+
+            var dbConfigured = !string.IsNullOrWhiteSpace(Configuration.GetConnectionString("CloudControlPlane"));
+            _readiness = await readinessService.GetReleaseReadinessAsync(Configuration, dbConfigured, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            Logger.LogWarning("Cloud operational readiness check failed on overview page.");
+            _readinessError = "Operational readiness could not be verified right now.";
+        }
+        finally
+        {
+            _readinessLoading = false;
+        }
     }
 
     private async Task CreateTenantAsync()
@@ -168,6 +340,39 @@
         {
             _loading = false;
         }
+    }
+
+    private static string FormatReadinessLabel(string status) => status switch
+    {
+        "ready" => "Ready",
+        "degraded" => "Degraded",
+        _ => status
+    };
+
+    private static string FormatComponentName(string component) => component switch
+    {
+        "cloudDatabase" => "Cloud Database",
+        "trustBindings" => "Service Trust Bindings",
+        "identityDiscovery" => "Identity Discovery",
+        "identityProvider" => "Identity Provider",
+        _ => component
+    };
+
+    private static string FormatComponentStatus(string status) => status switch
+    {
+        "ready" => "Ready",
+        "unconfigured" => "Unconfigured",
+        "unavailable" => "Unavailable",
+        "misconfigured" => "Misconfigured",
+        "not_verified" => "Not verified",
+        _ => status
+    };
+
+    private static string GetComponentChipClass(CloudComponentReadiness component)
+    {
+        if (component.Ready) return "ov-comp-ready";
+        if (component.Status is "unavailable" or "misconfigured") return "ov-comp-error";
+        return "ov-comp-warn";
     }
 
     private sealed class TenantForm
