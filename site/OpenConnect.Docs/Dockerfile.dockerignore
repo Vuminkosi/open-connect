@@ -61,6 +61,7 @@ cloud/gateway/*.test.mjs
 !scripts/beta/bootstrap_pki_exports.py
 !scripts/beta/bootstrap_pki_orchestrator.py
 !scripts/beta/meta_defaults.py
+!scripts/beta/bootstrap_catalog_manifest.py
 !scripts/beta/bootstrap_assets.py
 !scripts/beta/bootstrap.sh
 !scripts/beta/edge-entrypoint.sh

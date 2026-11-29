@@ -391,6 +391,50 @@ services:
     networks:
       - beta-private
 
+  catalog-manifest-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    group_add: ["10001"]
+    read_only: true
+    cap_add: ["CHOWN"]
+    mem_limit: 128m
+    pids_limit: 64
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/meta_defaults.py", "python3", "/app/bootstrap/bootstrap_catalog_manifest.py"]
+    environment:
+      OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
+      OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
+      CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
+      CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
+      CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
+      CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
+      CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:-}
+      CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:-}
+      CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
+      CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
+      CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
+      CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
+      CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
+      CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
+      OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
+      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+      OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST: ${OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST:-}
+      OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST: ${OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST:-}
+      OC_BETA_RELEASE_VOICE_IMAGE_DIGEST: ${OC_BETA_RELEASE_VOICE_IMAGE_DIGEST:-}
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
+      - oc_beta_catalog_manifest:/bootstrap-catalog
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
+
   catalog-init:
     <<: *oneshot-defaults
     image: vuminkosimatibe/openconnect-docs:latest
@@ -406,7 +450,7 @@ services:
       OPENCONNECT_GENERATED_CONFIG: /run/openconnect-bindings/current/settings.json
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
-      OC_BETA_CATALOG_MANIFEST_PATH: /config/catalog.json
+      OC_BETA_CATALOG_MANIFEST_PATH: /run/openconnect-catalog/catalog.json
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
       CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
@@ -431,11 +475,13 @@ services:
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_pki_bindings:/run/openconnect-bindings:ro
-      - ${OC_BETA_CATALOG_MANIFEST_FILE:?OC_BETA_CATALOG_MANIFEST_FILE is required}:/config/catalog.json:ro
+      - oc_beta_catalog_manifest:/run/openconnect-catalog:ro
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
       pki-init:
+        condition: service_completed_successfully
+      catalog-manifest-init:
         condition: service_completed_successfully
       cloud-migrate:
         condition: service_completed_successfully
@@ -1688,3 +1734,4 @@ volumes:
   oc_beta_pki_host_privacy:
   oc_beta_pki_app_protection:
   oc_beta_pki_bindings:
+  oc_beta_catalog_manifest:

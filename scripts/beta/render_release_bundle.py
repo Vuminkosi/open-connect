@@ -13,6 +13,11 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?")
 IMAGE = re.compile(r"^([ \t]*image:[ \t]*)(?:docker\.io/)?vuminkosimatibe/(openconnect-[a-z0-9-]+):latest([ \t]*)$", re.MULTILINE)
+CATALOG_DIGESTS = {
+    "${OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST:-}": "openconnect-cloud-inference-worker",
+    "${OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST:-}": "openconnect-cloud-liveui-worker",
+    "${OC_BETA_RELEASE_VOICE_IMAGE_DIGEST:-}": "openconnect-worker-kokoro",
+}
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -47,6 +52,11 @@ def render(compose: str, records: list[dict[str, str]], revision: str) -> tuple[
     if not required or len(image_lines) != len(list(IMAGE.finditer(compose))) or not required <= images.keys():
         raise ValueError("release_image_coverage_invalid")
     rendered = IMAGE.sub(lambda match: f"{match.group(1)}docker.io/vuminkosimatibe/{match.group(2)}:{version}@{images[match.group(2)]}{match.group(3)}", compose)
+    if re.search(r"^  catalog-manifest-init:\s*$", compose, re.MULTILINE):
+        for marker, name in CATALOG_DIGESTS.items():
+            if rendered.count(marker) != 1 or name not in required:
+                raise ValueError("release_catalog_image_coverage_invalid")
+            rendered = rendered.replace(marker, images[name])
     metadata = {"schemaVersion": "openconnect.beta.release/v1", "revision": revision, "version": version,
                 "images": {name: images[name] for name in sorted(required)}}
     return rendered, metadata

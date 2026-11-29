@@ -476,6 +476,16 @@ class BetaComposeTopologyTests(unittest.TestCase):
             if "vuminkosimatibe/openconnect-" in image:
                 self.assertRegex(image, r"^docker\.io/vuminkosimatibe/openconnect-[a-z0-9-]+:1\.2\.9@sha256:[0-9a-f]{64}$", name)
         self.assertEqual(names, set(metadata["images"]))
+        initializer = services["catalog-manifest-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        for variable, image in renderer.CATALOG_DIGESTS.items():
+            key = variable[2:-3]
+            self.assertEqual(metadata["images"][image], initializer["environment"][key])
+        catalog = services["catalog-init"]
+        self.assertEqual("service_completed_successfully", catalog["depends_on"]["catalog-manifest-init"]["condition"])
+        self.assertEqual("/run/openconnect-catalog/catalog.json", catalog["environment"]["OC_BETA_CATALOG_MANIFEST_PATH"])
+        mount = next(m for m in catalog["volumes"] if m["target"] == "/run/openconnect-catalog")
+        self.assertTrue(mount["read_only"])
 
     def test_production_pki_is_scoped_to_each_service(self) -> None:
         result = subprocess.run(

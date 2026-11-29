@@ -44,6 +44,21 @@ class RenderReleaseBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "release_record_invalid"):
             release.unique_object([("name", "one"), ("name", "two")])
 
+    def test_catalog_is_bound_to_published_worker_digests(self):
+        records = [self.record]
+        compose = self.compose + "  catalog-manifest-init:\n    image: vuminkosimatibe/openconnect-docs:latest\n    environment:\n"
+        for index, (marker, image) in enumerate(release.CATALOG_DIGESTS.items(), start=2):
+            records.append(dict(self.record, name=image, digest="sha256:" + str(index) * 64))
+            compose += f"      KEY{index}: {marker}\n"
+            compose += f"  worker{index}:\n    image: vuminkosimatibe/{image}:latest\n"
+        rendered, _ = release.render(compose, records, self.revision)
+        for marker, image in release.CATALOG_DIGESTS.items():
+            digest = next(record["digest"] for record in records if record["name"] == image)
+            self.assertNotIn(marker, rendered)
+            self.assertEqual(2, rendered.count(digest))
+        with self.assertRaisesRegex(ValueError, "release_catalog_image_coverage_invalid"):
+            release.render(compose.replace(next(iter(release.CATALOG_DIGESTS)), "missing"), records, self.revision)
+
     def test_release_workflow_collects_only_published_image_digests(self):
         workflow = (ROOT / ".github/workflows/docker_release.yml").read_text(encoding="utf-8")
         self.assertIn("IMAGE_DIGEST: ${{ steps.image-build.outputs.digest }}", workflow)
