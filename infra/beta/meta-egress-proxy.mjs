@@ -35,7 +35,9 @@ export function createMetaEgressProxy({ token, target = 'meta', dial, maxConnect
         if (credentials.length !== 1 || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
             reject('407 Proxy Authentication Required'); return;
         }
-        if (request.url !== destination || request.headers.host !== destination || head.length > 16384) {
+        const hosts = request.rawHeaders.filter((_, index) => index % 2 === 0 && request.rawHeaders[index].toLowerCase() === 'host');
+        if (request.url !== destination || hosts.length !== 1 ||
+            (request.headers.host !== destination && request.headers.host !== host) || head.length > 16384) {
             reject('403 Forbidden'); return;
         }
         if (active >= maxConnections) { reject('503 Service Unavailable'); return; }
