@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createMetaContextBoundQuote } from './inference-meta-quote.mjs';
+import { createMetaContextBoundQuote, DEFAULT_META_MODEL_ID } from './inference-meta-quote.mjs';
 import { withInferenceAdmission } from './inference-admission.mjs';
 import { createFingerprintKeyring } from './request-fingerprint.mjs';
 
@@ -68,4 +68,18 @@ test('inference admission reserves the Meta context bound before dispatch', asyn
         assert.equal(result.status, 'fixture');
         assert.deepEqual(calls, ['inspect', 'reserve', 'claim', 'dispatch']);
     } finally { quote.dispose(); keyring.dispose(); }
+});
+
+test('Meta quote defaults to muse-spark-1.3-contributor and admits contributor requests', async () => {
+    assert.equal(DEFAULT_META_MODEL_ID, 'muse-spark-1.3-contributor');
+    const quote = createMetaContextBoundQuote({ modelRevision, modelDigest });
+    const contributorRequest = { ...request, modelId: 'muse-spark-1.3-contributor' };
+    const payload = Buffer.from(JSON.stringify(contributorRequest));
+    try {
+        assert.deepEqual(await quote.quote({ payload, key, deployment }), {
+            requestId: contributorRequest.requestId, modelId: 'muse-spark-1.3-contributor',
+            maxOutputTokens: 20, inputTokenUpperBound: 1048576,
+            workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64'),
+        });
+    } finally { quote.dispose(); }
 });

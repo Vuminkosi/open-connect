@@ -43,3 +43,16 @@ test('Meta uses its conservative local quote without a GGUF file', async () => {
     assert.throws(() => inferenceTokenizerFromEnvironment({ ...meta,
         CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(malicious).digest('hex') }, () => malicious));
 });
+
+test('Meta tokenizer defaults to muse-spark-1.3-contributor when CLOUD_INFERENCE_MODEL_ID is omitted', async () => {
+    const manifest = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.meta-contract/v1', provider: 'meta-model-api',
+        origin: 'https://api.meta.ai/v1', modelId: 'muse-spark-1.3-contributor', modelRevision: 'contract-revision', contextWindow: 1048576 }));
+    const meta = { CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
+        CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1',
+        CLOUD_INFERENCE_MODEL_REVISION: 'contract-revision',
+        CLOUD_INFERENCE_META_CONTRACT_FILE: '/secrets/meta-contract.json',
+        CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(manifest).digest('hex') };
+    const tokenizer = inferenceTokenizerFromEnvironment(meta, () => manifest);
+    assert.equal(await tokenizer.ready(), true);
+    tokenizer.dispose();
+});

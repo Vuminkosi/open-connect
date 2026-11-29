@@ -3,14 +3,18 @@ import { parseUniqueJson } from './classification-request.mjs';
 
 // The whole documented context window is reserved as an input upper bound.
 // This is deliberately conservative and can require a large tenant quota.
-const supportedModels = new Map([['muse-spark-1.3', 1048576]]);
+export const DEFAULT_META_MODEL_ID = 'muse-spark-1.3-contributor';
+const supportedModels = new Map([
+    ['muse-spark-1.3-contributor', 1048576],
+    ['muse-spark-1.3', 1048576],
+]);
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const only = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && Object.keys(value).every(key => keys.includes(key));
 
 // This quote is not production-registered. Deployment identity and external
 // privacy authorization must be established independently before dispatch.
-export function createMetaContextBoundQuote({ modelId, modelRevision, modelDigest }) {
+export function createMetaContextBoundQuote({ modelId = DEFAULT_META_MODEL_ID, modelRevision, modelDigest }) {
     const contextWindow = supportedModels.get(modelId);
     if (!contextWindow || typeof modelRevision !== 'string' || !modelRevision.trim() || modelRevision.length > 256 ||
         !/^sha256:[0-9a-f]{64}$/.test(modelDigest ?? '')) throw new TypeError('Invalid Meta quote configuration.');

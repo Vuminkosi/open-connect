@@ -122,3 +122,35 @@ test('cancellation during claim or dispatch never returns an execution result', 
         finally { f.keyring.dispose(); }
     }
 });
+
+test('admits default Meta contributor model muse-spark-1.3-contributor', async () => {
+    const f = fixture();
+    const contributorEnvelope = { ...envelope(), modelId: 'muse-spark-1.3-contributor' };
+    f.controlPlane.inspectInference = async (_, __, _messages, _keyId, _fingerprint, _signal, _traceparent, modelId) => {
+        f.calls.push('privacy');
+        assert.equal(modelId, 'muse-spark-1.3-contributor');
+        return { allowed: true, code: 'allowed' };
+    };
+    f.controlPlane.reserveInference = async () => { f.calls.push('reserve'); return { status: 'reserved', reservationId: id }; };
+    f.controlPlane.claimInference = async (_, _resId, proof) => {
+        f.calls.push('claim');
+        assert.equal(proof.modelId, 'muse-spark-1.3-contributor');
+        return { status: 'claimed', claimId: id };
+    };
+    const quote = async ({ payload, key }) => {
+        f.calls.push('quote');
+        const request = JSON.parse(payload.toString('utf8'));
+        return { requestId: request.requestId, modelId: request.modelId, maxOutputTokens: request.input.maxTokens,
+            inputTokenUpperBound: 1048576, workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') };
+    };
+    const dispatch = async ({ modelId, reservedTokens }) => {
+        f.calls.push('dispatch');
+        assert.equal(modelId, 'muse-spark-1.3-contributor');
+        assert.equal(reservedTokens, 1048596);
+        return { status: 'test_dispatched' };
+    };
+    try {
+        assert.deepEqual(await f.run(Buffer.from(JSON.stringify(contributorEnvelope)), { quote, dispatch }), { status: 'test_dispatched' });
+        assert.deepEqual(f.calls, ['lookup', 'privacy', 'quote', 'reserve', 'claim', 'dispatch']);
+    } finally { f.keyring.dispose(); }
+});
