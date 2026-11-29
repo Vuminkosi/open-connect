@@ -836,6 +836,9 @@ services:
     user: "65532:65532"
     group_add: ["10001"]
     read_only: true
+    working_dir: /tmp
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     mem_limit: 128m
     pids_limit: 64
     entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "broker"]
