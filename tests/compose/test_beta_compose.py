@@ -833,15 +833,24 @@ class BetaComposeTopologyTests(unittest.TestCase):
         )
         services = json.loads(result.stdout)["services"]
         self.assertEqual("none", services["bootstrap-assets-init"]["network_mode"])
-        for name in ("telemetry", "database-init", "broker-init", "storage-init"):
+        for name in ("telemetry", "database-init", "broker-init"):
             service = services[name]
             self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
             mounts = [mount for mount in service["volumes"] if mount["target"] == "/bootstrap-assets"]
             self.assertEqual(1, len(mounts), name)
             self.assertTrue(mounts[0]["read_only"])
         self.assertIn("--config=/bootstrap-assets/current/infra/otel-collector.yaml", services["telemetry"]["command"])
-        for name in ("database-init", "broker-init", "storage-init"):
+        for name in ("database-init", "broker-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
+        storage = services["storage-init"]
+        self.assertEqual(["python", "-m", "openconnect_knowledge.storage_account_init"], storage["entrypoint"])
+        self.assertEqual("worker-tls:9443", storage["environment"]["OC_STORAGE_BOOTSTRAP_ENDPOINT"])
+        self.assertEqual("/run/worker-tls/current/ca.crt", storage["environment"]["OC_STORAGE_BOOTSTRAP_CA_FILE"])
+        self.assertEqual("service_healthy", storage["depends_on"]["worker-tls"]["condition"])
+        self.assertEqual("service_completed_successfully", storage["depends_on"]["minio-app-credential-init"]["condition"])
+        for target in ("/run/worker-tls", "/run/openconnect-minio-root", "/run/openconnect-minio-app"):
+            mount = next(m for m in storage["volumes"] if m["target"] == target)
+            self.assertTrue(mount["read_only"])
 
     def test_meta_only_compose_does_not_require_local_inference_digest(self) -> None:
         values = dict(self._env_values)
@@ -1938,7 +1947,9 @@ assert opener.open(base, timeout=5).status == 200
         self.assertEqual(waf_address, app_env["OpenConnect__Assistant__Forwarding__TrustedProxyAddress"])
         self.assertEqual(self._env_values["OC_BETA_PUBLIC_HOST"], app_env["OpenConnect__Assistant__Forwarding__PublicHost"])
         self.assertEqual("true", str(app_env["Workers__MutualTls__Enabled"]).lower())
-        self.assertEqual("true", str(app_env["Workers__Transcription__RealtimeLocalOnly"]).lower())
+        self.assertEqual("false", str(app_env["Workers__Transcription__RealtimeLocalOnly"]).lower())
+        self.assertEqual("strict-local", app_env["OpenConnect__Privacy__Mode"])
+        self.assertEqual("muse-voice-transcribe-1.0", app_env["OpenConnect__ASR_MODEL"])
         self.assertEqual("/run/openconnect-app-worker/client.crt", app_env["Workers__MutualTls__ClientCertificatePath"])
         self.assertEqual("/run/openconnect-app-worker/client.key", app_env["Workers__MutualTls__ClientKeyPath"])
         self.assertEqual("/run/openconnect-app-worker/ca.crt", app_env["Workers__MutualTls__ServerCaPath"])
@@ -1987,7 +1998,8 @@ assert opener.open(base, timeout=5).status == 200
         transcribe_env = self.default_config["services"]["worker-transcription"]["environment"]
         self.assertEqual("https://worker-tls:8443", gateway_env["CLOUD_VOICE_SCREEN_ORIGIN"])
         self.assertEqual("local-model", transcribe_env["TRANSCRIPTION_BACKEND"])
-        self.assertEqual("", transcribe_env["OC_TRANSCRIPTION_FILE_URL"])
+        self.assertEqual("https://api.meta.ai/v1/asr/transcribe", transcribe_env["OC_TRANSCRIPTION_FILE_URL"])
+        self.assertEqual("wss://api.meta.ai/v1/asr/realtime", transcribe_env["OC_TRANSCRIPTION_REALTIME_URL"])
         self.assertEqual(transcribe_env["OC_TRANSCRIPTION_MODEL"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_ID"])
         self.assertEqual(transcribe_env["TRANSCRIPTION_MODEL_REVISION"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_REVISION"])
         self.assertEqual(self._env_values["OC_TRANSCRIPTION_MODEL_FINGERPRINT"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"])
@@ -1995,7 +2007,15 @@ assert opener.open(base, timeout=5).status == 200
         self.assertEqual(["python", "-m", "app.provision_local"], liveui_init["entrypoint"])
         self.assertFalse(any(mount.get("target") == "/input/liveui.gguf" for mount in liveui_init["volumes"]))
         self.assertIn("beta-init-egress", liveui_init.get("networks") or {})
-        inference_init = self.default_config["services"]["inference-model-init"]
+        self.assertNotIn("inference-model-init", self.default_config["services"])
+        self.assertNotIn("transcription-model-init", self.default_config["services"])
+        fallback_config = subprocess.run(
+            ["docker", "compose", "--profile", "local-fallback", "--env-file", str(self._env_file),
+             "-f", str(COMPOSE_FILE), "config", "--format", "json"], cwd=ROOT,
+            env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        fallback_services = json.loads(fallback_config.stdout)["services"]
+        inference_init = fallback_services["inference-model-init"]
         self.assertEqual(["python", "-m", "openconnect_inference.provision_cloud_model"], inference_init["entrypoint"])
         self.assertTrue(any(mount.get("target") == "/input/inference.gguf" and mount.get("read_only") for mount in inference_init["volumes"]))
         inference_dockerfile = (ROOT / "cloud/inference-worker/Dockerfile").read_text(encoding="utf-8")
@@ -2005,14 +2025,18 @@ assert opener.open(base, timeout=5).status == 200
         security_init = self.default_config["services"]["security-model-init"]
         security_worker = self.default_config["services"]["worker-security"]
         self.assertEqual(["python", "-m", "openconnect_security.provision_local"], security_init["entrypoint"])
-        self.assertTrue(any(mount.get("target") == "/input/security" and mount.get("read_only") for mount in security_init["volumes"]))
-        self.assertTrue(any(mount.get("target") == "/input/security" and mount.get("read_only") for mount in security_worker["volumes"]))
+        for service in (security_init, security_worker):
+            self.assertFalse(any(mount.get("target") == "/input/security" for mount in service["volumes"]))
+            for detector in ("GLINER", "DEBERTA", "QWEN3GUARD", "PADDLEOCR", "YUNET"):
+                self.assertEqual("false", str(service["environment"][f"OC_SECURITY_{detector}_ENABLED"]).lower())
+        self.assertEqual("true", str(security_worker["environment"]["OC_SECURITY_RULES_ENABLED"]).lower())
+        self.assertEqual("true", str(security_worker["environment"]["OC_SECURITY_MALWARE_ENABLED"]).lower())
         self.assertNotIn("beta-init-egress", security_init.get("networks") or {})
         document_init = self.default_config["services"]["document-model-init"]
         self.assertEqual(["python", "-m", "openconnect_document_intelligence.provision_local"], document_init["entrypoint"])
         self.assertFalse(any(mount.get("target") == "/input/assets" for mount in document_init["volumes"]))
         self.assertIn("beta-init-egress", document_init.get("networks") or {})
-        initializer = self.default_config["services"]["transcription-model-init"]
+        initializer = fallback_services["transcription-model-init"]
         self.assertEqual(["python", "-m", "openconnect_transcription.provision_local"], initializer["entrypoint"])
         self.assertIn("--expected-fingerprint", initializer["command"])
         self.assertIn("--expected-model-sha256", initializer["command"])
