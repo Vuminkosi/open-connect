@@ -1,0 +1,27 @@
+# Optional offline import for the LiveUI model. Set the provisioning mode to
+# operator-import and supply the verified source file before starting.
+services:
+  liveui-model-init:
+    command:
+      - --mode
+      - operator-import
+      - --source
+      - /input/liveui.gguf
+      - --target
+      - /models/liveui.gguf
+      - --digest
+      - ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      - --license-accepted
+      - ${CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED:?CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED is required}
+      - --artifact-reviewed
+      - ${CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED:?CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED is required}
+    volumes:
+      - type: bind
+        source: ${OC_BETA_LIVEUI_SOURCE_FILE:?OC_BETA_LIVEUI_SOURCE_FILE is required}
+        target: /input/liveui.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      beta-init-egress: !reset null
+      beta-private: {}

@@ -427,10 +427,18 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     if [ -z "$document_config" ] || [ ! -r "$document_config" ] || [ ! -s "$document_config" ]; then
         fail "OC_BETA_DOCUMENT_SERVE_CONFIG must identify a readable, non-empty configuration"
     fi
-    liveui_source="$(get_var OC_BETA_LIVEUI_SOURCE_FILE)"
-    if [ -z "$liveui_source" ] || [ ! -r "$liveui_source" ] || [ ! -s "$liveui_source" ] || [ ! -f "$liveui_source" ]; then
-        fail "OC_BETA_LIVEUI_SOURCE_FILE must identify a readable, non-empty local model file"
-    fi
+    liveui_mode="$(get_var OC_BETA_LIVEUI_PROVISIONING_MODE)"
+    liveui_mode="${liveui_mode:-first-start-if-missing}"
+    case "$liveui_mode" in
+        first-start-if-missing|verify-existing-only) ;;
+        operator-import)
+            liveui_source="$(get_var OC_BETA_LIVEUI_SOURCE_FILE)"
+            if [ -z "$liveui_source" ] || [ ! -r "$liveui_source" ] || [ ! -s "$liveui_source" ] || [ ! -f "$liveui_source" ]; then
+                fail "OC_BETA_LIVEUI_SOURCE_FILE must identify a readable, non-empty local model file"
+            fi
+            ;;
+        *) fail "OC_BETA_LIVEUI_PROVISIONING_MODE is invalid" ;;
+    esac
     if [ "$inference_provider" = "local-gguf" ]; then
         inference_source="$(get_var OC_BETA_INFERENCE_SOURCE_FILE)"
         if [ -z "$inference_source" ] || [ ! -r "$inference_source" ] || [ ! -s "$inference_source" ] || [ ! -f "$inference_source" ]; then

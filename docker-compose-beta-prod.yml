@@ -869,8 +869,16 @@ services:
     pids_limit: 128
     entrypoint: ["python", "-m", "app.provision_local"]
     command:
+      - --mode
+      - ${OC_BETA_LIVEUI_PROVISIONING_MODE:-first-start-if-missing}
       - --source
       - /input/liveui.gguf
+      - --model-id
+      - ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
+      - --revision
+      - ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
+      - --filename
+      - ${CLOUD_LIVEUI_MODEL_FILENAME:?CLOUD_LIVEUI_MODEL_FILENAME is required}
       - --target
       - /models/liveui.gguf
       - --digest
@@ -881,9 +889,8 @@ services:
       - ${CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED:?CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED is required}
     volumes:
       - oc_beta_liveui_models:/models
-      - ${OC_BETA_LIVEUI_SOURCE_FILE:?OC_BETA_LIVEUI_SOURCE_FILE is required}:/input/liveui.gguf:ro
     networks:
-      - beta-private
+      - beta-init-egress
 
   transcription-model-init:
     <<: *oneshot-defaults

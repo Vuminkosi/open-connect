@@ -1,9 +1,48 @@
 import hashlib
+import io
 
 import pytest
 
 import app.provision_local as importer
 from app.provision_local import provision
+
+
+def test_download_verifies_retries_recovers_and_reuses_cache(tmp_path, monkeypatch):
+    target = tmp_path / "model.gguf"
+    target.write_bytes(b"corrupt")
+    digest = hashlib.sha256(b"verified-model").hexdigest()
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                raise OSError("interrupted")
+            return io.BytesIO(b"verified-model")
+
+    monkeypatch.setattr(importer.urllib.request, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(importer.time, "sleep", lambda _: None)
+    options = dict(model_id="owner/model", revision="a" * 40, filename="model.gguf",
+                   license_accepted=True, artifact_reviewed=True)
+    importer.download(target, digest, **options)
+    assert target.read_bytes() == b"verified-model"
+    assert len(calls) == 2
+    importer.download(target, digest, **options)
+    assert len(calls) == 2
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_download_rejects_digest_mismatch_without_publishing(tmp_path, monkeypatch):
+    class Opener:
+        def open(self, request, timeout):
+            return io.BytesIO(b"wrong")
+
+    monkeypatch.setattr(importer.urllib.request, "build_opener", lambda *args: Opener())
+    with pytest.raises(ValueError, match="verification"):
+        importer.download(tmp_path / "model.gguf", "a" * 64, model_id="owner/model",
+                          revision="b" * 40, filename="model.gguf", license_accepted=True,
+                          artifact_reviewed=True, attempts=1)
+    assert not list(tmp_path.iterdir())
 
 
 def test_import_uses_approved_digest_and_preserves_existing_model(tmp_path):
