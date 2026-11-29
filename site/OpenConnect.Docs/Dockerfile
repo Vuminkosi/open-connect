@@ -52,6 +52,7 @@ WORKDIR /app
 COPY --from=build --chown=app:app /out/ ./
 COPY --from=build --chown=app:app /out-assistant/ /app/assistant/
 COPY --chown=app:app cloud/gateway/*.mjs /app/gateway/
+COPY scripts/beta/bootstrap_state.py /app/bootstrap/bootstrap_state.py
 COPY --chown=app:app site/OpenConnect.Docs/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 USER app
