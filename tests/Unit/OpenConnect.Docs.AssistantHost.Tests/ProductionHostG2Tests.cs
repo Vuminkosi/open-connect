@@ -186,7 +186,7 @@ public sealed class ProductionHostG2Tests
                 npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName))
             .Options;
         using var db = new OpenConnectDbContext(options);
-        Assert.Equal(2, db.Database.GetMigrations().Count());
+        Assert.Equal(3, db.Database.GetMigrations().Count());
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);

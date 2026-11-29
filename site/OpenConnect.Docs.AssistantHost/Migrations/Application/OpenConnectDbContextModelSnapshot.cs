@@ -22,6 +22,28 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Context.IdentityRevocationEntity", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApplicationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Id")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("TenantId", "ApplicationId", "Kind", "Id");
+
+                    b.ToTable("IdentityRevocations", "openconnect");
+                });
+
             modelBuilder.Entity("OpenConnect.Persistence.EFCore.Entities.ApprovalEntity", b =>
                 {
                     b.Property<Guid>("ApprovalId")
