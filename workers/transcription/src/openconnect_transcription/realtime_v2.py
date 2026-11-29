@@ -1,4 +1,4 @@
-"""Persistent v2 streaming STT: Cloud Muse ENDPOINTING primary, local Whisper fallback."""
+"""Persistent v2 streaming STT: Meta Muse Voice Transcribe primary, optional local Whisper fallback."""
 
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from openconnect_transcription import cloud, realtime_local, streaming_local
 from openconnect_transcription.config import Settings
+from openconnect_transcription.provider_failover import (
+    LOCAL_PROVIDER_ID,
+    META_PROVIDER_ID,
+    ProviderFailoverManager,
+)
 
 logger = logging.getLogger("openconnect_transcription_realtime_v2")
 
@@ -29,10 +34,27 @@ class _UtteranceGeneration:
     generation_id: int
     capture_id: str
     speech_epoch: int
+    epoch_key: str = ""
+    executed_provider: str = META_PROVIDER_ID
+
+
+def _is_external_egress_blocked(settings: Settings) -> bool:
+    return settings.external_audio_forbidden or cloud.privacy_zone_strict()
+
+
+def _is_auth_ws_error(exc: BaseException) -> bool:
+    """Detect terminal 401/403 handshake rejections that must never trigger retry/fallback."""
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+    return status_code in (401, 403)
 
 
 async def _open_muse_upstream(settings: Settings) -> tuple[Any, Any]:
-    """Open and handshake a fresh Cloud Muse realtime WebSocket session."""
+    """Open and handshake a fresh Meta Muse Voice Transcribe realtime WebSocket session."""
+    if _is_external_egress_blocked(settings):
+        raise cloud.CloudPolicyDenied("privacy_blocked")
     assert settings.cloud_api_key is not None and settings.model_id is not None
     handshake = json.dumps(
         {
@@ -42,11 +64,20 @@ async def _open_muse_upstream(settings: Settings) -> tuple[Any, Any]:
             "mode": settings.transcription_mode,
         }
     )
-    upstream_cm = websockets.connect(settings.transcription_realtime_url, open_timeout=10)
+    connect_kwargs: dict[str, Any] = {"open_timeout": 10}
+    if settings.meta_proxy_token:
+        if settings.transcription_realtime_url != "wss://api.meta.ai/v1/asr/realtime":
+            raise ValueError("invalid Meta realtime egress destination")
+        connect_kwargs["proxy"] = cloud.meta_proxy_url(settings.meta_proxy_token)
+    else:
+        connect_kwargs["proxy"] = None
+    upstream_cm = websockets.connect(settings.transcription_realtime_url, **connect_kwargs)
     upstream = await upstream_cm.__aenter__()
     try:
         await upstream.send(handshake)
-        await asyncio.wait_for(upstream.recv(), timeout=10)
+        acknowledgement = json.loads(await asyncio.wait_for(upstream.recv(), timeout=10))
+        if not isinstance(acknowledgement, dict) or not acknowledgement.get("sessionId"):
+            raise ValueError("Meta realtime handshake rejected")
     except Exception:
         try:
             await upstream_cm.__aexit__(None, None, None)
@@ -56,46 +87,122 @@ async def _open_muse_upstream(settings: Settings) -> tuple[Any, Any]:
     return upstream_cm, upstream
 
 
+async def _open_muse_upstream_with_retry(
+    settings: Settings,
+    *,
+    opener: Callable[[], Awaitable[tuple[Any, Any]]] | None = None,
+    failover: ProviderFailoverManager | None = None,
+    sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> tuple[Any, Any]:
+    """Open a Meta realtime WebSocket with bounded exponential-backoff reconnection."""
+    if _is_external_egress_blocked(settings):
+        raise cloud.CloudPolicyDenied("privacy_blocked")
+    provider_id = settings.transcription_provider or META_PROVIDER_ID
+    if failover is not None and not failover.allow_request(provider_id):
+        raise ConnectionError(f"circuit_open:{provider_id}")
+
+    open_fn = opener if opener is not None else (lambda: _open_muse_upstream(settings))
+    max_attempts = max(1, settings.realtime_reconnect_max_attempts + 1)
+    base_backoff_s = settings.realtime_reconnect_backoff_ms / 1000.0
+    last_exc: Exception | None = None
+
+    for attempt in range(max_attempts):
+        try:
+            cm, sock = await open_fn()
+            if failover is not None:
+                failover.record_success(provider_id)
+            return cm, sock
+        except cloud.CloudPolicyDenied:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            if _is_auth_ws_error(exc):
+                if failover is not None:
+                    failover.record_failure(provider_id, "ws-auth-rejected")
+                raise
+            if failover is not None:
+                failover.record_failure(provider_id, type(exc).__name__)
+            if attempt + 1 >= max_attempts:
+                break
+            backoff_s = min(base_backoff_s * (2**attempt), 5.0)
+            logger.info(
+                "Meta realtime reconnect attempt=%d/%d outcome=%s backoff_s=%.3f",
+                attempt + 1,
+                max_attempts - 1,
+                type(exc).__name__,
+                backoff_s,
+            )
+            await sleep_fn(backoff_s)
+    assert last_exc is not None
+    raise last_exc
+
+
 def cloud_streaming_available(settings: Settings) -> bool:
-    """Return True when Cloud Muse realtime is configured and permitted by privacy policy."""
+    """Return True when Meta Muse realtime is configured and permitted by privacy policy."""
     return (
         settings.cloud_url is not None
         and settings.cloud_api_key is not None
         and settings.model_id is not None
         and settings.model_id != ""
-        and not cloud.privacy_zone_strict()
+        and not _is_external_egress_blocked(settings)
     )
 
 
 def local_streaming_available(settings: Settings) -> bool:
-    """Return True when verified local Whisper streaming is available."""
-    return (
-        not settings.fake_engine
-        and settings.backend == "local-model"
-        and realtime_local.load_local_model(settings) is not None
-    )
+    """Return True when verified local Whisper streaming is explicitly permitted and ready."""
+    if not settings.local_model_permitted:
+        return False
+    return realtime_local.load_local_model(settings) is not None
 
 
-async def transcribe_v2(websocket: WebSocket, settings: Settings) -> None:
-    """Serve persistent v2 streaming STT: Cloud Muse primary, local Whisper fallback."""
+async def transcribe_v2(
+    websocket: WebSocket,
+    settings: Settings,
+    *,
+    failover: ProviderFailoverManager | None = None,
+) -> None:
+    """Serve persistent v2 streaming STT: Meta Muse primary, optional local Whisper fallback."""
     await websocket.accept()
+    provider_id = settings.transcription_provider or META_PROVIDER_ID
+
+    if _is_external_egress_blocked(settings):
+        # Privacy fail-closed: NEVER attempt external Meta WebSocket egress.
+        if local_streaming_available(settings):
+            if failover is not None:
+                failover.record_success(LOCAL_PROVIDER_ID, fallback_used=False)
+            await streaming_local.transcribe_stream(websocket, settings, accept=False)
+            return
+        await websocket.close(code=1008, reason="privacy_blocked")
+        return
 
     if not cloud_streaming_available(settings):
         await streaming_local.transcribe_stream(websocket, settings, accept=False)
         return
 
     try:
-        upstream_cm, upstream = await _open_muse_upstream(settings)
+        upstream_cm, upstream = await _open_muse_upstream_with_retry(
+            settings,
+            failover=failover,
+        )
+    except cloud.CloudPolicyDenied:
+        await websocket.close(code=1008, reason="privacy_blocked")
+        return
     except Exception as exc:
-        logger.info("Cloud Muse connect/handshake failed outcome=%s; checking local fallback", type(exc).__name__)
-        if local_streaming_available(settings):
+        logger.info(
+            "Meta Muse connect/handshake failed provider=%s outcome=%s; checking local fallback",
+            provider_id,
+            type(exc).__name__,
+        )
+        if not _is_auth_ws_error(exc) and local_streaming_available(settings):
+            if failover is not None:
+                failover.record_success(LOCAL_PROVIDER_ID, fallback_used=True)
             await streaming_local.transcribe_stream(websocket, settings, accept=False)
             return
         await websocket.close(code=1013, reason="provider_unavailable")
         return
 
     try:
-        await _bridge_muse_session(websocket, upstream, settings)
+        await _bridge_muse_session(websocket, upstream, settings, failover=failover)
     finally:
         try:
             await upstream_cm.__aexit__(None, None, None)
@@ -109,14 +216,27 @@ async def _bridge_muse_session(
     settings: Settings,
     *,
     open_upstream: Callable[[], Awaitable[tuple[Any, Any]]] | None = None,
+    failover: ProviderFailoverManager | None = None,
+    sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
-    """Bridge persistent multi-utterance v2 control/PCM messages with Cloud Muse.
+    """Bridge persistent multi-utterance v2 control/PCM messages with Meta Muse.
 
     Each utterance generation is bound to an immutable ``_UtteranceGeneration`` and an
     isolated upstream provider session so late events from a canceled or superseded
     utterance can never be relabeled onto a newer capture or speech epoch.
+    Continuous listening during assistant playback is preserved across utterances.
     """
-    upstream_opener = open_upstream if open_upstream is not None else (lambda: _open_muse_upstream(settings))
+    provider_id = settings.transcription_provider or META_PROVIDER_ID
+    session_id = uuid.uuid4().hex[:12]
+
+    async def _default_opener() -> tuple[Any, Any]:
+        return await _open_muse_upstream_with_retry(
+            settings,
+            failover=failover,
+            sleep_fn=sleep_fn,
+        )
+
+    upstream_opener = open_upstream if open_upstream is not None else _default_opener
     send_lock = asyncio.Lock()
 
     next_generation_id = 0
@@ -145,6 +265,9 @@ async def _bridge_muse_session(
             "type": "sessionReady",
             "version": 2,
             "provider": "cloud-muse",
+            "executedProvider": provider_id,
+            "fallbackUsed": False,
+            "model": settings.model_id,
             "mode": settings.transcription_mode,
             "supportsPartials": True,
             "sampleRateHz": streaming_local.SAMPLE_RATE_HZ,
@@ -169,6 +292,10 @@ async def _bridge_muse_session(
             except Exception:
                 pass
 
+    def _release_generation_pin(gen: _UtteranceGeneration | None) -> None:
+        if failover is not None and gen is not None and gen.epoch_key:
+            failover.release_epoch(gen.epoch_key)
+
     async def _teardown_active(*, mark_cancelled: bool) -> None:
         nonlocal active_generation, active_upstream, active_upstream_cm, active_reader, utterance_bytes
         gen = active_generation
@@ -178,6 +305,7 @@ async def _bridge_muse_session(
 
         if gen is not None and mark_cancelled:
             cancelled_generations.add(gen.generation_id)
+        _release_generation_pin(gen)
 
         active_generation = None
         active_upstream = None
@@ -230,9 +358,10 @@ async def _bridge_muse_session(
                 ):
                     return
 
-                is_final = evt_type in _FINAL_TYPES or bool(event.get("isFinal"))
+                is_final = evt_type in _FINAL_TYPES or event.get("isFinal") is True or event.get("final") is True
                 if is_final:
                     finalized_generations.add(gen.generation_id)
+                    _release_generation_pin(gen)
                     final = reconciler.finalize(raw_transcript)
                     await _send_client(
                         {
@@ -243,6 +372,8 @@ async def _bridge_muse_session(
                             "text": final.text,
                             "isEmpty": final.is_empty,
                             "authoritative": True,
+                            "executedProvider": gen.executed_provider,
+                            "fallbackUsed": False,
                         }
                     )
                     reconciler.reset()
@@ -260,6 +391,7 @@ async def _bridge_muse_session(
                                 "stableText": hyp.stable_text,
                                 "unstableText": hyp.unstable_text,
                                 "authoritative": False,
+                                "executedProvider": gen.executed_provider,
                             }
                         )
         except asyncio.CancelledError:
@@ -270,6 +402,8 @@ async def _bridge_muse_session(
                 and gen.generation_id not in cancelled_generations
                 and gen.generation_id not in finalized_generations
             ):
+                if failover is not None:
+                    failover.record_failure(gen.executed_provider, type(exc).__name__)
                 provider_failure = exc
                 provider_failed_event.set()
 
@@ -318,10 +452,16 @@ async def _bridge_muse_session(
             cm, sock = await upstream_opener()
 
         next_generation_id += 1
+        epoch_key = f"{session_id}:{cid}:{epoch}"
+        pinned_provider = (
+            failover.pin_epoch(epoch_key, provider_id) if failover is not None else provider_id
+        )
         gen = _UtteranceGeneration(
             generation_id=next_generation_id,
             capture_id=cid,
             speech_epoch=epoch,
+            epoch_key=epoch_key,
+            executed_provider=pinned_provider,
         )
         active_generation = gen
         active_upstream = sock

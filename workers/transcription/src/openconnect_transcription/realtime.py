@@ -22,7 +22,7 @@ async def proxy(websocket: WebSocket, settings: Settings) -> None:
     if settings.cloud_url is None or settings.cloud_api_key is None or settings.model_id is None:
         await websocket.close(code=1013, reason="model_unavailable")
         return
-    if cloud.privacy_zone_strict():
+    if settings.external_audio_forbidden or cloud.privacy_zone_strict():
         await websocket.close(code=1008, reason="privacy_blocked")
         return
 

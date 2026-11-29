@@ -30,10 +30,40 @@ PrivacyModeKind = Literal["strict-local", "local-only", "policy-controlled"]
 _DEFAULT_BACKEND: TranscriptionBackendKind = "local-fake"
 
 DEFAULT_TRANSCRIPTION_PROVIDER = "meta-model-api"
+DEFAULT_TRANSCRIPTION_MODEL_ID = "muse-voice-transcribe-1.0"
 DEFAULT_TRANSCRIPTION_MODE = "ENDPOINTING"
 TRANSCRIPTION_MODES = ("ENDPOINTING", "PUSH_TO_TALK", "DIARIZATION")
 DEFAULT_TRANSCRIPTION_REALTIME_URL = "wss://api.meta.ai/v1/asr/realtime"
 DEFAULT_TRANSCRIPTION_FILE_URL = "https://api.meta.ai/v1/asr/transcribe"
+DEFAULT_LOCAL_FALLBACK_ENABLED = False
+
+
+def _parse_bool(raw: str | None, *, default: bool) -> bool:
+    if raw is None or raw.strip() == "":
+        return default
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _read_secret_file(path_raw: str | None, env_name: str) -> str | None:
+    """Read a server-side secret file; fail closed if the path is set but unreadable or empty."""
+    if path_raw is None or path_raw.strip() == "":
+        return None
+    path = path_raw.strip()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except OSError as exc:
+        raise CloudConfigError(
+            f"{env_name} points to an unreadable secret file; refusing to start"
+        ) from exc
+    if not value:
+        raise CloudConfigError(f"{env_name} secret file is empty; refusing to start")
+    return value
 
 
 def parse_transcription_mode(raw: str | None) -> str:
@@ -131,6 +161,12 @@ class Settings:
     model_offline: bool = False
     streaming_partial_cadence_ms: int = 400
     streaming_window_ms: int = 15_000
+    local_fallback_enabled: bool = DEFAULT_LOCAL_FALLBACK_ENABLED
+    meta_proxy_token: str | None = None
+    circuit_breaker_failure_threshold: int = 3
+    circuit_breaker_recovery_seconds: float = 30.0
+    realtime_reconnect_max_attempts: int = 3
+    realtime_reconnect_backoff_ms: int = 250
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -157,9 +193,7 @@ class Settings:
         # Canonical cloud file endpoint is OC_TRANSCRIPTION_FILE_URL;
         # TRANSCRIPTION_CLOUD_URL is the deprecated alias (OC_ wins). Either
         # set means the cloud leg is configured. A configured URL without a
-        # key from a secret mount fails closed at startup. The cloud leg
-        # additionally requires OC_TRANSCRIPTION_MODEL: without an exact
-        # provider model ID (never guessed) the cloud path stays unready.
+        # key from a secret mount fails closed at startup.
         cloud_url_raw = _resolve_with_default(
             os.environ.get("OC_TRANSCRIPTION_FILE_URL"),
             os.environ.get("TRANSCRIPTION_CLOUD_URL"),
@@ -168,25 +202,42 @@ class Settings:
             DEFAULT_TRANSCRIPTION_FILE_URL,
         )
         cloud_url = validate_cloud_url(cloud_url_raw)
-        cloud_key = os.environ.get("TRANSCRIPTION_CLOUD_API_KEY") or None
+        meta_api_key_from_file = _read_secret_file(
+            os.environ.get("OC_TRANSCRIPTION_META_API_KEY_FILE"),
+            "OC_TRANSCRIPTION_META_API_KEY_FILE",
+        )
+        cloud_key = meta_api_key_from_file or (os.environ.get("TRANSCRIPTION_CLOUD_API_KEY") or None)
         if cloud_url is not None and not cloud_key:
             raise CloudConfigError(
-                "cloud transcription URL is set but TRANSCRIPTION_CLOUD_API_KEY "
-                "is missing; refusing to start without a secret-mounted key"
+                "cloud transcription URL is set but OC_TRANSCRIPTION_META_API_KEY_FILE / "
+                "TRANSCRIPTION_CLOUD_API_KEY is missing; refusing to start without a secret-mounted key"
             )
-        model_id = _resolve_alias(
+        meta_proxy_token = _read_secret_file(
+            os.environ.get("OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE"),
+            "OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE",
+        )
+        model_id = _resolve_with_default(
             os.environ.get("OC_TRANSCRIPTION_MODEL"),
             os.environ.get("TRANSCRIPTION_MODEL_ID"),
             "TRANSCRIPTION_MODEL_ID",
             "OC_TRANSCRIPTION_MODEL",
+            DEFAULT_TRANSCRIPTION_MODEL_ID,
         )
         try:
             cloud_timeout = int(os.environ.get("TRANSCRIPTION_CLOUD_TIMEOUT_MS", "5000"))
         except ValueError:
             cloud_timeout = 5000
+        try:
+            cb_recovery_s = float(os.environ.get("OC_TRANSCRIPTION_CB_RECOVERY_SECONDS", "30"))
+        except ValueError:
+            cb_recovery_s = 30.0
         provider_raw = os.environ.get("OC_TRANSCRIPTION_PROVIDER")
         realtime_raw = os.environ.get("OC_TRANSCRIPTION_REALTIME_URL")
         file_raw = os.environ.get("OC_TRANSCRIPTION_FILE_URL")
+        local_fallback_enabled = _parse_bool(
+            os.environ.get("OC_TRANSCRIPTION_LOCAL_FALLBACK_ENABLED"),
+            default=DEFAULT_LOCAL_FALLBACK_ENABLED,
+        )
         return cls(
             worker_token=token if token else None,
             backend=backend,
@@ -240,9 +291,49 @@ class Settings:
                     _as_int(os.environ.get("TRANSCRIPTION_STREAMING_WINDOW_MS"), 15_000),
                 ),
             ),
+            local_fallback_enabled=local_fallback_enabled,
+            meta_proxy_token=meta_proxy_token,
+            circuit_breaker_failure_threshold=max(
+                1,
+                _as_int(os.environ.get("OC_TRANSCRIPTION_CB_FAILURE_THRESHOLD"), 3),
+            ),
+            circuit_breaker_recovery_seconds=cb_recovery_s if cb_recovery_s > 0 else 30.0,
+            realtime_reconnect_max_attempts=max(
+                0,
+                min(10, _as_int(os.environ.get("OC_TRANSCRIPTION_REALTIME_MAX_RECONNECTS"), 3)),
+            ),
+            realtime_reconnect_backoff_ms=max(
+                10,
+                min(10_000, _as_int(os.environ.get("OC_TRANSCRIPTION_REALTIME_BACKOFF_MS"), 250)),
+            ),
         )
 
     @property
     def remote_blocked(self) -> bool:
         """Remote STT is blocked unless policy explicitly permits egress."""
-        return self.backend == "remote-endpoint" and self.privacy_mode == "strict-local"
+        return self.backend == "remote-endpoint" and self.privacy_mode in (
+            "strict-local",
+            "local-only",
+        )
+
+    @property
+    def external_audio_forbidden(self) -> bool:
+        """Return True when privacy policy forbids any external audio transmission."""
+        return (
+            self.remote_blocked
+            or self.privacy_mode == "local-only"
+            or self.privacy_zone in ("strict-local", "local-only")
+        )
+
+    @property
+    def local_model_permitted(self) -> bool:
+        """Return True only when local Faster Whisper loading is explicitly allowed.
+
+        In Meta-first startup (``cloud_url`` configured and ``local_fallback_enabled=False``),
+        local Faster Whisper models are NEVER loaded.
+        """
+        if self.fake_engine:
+            return False
+        if self.cloud_url is None:
+            return self.backend == "local-model"
+        return self.local_fallback_enabled and self.backend in ("local-model", "remote-endpoint")

@@ -20,6 +20,13 @@ from openconnect_transcription import realtime
 from openconnect_transcription import realtime_local
 from openconnect_transcription import realtime_v2
 from openconnect_transcription import streaming_local
+from openconnect_transcription.provider_failover import (
+    CircuitBreakerConfig,
+    FAKE_PROVIDER_ID,
+    LOCAL_PROVIDER_ID,
+    META_PROVIDER_ID,
+    ProviderFailoverManager,
+)
 from openconnect_transcription.engine import (
     FakeTranscriptionEngine,
     TranscriptResult,
@@ -49,6 +56,12 @@ logger = logging.getLogger("openconnect_transcription")
 app = FastAPI(title="OpenConnect Transcription Worker", docs_url=None, redoc_url=None)
 settings = Settings.from_environment()
 engine = FakeTranscriptionEngine()
+failover_manager = ProviderFailoverManager(
+    config=CircuitBreakerConfig(
+        failure_threshold=settings.circuit_breaker_failure_threshold,
+        recovery_timeout_s=settings.circuit_breaker_recovery_seconds,
+    )
+)
 
 WORKER_VERSION = "0.1.0"
 
@@ -65,10 +78,16 @@ def _settings() -> Settings:
     return settings
 
 
+def _failover() -> ProviderFailoverManager:
+    return failover_manager
+
+
 def _model_loaded(cfg: Settings) -> bool:
     if cfg.backend == "local-fake":
         return cfg.fake_engine
     if not cfg.fake_engine:
+        if not cfg.local_model_permitted:
+            return False
         info = engine_mode.device_info(cfg.model_device)
         return not info.gpu_required_missing and local_whisper.load_model(cfg, info.effective) is not None
     manifest = os.path.join(cfg.model_dir, "model-manifest.json")
@@ -147,7 +166,7 @@ async def realtime_v2_transcription(websocket: WebSocket) -> None:
     ):
         await websocket.close(code=1008, reason="unauthorized")
         return
-    await realtime_v2.transcribe_v2(websocket, _settings())
+    await realtime_v2.transcribe_v2(websocket, _settings(), failover=_failover())
 
 
 @app.websocket("/internal/v2/realtime/local")
@@ -174,42 +193,78 @@ class _LocalLegUnavailable(RuntimeError):
     """Local leg cannot serve this request."""
 
 
+def _is_external_egress_blocked(cfg: Settings) -> bool:
+    return cfg.external_audio_forbidden or cloud_module.privacy_zone_strict()
+
+
+def _cloud_provider_id(cfg: Settings) -> str:
+    return cfg.transcription_provider or META_PROVIDER_ID
+
+
+def _provider_stats_snapshot(cfg: Settings) -> dict[str, Any]:
+    cloud_provider = _cloud_provider_id(cfg)
+    cloud_ok = _cloud_leg_available(cfg)
+    local_ok = _local_leg_available(cfg)
+    primary = (
+        cloud_provider
+        if cfg.cloud_url is not None and cfg.route_order == cloud_module.CLOUD_FIRST
+        else LOCAL_PROVIDER_ID
+    )
+    fallback = LOCAL_PROVIDER_ID if primary == cloud_provider else cloud_provider
+    availability = {
+        cloud_provider: cloud_ok,
+        LOCAL_PROVIDER_ID: local_ok,
+    }
+    return _failover().snapshot(
+        primary_provider=primary,
+        fallback_provider=fallback,
+        local_fallback_enabled=cfg.local_fallback_enabled,
+        provider_availability=availability,
+    )
+
+
 def _routing_status(cfg: Settings) -> dict[str, object]:
+    stats = _provider_stats_snapshot(cfg)
     return {
         "routeOrder": cfg.route_order,
         "cloudConfigured": cfg.cloud_url is not None,
         "cloudAvailable": _cloud_leg_available(cfg),
         "localAvailable": _local_leg_available(cfg),
+        "localFallbackEnabled": cfg.local_fallback_enabled,
+        "providerFailover": stats,
     }
 
 
 def _cloud_leg_available(cfg: Settings) -> bool:
-    # The cloud leg needs an exact provider model ID: OC_TRANSCRIPTION_MODEL
-    # defaults to empty (never guessed), so the cloud path stays unready
-    # until the operator sets it -- even with URL + key configured.
     return (
         cfg.cloud_url is not None
         and cfg.cloud_api_key is not None
         and cfg.model_id is not None
         and cfg.model_id != ""
-        and not cloud_module.privacy_zone_strict()
+        and not _is_external_egress_blocked(cfg)
     )
 
 
 def _local_leg_available(cfg: Settings) -> bool:
-    return cfg.backend == "local-model" and not cfg.fake_engine and _model_loaded(cfg)
+    return cfg.local_model_permitted and _model_loaded(cfg)
 
 
 def _ordered_legs(cfg: Settings) -> list[str]:
     if cfg.cloud_url is None:
         return ["local"]
+    if _is_external_egress_blocked(cfg):
+        if _local_leg_available(cfg):
+            return ["local"]
+        return ["cloud"]  # triggers terminal privacy_blocked
     if cfg.route_order == cloud_module.LOCAL_FIRST:
-        return ["local", "cloud"]
-    return ["cloud", "local"]
+        return ["local", "cloud"] if cfg.local_model_permitted else ["cloud"]
+    return ["cloud", "local"] if cfg.local_model_permitted else ["cloud"]
 
 
 def _try_local_real(cfg: Settings, audio, locale: str) -> TranscriptResult:
     """Run the verified local adapter, without network access or fake fallback."""
+    if not cfg.local_model_permitted:
+        raise _LocalLegUnavailable("local fallback is disabled")
     info = engine_mode.device_info(cfg.model_device)
     model = None if info.gpu_required_missing else local_whisper.load_model(cfg, info.effective)
     if model is None:
@@ -233,29 +288,34 @@ def _pcm_to_wav(audio) -> bytes:
 def _try_cloud_real(cfg: Settings, audio, request: ExecuteRequest) -> TranscriptResult:
     """Cloud leg. Raises CloudPolicyDenied (terminal) or CloudLegFailed."""
     assert cfg.cloud_url is not None and cfg.cloud_api_key is not None
-    if cloud_module.privacy_zone_strict():
-        # Terminal: strict-local disables the cloud path entirely.
+    if _is_external_egress_blocked(cfg):
+        # Terminal: strict-local / local-only disables the cloud path entirely.
         raise cloud_module.CloudPolicyDenied("privacy_blocked")
+    if not cfg.model_id:
+        raise cloud_module.CloudLegFailed("cloud model is not configured", retryable=False)
     payload = json.dumps({
-        "model": cfg.model_id or "",
+        "model": cfg.model_id,
         "audioEncoding": "WAV",
         "mode": cfg.transcription_mode,
         "language": request.input.locale,
     })
     wav = _pcm_to_wav(audio)
-    response = cloud_module.post_multipart(
-        url=cfg.cloud_url,
-        fields={"request": payload},
-        file_field="audio",
-        filename="ellai-capture.wav",
-        file_bytes=wav,
-        file_content_type="audio/wav",
-        api_key=cfg.cloud_api_key,
-        timeout_s=cfg.cloud_timeout_ms / 1000.0,
-    )
+    post_kwargs: dict[str, Any] = {
+        "url": cfg.cloud_url,
+        "fields": {"request": payload},
+        "file_field": "audio",
+        "filename": "ellai-capture.wav",
+        "file_bytes": wav,
+        "file_content_type": "audio/wav",
+        "api_key": cfg.cloud_api_key,
+        "timeout_s": cfg.cloud_timeout_ms / 1000.0,
+    }
+    if cfg.meta_proxy_token:
+        post_kwargs["proxy_token"] = cfg.meta_proxy_token
+    response = cloud_module.post_multipart(**post_kwargs)
     transcript = response.get("transcript")
     if not isinstance(transcript, str) or not transcript:
-        raise cloud_module.CloudLegFailed("cloud leg returned no transcript")
+        raise cloud_module.CloudLegFailed("cloud leg returned no transcript", retryable=True)
     revision = response.get("revision", 1)
     raw_segments = response.get("segments")
     segments: list[tuple[int, int, str]] = [(0, audio.duration_ms, transcript)]
@@ -276,22 +336,68 @@ def _try_cloud_real(cfg: Settings, audio, request: ExecuteRequest) -> Transcript
     )
 
 
-def _execute_real_routed(cfg: Settings, audio, request: ExecuteRequest) -> TranscriptResult:
-    """Route across cloud/local legs. Exhaustion -> 503 model_unavailable."""
-    for leg in _ordered_legs(cfg):
-        try:
-            if leg == "cloud":
-                if cfg.cloud_url is None:
-                    continue
-                return _try_cloud_real(cfg, audio, request)
-            return _try_local_real(cfg, audio, request.input.locale)
-        except cloud_module.CloudPolicyDenied as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=exc.code
-            ) from exc
-        except (cloud_module.CloudLegFailed, _LocalLegUnavailable) as exc:
-            logger.info("Real leg %s failed; trying next leg outcome=%s", leg, type(exc).__name__)
-            continue
+def _execute_real_routed(
+    cfg: Settings,
+    audio,
+    request: ExecuteRequest,
+) -> tuple[TranscriptResult, str, bool]:
+    """Route across cloud/local legs with circuit breaker & epoch pinning.
+
+    Returns ``(TranscriptResult, executed_provider, fallback_used)``.
+    Exhaustion -> 503 ``model_unavailable``. Policy denial -> 503 ``privacy_blocked``.
+    """
+    legs = _ordered_legs(cfg)
+    cloud_provider = _cloud_provider_id(cfg)
+    manager = _failover()
+    epoch_key = f"batch:{request.requestId}"
+    try:
+        for index, leg in enumerate(legs):
+            is_fallback = index > 0
+            try:
+                if leg == "cloud":
+                    if cfg.cloud_url is None:
+                        continue
+                    if _is_external_egress_blocked(cfg):
+                        raise cloud_module.CloudPolicyDenied("privacy_blocked")
+                    if not manager.allow_request(cloud_provider):
+                        logger.info(
+                            "Cloud provider circuit open provider=%s; checking fallback",
+                            cloud_provider,
+                        )
+                        continue
+                    result = _try_cloud_real(cfg, audio, request)
+                    manager.pin_epoch(epoch_key, cloud_provider)
+                    manager.record_success(cloud_provider, fallback_used=is_fallback)
+                    return result, cloud_provider, is_fallback
+                result = _try_local_real(cfg, audio, request.input.locale)
+                manager.pin_epoch(epoch_key, LOCAL_PROVIDER_ID)
+                manager.record_success(LOCAL_PROVIDER_ID, fallback_used=is_fallback)
+                return result, LOCAL_PROVIDER_ID, is_fallback
+            except cloud_module.CloudPolicyDenied as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=exc.code
+                ) from exc
+            except cloud_module.CloudLegFailed as exc:
+                reason = f"http-{exc.status_code}" if exc.status_code is not None else "cloud_leg_failed"
+                manager.record_failure(cloud_provider, reason)
+                if not exc.retryable:
+                    # Terminal 401/403/4xx: never silently fall back.
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="model_unavailable",
+                    ) from exc
+                logger.info(
+                    "Real leg %s failed (retryable); trying next leg outcome=%s",
+                    leg,
+                    reason,
+                )
+                continue
+            except _LocalLegUnavailable as exc:
+                manager.record_failure(LOCAL_PROVIDER_ID, "local_unavailable")
+                logger.info("Real leg %s failed; trying next leg outcome=%s", leg, type(exc).__name__)
+                continue
+    finally:
+        manager.release_epoch(epoch_key)
     raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="model_unavailable")
 
 
@@ -305,7 +411,7 @@ def ready() -> dict[str, object]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="model_unavailable"
         )
-    if cfg.backend == "remote-endpoint" and not cfg.endpoint_url:
+    if cfg.backend == "remote-endpoint" and not cfg.endpoint_url and cfg.cloud_url is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="endpoint_unavailable",
@@ -350,6 +456,15 @@ def ready() -> dict[str, object]:
         "transcriptionModel": cfg.model_id,
         **_routing_status(cfg),
     }
+
+
+@app.get(
+    "/internal/v1/providers/stats",
+    dependencies=[Depends(authenticate)],
+)
+def provider_stats() -> dict[str, Any]:
+    """Expose provider health, failure rates, circuit state, and fallback statistics."""
+    return _provider_stats_snapshot(_settings())
 
 
 @app.get(
@@ -412,11 +527,9 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
     if code is not None:
         raise HTTPException(status_code=status_code or 503, detail=code)
     if cfg.remote_blocked:
-        # Strict-local: unmasked audio must never leave the trusted boundary.
+        # Strict-local / local-only: unmasked audio must never leave the trusted boundary.
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="privacy_blocked")
-    if cfg.backend == "remote-endpoint":
-        # This local build performs no outbound calls; a remote backend is
-        # therefore unavailable rather than silently substituted.
+    if cfg.backend == "remote-endpoint" and cfg.cloud_url is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="capability_unavailable",
@@ -459,15 +572,19 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
 
     if cfg.fake_engine:
         result = engine.transcribe(audio, request.input.locale)
+        executed_provider = FAKE_PROVIDER_ID
+        fallback_used = False
     else:
-        result = _execute_real_routed(cfg, audio, request)
+        result, executed_provider, fallback_used = _execute_real_routed(cfg, audio, request)
 
     # Log metadata only: never audio bytes, transcripts, or base64 payloads.
     logger.info(
-        "Transcription execute request_id=%s backend=%s mime=%s rate=%d "
+        "Transcription execute request_id=%s backend=%s provider=%s fallback=%s mime=%s rate=%d "
         "channels=%d bytes=%d duration_ms=%d locale=%s",
         request.requestId,
         cfg.backend,
+        executed_provider,
+        fallback_used,
         request.input.mimeType,
         audio.sample_rate_hz,
         audio.channels,
@@ -480,6 +597,8 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
         requestId=request.requestId,
         backend=cfg.backend,
         modelId=cfg.model_id,
+        executedProvider=executed_provider,
+        fallbackUsed=fallback_used,
         transcript=result.transcript,
         revision=result.revision,
         isFinal=result.is_final,

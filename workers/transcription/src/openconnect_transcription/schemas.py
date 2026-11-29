@@ -59,6 +59,8 @@ class ExecuteResponse(BaseModel):
     requestId: UUID
     backend: str
     modelId: str | None = None
+    executedProvider: str | None = None
+    fallbackUsed: bool = False
     transcript: str
     revision: int = Field(ge=1)
     isFinal: bool
