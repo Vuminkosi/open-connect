@@ -1,0 +1,97 @@
+"""Persist and publish the MinIO root identity without changing object-store data."""
+
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+from bootstrap_state import _lock, _sync_directory, initialize
+
+TOKEN = re.compile(r"[-A-Za-z0-9._~!@#%+=:]{3,128}")
+
+
+def _write(target: Path, value: bytes, mode: int, group: int) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".minio-staging-", delete=False) as stream:
+            temporary = Path(stream.name)
+            os.fchmod(stream.fileno(), mode)
+            os.fchown(stream.fileno(), 0, group)
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, target)
+        _sync_directory(target.parent)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = "", legacy_password: str = "") -> None:
+    paths = (state_root, output, data_root)
+    if any(not path.is_absolute() or any(p.is_symlink() for p in (path, *path.parents)) for path in paths):
+        raise ValueError("minio_path_invalid")
+    if not data_root.is_dir():
+        raise ValueError("minio_data_invalid")
+    selection = state_root / "minio-root-identity.json"
+    targets = (output / "access-key", output / "secret-key")
+    if (selection.exists() or selection.is_symlink() or any(t.exists() or t.is_symlink() for t in targets)) and not (state_root / "state").is_dir():
+        raise ValueError("minio_state_missing")
+    initialize(state_root)
+    output.mkdir(mode=0o750, parents=True, exist_ok=True)
+    if not output.is_dir() or output.stat().st_uid != 0 or (output.stat().st_mode & 0o027 and any(output.iterdir())):
+        raise ValueError("minio_permissions_invalid")
+    os.chown(output, 0, 10001)
+    os.chmod(output, 0o750)
+    lock = state_root / ".minio-root.lock"
+    if lock.is_symlink():
+        raise ValueError("minio_path_invalid")
+    with _lock(lock):
+        if selection.is_symlink() or any(t.is_symlink() for t in targets):
+            raise ValueError("minio_path_invalid")
+        if selection.exists():
+            info = selection.stat()
+            if not selection.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or info.st_size > 8192:
+                raise ValueError("minio_state_invalid")
+            identity = json.loads(selection.read_bytes())
+            if not isinstance(identity, dict) or set(identity) != {"user", "password"}:
+                raise ValueError("minio_state_invalid")
+            if any(not isinstance(value, str) or not TOKEN.fullmatch(value) for value in identity.values()):
+                raise ValueError("minio_state_invalid")
+            if "=" in identity["user"] or len(identity["password"]) < 8 or identity["user"] == identity["password"]:
+                raise ValueError("minio_state_invalid")
+            if (legacy_user and legacy_user != identity["user"]) or (legacy_password and legacy_password != identity["password"]):
+                raise ValueError("minio_identity_conflict")
+        else:
+            if any(t.exists() for t in targets):
+                raise ValueError("minio_state_missing")
+            if bool(legacy_user) != bool(legacy_password) or (any(data_root.iterdir()) and not legacy_user):
+                raise ValueError("minio_existing_credentials_required")
+            deployment = json.loads((state_root / "state/identity.json").read_bytes())["deployment"].replace("-", "")
+            user = legacy_user or "oc" + deployment[:18]
+            password = legacy_password or (state_root / "state/secrets/minio-root-password").read_text(encoding="ascii")
+            if not TOKEN.fullmatch(user) or "=" in user or not TOKEN.fullmatch(password) or len(password) < 8 or user == password:
+                raise ValueError("minio_credential_invalid")
+            identity = {"user": user, "password": password}
+            _write(selection, json.dumps(identity, separators=(",", ":")).encode("ascii"), 0o600, 0)
+        for target, value in zip(targets, (identity["user"], identity["password"])):
+            if target.exists():
+                info = target.stat()
+                if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
+                        info.st_mode & 0o777 != 0o440 or info.st_size > 128 or target.read_bytes() != value.encode("ascii")):
+                    raise ValueError("minio_credential_conflict")
+            else:
+                _write(target, value.encode("ascii"), 0o440, 10001)
+
+
+if __name__ == "__main__":
+    try:
+        publish(Path("/bootstrap-state"), Path("/bootstrap-minio-root"), Path("/minio-data"),
+                os.environ.get("OC_MINIO_ROOT_USER", ""), os.environ.get("OC_MINIO_ROOT_PASSWORD", ""))
+        print("minio_root_credential_ready")
+    except Exception as exc:
+        code = str(exc)
+        if not re.fullmatch(r"(?:bootstrap|minio)_[a-z_]{1,80}", code):
+            code = "minio_root_credential_unavailable"
+        raise SystemExit(code) from None

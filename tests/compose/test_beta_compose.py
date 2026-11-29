@@ -435,6 +435,31 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_minio_root_uses_persistent_file_credentials(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_MINIO_ROOT_USER", None)
+        values.pop("OC_MINIO_ROOT_PASSWORD", None)
+        env_file = self._tmp_path / "generated-minio.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["minio-root-credential-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("service_completed_successfully", services["minio"]["depends_on"]["minio-root-credential-init"]["condition"])
+        server = services["minio"]
+        self.assertNotIn("MINIO_ROOT_USER", server["environment"])
+        self.assertNotIn("MINIO_ROOT_PASSWORD", server["environment"])
+        self.assertEqual("/run/openconnect-minio-root/access-key", server["environment"]["MINIO_ROOT_USER_FILE"])
+        self.assertEqual("/run/openconnect-minio-root/secret-key", server["environment"]["MINIO_ROOT_PASSWORD_FILE"])
+        mount = next(m for m in server["volumes"] if m["target"] == "/run/openconnect-minio-root")
+        self.assertTrue(mount["read_only"])
+        for name in ("storage-init", "application-gateway", "worker-document"):
+            self.assertFalse(any(m["target"] == "/run/openconnect-minio-root" for m in services[name].get("volumes", [])))
+
     def test_production_nats_uses_separate_persistent_credentials(self) -> None:
         values = dict(self._env_values)
         for key in ("NATS_APP_USER", "NATS_BOOTSTRAP_USER", "NATS_APP_PASSWORD", "NATS_BOOTSTRAP_PASSWORD"):
