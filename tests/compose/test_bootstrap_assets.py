@@ -1,6 +1,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -63,6 +64,21 @@ class BootstrapAssetsTests(unittest.TestCase):
             self.assertEqual(first, os.readlink(target / "current"))
             assets.publish(source, target)
             self.assertNotEqual(first, os.readlink(target / "current"))
+
+    def test_entrypoint_publishes_without_printing_asset_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source", root / "target"
+            self.make_source(source)
+            sentinel = b"private-fixture-do-not-print"
+            (source / assets.ASSETS[0]).write_bytes(sentinel)
+            env = dict(os.environ, OPENCONNECT_BOOTSTRAP_ASSETS_SOURCE=str(source),
+                       OPENCONNECT_BOOTSTRAP_ASSETS_DIR=str(target))
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "beta" / "bootstrap_assets.py")],
+                                    env=env, capture_output=True, timeout=30)
+            self.assertEqual(0, result.returncode)
+            self.assertEqual(b"bootstrap_assets_ready", result.stdout.strip())
+            self.assertNotIn(sentinel, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
