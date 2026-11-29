@@ -49,10 +49,12 @@ public static class PrivacyServiceCollectionExtensions
         services.AddOptions<PrivacyOptions>();
         if (configure is not null)
             services.Configure(configure);
+        services.AddOptions<ContributorModeAuthorizationOptions>();
 
         services.TryAddSingleton<ITokenVault>(_ => new TokenVault(RandomNumberGenerator.GetBytes(32)));
         services.TryAddSingleton<TokenGenerator>();
         services.TryAddSingleton<PolicyEngine>(sp => new PolicyEngine(sp.GetService<ISecurityDetector>()));
+        services.TryAddSingleton<IContributorModeAuthorizer, ContributorModeAuthorizer>();
         services.TryAddSingleton<IPrivacyFirewall, PrivacyFirewall>();
         services.TryAddSingleton<IEgressGate, EgressGate>();
         services.TryAddSingleton<ITokenRestorationService, TokenRestorationService>();

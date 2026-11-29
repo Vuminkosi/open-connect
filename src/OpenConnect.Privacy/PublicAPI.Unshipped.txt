@@ -1,4 +1,11 @@
 #nullable enable
+~override OpenConnect.Privacy.Worker.Utf16TextSpan.Equals(object obj) -> bool
+~override OpenConnect.Privacy.Worker.Utf16TextSpan.ToString() -> string
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceEndpoint = "https://api.meta.ai/v1" -> string!
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceModelId = "muse-spark-1.3-contributor" -> string!
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultProviderId = "meta-model-api" -> string!
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionModelId = "muse-voice-transcribe-1.0" -> string!
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionRealtimeEndpoint = "wss://api.meta.ai/v1/asr/realtime" -> string!
 OpenConnect.Privacy.CloudPrivacyEvidenceSink
 OpenConnect.Privacy.CloudPrivacyEvidenceSink.CloudPrivacyEvidenceSink(System.Uri! authority, System.Security.Cryptography.X509Certificates.X509Certificate2! clientCertificate, string! bearerToken) -> void
 OpenConnect.Privacy.CloudPrivacyEvidenceSink.CloudPrivacyEvidenceSink(System.Uri! authority, System.Security.Cryptography.X509Certificates.X509Certificate2! clientCertificate, string! bearerToken, string! serverCertificateSha256) -> void
@@ -115,14 +122,6 @@ OpenConnect.Privacy.IEgressGate
 OpenConnect.Privacy.IEgressGate.EvaluateAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.EgressDecision!>
 OpenConnect.Privacy.IHostPrivacyEvidenceSink
 OpenConnect.Privacy.IHostPrivacyEvidenceSink.RecordAsync(OpenConnect.Privacy.HostPrivacyEvidence! evidence, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Privacy.IPrivacyFirewall
-OpenConnect.Privacy.IPrivacyFirewall.Enabled.get -> bool
-OpenConnect.Privacy.IPrivacyFirewall.EvaluateAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.EgressDecision!>
-OpenConnect.Privacy.ISecurityDetector
-OpenConnect.Privacy.ISecurityDetector.DetectAndSanitizeAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.DetectorResult!>
-OpenConnect.Privacy.ITokenVault
-OpenConnect.Privacy.ITokenVault.ResolveAsync(string! token, OpenConnect.Privacy.PrivacyScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
-OpenConnect.Privacy.ITokenVault.StoreAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
 OpenConnect.Privacy.Image.HostImageRedactor
 OpenConnect.Privacy.Image.HostImageRedactor.HostImageRedactor(int maxImageBytes = 10485760, int maxMegapixels = 20, int defaultPaddingPixels = 4) -> void
 OpenConnect.Privacy.Image.HostImageRedactor.RedactFromInspection(System.ReadOnlySpan<byte> sourceBytes, OpenConnect.Abstractions.SecurityInspectionResponse! inspection, System.Collections.Generic.IReadOnlySet<string!>? requiredDetectors = null, int? paddingPixels = null, System.Func<System.ReadOnlyMemory<byte>, bool>? recheckCallback = null) -> OpenConnect.Privacy.Image.ImageRedactionResult!
@@ -153,6 +152,56 @@ OpenConnect.Privacy.InMemorySecurityEvidenceSink.GetById(string! tenantId, strin
 OpenConnect.Privacy.InMemorySecurityEvidenceSink.InMemorySecurityEvidenceSink(int maxStoredEvents = 10000) -> void
 OpenConnect.Privacy.InMemorySecurityEvidenceSink.Query(string! tenantId, string? applicationId = null, string? capability = null, int skip = 0, int take = 100) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.SecurityEvidenceEvent!>!
 OpenConnect.Privacy.InMemorySecurityEvidenceSink.RecordAsync(OpenConnect.Abstractions.SecurityEvidenceEvent! evidence, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.SecurityEvidenceRecordResult!>
+OpenConnect.Privacy.IPrivacyFirewall
+OpenConnect.Privacy.IPrivacyFirewall.Enabled.get -> bool
+OpenConnect.Privacy.IPrivacyFirewall.EvaluateAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.EgressDecision!>
+OpenConnect.Privacy.ISecurityDetector
+OpenConnect.Privacy.ISecurityDetector.DetectAndSanitizeAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.DetectorResult!>
+OpenConnect.Privacy.ITokenVault
+OpenConnect.Privacy.ITokenVault.ResolveAsync(string! token, OpenConnect.Privacy.PrivacyScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
+OpenConnect.Privacy.ITokenVault.StoreAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.<Clone>$() -> OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision!
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Allowed.get -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Allowed.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.ContributorModeAuthorizationDecision(bool Allowed, bool RequireLocalProvider, string? ErrorCode, string! Reason) -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Deconstruct(out bool Allowed, out bool RequireLocalProvider, out string? ErrorCode, out string! Reason) -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Equals(OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision? other) -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.ErrorCode.get -> string?
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.ErrorCode.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Reason.get -> string!
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Reason.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.RequireLocalProvider.get -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.RequireLocalProvider.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions.AuthorizedTenantIds.get -> System.Collections.Generic.ISet<string!>!
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions.ContributorModeAuthorizationOptions() -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions.ContributorModeAuthorized.get -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions.ContributorModeAuthorized.set -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions.IsTenantAuthorized(OpenConnect.Abstractions.TenantId tenant) -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.<Clone>$() -> OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest!
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ContributorModeAuthorizationRequest(OpenConnect.Abstractions.TenantId Tenant, string? ProviderId, string? ModelId, OpenConnect.Abstractions.FirewallMode PrivacyMode, bool PrivacyEnabled = true, bool LocalProviderAvailable = false) -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.Deconstruct(out OpenConnect.Abstractions.TenantId Tenant, out string? ProviderId, out string? ModelId, out OpenConnect.Abstractions.FirewallMode PrivacyMode, out bool PrivacyEnabled, out bool LocalProviderAvailable) -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.Equals(OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest? other) -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.LocalProviderAvailable.get -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.LocalProviderAvailable.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ModelId.get -> string?
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ModelId.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.PrivacyEnabled.get -> bool
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.PrivacyEnabled.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.PrivacyMode.get -> OpenConnect.Abstractions.FirewallMode
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.PrivacyMode.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ProviderId.get -> string?
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ProviderId.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.Tenant.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.Tenant.init -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizer
+OpenConnect.Privacy.Policy.ContributorModeAuthorizer.ContributorModeAuthorizer(Microsoft.Extensions.Options.IOptions<OpenConnect.Privacy.Policy.ContributorModeAuthorizationOptions!>! options, Microsoft.Extensions.Options.IOptions<OpenConnect.Privacy.PrivacyOptions!>? privacyOptions = null) -> void
+OpenConnect.Privacy.Policy.ContributorModeAuthorizer.Evaluate(OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest! request) -> OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision!
+OpenConnect.Privacy.Policy.ContributorModeModels
+OpenConnect.Privacy.Policy.IContributorModeAuthorizer
+OpenConnect.Privacy.Policy.IContributorModeAuthorizer.Evaluate(OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest! request) -> OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision!
 OpenConnect.Privacy.Policy.PolicyEngine
 OpenConnect.Privacy.Policy.PolicyEngine.EvaluateAsync(string! content, OpenConnect.Privacy.EgressContext! context, OpenConnect.Abstractions.FirewallMode mode, bool enabled, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.EgressDecision!>
 OpenConnect.Privacy.Policy.PolicyEngine.PolicyEngine(OpenConnect.Privacy.ISecurityDetector? detector = null) -> void
@@ -170,14 +219,16 @@ OpenConnect.Privacy.PrivacyFirewall.EvaluateAsync(string! content, OpenConnect.P
 OpenConnect.Privacy.PrivacyFirewall.PrivacyFirewall(Microsoft.Extensions.Options.IOptions<OpenConnect.Privacy.PrivacyOptions!>! options, OpenConnect.Privacy.Policy.PolicyEngine! policyEngine) -> void
 OpenConnect.Privacy.PrivacyJsonInspection
 OpenConnect.Privacy.PrivacyOptions
+OpenConnect.Privacy.PrivacyOptions.ContributorModeAuthorized.get -> bool
+OpenConnect.Privacy.PrivacyOptions.ContributorModeAuthorized.set -> void
 OpenConnect.Privacy.PrivacyOptions.DefaultTokenTtl.get -> System.TimeSpan
 OpenConnect.Privacy.PrivacyOptions.DefaultTokenTtl.set -> void
+OpenConnect.Privacy.PrivacyOptions.Enabled.get -> bool
+OpenConnect.Privacy.PrivacyOptions.Enabled.set -> void
 OpenConnect.Privacy.PrivacyOptions.EnableOutputInspection.get -> bool
 OpenConnect.Privacy.PrivacyOptions.EnableOutputInspection.set -> void
 OpenConnect.Privacy.PrivacyOptions.EnableTokenization.get -> bool
 OpenConnect.Privacy.PrivacyOptions.EnableTokenization.set -> void
-OpenConnect.Privacy.PrivacyOptions.Enabled.get -> bool
-OpenConnect.Privacy.PrivacyOptions.Enabled.set -> void
 OpenConnect.Privacy.PrivacyOptions.Mode.get -> OpenConnect.Abstractions.FirewallMode
 OpenConnect.Privacy.PrivacyOptions.Mode.set -> void
 OpenConnect.Privacy.PrivacyOptions.PrivacyOptions() -> void
@@ -235,8 +286,8 @@ OpenConnect.Privacy.Streaming.StreamingPlaceholderBuffer.StreamingPlaceholderBuf
 OpenConnect.Privacy.Streaming.StreamingPlaceholderBuffer.StreamingPlaceholderBuffer(System.Func<string!, System.Threading.Tasks.ValueTask<string?>>! resolver) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault
 OpenConnect.Privacy.Tokenization.DurableTokenVault.Dispose() -> void
-OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, System.Collections.Generic.IReadOnlyDictionary<string!, byte[]!>! keyRing, string! activeKeyVersion, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, byte[]! key, string! keyVersion) -> void
+OpenConnect.Privacy.Tokenization.DurableTokenVault.DurableTokenVault(OpenConnect.Abstractions.Persistence.IPrivacyTokenVault! store, System.Collections.Generic.IReadOnlyDictionary<string!, byte[]!>! keyRing, string! activeKeyVersion, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Privacy.Tokenization.DurableTokenVault.PurgeExpiredAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 OpenConnect.Privacy.Tokenization.DurableTokenVault.ResolveAsync(string! token, OpenConnect.Privacy.PrivacyScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
 OpenConnect.Privacy.Tokenization.DurableTokenVault.StoreAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
@@ -355,6 +406,12 @@ override OpenConnect.Privacy.Gates.ModalityEgressRequest.ToString() -> string!
 override OpenConnect.Privacy.Image.ImageRedactionResult.Equals(object? obj) -> bool
 override OpenConnect.Privacy.Image.ImageRedactionResult.GetHashCode() -> int
 override OpenConnect.Privacy.Image.ImageRedactionResult.ToString() -> string!
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.Equals(object? obj) -> bool
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.GetHashCode() -> int
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.ToString() -> string!
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.Equals(object? obj) -> bool
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.GetHashCode() -> int
+override OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.ToString() -> string!
 override OpenConnect.Privacy.PrivacyScope.Equals(object? obj) -> bool
 override OpenConnect.Privacy.PrivacyScope.GetHashCode() -> int
 override OpenConnect.Privacy.PrivacyScope.ToString() -> string!
@@ -389,6 +446,11 @@ static OpenConnect.Privacy.HostPrivacyEvidence.Create(System.Guid eventId, OpenC
 static OpenConnect.Privacy.Image.HostImageRedactor.EncodeRgb24Png(int width, int height, System.ReadOnlySpan<byte> rgbPixels) -> byte[]!
 static OpenConnect.Privacy.Image.ImageRedactionResult.operator !=(OpenConnect.Privacy.Image.ImageRedactionResult? left, OpenConnect.Privacy.Image.ImageRedactionResult? right) -> bool
 static OpenConnect.Privacy.Image.ImageRedactionResult.operator ==(OpenConnect.Privacy.Image.ImageRedactionResult? left, OpenConnect.Privacy.Image.ImageRedactionResult? right) -> bool
+static OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.operator !=(OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision? left, OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision? right) -> bool
+static OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision.operator ==(OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision? left, OpenConnect.Privacy.Policy.ContributorModeAuthorizationDecision? right) -> bool
+static OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.operator !=(OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest? left, OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest? right) -> bool
+static OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest.operator ==(OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest? left, OpenConnect.Privacy.Policy.ContributorModeAuthorizationRequest? right) -> bool
+static OpenConnect.Privacy.Policy.ContributorModeModels.IsContributorModeTarget(string? providerId, string? modelId) -> bool
 static OpenConnect.Privacy.PrivacyJsonInspection.DemandEmbeddingResponseUnchangedAsync(OpenConnect.Privacy.IPrivacyFirewall! firewall, System.Text.Json.JsonElement value, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 static OpenConnect.Privacy.PrivacyJsonInspection.DemandGateEmbeddingResponseUnchangedAsync(OpenConnect.Privacy.IEgressGate! gate, System.Text.Json.JsonElement value, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 static OpenConnect.Privacy.PrivacyJsonInspection.DemandGateUnchangedAsync(OpenConnect.Privacy.IEgressGate! gate, System.Text.Json.JsonElement value, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
@@ -417,5 +479,3 @@ static OpenConnect.Privacy.Worker.UnicodeScalarOffsetConverter.TryValidateTextFi
 static OpenConnect.Privacy.Worker.UnicodeScalarOffsetConverter.ValidateImageFindings(OpenConnect.Abstractions.SecurityImageDimensions? dimensions, System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.SecurityFinding!>! findings) -> bool
 static OpenConnect.Privacy.Worker.Utf16TextSpan.operator !=(OpenConnect.Privacy.Worker.Utf16TextSpan left, OpenConnect.Privacy.Worker.Utf16TextSpan right) -> bool
 static OpenConnect.Privacy.Worker.Utf16TextSpan.operator ==(OpenConnect.Privacy.Worker.Utf16TextSpan left, OpenConnect.Privacy.Worker.Utf16TextSpan right) -> bool
-~override OpenConnect.Privacy.Worker.Utf16TextSpan.Equals(object obj) -> bool
-~override OpenConnect.Privacy.Worker.Utf16TextSpan.ToString() -> string
