@@ -9,6 +9,7 @@ COPY src/OpenConnect.Core/ src/OpenConnect.Core/
 COPY src/OpenConnect.Persistence.EFCore/ src/OpenConnect.Persistence.EFCore/
 COPY src/OpenConnect.Transport.Nats/ src/OpenConnect.Transport.Nats/
 COPY site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs
+COPY site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs
 COPY workers/outbox/ workers/outbox/
 RUN dotnet publish workers/outbox/OpenConnect.WorkerHosts.Outbox.csproj \
     -c Release -o /app/publish /p:ContinuousIntegrationBuild=true

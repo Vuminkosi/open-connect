@@ -72,6 +72,10 @@ ensure_nats_stream() {
 bootstrap_broker() {
     : "${NATS_URL:?NATS_URL is required}"
     : "${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}"
+    if [ -n "${NATS_BOOTSTRAP_PASSWORD_FILE:-}" ]; then
+        [ -r "$NATS_BOOTSTRAP_PASSWORD_FILE" ] || { echo "bootstrap[broker]: nats_credential_unavailable" >&2; return 1; }
+        NATS_BOOTSTRAP_PASSWORD="$(cat "$NATS_BOOTSTRAP_PASSWORD_FILE")"
+    fi
     : "${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}"
 
     echo "bootstrap[broker]: ensuring JetStream streams on $NATS_URL..."

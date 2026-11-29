@@ -9,6 +9,27 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class GeneratedBootstrapConfigurationTests
 {
     [Fact]
+    public void NatsSecretIsReadFromFileAndRequiresUncredentialedOrigin()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "safe@token:123");
+            var configuration = new ConfigurationManager();
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["nats"] = "nats://nats:4222" });
+            NatsSecretConfiguration.Add(configuration, path, "nats", "application");
+            var uri = new Uri(configuration["nats"]!);
+            Assert.Equal("application:safe@token:123", Uri.UnescapeDataString(uri.UserInfo));
+            Assert.Equal("nats", uri.Host);
+            Assert.Throws<InvalidOperationException>(() => NatsSecretConfiguration.Add(configuration, path, "nats", "application"));
+            File.WriteAllText(path, "unsafe\"value");
+            var invalid = Assert.Throws<InvalidOperationException>(() => NatsSecretConfiguration.Add(configuration, path, "nats", "application"));
+            Assert.Equal("nats_secret_invalid", invalid.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void PostgresSecretIsReadFromFileAndEscapedAsConnectionValue()
     {
         var path = Path.GetTempFileName();

@@ -575,30 +575,60 @@ services:
     volumes:
       - oc_beta_nats_data:/data
 
+  nats-credential-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_nats.py"]
+    environment:
+      NATS_APP_USER: ${NATS_APP_USER:-openconnect_app}
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:-}
+      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_nats_app_credential:/bootstrap-nats-app
+      - oc_beta_nats_admin_credential:/bootstrap-nats-admin
+      - oc_beta_nats_data:/nats-data:ro
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      nats-volume-init:
+        condition: service_completed_successfully
+
   nats:
     <<: *hardened-defaults
     image: nats:2.15.1-alpine3.22
     user: "1000:1000"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 256m
     cpus: 0.50
     pids_limit: 256
     entrypoint: ["/bin/sh", "/bootstrap-assets/current/infra/nats-entrypoint.sh"]
     environment:
-      NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
-      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
-      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
-      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}
+      NATS_APP_USER: ${NATS_APP_USER:-openconnect_app}
+      NATS_APP_PASSWORD_FILE: /run/openconnect-nats-app/password
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_BOOTSTRAP_PASSWORD_FILE: /run/openconnect-nats-admin/password
       NATS_TEMPLATE_PATH: /bootstrap-assets/current/infra/nats.conf
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_nats_data:/data
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_nats_admin_credential:/run/openconnect-nats-admin:ro
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
       nats-volume-init:
+        condition: service_completed_successfully
+      nats-credential-init:
         condition: service_completed_successfully
     networks:
       - beta-private
@@ -613,14 +643,15 @@ services:
     <<: *oneshot-defaults
     image: natsio/nats-box:0.19.7
     user: "65532:65532"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 128m
     pids_limit: 64
     entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "broker"]
     environment:
       NATS_URL: nats://nats:4222
-      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
-      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_BOOTSTRAP_PASSWORD_FILE: /run/openconnect-nats-admin/password
       NATS_NOTIFICATION_STREAM: ${NATS_NOTIFICATION_STREAM:-OC_NOTIFICATIONS}
       NATS_NOTIFICATION_SUBJECT: ${NATS_NOTIFICATION_SUBJECT:-oc.v1.notifications.inapp}
       NATS_INGESTION_STREAM: ${NATS_INGESTION_STREAM:-OC_INGESTION}
@@ -631,6 +662,7 @@ services:
       NATS_DEAD_LETTER_SUBJECT: ${NATS_DEAD_LETTER_SUBJECT:-oc.v1.dlq.>}
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_nats_admin_credential:/run/openconnect-nats-admin:ro
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully
@@ -888,7 +920,9 @@ services:
       OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       ASPNETCORE_URLS: http://+:8098
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
-      Nats__Url: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
+      Nats__Url: nats://nats:4222
+      OPENCONNECT_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OPENCONNECT_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OpenConnect__Privacy__Enabled: "true"
       OpenConnect__Privacy__Mode: ${OC_BETA_PRIVACY_MODE:-strict-local}
       OpenConnect__Privacy__OnFailure: deny
@@ -945,6 +979,7 @@ services:
       - oc_beta_pki_app_protection:/run/openconnect-pki-app:ro
       - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
     depends_on:
       pki-init:
         condition: service_completed_successfully
@@ -1032,12 +1067,15 @@ services:
       WorkerHosts__Outbox__TenantUlid: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:?OC_BETA_OUTBOX_SUPERVISOR_TENANT is required}
       WorkerHosts__Outbox__DatabaseProvider: npgsql
       WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
-      WorkerHosts__Outbox__NatsUrl: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
+      WorkerHosts__Outbox__NatsUrl: nats://nats:4222
+      OPENCONNECT_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OPENCONNECT_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
     depends_on:
       application-migrate:
         condition: service_completed_successfully
@@ -1619,8 +1657,8 @@ services:
       OC_IMESSAGING_ENABLED: ${OC_IMESSAGING_ENABLED:-true}
       OC_IMESSAGING_NATS_REQUIRED: "true"
       OPENCONNECT_NATS_URL: nats://nats:4222
-      OC_IMESSAGING_NATS_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
-      OC_IMESSAGING_NATS_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
+      OC_IMESSAGING_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OC_IMESSAGING_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OC_IMESSAGING_PUSH_MODE: ${OC_IMESSAGING_PUSH_MODE:-direct}
       OC_IMESSAGING_FCM_PROJECT_ID: ${OC_IMESSAGING_FCM_PROJECT_ID:-}
       OC_IMESSAGING_FCM_CREDENTIALS_PATH: /run/imessaging-secrets/fcm-service-account.json
@@ -1630,6 +1668,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - ${OC_BETA_IMESSAGING_SECRETS_DIR:?OC_BETA_IMESSAGING_SECRETS_DIR is required}:/run/imessaging-secrets:ro
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
     depends_on:
       broker-init:
         condition: service_completed_successfully
@@ -1762,6 +1801,8 @@ volumes:
   oc_beta_postgres_data:
   oc_beta_postgres_credential:
   oc_beta_nats_data:
+  oc_beta_nats_app_credential:
+  oc_beta_nats_admin_credential:
   oc_beta_minio_data:
   oc_beta_docs_keys:
   oc_beta_app_keys:

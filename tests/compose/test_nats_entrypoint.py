@@ -10,6 +10,23 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @unittest.skipUnless(os.name == "posix", "shell entrypoint requires POSIX")
 class NatsEntrypointTests(unittest.TestCase):
+    def test_rejects_template_injection_and_missing_secret_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            template = root / "template"
+            template.write_text("$NATS_APP_PASSWORD", encoding="utf-8")
+            env = dict(os.environ, NATS_TEMPLATE_PATH=str(template), NATS_RENDERED_CONFIG=str(root / "rendered"),
+                       NATS_APP_USER="app", NATS_APP_PASSWORD='bad"value',
+                       NATS_BOOTSTRAP_USER="admin", NATS_BOOTSTRAP_PASSWORD="admin-secret")
+            command = ["sh", str(ROOT / "infra/beta/nats-entrypoint.sh")]
+            result = subprocess.run(command, env=env, capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertNotIn(b'bad"value', result.stderr)
+            env["NATS_APP_PASSWORD_FILE"] = str(root / "missing")
+            env["NATS_APP_PASSWORD"] = "fallback-secret"
+            result = subprocess.run(command, env=env, capture_output=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn(b"credential file unavailable", result.stderr)
     def test_reads_packaged_template_and_fails_when_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -7,6 +7,7 @@ COPY site/OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs site/Op
 COPY site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs
 COPY site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs
+COPY site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs
 COPY site/OpenConnect.Docs/Content/ site/OpenConnect.Docs/Content/
 COPY site/OpenConnect.Docs.AssistantHost/ site/OpenConnect.Docs.AssistantHost/

@@ -32,6 +32,9 @@ OpenConnect.Docs.Cloud.GeneratedBootstrapConfiguration.Add(
     builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
 OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
     Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "ConnectionStrings:Default");
+OpenConnect.Bootstrap.NatsSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_NATS_PASSWORD_FILE"), "Nats:Url",
+    builder.Configuration["OPENCONNECT_NATS_USER"] ?? "openconnect_app");
 
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {

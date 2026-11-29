@@ -435,6 +435,32 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_nats_uses_separate_persistent_credentials(self) -> None:
+        values = dict(self._env_values)
+        for key in ("NATS_APP_USER", "NATS_BOOTSTRAP_USER", "NATS_APP_PASSWORD", "NATS_BOOTSTRAP_PASSWORD"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "generated-nats.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["nats-credential-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("service_completed_successfully", services["nats"]["depends_on"]["nats-credential-init"]["condition"])
+        for name, target in (("nats", "/run/openconnect-nats-app"), ("nats", "/run/openconnect-nats-admin"),
+                             ("broker-init", "/run/openconnect-nats-admin"), ("application-gateway", "/run/openconnect-nats-app"),
+                             ("outbox-dispatcher", "/run/openconnect-nats-app"), ("worker-imessaging", "/run/openconnect-nats-app")):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == target)
+            self.assertTrue(mount["read_only"], name)
+            self.assertNotIn("NATS_APP_PASSWORD", service["environment"], name)
+            self.assertNotIn("NATS_BOOTSTRAP_PASSWORD", service["environment"], name)
+        for name in ("application-gateway", "outbox-dispatcher", "worker-imessaging"):
+            self.assertFalse(any(m["target"] == "/run/openconnect-nats-admin" for m in services[name]["volumes"]))
+
     def test_production_database_uses_persistent_file_credentials(self) -> None:
         values = dict(self._env_values)
         values.pop("POSTGRES_PASSWORD", None)

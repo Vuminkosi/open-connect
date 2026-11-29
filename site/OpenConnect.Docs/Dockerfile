@@ -56,6 +56,7 @@ COPY scripts/beta/bootstrap_state.py /app/bootstrap/bootstrap_state.py
 COPY scripts/beta/bootstrap_deployment_bindings.py /app/bootstrap/bootstrap_deployment_bindings.py
 COPY scripts/beta/bootstrap_meta_token.py /app/bootstrap/bootstrap_meta_token.py
 COPY scripts/beta/bootstrap_postgres.py /app/bootstrap/bootstrap_postgres.py
+COPY scripts/beta/bootstrap_nats.py /app/bootstrap/bootstrap_nats.py
 COPY scripts/beta/bootstrap_meta_key.py /app/bootstrap/bootstrap_meta_key.py
 COPY scripts/beta/bootstrap_pki.py /app/bootstrap/bootstrap_pki.py
 COPY scripts/beta/bootstrap_pki_exports.py /app/bootstrap/bootstrap_pki_exports.py
