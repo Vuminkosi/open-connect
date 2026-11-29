@@ -60,6 +60,7 @@ cloud/gateway/*.test.mjs
 !scripts/beta/bootstrap_pki.py
 !scripts/beta/bootstrap_pki_exports.py
 !scripts/beta/bootstrap_pki_orchestrator.py
+!scripts/beta/meta_defaults.py
 !scripts/beta/bootstrap_assets.py
 !scripts/beta/bootstrap.sh
 !scripts/beta/edge-entrypoint.sh
@@ -74,6 +75,7 @@ cloud/gateway/*.test.mjs
 !infra/beta/nats.conf
 !infra/beta/nats-entrypoint.sh
 !infra/beta/otel-collector.yaml
+!infra/beta/meta-provider-contract.json
 !workers/
 !workers/common/
 !workers/common/pyproject.toml

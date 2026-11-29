@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && mkdir -p /models && chown 10001:10001 /models
 COPY --from=dependencies /app/workers/inference/.venv /app/workers/inference/.venv
 COPY --chown=inference:inference workers/inference/src/ /app/workers/inference/src/
+COPY scripts/beta/meta_defaults.py /app/bootstrap/meta_defaults.py
 WORKDIR /app/workers/inference
 ENV PATH="/app/workers/inference/.venv/bin:$PATH" PYTHONPATH=/app/workers/inference/src \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \

@@ -435,6 +435,24 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_meta_defaults_use_release_verified_contract(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        path = "/bootstrap-assets/current/infra/meta-provider-contract.json"
+        for name in ("catalog-init", "cloud-gateway", "worker-inference"):
+            service = services[name]
+            self.assertEqual(path, service["environment"]["OPENCONNECT_META_RELEASE_CONTRACT_FILE"])
+            self.assertIn("/app/bootstrap/meta_defaults.py", service["entrypoint"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"])
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+        self.assertEqual(path, services["cloud-gateway"]["environment"]["CLOUD_INFERENCE_META_CONTRACT_FILE"])
+        self.assertEqual(path, services["worker-inference"]["environment"]["OPENCONNECT_CLOUD_META_CONTRACT_FILE"])
+
     def test_release_renderer_produces_valid_digest_pinned_compose(self) -> None:
         import importlib.util
 
