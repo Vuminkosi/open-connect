@@ -843,6 +843,33 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_firebase_credentials_are_optional_and_do_not_create_host_paths(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_IMESSAGING_SECRETS_DIR", None)
+        env_file = self._tmp_path / "optional-firebase.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        worker = json.loads(result.stdout)["services"]["worker-imessaging"]
+        mount = next(m for m in worker["volumes"] if m["target"] == "/run/imessaging-secrets")
+        self.assertEqual("bind", mount["type"])
+        self.assertEqual("/dev/null", mount["source"])
+        self.assertTrue(mount["read_only"])
+        self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        self.assertEqual("/run/imessaging-secrets/fcm-service-account.json", worker["environment"]["OC_IMESSAGING_FCM_CREDENTIALS_PATH"])
+        configured = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        configured_worker = json.loads(configured.stdout)["services"]["worker-imessaging"]
+        configured_mount = next(m for m in configured_worker["volumes"] if m["target"] == "/run/imessaging-secrets")
+        self.assertTrue(os.path.samefile(self._env_values["OC_BETA_IMESSAGING_SECRETS_DIR"], configured_mount["source"]))
+        self.assertFalse(configured_mount.get("bind", {}).get("create_host_path", False))
+
     def test_production_private_network_defaults_reserve_waf_and_keep_metering_enabled(self) -> None:
         import ipaddress
 

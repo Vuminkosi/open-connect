@@ -1949,7 +1949,12 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ${OC_BETA_IMESSAGING_SECRETS_DIR:?OC_BETA_IMESSAGING_SECRETS_DIR is required}:/run/imessaging-secrets:ro
+      - type: bind
+        source: ${OC_BETA_IMESSAGING_SECRETS_DIR:-/dev/null}
+        target: /run/imessaging-secrets
+        read_only: true
+        bind:
+          create_host_path: false
       - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_worker_token:/run/openconnect-worker-token:ro
