@@ -1359,7 +1359,7 @@ services:
       - --target
       - /models/inference.gguf
       - --digest
-      - ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+      - ${CLOUD_INFERENCE_MODEL_DIGEST:-}
       - --license-accepted
       - ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
       - --artifact-reviewed

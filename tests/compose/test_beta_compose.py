@@ -843,6 +843,26 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_meta_only_compose_does_not_require_local_inference_digest(self) -> None:
+        values = dict(self._env_values)
+        values.pop("CLOUD_INFERENCE_MODEL_DIGEST", None)
+        env_file = self._tmp_path / "meta-only.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("inference-model-init", json.loads(result.stdout)["services"])
+        fallback = subprocess.run(
+            ["docker", "compose", "--profile", "local-fallback", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        command = json.loads(fallback.stdout)["services"]["inference-model-init"]["command"]
+        self.assertEqual("", command[command.index("--digest") + 1])
+
     def test_production_edge_certificate_mount_cannot_create_missing_host_path(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
