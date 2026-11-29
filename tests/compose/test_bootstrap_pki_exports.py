@@ -13,6 +13,35 @@ import bootstrap_pki_exports as exports
 
 @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "requires Linux root for ownership checks")
 class BootstrapPkiExportTests(unittest.TestCase):
+    def test_pfx_certificates_are_stable_password_protected_and_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pki.initialize(root / "pki")
+            state = root / "pki/state"
+            secret = root / "password-key"
+            secret.write_bytes(b"A" * 43)
+            secret.chmod(0o600)
+            passwords = set()
+            for role, (_, _, bundle_name) in exports.PFX_ROLES.items():
+                output = root / role
+                exports.publish(state, output, role, password_key=secret)
+                current = output / "current"
+                self.assertEqual({bundle_name, "password"}, {p.name for p in current.iterdir()})
+                password = (current / "password").read_bytes()
+                self.assertEqual(43, len(password))
+                passwords.add(password)
+                check = subprocess.run(["openssl", "pkcs12", "-in", str(current / bundle_name),
+                                        "-passin", f"file:{current / 'password'}", "-info", "-noout"],
+                                       capture_output=True)
+                self.assertEqual(0, check.returncode)
+                before = (current / bundle_name).read_bytes()
+                exports.publish(state, output, role, password_key=secret)
+                self.assertEqual(before, (current / bundle_name).read_bytes())
+            self.assertEqual(len(exports.PFX_ROLES), len(passwords))
+            secret.write_bytes(b"B" * 43)
+            with self.assertRaises(ValueError):
+                exports.publish(state, root / "docs-server", "docs-server", password_key=secret)
+
     def test_roles_receive_only_their_keys_and_reuse_verified_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

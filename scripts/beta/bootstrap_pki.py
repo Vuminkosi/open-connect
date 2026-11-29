@@ -97,6 +97,22 @@ def _validate(root: Path) -> None:
             result = _openssl("x509", "-in", str(cert), "-noout", "-checkhost", hostname)
             if b"does match certificate" not in result:
                 raise ValueError("pki_identity_name_invalid")
+    protection = root / "identities" / "data-protection"
+    cert, key = protection / "tls.crt", protection / "tls.key"
+    _regular(cert)
+    _regular(key, private=True)
+    public_key = _openssl("x509", "-in", str(cert), "-pubkey", "-noout")
+    if public_key != _openssl("pkey", "-in", str(key), "-pubout") or public_key in public_keys:
+        raise ValueError("pki_identity_key_mismatch")
+    subject = _openssl("x509", "-in", str(cert), "-noout", "-subject", "-nameopt", "RFC2253")
+    if subject.strip() != b"subject=CN=data-protection":
+        raise ValueError("pki_identity_name_invalid")
+    if b"Public-Key: (3072 bit" not in _openssl("pkey", "-in", str(key), "-pubout", "-text_pub", "-noout"):
+        raise ValueError("pki_identity_key_invalid")
+    if b"Key Encipherment" not in _openssl("x509", "-in", str(cert), "-noout", "-ext", "keyUsage"):
+        raise ValueError("pki_identity_key_invalid")
+    _require_unexpired(cert)
+    _openssl("verify", "-CAfile", str(cert), str(cert))
 
 
 def initialize(root: Path) -> None:
@@ -152,6 +168,14 @@ def initialize(root: Path) -> None:
                          "-out", str(cert), "-days", "365", "-sha256", "-extfile", str(extensions))
                 request.unlink()
                 extensions.unlink()
+            protection = staging / "identities" / "data-protection"
+            protection.mkdir(mode=0o700)
+            key, cert = protection / "tls.key", protection / "tls.crt"
+            _openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", str(key))
+            key.chmod(0o600)
+            _openssl("req", "-new", "-x509", "-key", str(key), "-out", str(cert), "-days", "3650",
+                     "-sha256", "-subj", "/CN=data-protection", "-addext", "basicConstraints=critical,CA:FALSE",
+                     "-addext", "keyUsage=critical,digitalSignature,keyEncipherment")
             _validate(staging)
             for path in staging.rglob("*"):
                 if path.is_file():

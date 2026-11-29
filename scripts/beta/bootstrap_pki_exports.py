@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import base64
+import hmac
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
-from bootstrap_pki import _validate
+from bootstrap_pki import _openssl, _validate
 from bootstrap_state import _lock, _sync_directory
 
 
@@ -71,6 +74,12 @@ ROLES = {
     },
 }
 
+PFX_ROLES = {
+    "docs-server": ("authority-server", "authority-server", "server.pfx"),
+    "host-privacy": ("privacy-authority-client", "authority-client", "client.pfx"),
+    "app-data-protection": ("data-protection", None, "certificate.pfx"),
+}
+
 
 def _regular_bytes(path: Path, maximum: int = 32768) -> bytes:
     if any(part.is_symlink() for part in (path, *path.parents)) or not path.is_file():
@@ -82,12 +91,92 @@ def _regular_bytes(path: Path, maximum: int = 32768) -> bytes:
     return data
 
 
-def publish(state: Path, output: Path, role: str, group: int = 10001, *, validated: bool = False) -> None:
-    if role not in ROLES or not output.is_absolute() or any(p.is_symlink() for p in (output, *output.parents)):
+def _pipe(command: list[str], data: bytes) -> bytes:
+    result = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    if result.returncode:
+        raise ValueError("pki_export_pfx_invalid")
+    return result.stdout
+
+
+def _pfx(state: Path, role: str, secret: bytes) -> tuple[bytes, bytes]:
+    if len(secret) != 43 or not all(byte in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for byte in secret):
+        raise ValueError("pki_export_password_invalid")
+    identity, issuer, _ = PFX_ROLES[role]
+    password = base64.urlsafe_b64encode(hmac.digest(secret, ("openconnect/pfx/" + role).encode("ascii"), "sha256")).rstrip(b"=")
+    target_dir = state / "pfx"
+    if target_dir.is_symlink():
+        raise ValueError("pki_export_pfx_invalid")
+    target_dir.mkdir(mode=0o700, exist_ok=True)
+    if not target_dir.is_dir() or target_dir.stat().st_uid != 0 or target_dir.stat().st_mode & 0o077:
+        raise ValueError("pki_export_pfx_invalid")
+    lock = target_dir / ".pfx.lock"
+    if lock.is_symlink():
+        raise ValueError("pki_export_pfx_invalid")
+    with _lock(lock):
+        pass_path = None
+        candidate = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target_dir, prefix=".pass-", delete=False) as stream:
+                pass_path = Path(stream.name)
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(password)
+                stream.flush()
+                os.fsync(stream.fileno())
+            pfx = target_dir / f"{role}.pfx"
+            if pfx.is_symlink() or (pfx.exists() and not pfx.is_file()):
+                raise ValueError("pki_export_pfx_invalid")
+            if not pfx.exists():
+                with tempfile.NamedTemporaryFile(dir=target_dir, prefix=".pfx-", delete=False) as stream:
+                    candidate = Path(stream.name)
+                    os.fchmod(stream.fileno(), 0o600)
+                identity_dir = state / "identities" / identity
+                command = ["pkcs12", "-export", "-in", str(identity_dir / "tls.crt"),
+                           "-inkey", str(identity_dir / "tls.key"), "-out", str(candidate),
+                           "-passout", f"file:{pass_path}"]
+                if issuer is not None:
+                    command.extend(["-certfile", str(state / "authorities" / issuer / "ca.crt")])
+                _openssl(*command)
+                with candidate.open("rb") as stream:
+                    os.fsync(stream.fileno())
+                os.link(candidate, pfx)
+                _sync_directory(target_dir)
+            if pfx.stat().st_uid != 0 or pfx.stat().st_mode & 0o077:
+                raise ValueError("pki_export_pfx_invalid")
+            output = _regular_bytes(pfx, 65536)
+            certificate = _openssl("pkcs12", "-in", str(pfx), "-passin", f"file:{pass_path}", "-clcerts", "-nokeys")
+            private = _openssl("pkcs12", "-in", str(pfx), "-passin", f"file:{pass_path}", "-nocerts", "-nodes")
+            public_from_cert = _pipe(["openssl", "x509", "-pubkey", "-noout"], certificate)
+            public_from_key = _pipe(["openssl", "pkey", "-pubout"], private)
+            cert_path = state / "identities" / identity / "tls.crt"
+            expected = _openssl("x509", "-in", str(cert_path), "-pubkey", "-noout")
+            if (public_from_cert != expected or public_from_key != expected or
+                    _pipe(["openssl", "x509", "-outform", "DER"], certificate) !=
+                    _openssl("x509", "-in", str(cert_path), "-outform", "DER")):
+                raise ValueError("pki_export_pfx_invalid")
+            return output, password
+        finally:
+            if pass_path is not None:
+                pass_path.unlink(missing_ok=True)
+            if candidate is not None:
+                candidate.unlink(missing_ok=True)
+
+
+def publish(state: Path, output: Path, role: str, group: int = 10001, *,
+            validated: bool = False, password_key: Path | None = None) -> None:
+    if role not in ROLES and role not in PFX_ROLES:
+        raise ValueError("pki_export_path_invalid")
+    if not output.is_absolute() or any(p.is_symlink() for p in (output, *output.parents)):
         raise ValueError("pki_export_path_invalid")
     if not validated:
         _validate(state)
-    contents = {name: _regular_bytes(state / source) for name, source in ROLES[role].items()}
+    if role in PFX_ROLES:
+        if (password_key is None or password_key.is_symlink() or not password_key.is_file() or
+                password_key.stat().st_uid != 0 or password_key.stat().st_mode & 0o077):
+            raise ValueError("pki_export_password_invalid")
+        bundle, password = _pfx(state, role, _regular_bytes(password_key, 43))
+        contents = {PFX_ROLES[role][2]: bundle, "password": password}
+    else:
+        contents = {name: _regular_bytes(state / source) for name, source in ROLES[role].items()}
     manifest = json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in contents.items()},
                           sort_keys=True, separators=(",", ":")).encode("ascii")
     revision = hashlib.sha256(manifest).hexdigest()

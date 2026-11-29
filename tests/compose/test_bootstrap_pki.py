@@ -25,6 +25,18 @@ class BootstrapPkiTests(unittest.TestCase):
             for key in (state / "authorities").glob("*/ca.key"):
                 self.assertEqual(0o600, key.stat().st_mode & 0o777)
             self.assertEqual(0o700, root.stat().st_mode & 0o777)
+            protection = state / "identities/data-protection"
+            public_key = subprocess.run(["openssl", "x509", "-in", str(protection / "tls.crt"), "-pubkey", "-noout"],
+                                        check=True, capture_output=True).stdout
+            public_file = Path(directory) / "public.pem"
+            public_file.write_bytes(public_key)
+            encrypted = subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", str(public_file),
+                                        "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"],
+                                       input=b"protected-key-material", check=True, capture_output=True).stdout
+            decrypted = subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", str(protection / "tls.key"),
+                                        "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"],
+                                       input=encrypted, check=True, capture_output=True).stdout
+            self.assertEqual(b"protected-key-material", decrypted)
             pki.initialize(root)
             self.assertEqual(certs, {name: (state / "identities" / name / "tls.crt").read_bytes()
                                      for name in pki.IDENTITIES})
