@@ -1,0 +1,69 @@
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "beta"))
+spec = importlib.util.spec_from_file_location("bootstrap_assets", ROOT / "scripts" / "beta" / "bootstrap_assets.py")
+assets = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(assets)
+
+
+@unittest.skipUnless(os.name == "posix", "Linux filesystem semantics are required")
+class BootstrapAssetsTests(unittest.TestCase):
+    def make_source(self, root):
+        for name in assets.ASSETS:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+
+    def test_reuses_valid_release_and_publishes_changed_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source", root / "target"
+            self.make_source(source)
+            assets.publish(source, target)
+            first = os.readlink(target / "current")
+            assets.publish(source, target)
+            self.assertEqual(first, os.readlink(target / "current"))
+            (source / assets.ASSETS[0]).write_bytes(b"updated")
+            assets.publish(source, target)
+            self.assertNotEqual(first, os.readlink(target / "current"))
+            self.assertTrue((target / first).is_dir())
+            self.assertEqual(b"updated", (target / "current" / assets.ASSETS[0]).read_bytes())
+
+    def test_rejects_corrupted_existing_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source", root / "target"
+            self.make_source(source)
+            assets.publish(source, target)
+            current = os.readlink(target / "current")
+            (target / "current" / assets.ASSETS[0]).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "bootstrap_assets_revision_invalid"):
+                assets.publish(source, target)
+            self.assertEqual(current, os.readlink(target / "current"))
+
+    def test_interrupted_publish_preserves_active_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source", root / "target"
+            self.make_source(source)
+            assets.publish(source, target)
+            first = os.readlink(target / "current")
+            (source / assets.ASSETS[0]).write_bytes(b"updated")
+            with patch.object(assets.os, "rename", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    assets.publish(source, target)
+            self.assertEqual(first, os.readlink(target / "current"))
+            assets.publish(source, target)
+            self.assertNotEqual(first, os.readlink(target / "current"))
+
+
+if __name__ == "__main__":
+    unittest.main()

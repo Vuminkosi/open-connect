@@ -54,6 +54,7 @@ cloud/gateway/*.test.mjs
 !scripts/
 !scripts/beta/
 !scripts/beta/bootstrap_state.py
+!scripts/beta/bootstrap_assets.py
 !scripts/beta/bootstrap.sh
 !scripts/beta/edge-entrypoint.sh
 !scripts/beta/provision_clamav.py
