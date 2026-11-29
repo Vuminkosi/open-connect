@@ -435,6 +435,22 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_edge_and_worker_tls_use_packaged_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        edge, proxy = services["edge"], services["worker-tls"]
+        self.assertEqual("/bootstrap-assets/current/infra/edge.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
+        self.assertIn("/bootstrap-assets/current/scripts/edge-entrypoint.sh", edge["entrypoint"])
+        self.assertIn("/bootstrap-assets/current/infra/worker-tls.conf", proxy["command"])
+        for name, service in (("edge", edge), ("worker-tls", proxy)):
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"], name)
+
     def test_production_nats_uses_packaged_configuration(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",

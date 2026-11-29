@@ -111,19 +111,21 @@ services:
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 128
-    entrypoint: ["/bin/sh", "/run/openconnect-edge/entrypoint.sh"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-entrypoint.sh"]
     environment:
       OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/edge.conf
     ports:
       - "${OC_BETA_HTTP_PORT:-80}:8080"
       - "${OC_BETA_HTTPS_PORT:-443}:8443"
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ./infra/beta/edge.conf:/etc/nginx/nginx.conf:ro
-      - ./scripts/beta/edge-entrypoint.sh:/run/openconnect-edge/entrypoint.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}:/run/edge-tls:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       waf:
         condition: service_healthy
     networks:
@@ -182,13 +184,15 @@ services:
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 128
-    command: ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
+    command: ["nginx", "-c", "/bootstrap-assets/current/infra/worker-tls.conf", "-g", "daemon off;"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ./infra/beta/worker-tls.conf:/etc/nginx/nginx.conf:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}:/run/worker-tls:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       worker-security:
