@@ -72,6 +72,29 @@ class BootstrapStateTests(unittest.TestCase):
             bootstrap.initialize(root)
             self.assertEqual(len(list((root / "state" / "secrets").iterdir())), len(bootstrap.SECRET_NAMES))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions are required")
+    def test_secret_permissions_are_private_and_insecure_changes_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "private"
+            bootstrap.initialize(root)
+            secret = root / "state" / "secrets" / bootstrap.SECRET_NAMES[0]
+            self.assertEqual(0, secret.stat().st_mode & 0o077)
+            secret.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "bootstrap_secret_permissions_invalid"):
+                bootstrap.initialize(root)
+
+    def test_entrypoint_does_not_print_secrets_or_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "private"
+            bootstrap.initialize(root)
+            sentinel = (root / "state" / "secrets" / bootstrap.SECRET_NAMES[0]).read_bytes()
+            (root / "state" / "secrets" / bootstrap.SECRET_NAMES[1]).unlink()
+            env = dict(os.environ, OPENCONNECT_BOOTSTRAP_STATE_DIR=str(root))
+            result = subprocess.run([sys.executable, str(MODULE)], env=env, capture_output=True, timeout=30)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(b"bootstrap_state_unavailable", result.stderr.strip())
+            self.assertNotIn(sentinel, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
