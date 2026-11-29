@@ -435,6 +435,28 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_meta_key_is_delivered_only_to_provider_workers(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        init = services["meta-key-init"]
+        self.assertEqual("none", init["network_mode"])
+        source = next(m for m in init["volumes"] if m["target"] == "/input/api-key")
+        self.assertEqual("bind", source["type"])
+        self.assertTrue(source["read_only"])
+        self.assertFalse(source.get("bind", {}).get("create_host_path", False))
+        for name in ("worker-inference", "worker-transcription"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["meta-key-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-meta-api")
+            self.assertEqual("volume", mount["type"])
+            self.assertTrue(mount["read_only"])
+        self.assertFalse(any(m["target"] == "/run/openconnect-meta-api"
+                             for m in services["meta-egress"].get("volumes", [])))
+
     def test_production_waf_is_published_with_rules_and_no_host_configuration(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",

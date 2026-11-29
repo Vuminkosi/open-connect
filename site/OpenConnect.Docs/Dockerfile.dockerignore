@@ -55,6 +55,7 @@ cloud/gateway/*.test.mjs
 !scripts/beta/
 !scripts/beta/bootstrap_state.py
 !scripts/beta/bootstrap_meta_token.py
+!scripts/beta/bootstrap_meta_key.py
 !scripts/beta/bootstrap_assets.py
 !scripts/beta/bootstrap.sh
 !scripts/beta/edge-entrypoint.sh
