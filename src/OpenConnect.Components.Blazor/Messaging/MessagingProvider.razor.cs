@@ -9,18 +9,24 @@ namespace OpenConnect.Components.Blazor.Messaging;
 /// <summary>
 /// User- and profile-scoped messaging provider whose realtime connection lifetime is bound to the
 /// signed-in user / active profile — NOT to composer open/close state.
+/// Observes <see cref="IMessagingRealtimeConnectionService"/> for truthful transport state and never
+/// claims <see cref="MessagingConnectionState.Connected"/> without an actual connected transport.
 /// Disposes cleanly on logout or profile switch and fences all callbacks by profile epoch.
 /// </summary>
 public partial class MessagingProvider : ComponentBase, IAsyncDisposable
 {
+    private const int MaxSeenEventIds = 4096;
+
     private readonly List<MessagingConversationSummary> _conversations = [];
     private readonly List<MessagingToastNotification> _toasts = [];
     private readonly HashSet<string> _seenEventIds = new(StringComparer.Ordinal);
+    private readonly Queue<string> _seenEventOrder = new();
     private long _boundEpoch;
     private string? _boundProfileId;
     private bool _disposed;
 
     private IMessagingProfileManager? _profileManager;
+    private IMessagingRealtimeConnectionService? _realtimeConnection;
 
     [Inject] private IServiceProvider Services { get; set; } = null!;
 
@@ -63,6 +69,14 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
     protected override void OnInitialized()
     {
         _profileManager = Services.GetService<IMessagingProfileManager>();
+        _realtimeConnection = Services.GetService<IMessagingRealtimeConnectionService>();
+
+        if (_realtimeConnection is not null)
+        {
+            _realtimeConnection.StateChanged += OnRealtimeStateChanged;
+            _realtimeConnection.EventReceived += OnRealtimeEventReceived;
+        }
+
         if (_profileManager is not null)
         {
             _profileManager.ActiveProfileChanged += OnActiveProfileChanged;
@@ -70,11 +84,13 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         }
         else if (IsAuthenticated)
         {
-            // Single-company web host mode: bound directly to the authenticated company web session
-            // without multi-company mobile profile switching.
+            // Single-company web host mode: stays Disconnected until an actual transport connects.
             _boundEpoch = 1;
             _boundProfileId = "host-web-session";
-            ConnectionState = MessagingConnectionState.Connected;
+            ConnectionState = _realtimeConnection is not null
+                && string.Equals(_realtimeConnection.BoundProfileId, _boundProfileId, StringComparison.Ordinal)
+                ? MapConnectionState(_realtimeConnection.State)
+                : MessagingConnectionState.Disconnected;
         }
     }
 
@@ -115,7 +131,7 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Applies a realtime event envelope with profile-epoch fencing and event-ID deduplication.
+    /// Applies a realtime event envelope with profile-epoch fencing and bounded event-ID deduplication.
     /// Returns <see langword="false"/> if dropped due to stale epoch or duplicate event ID.
     /// </summary>
     public bool TryApplyEvent(long epoch, string profileId, MessagingEventEnvelope envelope, MessagingToastNotification? toast = null)
@@ -130,6 +146,13 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         if (!_seenEventIds.Add(envelope.EventId))
         {
             return false;
+        }
+
+        _seenEventOrder.Enqueue(envelope.EventId);
+        while (_seenEventOrder.Count > MaxSeenEventIds)
+        {
+            var oldest = _seenEventOrder.Dequeue();
+            _seenEventIds.Remove(oldest);
         }
 
         if (string.Equals(envelope.Type, MessagingEventTypes.DeviceRevoked, StringComparison.Ordinal))
@@ -192,9 +215,14 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         }
     }
 
-    /// <summary>Disposes active session state on explicit logout.</summary>
+    /// <summary>Disposes active session state and disconnects the realtime transport on explicit logout.</summary>
     public async ValueTask LogoutAsync(CancellationToken cancellationToken = default)
     {
+        if (_realtimeConnection is not null)
+        {
+            await _realtimeConnection.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (_profileManager is not null)
         {
             await _profileManager.DeactivateCurrentProfileAsync(cancellationToken).ConfigureAwait(false);
@@ -218,6 +246,32 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         return _boundEpoch == epoch && string.Equals(_boundProfileId, profileId, StringComparison.Ordinal);
     }
 
+    private void OnRealtimeStateChanged(long epoch, string profileId, MessagingRealtimeConnectionState state, string? message)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (TryUpdateConnectionState(epoch, profileId, MapConnectionState(state), message))
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnRealtimeEventReceived(long epoch, string profileId, MessagingEventEnvelope envelope)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (TryApplyEvent(epoch, profileId, envelope))
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
     private void OnActiveProfileChanged(MessagingProfileRecord? profile, long epoch)
     {
         if (_disposed)
@@ -236,6 +290,7 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         _conversations.Clear();
         _toasts.Clear();
         _seenEventIds.Clear();
+        _seenEventOrder.Clear();
         PendingIncomingCall = null;
         ActiveCall = null;
 
@@ -249,9 +304,17 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
             ConnectionState = MessagingConnectionState.Revoked;
             ConnectionStatusMessage = "This device was revoked. Re-pair from desktop to reconnect.";
         }
+        else if (_realtimeConnection is not null
+            && _realtimeConnection.BoundProfileEpoch == epoch
+            && string.Equals(_realtimeConnection.BoundProfileId, profile.Identity.ProfileId, StringComparison.Ordinal))
+        {
+            ConnectionState = MapConnectionState(_realtimeConnection.State);
+            ConnectionStatusMessage = _realtimeConnection.StatusMessage;
+        }
         else
         {
-            ConnectionState = MessagingConnectionState.Connecting;
+            // Honest state: remain Disconnected until IMessagingRealtimeConnectionService actually connects.
+            ConnectionState = MessagingConnectionState.Disconnected;
             ConnectionStatusMessage = null;
         }
 
@@ -263,6 +326,7 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         _conversations.Clear();
         _toasts.Clear();
         _seenEventIds.Clear();
+        _seenEventOrder.Clear();
         PendingIncomingCall = null;
         ActiveCall = null;
         ConnectionState = state;
@@ -270,13 +334,23 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
         NotifyStateChanged();
     }
 
+    private static MessagingConnectionState MapConnectionState(MessagingRealtimeConnectionState state) => state switch
+    {
+        MessagingRealtimeConnectionState.Connecting => MessagingConnectionState.Connecting,
+        MessagingRealtimeConnectionState.Connected => MessagingConnectionState.Connected,
+        MessagingRealtimeConnectionState.Reconnecting => MessagingConnectionState.Reconnecting,
+        MessagingRealtimeConnectionState.Revoked => MessagingConnectionState.Revoked,
+        MessagingRealtimeConnectionState.Error => MessagingConnectionState.Error,
+        _ => MessagingConnectionState.Disconnected
+    };
+
     private void NotifyStateChanged() => StateChanged?.Invoke();
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_disposed)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
         _disposed = true;
@@ -285,7 +359,13 @@ public partial class MessagingProvider : ComponentBase, IAsyncDisposable
             _profileManager.ActiveProfileChanged -= OnActiveProfileChanged;
         }
 
+        if (_realtimeConnection is not null)
+        {
+            _realtimeConnection.StateChanged -= OnRealtimeStateChanged;
+            _realtimeConnection.EventReceived -= OnRealtimeEventReceived;
+            await _realtimeConnection.DisconnectAsync().ConfigureAwait(false);
+        }
+
         ClearSessionState(MessagingConnectionState.Disconnected, null);
-        return ValueTask.CompletedTask;
     }
 }

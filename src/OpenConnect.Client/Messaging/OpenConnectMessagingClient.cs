@@ -162,6 +162,11 @@ public interface IOpenConnectMessagingClient
         string? cursor = null,
         int limit = 100,
         CancellationToken cancellationToken = default);
+
+    ValueTask<MessagingWebSocketTicketResponse> IssueRealtimeTicketAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -550,6 +555,18 @@ public sealed class OpenConnectMessagingClient : IOpenConnectMessagingClient
             body: null,
             cancellationToken);
     }
+
+    public ValueTask<MessagingWebSocketTicketResponse> IssueRealtimeTicketAsync(
+        MessagingProfileIdentity profile,
+        string accessToken,
+        CancellationToken cancellationToken = default) =>
+        SendProfileAsync<MessagingWebSocketTicketResponse>(
+            profile,
+            accessToken,
+            HttpMethod.Post,
+            "openconnect/v1/messaging/realtime/ticket",
+            body: null,
+            cancellationToken);
 
     private async ValueTask<TResponse> SendProfileAsync<TResponse>(
         MessagingProfileIdentity profile,

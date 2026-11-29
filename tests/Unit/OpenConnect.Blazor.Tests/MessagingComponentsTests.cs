@@ -170,4 +170,95 @@ public sealed class MessagingComponentsTests : OpenConnectBunitContext
         var lateEvt = evt with { EventId = "evt-2", Sequence = 2 };
         Assert.False(provider.TryApplyEvent(epochA, identityA.ProfileId, lateEvt));
     }
+
+    [Fact]
+    public async Task MessagingProvider_ObservesRealtimeConnectionService_AndNeverClaimsConnectedWithoutTransport()
+    {
+        using var ctx = new OpenConnectBunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddOpenConnectMudServices();
+        ctx.Services.AddOpenConnectMessagingClient();
+        var fakeConn = new FakeRealtimeConnectionService();
+        ctx.Services.AddSingleton<IMessagingRealtimeConnectionService>(fakeConn);
+        ctx.AddPopoverHost();
+
+        var manager = ctx.Services.GetRequiredService<IMessagingProfileManager>();
+        var identityA = MessagingProfileIdentity.Create(
+            new Uri("https://alpha.example/"),
+            new TenantId(Ulid.NewUlid()),
+            "app-a",
+            "https://issuer.example",
+            "sub-1",
+            new DeviceId(Ulid.NewUlid()));
+        var creds = new MessagingProfileCredentials(
+            "tok", DateTimeOffset.UtcNow.AddMinutes(10),
+            "ref", DateTimeOffset.UtcNow.AddDays(1),
+            new RefreshGrantId(Ulid.NewUlid()), "fam", identityA.DeviceId);
+
+        await manager.AddOrUpdateProfileAsync(
+            new MessagingProfileRecord(identityA, "Alpha", "App A", MessagingProfileState.Active),
+            creds,
+            activate: true);
+
+        var cut = ctx.Render<MessagingProvider>();
+        var provider = cut.Instance;
+        var epochA = provider.BoundProfileEpoch;
+
+        // Honest initial state: MUST NOT claim Connected before transport connects.
+        Assert.Equal(MessagingConnectionState.Disconnected, provider.ConnectionState);
+
+        // Transport connects -> provider reflects Connected.
+        fakeConn.EmitState(epochA, identityA.ProfileId, MessagingRealtimeConnectionState.Connected);
+        Assert.Equal(MessagingConnectionState.Connected, provider.ConnectionState);
+
+        // Transport emits revocation event -> provider transitions to Revoked.
+        var revokeEvt = new MessagingEventEnvelope(
+            1, "evt-revoked", MessagingEventTypes.DeviceRevoked,
+            identityA.TenantId, null, 2, "cur-2", DateTimeOffset.UtcNow, "{}");
+        fakeConn.EmitEvent(epochA, identityA.ProfileId, revokeEvt);
+        Assert.Equal(MessagingConnectionState.Revoked, provider.ConnectionState);
+
+        // Logout disconnects transport and clears session state.
+        await provider.LogoutAsync();
+        Assert.Equal(1, fakeConn.DisconnectCalls);
+        Assert.Equal(MessagingConnectionState.Disconnected, provider.ConnectionState);
+    }
+
+    private sealed class FakeRealtimeConnectionService : IMessagingRealtimeConnectionService
+    {
+        public MessagingRealtimeConnectionState State { get; private set; } = MessagingRealtimeConnectionState.Disconnected;
+        public string? StatusMessage { get; private set; }
+        public string? CurrentCursor { get; private set; }
+        public long BoundProfileEpoch { get; private set; }
+        public string? BoundProfileId { get; private set; }
+        public long CurrentSocketGeneration { get; private set; }
+        public int DisconnectCalls { get; private set; }
+
+        public event Action<long, string, MessagingRealtimeConnectionState, string?>? StateChanged;
+        public event Action<long, string, MessagingEventEnvelope>? EventReceived;
+
+        public void EmitState(long epoch, string profileId, MessagingRealtimeConnectionState state, string? message = null)
+        {
+            BoundProfileEpoch = epoch;
+            BoundProfileId = profileId;
+            State = state;
+            StatusMessage = message;
+            StateChanged?.Invoke(epoch, profileId, state, message);
+        }
+
+        public void EmitEvent(long epoch, string profileId, MessagingEventEnvelope envelope) =>
+            EventReceived?.Invoke(epoch, profileId, envelope);
+
+        public ValueTask ConnectAsync(MessagingProfileIdentity profile, long profileEpoch, Func<CancellationToken, ValueTask<string>> accessTokenProvider, string? initialCursor = null, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask DisconnectAsync(CancellationToken cancellationToken = default)
+        {
+            DisconnectCalls++;
+            State = MessagingRealtimeConnectionState.Disconnected;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 }
