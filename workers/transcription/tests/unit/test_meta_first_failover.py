@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 import openconnect_transcription.app as app_module
 from openconnect_transcription import cloud as cloud_module
-from openconnect_transcription import realtime_local, realtime_v2
+from openconnect_transcription import realtime, realtime_local, realtime_v2
 from openconnect_transcription.app import app
 from openconnect_transcription.config import (
     DEFAULT_TRANSCRIPTION_FILE_URL,
@@ -107,6 +107,100 @@ def _meta_only_settings(**overrides) -> Settings:
         realtime_reconnect_backoff_ms=10,
     )
     return dataclasses.replace(base, **overrides)
+
+
+def test_v1_realtime_uses_restricted_proxy_without_exposing_credentials(monkeypatch) -> None:
+    calls = []
+    token = "a" * 43
+
+    class Upstream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def send(self, message):
+            calls.append(("send", json.loads(message)))
+
+        async def recv(self):
+            return '{"sessionId":"fixture"}'
+
+        async def close(self):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(60)
+            raise StopAsyncIteration
+
+    class Client:
+        async def accept(self):
+            pass
+
+        async def send_text(self, value):
+            calls.append(("ack", value))
+
+        async def receive(self):
+            return {"type": "websocket.disconnect"}
+
+        async def close(self, **kwargs):
+            calls.append(("close", kwargs))
+
+    def connect(url, **kwargs):
+        calls.append(("connect", url, kwargs))
+        return Upstream()
+
+    monkeypatch.setattr(realtime.websockets, "connect", connect)
+    monkeypatch.setattr(realtime.cloud, "privacy_zone_strict", lambda: False)
+    asyncio.run(realtime.proxy(Client(), _meta_only_settings(meta_proxy_token=token)))
+    call = next(item for item in calls if item[0] == "connect")
+    assert call[1] == DEFAULT_TRANSCRIPTION_REALTIME_URL
+    assert call[2]["proxy"] == cloud_module.meta_proxy_url(token)
+    handshake = next(item[1] for item in calls if item[0] == "send")
+    assert handshake["authorization"]["accessToken"] == "Bearer meta-secret-api-key"
+    assert next(item[1] for item in calls if item[0] == "ack") == '{"sessionId":"fixture"}'
+
+
+def test_v1_realtime_never_connects_when_audio_egress_is_blocked(monkeypatch) -> None:
+    calls = []
+
+    class Client:
+        async def accept(self):
+            pass
+
+        async def close(self, **kwargs):
+            calls.append(kwargs)
+
+    def connect(*args, **kwargs):
+        raise AssertionError("blocked audio must not reach any provider")
+
+    monkeypatch.setattr(realtime.websockets, "connect", connect)
+    monkeypatch.setattr(realtime.cloud, "privacy_zone_strict", lambda: True)
+    asyncio.run(realtime.proxy(Client(), _meta_only_settings(meta_proxy_token="a" * 43)))
+    assert calls == [{"code": 1008, "reason": "privacy_blocked"}]
+
+
+def test_v1_realtime_rejects_other_proxy_destinations_without_connecting(monkeypatch) -> None:
+    calls = []
+
+    class Client:
+        async def accept(self):
+            pass
+
+        async def close(self, **kwargs):
+            calls.append(kwargs)
+
+    def connect(*args, **kwargs):
+        raise AssertionError("unapproved destination must not be contacted")
+
+    monkeypatch.setattr(realtime.websockets, "connect", connect)
+    monkeypatch.setattr(realtime.cloud, "privacy_zone_strict", lambda: False)
+    settings = _meta_only_settings(meta_proxy_token="a" * 43, transcription_realtime_url="wss://other.example/asr")
+    asyncio.run(realtime.proxy(Client(), settings))
+    assert calls == [{"code": 1013, "reason": "provider_unavailable"}]
 
 
 # --- 1. Meta-First Config & Secret Files ------------------------------------
