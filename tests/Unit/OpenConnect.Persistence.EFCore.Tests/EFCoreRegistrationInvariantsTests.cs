@@ -6,6 +6,7 @@ using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
 using OpenConnect.Persistence.EFCore.Health;
+using OpenConnect.Persistence.EFCore.Outbox;
 using OpenConnect.Persistence.EFCore.Providers;
 using Xunit;
 
@@ -81,6 +82,26 @@ public sealed class EFCoreRegistrationInvariantsTests
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionUuidMappingStore>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IDurableSessionUuidResolver>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IOpenConnectPersistenceUnitOfWork>());
+    }
+
+    [Fact]
+    public void Registration_without_outbox_publisher_validates_host_but_cannot_dispatch()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<RelationalPersistenceTests.ApplicationDbContext>();
+        services.AddOpenConnectEntityFramework<RelationalPersistenceTests.ApplicationDbContext>();
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        using var scope = provider.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IOutboxStore>());
+        var error = Assert.Throws<InvalidOperationException>(
+            () => scope.ServiceProvider.GetRequiredService<IClaimedOutboxDispatcher>());
+        Assert.Contains(nameof(ICommittedOutboxPublisher), error.Message, StringComparison.Ordinal);
     }
 
     // OC-PERSIST-002: ApplyOnStartup is rejected on a shared (existing) context.

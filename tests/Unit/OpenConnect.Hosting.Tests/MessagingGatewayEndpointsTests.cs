@@ -14,6 +14,39 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 
 public sealed class MessagingGatewayEndpointsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MessagingHosting_RegistersDefaultVoiceBrokerWithSharedSessionStore(bool usePreRegisteredStore)
+    {
+        var services = new ServiceCollection();
+        var existingStore = usePreRegisteredStore ? new InMemorySessionStore() : null;
+        if (existingStore is not null)
+            services.AddSingleton(existingStore);
+
+        services.AddOpenConnectMessagingHosting();
+        services.AddOpenConnectMessagingHosting();
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        var store = Assert.Single(provider.GetServices<InMemorySessionStore>());
+        if (existingStore is not null)
+            Assert.Same(existingStore, store);
+
+        var broker = Assert.IsType<DefaultMessagingVoiceAdmissionBroker>(
+            provider.GetRequiredService<IMessagingVoiceAdmissionBroker>());
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var call = await broker.IssueAdmissionAsync(
+            tenant, principal, new DeviceId(Ulid.NewUlid()), new CallId(Ulid.NewUlid()));
+        var session = Assert.IsType<SessionRecord>(store.Get(call.VoiceSessionId.Value));
+        Assert.Equal(tenant, session.TenantId);
+        Assert.Equal(principal, session.PrincipalId);
+    }
+
     [Fact]
     public void MapOpenConnectMessaging_IsIdempotentAndAppliesAuthPolicyCorrectly()
     {
