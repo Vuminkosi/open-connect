@@ -212,6 +212,17 @@ services:
       retries: 5
       start_period: 10s
 
+  bootstrap-assets-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_assets.py"]
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets
+
   meta-token-init:
     <<: *oneshot-defaults
     image: vuminkosimatibe/openconnect-docs:latest
@@ -283,7 +294,7 @@ services:
     read_only: true
     mem_limit: 128m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "database"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "database"]
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -292,8 +303,10 @@ services:
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       POSTGRES_APP_DB: ${POSTGRES_APP_DB:-openconnect_app}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     networks:
@@ -432,7 +445,7 @@ services:
     read_only: true
     mem_limit: 128m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "broker"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "broker"]
     environment:
       NATS_URL: nats://nats:4222
       NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
@@ -446,8 +459,10 @@ services:
       NATS_DEAD_LETTER_STREAM: ${NATS_DEAD_LETTER_STREAM:-OC_DEAD_LETTER}
       NATS_DEAD_LETTER_SUBJECT: ${NATS_DEAD_LETTER_SUBJECT:-oc.v1.dlq.>}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       nats:
         condition: service_healthy
     networks:
@@ -514,7 +529,7 @@ services:
     read_only: true
     mem_limit: 256m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "storage"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "storage"]
     environment:
       OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
       OC_STORAGE_BOOTSTRAP_TLS: "true"
@@ -524,9 +539,11 @@ services:
       OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}/ca.crt:/run/worker-tls/ca.crt:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       worker-tls:
@@ -1480,9 +1497,12 @@ services:
     mem_limit: 192m
     cpus: 0.25
     pids_limit: 128
-    command: ["--config=/etc/otelcol/config.yaml"]
+    command: ["--config=/bootstrap-assets/current/infra/otel-collector.yaml"]
     volumes:
-      - ./infra/beta/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
@@ -1554,3 +1574,4 @@ volumes:
   oc_beta_realtime_voice_models:
   oc_beta_bootstrap_state:
   oc_beta_meta_proxy_token:
+  oc_beta_bootstrap_assets:

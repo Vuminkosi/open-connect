@@ -435,6 +435,24 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_bootstrap_assets_supply_telemetry_and_initializers(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["bootstrap-assets-init"]["network_mode"])
+        for name in ("telemetry", "database-init", "broker-init", "storage-init"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mounts = [mount for mount in service["volumes"] if mount["target"] == "/bootstrap-assets"]
+            self.assertEqual(1, len(mounts), name)
+            self.assertTrue(mounts[0]["read_only"])
+        self.assertIn("--config=/bootstrap-assets/current/infra/otel-collector.yaml", services["telemetry"]["command"])
+        for name in ("database-init", "broker-init", "storage-init"):
+            self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
+
     def test_meta_proxy_token_binds_never_create_host_paths(self) -> None:
         for compose in (COMPOSE_FILE,):
             result = subprocess.run(
