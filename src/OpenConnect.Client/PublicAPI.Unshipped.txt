@@ -1216,3 +1216,24 @@ static OpenConnect.Client.SpeechSynthesisResult.operator !=(OpenConnect.Client.S
 static OpenConnect.Client.SpeechSynthesisResult.operator ==(OpenConnect.Client.SpeechSynthesisResult? left, OpenConnect.Client.SpeechSynthesisResult? right) -> bool
 static OpenConnect.Client.VadFrameObservation.operator !=(OpenConnect.Client.VadFrameObservation? left, OpenConnect.Client.VadFrameObservation? right) -> bool
 static OpenConnect.Client.VadFrameObservation.operator ==(OpenConnect.Client.VadFrameObservation? left, OpenConnect.Client.VadFrameObservation? right) -> bool
+OpenConnect.Client.Cloud.CloudEgressRequest
+OpenConnect.Client.Cloud.CloudEgressRequest.Capability.get -> string!
+OpenConnect.Client.Cloud.CloudEgressRequest.Capability.init -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudEgressRequest!
+OpenConnect.Client.Cloud.CloudEgressRequest.CloudEgressRequest(string! Capability, System.Uri! Endpoint) -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Deconstruct(out string! Capability, out System.Uri! Endpoint) -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.get -> System.Uri!
+OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.init -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Equals(OpenConnect.Client.Cloud.CloudEgressRequest? other) -> bool
+OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider
+OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
+OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval
+OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval.ApproveAsync(OpenConnect.Client.Cloud.CloudEgressRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Client.Cloud.OpenConnectCloudClient.OpenConnectCloudClient(System.Net.Http.HttpClient! httpClient, Microsoft.Extensions.Options.IOptions<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! options, OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval? egressApproval = null, OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider? credentialProvider = null) -> void
+override OpenConnect.Client.Cloud.CloudEgressRequest.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudEgressRequest.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudEgressRequest.ToString() -> string!
+static OpenConnect.Client.Cloud.CloudEgressRequest.operator !=(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudEgressRequest.operator ==(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
+static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloudEgressApproval(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<OpenConnect.Client.Cloud.CloudEgressRequest!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<bool>>! approve) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloudWorkloadCredential(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>! getToken) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

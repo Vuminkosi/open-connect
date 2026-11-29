@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace OpenConnect.Client.Cloud;
@@ -30,13 +31,73 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private readonly HttpClient _httpClient;
     private readonly OpenConnectCloudOptions _options;
+    private readonly IOpenConnectCloudEgressApproval? _egressApproval;
+    private readonly IOpenConnectCloudCredentialProvider? _credentialProvider;
 
     public OpenConnectCloudClient(HttpClient httpClient, IOptions<OpenConnectCloudOptions> options)
+        : this(httpClient, options, egressApproval: null, credentialProvider: null)
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public OpenConnectCloudClient(
+        HttpClient httpClient,
+        IOptions<OpenConnectCloudOptions> options,
+        IOpenConnectCloudEgressApproval? egressApproval = null,
+        IOpenConnectCloudCredentialProvider? credentialProvider = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value ?? throw new ArgumentNullException(nameof(options));
         _options.Validate();
+        _egressApproval = egressApproval;
+        _credentialProvider = credentialProvider;
+
+        if (_options.Authentication == CloudAuthenticationMode.WorkloadCredential && _credentialProvider is null)
+        {
+            throw new ArgumentException(
+                "WorkloadCredential authentication requires an IOpenConnectCloudCredentialProvider.",
+                nameof(credentialProvider));
+        }
+    }
+
+    private async ValueTask RequireEgressApprovalAsync(string capability, CancellationToken cancellationToken)
+    {
+        if (!_options.RequirePrivacyEgressApproval)
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_egressApproval is null)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_required",
+                "Privacy egress approval is required before content is sent to OpenConnect Cloud",
+                detail: "Register an IOpenConnectCloudEgressApproval or set RequirePrivacyEgressApproval to false.");
+        }
+
+        bool approved;
+        try
+        {
+            approved = await _egressApproval.ApproveAsync(new CloudEgressRequest(capability, _options.Endpoint!), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_failed",
+                "Privacy egress approval could not be obtained");
+        }
+
+        if (!approved)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_denied",
+                "Privacy egress approval was denied");
+        }
     }
 
     public Task<CloudReadinessResult> GetHealthReadyAsync(CancellationToken cancellationToken = default) =>
@@ -44,7 +105,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     public async Task<CloudCapabilitiesResult> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
     {
-        using var request = CreateRequest(HttpMethod.Get, "cloud/v1/capabilities");
+        using var request = await CreateRequestAsync(HttpMethod.Get, "cloud/v1/capabilities", cancellationToken).ConfigureAwait(false);
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
 
@@ -85,7 +146,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudClassificationResponse>("cloud/v1/classification", envelope, MaxStandardResponseBytes, cancellationToken);
+        return SendPostAsync<CloudClassificationResponse>("cloud/v1/classification", "classification.classify", envelope, MaxStandardResponseBytes, cancellationToken);
     }
 
     public Task<CloudChatResponse> ChatAsync(CloudChatRequest request, CancellationToken cancellationToken = default)
@@ -123,8 +184,9 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = streamInput,
         };
 
+        await RequireEgressApprovalAsync("inference.chat", cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
-        using var httpRequest = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
+        using var httpRequest = await CreateRequestAsync(HttpMethod.Post, "cloud/v1/inference/chat", cancellationToken).ConfigureAwait(false);
         httpRequest.Headers.Accept.Clear();
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -449,7 +511,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudLiveUIPlanResponse>("cloud/v1/liveui/plan", envelope, MaxStandardResponseBytes, cancellationToken);
+        return SendPostAsync<CloudLiveUIPlanResponse>("cloud/v1/liveui/plan", "inference.liveui", envelope, MaxStandardResponseBytes, cancellationToken);
     }
 
     public Task<CloudSpeechSynthesisResponse> SynthesizeSpeechAsync(CloudSpeechSynthesisRequest request, CancellationToken cancellationToken = default)
@@ -486,12 +548,12 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudSpeechSynthesisResponse>("cloud/v1/voice/synthesis", envelope, MaxVoiceResponseBytes, cancellationToken);
+        return SendPostAsync<CloudSpeechSynthesisResponse>("cloud/v1/voice/synthesis", "voice.synthesize", envelope, MaxVoiceResponseBytes, cancellationToken);
     }
 
     private async Task<T> SendGetAsync<T>(string relativePath, int maxResponseBytes, CancellationToken cancellationToken)
     {
-        using var request = CreateRequest(HttpMethod.Get, relativePath);
+        using var request = await CreateRequestAsync(HttpMethod.Get, relativePath, cancellationToken).ConfigureAwait(false);
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
@@ -499,8 +561,9 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private async Task<CloudChatResponse> SendChatPostAsync(object payload, CancellationToken cancellationToken)
     {
+        await RequireEgressApprovalAsync("inference.chat", cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        using var request = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
+        using var request = await CreateRequestAsync(HttpMethod.Post, "cloud/v1/inference/chat", cancellationToken).ConfigureAwait(false);
         request.Content = new ByteArrayContent(jsonBytes);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = Encoding.UTF8.WebName };
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
@@ -517,10 +580,11 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             ? reasons[0] : throw new InvalidDataException("Invalid inference finish reason.");
     }
 
-    private async Task<T> SendPostAsync<T>(string relativePath, object payload, int maxResponseBytes, CancellationToken cancellationToken)
+    private async Task<T> SendPostAsync<T>(string relativePath, string capability, object payload, int maxResponseBytes, CancellationToken cancellationToken)
     {
+        await RequireEgressApprovalAsync(capability, cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        using var request = CreateRequest(HttpMethod.Post, relativePath);
+        using var request = await CreateRequestAsync(HttpMethod.Post, relativePath, cancellationToken).ConfigureAwait(false);
         request.Content = new ByteArrayContent(jsonBytes);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json")
         {
@@ -532,8 +596,14 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath)
+    private async ValueTask<HttpRequestMessage> CreateRequestAsync(HttpMethod method, string relativePath, CancellationToken cancellationToken)
     {
+        string? workloadToken = null;
+        if (_options.Authentication == CloudAuthenticationMode.WorkloadCredential)
+        {
+            workloadToken = await ResolveWorkloadTokenAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var requestUri = _httpClient.BaseAddress is not null
             ? new Uri(relativePath, UriKind.Relative)
             : new Uri(new Uri(_options.Endpoint!.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute), relativePath);
@@ -546,9 +616,39 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
         }
+        else if (workloadToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", workloadToken);
+        }
 
         request.Headers.TryAddWithoutValidation("traceparent", ResolveTraceparent());
         return request;
+    }
+
+    private async ValueTask<string> ResolveWorkloadTokenAsync(CancellationToken cancellationToken)
+    {
+        string? token;
+        try
+        {
+            token = await _credentialProvider!.GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Unauthorized,
+                "credential_unavailable",
+                "The OpenConnect Cloud workload credential could not be obtained");
+        }
+
+        if (!OpenConnectCloudOptions.IsValidCredential(token))
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Unauthorized,
+                "credential_invalid",
+                "The OpenConnect Cloud workload credential format is invalid");
+        }
+
+        return token!;
     }
 
     private static string ResolveTraceparent()

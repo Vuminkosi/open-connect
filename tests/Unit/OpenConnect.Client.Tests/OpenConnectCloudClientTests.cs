@@ -1,3 +1,4 @@
+#pragma warning disable CS0618 // Routing is reserved/obsolete but its validation is still covered.
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -214,7 +215,7 @@ public sealed class OpenConnectCloudClientTests
         {
             Endpoint = new Uri("https://cloud.example.test"),
             Authentication = CloudAuthenticationMode.WorkloadCredential,
-        }));
+        }), egressApproval: null, new StubCredentialProvider("wl_token_1"));
 
         using var activity = new Activity("cloud.test");
         activity.SetIdFormat(ActivityIdFormat.W3C);
@@ -344,6 +345,7 @@ public sealed class OpenConnectCloudClientTests
         {
             Endpoint = new Uri("https://cloud.example.test"),
             ApiKey = "oc_live_valid_key",
+            RequirePrivacyEgressApproval = false,
         }));
 
         var caps = await client.GetCapabilitiesAsync();
@@ -433,6 +435,186 @@ public sealed class OpenConnectCloudClientTests
         var ex = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<OpenConnectCloudOptions>>().Value);
 
         Assert.DoesNotContain(secretKey, ex.Message, StringComparison.Ordinal);
+    }
+
+    private static readonly CloudChatRequest SampleChat = new("qwen3-4b", new CloudChatInput([new CloudChatMessage("user", "secret prompt")]));
+    private const string ChatOk = """{"schemaVersion":"openconnect.cloud.inference.result/v1","requestId":"11111111-1111-1111-1111-111111111111","modelId":"qwen3-4b","traceId":"33333333333333333333333333333333","output":"ok","usage":{"inputTokens":1,"outputTokens":1}}""";
+
+    private static (OpenConnectCloudClient Client, Func<int> Count, Func<HttpRequestMessage?> Last) CreateTracked(
+        OpenConnectCloudOptions options,
+        IOpenConnectCloudEgressApproval? approval = null,
+        IOpenConnectCloudCredentialProvider? credentials = null)
+    {
+        var count = 0;
+        HttpRequestMessage? last = null;
+        var handler = new StubHttpMessageHandler((request, _) =>
+        {
+            count++;
+            last = request;
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, ChatOk));
+        });
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        return (new OpenConnectCloudClient(httpClient, Options.Create(options), approval, credentials), () => count, () => last);
+    }
+
+    private static OpenConnectCloudOptions ApiKeyOptions(bool requireApproval = true) => new()
+    {
+        Endpoint = new Uri("https://cloud.example.test"),
+        ApiKey = "oc_live_valid_key",
+        RequirePrivacyEgressApproval = requireApproval,
+    };
+
+    [Fact]
+    public async Task ContentBearingCalls_WithoutApproval_FailClosedBeforeAnyHttpRequest()
+    {
+        var (client, count, _) = CreateTracked(ApiKeyOptions());
+
+        var chat = await Assert.ThrowsAsync<OpenConnectCloudException>(() => client.ChatAsync(SampleChat));
+        Assert.Equal("egress_approval_required", chat.Code);
+        Assert.DoesNotContain("secret prompt", chat.ToString(), StringComparison.Ordinal);
+
+        await Assert.ThrowsAsync<OpenConnectCloudException>(() =>
+            client.ClassifyAsync(new CloudClassificationRequest(new CloudClassificationInput(Text: "hello"))));
+        await Assert.ThrowsAsync<OpenConnectCloudException>(() => client.SynthesizeSpeechAsync(new CloudSpeechSynthesisRequest(
+            new CloudSpeechSynthesisInput("Hello", VoiceId: "af_heart", Locale: "en-US", Format: "wav"))));
+        await Assert.ThrowsAsync<OpenConnectCloudException>(() => client.PlanLiveUIAsync(new CloudLiveUIPlanRequest(
+            new CloudLiveUIPlanInput(
+                "1.0",
+                "Click save",
+                new CloudLiveUIContext("/settings", [new CloudLiveUIAvailableAction("btn-save", "activate", "Save")]),
+                new CloudLiveUIGenerationOptions(MaxActions: 4, MaxOutputTokens: 128)))));
+        await Assert.ThrowsAsync<OpenConnectCloudException>(async () =>
+        {
+            await foreach (var _ in client.StreamChatAsync(SampleChat))
+            {
+            }
+        });
+
+        Assert.Equal(0, count());
+    }
+
+    [Fact]
+    public async Task ContentBearingCalls_DeniedOrFailingApproval_FailClosedBeforeAnyHttpRequest()
+    {
+        var denied = CreateTracked(ApiKeyOptions(), new StubApproval(_ => ValueTask.FromResult(false)));
+        var deniedEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => denied.Client.ChatAsync(SampleChat));
+        Assert.Equal("egress_approval_denied", deniedEx.Code);
+        Assert.Equal(0, denied.Count());
+
+        var failing = CreateTracked(ApiKeyOptions(), new StubApproval(_ => throw new InvalidOperationException("boom with secret prompt")));
+        var failingEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => failing.Client.ChatAsync(SampleChat));
+        Assert.Equal("egress_approval_failed", failingEx.Code);
+        Assert.DoesNotContain("secret prompt", failingEx.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, failing.Count());
+    }
+
+    [Fact]
+    public async Task ContentBearingCalls_WithApprovalOrExplicitOptOut_SendRequest()
+    {
+        CloudEgressRequest? seen = null;
+        var approved = CreateTracked(ApiKeyOptions(), new StubApproval(r =>
+        {
+            seen = r;
+            return ValueTask.FromResult(true);
+        }));
+        Assert.Equal("ok", (await approved.Client.ChatAsync(SampleChat)).Output);
+        Assert.Equal(1, approved.Count());
+        Assert.Equal("inference.chat", seen!.Capability);
+        Assert.Equal(new Uri("https://cloud.example.test"), seen.Endpoint);
+
+        var optOut = CreateTracked(ApiKeyOptions(requireApproval: false));
+        Assert.Equal("ok", (await optOut.Client.ChatAsync(SampleChat)).Output);
+        Assert.Equal(1, optOut.Count());
+    }
+
+    [Fact]
+    public async Task NonContentCalls_DoNotRequireApproval()
+    {
+        var (client, count, _) = CreateTracked(ApiKeyOptions());
+        await client.GetHealthReadyAsync();
+        Assert.Equal(1, count());
+    }
+
+    [Fact]
+    public async Task Approval_HonorsCancellationWithoutSendingRequest()
+    {
+        var (client, count, _) = CreateTracked(ApiKeyOptions(), new StubApproval(_ => ValueTask.FromResult(true)));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.ChatAsync(SampleChat, cts.Token));
+        Assert.Equal(0, count());
+    }
+
+    [Fact]
+    public async Task WorkloadCredential_AttachesBearerFromProvider_AndRejectsMissingOrInvalidTokens()
+    {
+        var options = new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+            RequirePrivacyEgressApproval = false,
+        };
+
+        var ctorEx = Assert.Throws<ArgumentException>(() => CreateTracked(options));
+        Assert.Contains("IOpenConnectCloudCredentialProvider", ctorEx.Message, StringComparison.Ordinal);
+
+        var ok = CreateTracked(options, credentials: new StubCredentialProvider("wl_token_abc"));
+        await ok.Client.ChatAsync(SampleChat);
+        Assert.Equal("Bearer", ok.Last()!.Headers.Authorization?.Scheme);
+        Assert.Equal("wl_token_abc", ok.Last()!.Headers.Authorization?.Parameter);
+        Assert.DoesNotContain("wl_token_abc", ok.Last()!.RequestUri!.ToString(), StringComparison.Ordinal);
+
+        const string badToken = "bad token with spaces";
+        var bad = CreateTracked(options, credentials: new StubCredentialProvider(badToken));
+        var badEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => bad.Client.ChatAsync(SampleChat));
+        Assert.Equal("credential_invalid", badEx.Code);
+        Assert.DoesNotContain(badToken, badEx.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, bad.Count());
+
+        var throwing = CreateTracked(options, credentials: new StubCredentialProvider(() => throw new InvalidOperationException("leak wl_secret")));
+        var throwEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => throwing.Client.ChatAsync(SampleChat));
+        Assert.Equal("credential_unavailable", throwEx.Code);
+        Assert.DoesNotContain("wl_secret", throwEx.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, throwing.Count());
+    }
+
+    [Fact]
+    public void AddOpenConnectCloud_WorkloadCredentialWithoutProvider_FailsValidation_AndWithProviderResolvesClient()
+    {
+        var missing = new ServiceCollection();
+        missing.AddOpenConnectCloud(o =>
+        {
+            o.Endpoint = new Uri("https://cloud.example.test");
+            o.Authentication = CloudAuthenticationMode.WorkloadCredential;
+        });
+        using (var provider = missing.BuildServiceProvider())
+        {
+            Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<OpenConnectCloudOptions>>().Value);
+        }
+
+        var services = new ServiceCollection();
+        services.AddOpenConnectCloud(o =>
+        {
+            o.Endpoint = new Uri("https://cloud.example.test");
+            o.Authentication = CloudAuthenticationMode.WorkloadCredential;
+        });
+        services.AddOpenConnectCloudWorkloadCredential(_ => ValueTask.FromResult("wl_token_di"));
+        services.AddOpenConnectCloudEgressApproval((_, _) => ValueTask.FromResult(true));
+        using var good = services.BuildServiceProvider();
+        Assert.NotNull(good.GetRequiredService<IOpenConnectCloudClient>());
+    }
+
+    private sealed class StubApproval(Func<CloudEgressRequest, ValueTask<bool>> approve) : IOpenConnectCloudEgressApproval
+    {
+        public ValueTask<bool> ApproveAsync(CloudEgressRequest request, CancellationToken cancellationToken) => approve(request);
+    }
+
+    private sealed class StubCredentialProvider : IOpenConnectCloudCredentialProvider
+    {
+        private readonly Func<string> _token;
+        public StubCredentialProvider(string token) => _token = () => token;
+        public StubCredentialProvider(Func<string> token) => _token = token;
+        public ValueTask<string> GetTokenAsync(CancellationToken cancellationToken) => ValueTask.FromResult(_token());
     }
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json, string? traceId = null)
