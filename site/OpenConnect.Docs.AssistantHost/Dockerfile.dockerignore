@@ -30,6 +30,7 @@
 !site/OpenConnect.Docs/Services/
 !site/OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs
 !site/OpenConnect.Docs/Cloud/
+!site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs
 !site/OpenConnect.Docs/Cloud/Identity/
 !site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs
 !site/OpenConnect.Docs/Cloud/Privacy/

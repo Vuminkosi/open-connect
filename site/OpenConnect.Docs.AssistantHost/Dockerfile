@@ -5,6 +5,7 @@ COPY build/supported-frameworks.props build/supported-frameworks.props
 COPY src/ src/
 COPY site/OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs site/OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs
 COPY site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs
+COPY site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs
 COPY site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs
 COPY site/OpenConnect.Docs/Content/ site/OpenConnect.Docs/Content/
 COPY site/OpenConnect.Docs.AssistantHost/ site/OpenConnect.Docs.AssistantHost/

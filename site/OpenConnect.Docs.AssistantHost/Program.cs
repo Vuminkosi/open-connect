@@ -28,6 +28,8 @@ using OpenConnect.LiveUI.Inference;
 using OpenConnect.Persistence.EFCore.Context;
 
 var builder = WebApplication.CreateBuilder(args);
+OpenConnect.Docs.Cloud.GeneratedBootstrapConfiguration.Add(
+    builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
 
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {
