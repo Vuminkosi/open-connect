@@ -72,6 +72,7 @@ class PostgresBootstrapTests(unittest.TestCase):
             self.assertFalse((state / "postgres-identity.json").exists())
             postgres.publish(state, output, "openconnect", "existing-password", data_root=data)
             self.assertEqual(b"existing-password", (output / "password").read_bytes())
+            self.assertTrue(json.loads((state / "postgres-identity.json").read_bytes())["existingData"])
             self.assertEqual("16", (data / "PG_VERSION").read_text(encoding="ascii"))
 
 

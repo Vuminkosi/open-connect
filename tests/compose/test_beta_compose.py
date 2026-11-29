@@ -435,6 +435,35 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
+        values = dict(self._env_values)
+        for key in ("CLOUD_GATEWAY_SECRETS_DIR", "CLOUD_INFERENCE_WORKER_SECRETS_DIR",
+                    "CLOUD_LIVEUI_WORKER_SECRETS_DIR", "CLOUD_FINGERPRINT_ACTIVE_KEY_ID"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "generated-cloud-secrets.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["cloud-secrets-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("v1", initializer["environment"]["CLOUD_FINGERPRINT_ACTIVE_KEY_ID"])
+        for target in ("/legacy/cloud", "/legacy/inference", "/legacy/liveui"):
+            mount = next(m for m in initializer["volumes"] if m["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        for name in ("cloud-gateway", "worker-inference", "worker-liveui"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["cloud-secrets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-cloud")
+            self.assertEqual("volume", mount["type"])
+            self.assertTrue(mount["read_only"])
+        self.assertEqual("v1", services["cloud-gateway"]["environment"]["CLOUD_FINGERPRINT_ACTIVE_KEY_ID"])
+
     def test_production_worker_auth_uses_separate_generated_files(self) -> None:
         values = dict(self._env_values)
         for key in ("OPENCONNECT_WORKER_TOKEN", "OPENCONNECT_SCAN_TOKEN", "OPENCONNECT_WORKER_SIGNING_KEY"):

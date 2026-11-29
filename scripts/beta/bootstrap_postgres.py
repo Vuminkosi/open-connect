@@ -45,7 +45,8 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
             if not selection.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or info.st_size > 8192:
                 raise ValueError("postgres_state_invalid")
             identity = json.loads(selection.read_bytes())
-            if not isinstance(identity, dict) or set(identity) != {"username", "password"}:
+            if (not isinstance(identity, dict) or set(identity) not in ({"username", "password"}, {"username", "password", "existingData"}) or
+                    "existingData" in identity and type(identity["existingData"]) is not bool):
                 raise ValueError("postgres_state_invalid")
             _validate(identity["username"], identity["password"])
             if identity["username"] != username or (legacy_password and identity["password"] != legacy_password):
@@ -53,15 +54,17 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
         else:
             if target.exists():
                 raise ValueError("postgres_state_missing")
+            existing_data = True
             if data_root is not None:
                 if (not data_root.is_absolute() or any(p.is_symlink() for p in (data_root, *data_root.parents)) or
                         not data_root.is_dir()):
                     raise ValueError("postgres_data_invalid")
-                if not legacy_password and any(data_root.iterdir()):
+                existing_data = any(data_root.iterdir())
+                if not legacy_password and existing_data:
                     raise ValueError("postgres_existing_credential_required")
             password = legacy_password or (state_root / "state/secrets/postgres-password").read_text(encoding="ascii")
             _validate(username, password)
-            identity = {"username": username, "password": password}
+            identity = {"username": username, "password": password, "existingData": existing_data}
             temporary = None
             try:
                 with tempfile.NamedTemporaryFile(dir=state_root, prefix=".postgres-state-", delete=False) as stream:

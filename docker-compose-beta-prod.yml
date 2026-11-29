@@ -34,7 +34,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki-cloud/current/authority-ca.crt
   CLOUD_AUTHORITY_CERT_FILE: /run/openconnect-pki-cloud/current/authority-client.crt
   CLOUD_AUTHORITY_KEY_FILE: /run/openconnect-pki-cloud/current/authority-client.key
-  CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:?CLOUD_FINGERPRINT_ACTIVE_KEY_ID is required}
+  CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:-v1}
   CLOUD_FINGERPRINT_KEYS_FILE: /run/openconnect-cloud/fingerprint-keys.json
   # Inference capability (Meta-first default)
   CLOUD_INFERENCE_EXECUTION_ENABLED: ${CLOUD_INFERENCE_EXECUTION_ENABLED:-true}
@@ -281,6 +281,46 @@ services:
       meta-token-init:
         condition: service_completed_successfully
       bootstrap-assets-init:
+        condition: service_completed_successfully
+
+  cloud-secrets-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_cloud_secrets.py"]
+    environment:
+      CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:-v1}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_cloud_gateway_secrets:/exports/gateway
+      - oc_beta_cloud_inference_secret:/exports/inference
+      - oc_beta_cloud_liveui_secret:/exports/liveui
+      - type: bind
+        source: ${CLOUD_GATEWAY_SECRETS_DIR:-/dev/null}
+        target: /legacy/cloud
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:-/dev/null}
+        target: /legacy/inference
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLOUD_LIVEUI_WORKER_SECRETS_DIR:-/dev/null}
+        target: /legacy/liveui
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+      worker-secrets-init:
         condition: service_completed_successfully
 
   pki-init:
@@ -1114,8 +1154,10 @@ services:
       - oc_beta_pki_bindings:/run/openconnect-bindings:ro
       - oc_beta_pki_cloud_gateway:/run/openconnect-pki-cloud:ro
       - oc_beta_worker_token:/run/openconnect-worker-token:ro
-      - ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - oc_beta_cloud_gateway_secrets:/run/openconnect-cloud:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
       worker-secrets-init:
         condition: service_completed_successfully
       bootstrap-assets-init:
@@ -1422,10 +1464,12 @@ services:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_pki_inference:/run/openconnect-pki:ro
       - oc_beta_inference_models:/models:ro
-      - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - oc_beta_cloud_inference_secret:/run/openconnect-cloud:ro
       - oc_beta_meta_api_key:/run/openconnect-meta-api:ro
       - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
       bootstrap-assets-init:
         condition: service_completed_successfully
       pki-init:
@@ -1480,8 +1524,10 @@ services:
     volumes:
       - oc_beta_pki_liveui:/run/openconnect-pki:ro
       - oc_beta_liveui_models:/models:ro
-      - ${CLOUD_LIVEUI_WORKER_SECRETS_DIR:?CLOUD_LIVEUI_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - oc_beta_cloud_liveui_secret:/run/openconnect-cloud:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
       pki-init:
         condition: service_completed_successfully
       liveui-model-init:
@@ -1959,6 +2005,9 @@ volumes:
   oc_beta_worker_token:
   oc_beta_scan_token:
   oc_beta_worker_signing:
+  oc_beta_cloud_gateway_secrets:
+  oc_beta_cloud_inference_secret:
+  oc_beta_cloud_liveui_secret:
   oc_beta_pki_state:
   oc_beta_pki_cloud_gateway:
   oc_beta_pki_inference:
