@@ -54,6 +54,14 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                             ...(isValidTraceparent(traceparent) ? { traceparent } : {}) },
                     }, response => {
                         if (response.statusCode !== 200 || response.headers['content-encoding']) { response.destroy(); finish(unavailable()); return; }
+                        const executedProvider = response.headers['x-openconnect-executed-provider'];
+                        const fallbackUsed = response.headers['x-openconnect-fallback-used'];
+                        const hasProviderMetadata = executedProvider !== undefined || fallbackUsed !== undefined;
+                        if (hasProviderMetadata && (typeof executedProvider !== 'string' ||
+                            !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(executedProvider) ||
+                            (fallbackUsed !== 'true' && fallbackUsed !== 'false'))) {
+                            response.destroy(); finish(unavailable()); return;
+                        }
                         const chunks = []; let size = 0;
                         const clear = () => { for (const chunk of chunks) chunk.fill(0); };
                         response.on('data', chunk => { size += chunk.length; chunks.push(chunk); if (size > 262144) { response.destroy(); clear(); finish(unavailable()); } });
@@ -65,6 +73,10 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                                 combined = Buffer.concat(chunks);
                                 const value = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(combined));
                                 const result = validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens);
+                                if (result && hasProviderMetadata) {
+                                    result.executedProvider = executedProvider;
+                                    result.fallbackUsed = fallbackUsed === 'true';
+                                }
                                 finish(result ? { status: 'completed', result } : unavailable());
                             } catch { finish(unavailable()); }
                             finally { combined?.fill(0); clear(); }

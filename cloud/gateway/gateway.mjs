@@ -269,7 +269,9 @@ export async function handle(request, { authorization, classificationProbe, clas
                 return Response.json({ schemaVersion: 'openconnect.cloud.inference.result/v1', requestId: value.requestId,
                     modelId: value.modelId, traceId: trace.traceId, output: result.result.output, usage: result.result.usage },
                 { headers: { 'cache-control': 'no-store', 'x-trace-id': trace.traceId,
-                    ...(result.result.finishReason ? { 'x-openconnect-finish-reason': result.result.finishReason } : {}) } });
+                    ...(result.result.finishReason ? { 'x-openconnect-finish-reason': result.result.finishReason } : {}),
+                    ...(result.result.executedProvider ? { 'x-openconnect-executed-provider': result.result.executedProvider,
+                        'x-openconnect-fallback-used': String(result.result.fallbackUsed) } : {}) } });
             });
             return outcome instanceof Response ? outcome : reject(outcome.code);
         } catch { return reject('capability_unavailable'); }
