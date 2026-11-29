@@ -1275,6 +1275,23 @@ services:
       retries: 10
       start_period: 60s
 
+  outbox-identity-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_outbox.py"]
+    environment:
+      OC_BETA_OUTBOX_SUPERVISOR_TENANT: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_outbox_identity:/bootstrap-outbox
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+
   outbox-dispatcher:
     <<: *hardened-defaults
     image: vuminkosimatibe/openconnect-worker-outbox:latest
@@ -1290,7 +1307,7 @@ services:
       OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       WorkerHosts__Outbox__Mode: Standalone
       WorkerHosts__Outbox__EmbeddedDispatcherEnabled: "false"
-      WorkerHosts__Outbox__TenantUlid: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:?OC_BETA_OUTBOX_SUPERVISOR_TENANT is required}
+      OPENCONNECT_OUTBOX_TENANT_FILE: /run/openconnect-outbox/tenant-ulid
       WorkerHosts__Outbox__DatabaseProvider: npgsql
       WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       WorkerHosts__Outbox__NatsUrl: nats://nats:4222
@@ -1302,7 +1319,10 @@ services:
     volumes:
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_outbox_identity:/run/openconnect-outbox:ro
     depends_on:
+      outbox-identity-init:
+        condition: service_completed_successfully
       application-migrate:
         condition: service_completed_successfully
       broker-init:
@@ -2075,6 +2095,7 @@ networks:
 # Persistent Named Volumes
 # =============================================================================
 volumes:
+  oc_beta_outbox_identity:
   oc_beta_postgres_data:
   oc_beta_postgres_credential:
   oc_beta_nats_data:

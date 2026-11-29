@@ -843,6 +843,25 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_outbox_identity_does_not_require_operator_value(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_OUTBOX_SUPERVISOR_TENANT", None)
+        env_file = self._tmp_path / "generated-outbox.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        identity = services["outbox-identity-init"]
+        worker = services["outbox-dispatcher"]
+        self.assertEqual("none", identity["network_mode"])
+        self.assertEqual("", identity["environment"]["OC_BETA_OUTBOX_SUPERVISOR_TENANT"])
+        self.assertEqual("service_completed_successfully", worker["depends_on"]["outbox-identity-init"]["condition"])
+        self.assertEqual("/run/openconnect-outbox/tenant-ulid", worker["environment"]["OPENCONNECT_OUTBOX_TENANT_FILE"])
+        self.assertTrue(next(m for m in worker["volumes"] if m["target"] == "/run/openconnect-outbox")["read_only"])
+
     def test_production_telemetry_uses_packaged_runtime_health_probe(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
