@@ -436,7 +436,7 @@ def build_clean_subprocess_env() -> dict[str, str]:
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
     def test_meta_proxy_token_binds_never_create_host_paths(self) -> None:
-        for compose in (COMPOSE_FILE, ROOT / "docker-compose-beta-prod.yml"):
+        for compose in (COMPOSE_FILE,):
             result = subprocess.run(
                 ["docker", "compose", "--env-file", str(self._env_file), "-f", str(compose),
                  "config", "--format", "json"],
@@ -450,6 +450,22 @@ class BetaComposeTopologyTests(unittest.TestCase):
                 self.assertEqual("bind", mounts[0]["type"])
                 self.assertTrue(mounts[0]["read_only"])
                 self.assertFalse(mounts[0].get("bind", {}).get("create_host_path", False))
+
+    def test_production_meta_token_is_generated_and_shared_read_only(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["meta-token-init"]["network_mode"])
+        self.assertEqual("service_completed_successfully", services["meta-egress"]["depends_on"]["meta-token-init"]["condition"])
+        for name in ("meta-egress", "worker-inference", "worker-transcription"):
+            mounts = [mount for mount in services[name]["volumes"]
+                      if mount["target"] == "/run/openconnect-meta-token"]
+            self.assertEqual(1, len(mounts), name)
+            self.assertEqual("volume", mounts[0]["type"])
+            self.assertTrue(mounts[0]["read_only"])
 
     def test_document_initializer_is_isolated_and_uses_packaged_configuration(self) -> None:
         initializer = self.default_config["services"]["document-model-init"]

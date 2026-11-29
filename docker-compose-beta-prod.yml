@@ -212,22 +212,36 @@ services:
       retries: 5
       start_period: 10s
 
+  meta-token-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_token.py"]
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_meta_proxy_token:/bootstrap-meta-token
+
   meta-egress:
     <<: *hardened-defaults
     image: vuminkosimatibe/openconnect-meta-egress:latest
     pull_policy: always
     user: "1000:1000"
+    group_add: ["10001"]
+    environment:
+      OC_META_EGRESS_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
     read_only: true
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 64
     volumes:
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     networks:
       - beta-meta-private
       - beta-egress
@@ -1045,7 +1059,7 @@ services:
       OPENCONNECT_CLOUD_META_ORIGIN: ${OPENCONNECT_CLOUD_META_ORIGIN:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
       OPENCONNECT_CLOUD_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
       OPENCONNECT_CLOUD_META_API_KEY_FILE: /run/openconnect-meta/api-key
-      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OPENCONNECT_CLOUD_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
       OpenConnect__ApiUrl: ${OpenConnect__ApiUrl:-https://api.meta.ai/v1}
       OpenConnect__ReasoningModel: ${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}
@@ -1077,12 +1091,7 @@ services:
       - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
       - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
       - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     depends_on:
       meta-egress:
         condition: service_healthy
@@ -1171,7 +1180,7 @@ services:
       OC_TRANSCRIPTION_REALTIME_URL: ${OC_TRANSCRIPTION_REALTIME_URL:-${OpenConnect__ASR_WSS:-wss://api.meta.ai/v1/asr/realtime}}
       OC_TRANSCRIPTION_BATCH_URL: ${OC_TRANSCRIPTION_BATCH_URL:-${OpenConnect__TranscriptionApiUrl:-${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}}}
       OC_TRANSCRIPTION_META_API_KEY_FILE: /run/openconnect-meta/api-key
-      OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OC_TRANSCRIPTION_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
       # Realtime Speak (duplex ASR) settings
       OpenConnect__ASR_MODEL: ${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}
@@ -1192,12 +1201,7 @@ services:
     volumes:
       - oc_beta_transcription_models:/models:ro
       - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     depends_on:
       meta-egress:
         condition: service_healthy
@@ -1548,3 +1552,5 @@ volumes:
   oc_beta_security_models:
   oc_beta_document_models:
   oc_beta_realtime_voice_models:
+  oc_beta_bootstrap_state:
+  oc_beta_meta_proxy_token:
