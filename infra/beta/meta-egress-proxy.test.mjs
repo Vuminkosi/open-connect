@@ -46,3 +46,36 @@ test('Meta egress relay requires a secret and forbids unapproved destinations', 
         assert.equal(dials, 1);
     } finally { await close(proxy); await close(upstream); }
 });
+
+test('ClamAV egress relay permits only the official signature endpoint', async () => {
+    assert.throws(() => createMetaEgressProxy({ token, target: 'database.clamav.net' }));
+    assert.throws(() => createMetaEgressProxy({ token, target: 'constructor' }));
+    let dials = 0;
+    const upstream = net.createServer(socket => socket.pipe(socket));
+    await listen(upstream);
+    const proxy = createMetaEgressProxy({ token, target: 'clamav', dial: () => {
+        dials++;
+        return net.connect(upstream.address().port, '127.0.0.1');
+    } });
+    await listen(proxy);
+    try {
+        for (const [destination, credential, status] of [
+            ['database.clamav.net:443', undefined, 407],
+            ['api.meta.ai:443', auth, 403],
+            ['database.clamav.net.evil:443', auth, 403],
+            ['database.clamav.net:80', auth, 403],
+        ]) {
+            const result = await connect(proxy.address().port, destination, credential);
+            assert.equal(result.response.statusCode, status);
+            result.socket.destroy();
+        }
+        assert.equal(dials, 0);
+        const result = await connect(proxy.address().port, 'database.clamav.net:443', auth);
+        assert.equal(result.response.statusCode, 200);
+        const reply = new Promise(resolve => result.socket.once('data', resolve));
+        result.socket.write('encrypted-database-traffic');
+        assert.equal((await reply).toString(), 'encrypted-database-traffic');
+        result.socket.destroy();
+        assert.equal(dials, 1);
+    } finally { await close(proxy); await close(upstream); }
+});

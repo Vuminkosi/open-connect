@@ -4,13 +4,18 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const destination = 'api.meta.ai:443';
+const allowedHosts = Object.freeze({ meta: 'api.meta.ai', clamav: 'database.clamav.net' });
 
-// CONNECT carries end-to-end TLS; this relay never receives model prompts or API keys in plaintext.
-export function createMetaEgressProxy({ token, dial = () => net.connect({ host: 'api.meta.ai', port: 443 }), maxConnections = 64 }) {
+// Each instance has one fixed destination; clients must establish and verify TLS through CONNECT.
+export function createMetaEgressProxy({ token, target = 'meta', dial, maxConnections = 64 }) {
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(token) ||
-        !Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 256 || typeof dial !== 'function')
-        throw new TypeError('Invalid Meta egress relay configuration.');
+        typeof target !== 'string' || !Object.hasOwn(allowedHosts, target) ||
+        !Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 256 ||
+        (dial !== undefined && typeof dial !== 'function'))
+        throw new TypeError('Invalid egress relay configuration.');
+    const host = allowedHosts[target];
+    const destination = `${host}:443`;
+    dial ??= () => net.connect({ host, port: 443 });
     const expected = Buffer.from('Basic ' + Buffer.from(`openconnect:${token}`).toString('base64'));
     let active = 0;
     const server = http.createServer((_request, response) => {
@@ -70,10 +75,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         const data = readFileSync(path);
         if (data.length > 130 || [...data].some(byte => byte > 127)) throw new Error('invalid token file');
         const token = data.toString('ascii').replace(/\r?\n$/, '');
-        const server = createMetaEgressProxy({ token });
+        const server = createMetaEgressProxy({ token, target: process.env.OC_EGRESS_TARGET ?? 'meta' });
         server.listen(8080, '0.0.0.0');
     } catch {
-        process.stderr.write('Meta egress relay configuration is unavailable.\n');
+        process.stderr.write('Egress relay configuration is unavailable.\n');
         process.exitCode = 1;
     }
 }
