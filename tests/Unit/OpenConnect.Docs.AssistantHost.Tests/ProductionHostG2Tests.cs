@@ -467,7 +467,7 @@ public sealed class ProductionHostG2Tests
         Assert.Equal("device-active-1", grant.DeviceId);
 
         // Revoking the device immediately invalidates ongoing voice/event authentication.
-        revocations.RevokeDevice("device-active-1");
+        revocations.RevokeDevice(cloudTenantId, "maui-android", "device-active-1");
         Assert.False(exchange.TryValidate(activeToken, out _));
     }
 

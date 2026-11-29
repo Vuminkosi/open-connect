@@ -23,9 +23,9 @@ internal sealed record ScopedIdentityGrant(
 
 internal interface IIdentityRevocationStore
 {
-    void RevokeToken(string tokenId);
-    void RevokeDevice(string deviceId);
-    bool IsRevoked(string tokenId, string? deviceId);
+    void RevokeToken(Guid tenantId, string applicationId, string tokenId);
+    void RevokeDevice(Guid tenantId, string applicationId, string deviceId);
+    bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId);
 }
 
 // A production implementation must consult a shared, authoritative revocation source.
@@ -40,24 +40,24 @@ internal interface IProductionGrantAuthority
 
 internal sealed class InMemoryIdentityRevocationStore : IIdentityRevocationStore
 {
-    private readonly ConcurrentDictionary<string, byte> _revokedTokens = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _revokedDevices = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(Guid TenantId, string ApplicationId, string Id), byte> _revokedTokens = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, string ApplicationId, string Id), byte> _revokedDevices = new();
 
-    public void RevokeToken(string tokenId)
+    public void RevokeToken(Guid tenantId, string applicationId, string tokenId)
     {
-        if (!string.IsNullOrWhiteSpace(tokenId))
-            _revokedTokens[tokenId] = 0;
+        if (tenantId != Guid.Empty && !string.IsNullOrWhiteSpace(applicationId) && !string.IsNullOrWhiteSpace(tokenId))
+            _revokedTokens[(tenantId, applicationId, tokenId)] = 0;
     }
 
-    public void RevokeDevice(string deviceId)
+    public void RevokeDevice(Guid tenantId, string applicationId, string deviceId)
     {
-        if (!string.IsNullOrWhiteSpace(deviceId))
-            _revokedDevices[deviceId] = 0;
+        if (tenantId != Guid.Empty && !string.IsNullOrWhiteSpace(applicationId) && !string.IsNullOrWhiteSpace(deviceId))
+            _revokedDevices[(tenantId, applicationId, deviceId)] = 0;
     }
 
-    public bool IsRevoked(string tokenId, string? deviceId) =>
-        _revokedTokens.ContainsKey(tokenId) ||
-        (!string.IsNullOrWhiteSpace(deviceId) && _revokedDevices.ContainsKey(deviceId));
+    public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) =>
+        _revokedTokens.ContainsKey((tenantId, applicationId, tokenId)) ||
+        (!string.IsNullOrWhiteSpace(deviceId) && _revokedDevices.ContainsKey((tenantId, applicationId, deviceId)));
 }
 
 /// <summary>
@@ -173,7 +173,7 @@ internal sealed class ProductionIdentityExchange
         if (expiresAt <= _timeProvider.GetUtcNow())
             return false;
 
-        if (_revocations.IsRevoked(wire.Tid, wire.DeviceId))
+        if (_revocations.IsRevoked(cloudTenantId, wire.ApplicationId, wire.Tid, wire.DeviceId))
             return false;
 
         grant = new ScopedIdentityGrant(

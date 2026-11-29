@@ -10,6 +10,27 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class ProductionAuthenticationAuthorityTests
 {
     [Fact]
+    public void RevocationIsBoundToTenantAndApplication()
+    {
+        var store = new InMemoryIdentityRevocationStore();
+        var exchange = new ProductionIdentityExchange("a-unique-signing-key-at-least-32-bytes", store);
+        var firstTenant = Guid.NewGuid();
+        var secondTenant = Guid.NewGuid();
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        var original = exchange.IssueToken(firstTenant, "application-a", principal, "voice", expires, "same-device", "same-token");
+        var otherTenant = exchange.IssueToken(secondTenant, "application-a", principal, "voice", expires, "same-device", "same-token");
+        var otherApp = exchange.IssueToken(firstTenant, "application-b", principal, "voice", expires, "same-device", "same-token");
+        store.RevokeDevice(firstTenant, "application-a", "same-device");
+        Assert.False(exchange.TryValidate(original, out _));
+        Assert.True(exchange.TryValidate(otherTenant, out _));
+        Assert.True(exchange.TryValidate(otherApp, out _));
+        store.RevokeToken(firstTenant, "application-b", "same-token");
+        Assert.False(exchange.TryValidate(otherApp, out _));
+        Assert.True(exchange.TryValidate(otherTenant, out _));
+    }
+
+    [Fact]
     public async Task SignedGrantRequiresSharedRevocationAndCurrentRouteAuthorization()
     {
         var revocations = new SharedRevocations();
@@ -51,9 +72,9 @@ public sealed class ProductionAuthenticationAuthorityTests
 
     private sealed class SharedRevocations : ISharedIdentityRevocationStore
     {
-        public bool IsRevoked(string tokenId, string? deviceId) => false;
-        public void RevokeToken(string tokenId) { }
-        public void RevokeDevice(string deviceId) { }
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
+        public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
     }
 
     private sealed class GrantAuthority : IProductionGrantAuthority
@@ -68,8 +89,8 @@ public sealed class ProductionAuthenticationAuthorityTests
 
     private sealed class FailingRevocations : ISharedIdentityRevocationStore
     {
-        public bool IsRevoked(string tokenId, string? deviceId) => throw new InvalidOperationException("store unavailable");
-        public void RevokeToken(string tokenId) => throw new NotSupportedException();
-        public void RevokeDevice(string deviceId) => throw new NotSupportedException();
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => throw new InvalidOperationException("store unavailable");
+        public void RevokeToken(Guid tenantId, string applicationId, string tokenId) => throw new NotSupportedException();
+        public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) => throw new NotSupportedException();
     }
 }
