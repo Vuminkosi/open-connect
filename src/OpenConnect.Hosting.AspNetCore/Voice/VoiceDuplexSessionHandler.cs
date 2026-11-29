@@ -852,7 +852,7 @@ internal static class VoiceDuplexSessionHandler
 
             try
             {
-                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
             }
             catch
             {
