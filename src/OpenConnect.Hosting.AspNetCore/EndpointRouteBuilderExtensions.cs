@@ -792,7 +792,27 @@ public static class EndpointRouteBuilderExtensions
         return Results.Ok(capabilities);
     }
 
-    internal static IResult HandleComponents(IServiceProvider services) => Results.Ok(services.GetService<IAgentDefinitionRegistry>()?.GetAll() ?? Array.Empty<AgentDefinition>());
+    /// <summary>Claim type listing the agent ids a principal may discover through <c>GET /openconnect/v1/components</c>. The value <c>*</c> grants all agents.</summary>
+    internal const string ComponentAccessClaimType = "openconnect_agent";
+
+    /// <summary>Public projection of an agent definition. Excludes instructions, policies, budgets, model requirements and operational identity references.</summary>
+    internal sealed record ComponentSummary(string Id, string Name, string Version);
+
+    internal static IResult HandleComponents(HttpContext context, IServiceProvider services)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+            return Results.Unauthorized();
+
+        var granted = context.User.FindAll(ComponentAccessClaimType).Select(claim => claim.Value).ToHashSet(StringComparer.Ordinal);
+        var definitions = services.GetService<IAgentDefinitionRegistry>()?.GetAll() ?? Array.Empty<AgentDefinition>();
+        var visible = granted.Count == 0
+            ? []
+            : definitions
+                .Where(definition => granted.Contains("*") || granted.Contains(definition.Id.Value))
+                .Select(definition => new ComponentSummary(definition.Id.Value, definition.Name, definition.Version))
+                .ToArray();
+        return Results.Ok(visible);
+    }
 
     internal static IResult HandleReady(IServiceProvider services) => services.GetService<InMemoryTaskStore>() is not null && services.GetService<InMemorySessionStore>() is not null
         ? Results.Ok(new { status = "ready" }) : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Service is not ready.");
