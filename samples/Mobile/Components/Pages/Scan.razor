@@ -1,96 +1,211 @@
 @page "/scan"
+@implements IDisposable
 @inject IMobileQrScannerService QrScanner
-@inject IOpenConnectMessagingClient MessagingClient
+@inject IMobileEnrollmentService EnrollmentService
 @inject NavigationManager Navigation
 
-<section aria-label="Scan desktop pairing QR code" style="max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;">
-    <h1 style="margin: 0; font-size: 1.375rem; font-weight: 600;">Pair with desktop</h1>
-    <p style="margin: 0; font-size: 0.875rem; color: var(--oc-mobile-muted);">
-        Scan the QR code from desktop MiniComposer Settings → Linked devices, or paste the QR enrollment JSON payload below for validation.
-    </p>
-
-    <div style="display: flex; gap: 8px;">
-        <MudButton Variant="Variant.Outlined"
-                   StartIcon="@Icons.Material.Outlined.CameraAlt"
-                   Style="min-height: 44px;"
-                   OnClick="RequestCameraAsync">
-            Check camera permission
-        </MudButton>
-    </div>
-
-    @if (!string.IsNullOrWhiteSpace(_cameraStatus))
-    {
-        <p role="status" style="margin: 0; font-size: 0.8125rem; color: var(--oc-mobile-muted);">@_cameraStatus</p>
-    }
-
-    <MudTextField T="string"
-                  @bind-Value="_rawQrPayload"
-                  Label="QR enrollment payload (JSON)"
-                  Lines="5"
-                  Variant="Variant.Outlined" />
-
-    <MudButton Variant="Variant.Filled"
-               Color="Color.Primary"
-               Style="min-height: 44px;"
-               Disabled="@(_isValidating || string.IsNullOrWhiteSpace(_rawQrPayload))"
-               OnClick="ValidateAndDiscoverAsync">
-        Validate destination
-    </MudButton>
-
-    @if (!string.IsNullOrWhiteSpace(_errorMessage))
-    {
-        <div role="alert" style="padding: 12px 16px; border: 1px solid #dc2626; border-radius: 8px; color: #dc2626; font-size: 0.875rem;">
-            @_errorMessage
+<section aria-label="Pair with desktop" class="oc-mobile-page" style="max-width: 640px;">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Pair with desktop</h1>
+            <p class="oc-mobile-subtitle">
+                Scan the single-use QR code in desktop MiniComposer → Settings → Linked Devices, or paste the enrollment JSON payload.
+            </p>
         </div>
-    }
+    </header>
 
-    @if (_validatedPayload is not null)
+    @if (_enrolledProfile is not null)
     {
-        <div role="region" aria-label="Verified pairing destination" style="padding: 16px; border: 1px solid var(--oc-mobile-border); border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
-            <strong>Verified HTTPS destination</strong>
-            <div style="font-size: 0.8125rem;">Gateway: <code>@_validatedPayload.BaseGatewayUrl</code></div>
-            <div style="font-size: 0.8125rem;">Application: <code>@_validatedPayload.ApplicationId</code></div>
-            <div style="font-size: 0.8125rem;">Expires: @_validatedPayload.ExpiresAt.ToString("yyyy-MM-dd HH:mm:ss") UTC</div>
-            @if (_compatibility is not null)
-            {
-                <div style="font-size: 0.8125rem;">
-                    Authenticated company metadata: <strong>@_compatibility.CompanyDisplayName</strong> (@_compatibility.ApplicationDisplayName)
+        <div role="status" class="oc-mobile-card oc-mobile-card--success">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <MudIcon Icon="@Icons.Material.Filled.VerifiedUser" Color="Color.Success" aria-hidden="true" />
+                <div>
+                    <strong>Device paired and active</strong>
+                    <div class="oc-mobile-meta">
+                        @_enrolledProfile.CompanyDisplayName · @_enrolledProfile.ApplicationDisplayName
+                    </div>
                 </div>
-            }
+            </div>
+            <div class="oc-mobile-meta">
+                Origin: <code>@_enrolledProfile.Identity.CanonicalOrigin</code>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           Style="min-height: 44px;"
+                           OnClick="@(() => Navigation.NavigateTo("/inbox"))">
+                    Open inbox
+                </MudButton>
+                <MudButton Variant="Variant.Outlined"
+                           Style="min-height: 44px;"
+                           OnClick="ResetFlow">
+                    Pair another company
+                </MudButton>
+            </div>
         </div>
+    }
+    else
+    {
+        <div class="oc-mobile-card">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <MudButton Variant="Variant.Outlined"
+                           StartIcon="@Icons.Material.Outlined.CameraAlt"
+                           Style="min-height: 44px;"
+                           Disabled="@(_isBusy || _claimedSession is not null)"
+                           OnClick="CaptureFromCameraAsync">
+                    Scan with camera
+                </MudButton>
+                <MudButton Variant="Variant.Outlined"
+                           StartIcon="@Icons.Material.Outlined.ContentPaste"
+                           Style="min-height: 44px;"
+                           Disabled="@(_isBusy || _claimedSession is not null)"
+                           OnClick="PasteFromClipboardAsync">
+                    Paste from clipboard
+                </MudButton>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_acquisitionStatus))
+            {
+                <p role="status" class="oc-mobile-meta" style="margin: 0;">@_acquisitionStatus</p>
+            }
+
+            <MudTextField T="string"
+                          @bind-Value="_rawQrPayload"
+                          Label="QR enrollment payload (JSON)"
+                          Lines="4"
+                          Variant="Variant.Outlined"
+                          Disabled="@(_isBusy || _claimedSession is not null)" />
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           Style="min-height: 44px;"
+                           Disabled="@(_isBusy || _claimedSession is not null || string.IsNullOrWhiteSpace(_rawQrPayload))"
+                           OnClick="ValidateAndDiscoverAsync">
+                    @(_isValidating ? "Validating…" : "1. Verify destination")
+                </MudButton>
+
+                @if (_validatedDestination is not null && _claimedSession is null)
+                {
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Secondary"
+                               Style="min-height: 44px;"
+                               Disabled="@_isBusy"
+                               OnClick="ClaimAndAwaitApprovalAsync">
+                        2. Claim &amp; request desktop approval
+                    </MudButton>
+                }
+
+                @if (_isBusy || _claimedSession is not null || _validatedDestination is not null)
+                {
+                    <MudButton Variant="Variant.Text"
+                               Color="Color.Error"
+                               Style="min-height: 44px;"
+                               OnClick="CancelAndClear">
+                        Cancel
+                    </MudButton>
+                }
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <div role="alert" class="oc-mobile-alert oc-mobile-alert--error">
+                @_errorMessage
+            </div>
+        }
+
+        @if (_validatedDestination is not null)
+        {
+            <div role="region" aria-label="Verified pairing destination" class="oc-mobile-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                    <strong>Verified HTTPS destination</strong>
+                    <span class="oc-mobile-pill">HTTPS verified</span>
+                </div>
+                <div class="oc-mobile-meta">Company: <strong>@_validatedDestination.Compatibility.CompanyDisplayName</strong> (@_validatedDestination.Compatibility.ApplicationDisplayName)</div>
+                <div class="oc-mobile-meta">Gateway: <code>@_validatedDestination.NormalizedGatewayUri</code></div>
+                <div class="oc-mobile-meta">Application: <code>@_validatedDestination.Payload.ApplicationId</code></div>
+                <div class="oc-mobile-meta">Expires: @_validatedDestination.Payload.ExpiresAt.ToString("yyyy-MM-dd HH:mm:ss") UTC</div>
+            </div>
+        }
+
+        @if (_claimedSession is not null)
+        {
+            <div role="region" aria-label="Desktop verification code" class="oc-mobile-card oc-mobile-card--accent">
+                <strong>Confirm on desktop MiniComposer</strong>
+                <p class="oc-mobile-meta" style="margin: 0;">
+                    Verify this code matches your desktop screen, then approve the device to complete pairing.
+                </p>
+                <div class="oc-mobile-verification-code" aria-label="Verification code">
+                    @_claimedSession.ClaimedRecord.VerificationCode
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                    <span role="status" class="oc-mobile-meta">@(_approvalStatus ?? "Waiting for desktop approval…")</span>
+                </div>
+            </div>
+        }
     }
 </section>
 
 @code {
     private string _rawQrPayload = string.Empty;
-    private string? _cameraStatus;
+    private string? _acquisitionStatus;
     private string? _errorMessage;
+    private string? _approvalStatus;
     private bool _isValidating;
-    private DeviceEnrollmentQrPayload? _validatedPayload;
-    private MessagingCompatibilityInfo? _compatibility;
+    private bool _isAwaitingApproval;
+    private ValidatedPairingDestination? _validatedDestination;
+    private ClaimedEnrollmentSession? _claimedSession;
+    private MessagingProfileRecord? _enrolledProfile;
+    private CancellationTokenSource? _enrollmentCts;
 
-    private async Task RequestCameraAsync()
+    private bool _isBusy => _isValidating || _isAwaitingApproval;
+
+    private async Task CaptureFromCameraAsync()
     {
-        var granted = await QrScanner.EnsureCameraPermissionAsync();
-        _cameraStatus = granted
-            ? "Camera permission granted. Point camera at desktop QR code or paste payload below."
-            : "Camera permission denied. Grant camera access in system settings or paste payload below.";
+        _errorMessage = null;
+        var result = await QrScanner.CaptureQrFromCameraAsync();
+        _acquisitionStatus = result.StatusMessage;
+        if (result.Succeeded && !string.IsNullOrWhiteSpace(result.RawPayload))
+        {
+            _rawQrPayload = result.RawPayload;
+        }
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        _errorMessage = null;
+        var result = await QrScanner.ReadFromClipboardAsync();
+        _acquisitionStatus = result.StatusMessage;
+        if (result.Succeeded && !string.IsNullOrWhiteSpace(result.RawPayload))
+        {
+            _rawQrPayload = result.RawPayload;
+        }
     }
 
     private async Task ValidateAndDiscoverAsync()
     {
+        CancelPendingOperation();
         _errorMessage = null;
-        _validatedPayload = null;
-        _compatibility = null;
+        _validatedDestination = null;
+        _claimedSession = null;
         _isValidating = true;
+        _enrollmentCts = new CancellationTokenSource();
+
         try
         {
-            _validatedPayload = QrScanner.ValidateScannedPayload(_rawQrPayload);
-            _compatibility = await MessagingClient.GetCompatibilityAsync(new Uri(_validatedPayload.BaseGatewayUrl));
+            _validatedDestination = await EnrollmentService.ValidateAndDiscoverAsync(_rawQrPayload, _enrollmentCts.Token);
         }
         catch (MessagingDomainException ex)
         {
             _errorMessage = $"{ex.ErrorCode}: {ex.Message}";
+            ClearTransientProof();
+        }
+        catch (OperationCanceledException)
+        {
+            _errorMessage = "Destination verification cancelled.";
+            ClearTransientProof();
         }
         catch (Exception ex)
         {
@@ -100,5 +215,106 @@
         {
             _isValidating = false;
         }
+    }
+
+    private async Task ClaimAndAwaitApprovalAsync()
+    {
+        if (_validatedDestination is null)
+        {
+            return;
+        }
+
+        CancelPendingOperation();
+        _errorMessage = null;
+        _isAwaitingApproval = true;
+        _approvalStatus = "Claiming pairing token with device proof-of-possession…";
+        _enrollmentCts = new CancellationTokenSource();
+
+        try
+        {
+            _claimedSession = await EnrollmentService.RedeemAsync(_validatedDestination, _enrollmentCts.Token);
+            // Clear raw QR enrollment token from the input field as soon as it has been claimed.
+            _rawQrPayload = string.Empty;
+            StateHasChanged();
+
+            _enrolledProfile = await EnrollmentService.AwaitApprovalAndCompleteAsync(
+                _claimedSession,
+                status =>
+                {
+                    _approvalStatus = status;
+                    _ = InvokeAsync(StateHasChanged);
+                },
+                _enrollmentCts.Token);
+
+            ClearTransientProof();
+        }
+        catch (MessagingDomainException ex)
+        {
+            _errorMessage = $"{ex.ErrorCode}: {ex.Message}";
+            ClearTransientProof();
+        }
+        catch (OperationCanceledException)
+        {
+            _errorMessage = "Pairing cancelled. Transient enrollment proof was cleared.";
+            ClearTransientProof();
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Pairing failed: {ex.Message}";
+            ClearTransientProof();
+        }
+        finally
+        {
+            _isAwaitingApproval = false;
+        }
+    }
+
+    private void CancelAndClear()
+    {
+        CancelPendingOperation();
+        ClearTransientProof();
+        _errorMessage = null;
+        _acquisitionStatus = "Pairing cancelled and transient enrollment token cleared.";
+    }
+
+    private void ResetFlow()
+    {
+        CancelPendingOperation();
+        ClearTransientProof();
+        _enrolledProfile = null;
+        _errorMessage = null;
+        _acquisitionStatus = null;
+    }
+
+    private void ClearTransientProof()
+    {
+        _rawQrPayload = string.Empty;
+        _validatedDestination = null;
+        _claimedSession = null;
+        _approvalStatus = null;
+    }
+
+    private void CancelPendingOperation()
+    {
+        if (_enrollmentCts is not null)
+        {
+            try
+            {
+                _enrollmentCts.Cancel();
+            }
+            catch
+            {
+                // Ignore already disposed CTS.
+            }
+
+            _enrollmentCts.Dispose();
+            _enrollmentCts = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        CancelPendingOperation();
+        ClearTransientProof();
     }
 }

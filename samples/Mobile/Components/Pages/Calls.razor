@@ -1,42 +1,146 @@
 @page "/calls"
+@implements IDisposable
+@inject IMessagingProfileManager ProfileManager
 @inject IMobileCallingService CallingService
+@inject NavigationManager Navigation
 
-<section aria-label="Voice calls" style="max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;">
-    <h1 style="margin: 0; font-size: 1.375rem; font-weight: 600;">Calls</h1>
+<section aria-label="Voice calls" class="oc-mobile-page" style="max-width: 680px;">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Calls</h1>
+            <p class="oc-mobile-subtitle">
+                Full-duplex <code>openconnect.voice.v2</code> calls (24 kHz mono PCM16LE). Microphone activates only on explicit user action.
+            </p>
+        </div>
+    </header>
 
     @if (MessagingProvider?.PendingIncomingCall is not null)
     {
-        <IncomingCallDialog Invitation="MessagingProvider.PendingIncomingCall" />
+        <IncomingCallDialog Invitation="MessagingProvider.PendingIncomingCall"
+                            OnAccept="AcceptIncomingCallAsync"
+                            OnDecline="DeclineIncomingCall" />
     }
 
-    @if (MessagingProvider?.ActiveCall is not null)
+    @if (CallingService.ActiveCall is { } activeCall)
     {
-        <CallControls Call="MessagingProvider.ActiveCall" />
+        <CallControls Call="activeCall"
+                      OnToggleMute="ToggleMute"
+                      OnInterrupt="InterruptAsync"
+                      OnEndCall="EndCallAsync" />
+
+        <div class="oc-mobile-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <strong>Live voice telemetry</strong>
+                <span class="oc-mobile-pill oc-mobile-pill--active">@(CallingService.NativeAudio.SampleRateHz) Hz PCM16LE</span>
+            </div>
+            <div class="oc-mobile-meta">
+                Captured frames: <strong>@CallingService.NativeAudio.CapturedFrameCount</strong> ·
+                Dropped frames: <strong>@CallingService.NativeAudio.DroppedCaptureFrameCount</strong> ·
+                Played samples: <strong>@CallingService.NativeAudio.PlayedSampleCount</strong>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(CallingService.LiveTranscript))
+            {
+                <div class="oc-mobile-code-block" role="status" aria-live="polite">@CallingService.LiveTranscript</div>
+            }
+        </div>
     }
     else
     {
-        <div role="status" style="padding: 24px 16px; border: 1px dashed var(--oc-mobile-border); border-radius: 8px; text-align: center;">
-            <p style="margin: 0 0 4px 0; font-weight: 600;">No active calls</p>
-            <p style="margin: 0; font-size: 0.8125rem; color: var(--oc-mobile-muted);">
-                Incoming calls require your explicit acceptance before the microphone activates.
+        <div role="status" class="oc-mobile-empty">
+            <p style="margin: 0 0 6px 0; font-weight: 600;">No active calls</p>
+            <p class="oc-mobile-meta" style="margin: 0 0 14px 0;">
+                Incoming calls and outbound voice sessions require your explicit action and microphone permission before audio capture starts.
             </p>
+            @if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active } activeProfile)
+            {
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Call"
+                           Style="min-height: 44px;"
+                           Disabled="@_isConnecting"
+                           OnClick="@(() => StartCallAsync(activeProfile.CompanyDisplayName))">
+                    @(_isConnecting ? "Connecting…" : $"Start voice session ({activeProfile.CompanyDisplayName})")
+                </MudButton>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Outlined"
+                           Style="min-height: 44px;"
+                           OnClick="@(() => Navigation.NavigateTo("/scan"))">
+                    Pair with desktop first
+                </MudButton>
+            }
         </div>
     }
 
-    <MudButton Variant="Variant.Outlined" Style="min-height: 44px; align-self: flex-start;" OnClick="CheckMicAsync">
-        Verify microphone permission
-    </MudButton>
-
-    @if (!string.IsNullOrWhiteSpace(_micStatus))
-    {
-        <p role="status" style="margin: 0; font-size: 0.8125rem; color: var(--oc-mobile-muted);">@_micStatus</p>
-    }
+    <div class="oc-mobile-card">
+        <strong>Audio permissions &amp; status</strong>
+        <p role="status" class="oc-mobile-meta" style="margin: 0;">@CallingService.StatusMessage</p>
+        <MudButton Variant="Variant.Outlined" Style="min-height: 44px; align-self: flex-start;" OnClick="CheckMicAsync">
+            Verify microphone permission
+        </MudButton>
+        @if (!string.IsNullOrWhiteSpace(_micStatus))
+        {
+            <p role="status" class="oc-mobile-meta" style="margin: 0;">@_micStatus</p>
+        }
+    </div>
 </section>
 
 @code {
     [CascadingParameter(Name = "MessagingProvider")] private MessagingProvider? MessagingProvider { get; set; }
 
+    private bool _isConnecting;
     private string? _micStatus;
+
+    protected override void OnInitialized()
+    {
+        CallingService.StateChanged += OnCallingStateChanged;
+    }
+
+    private void OnCallingStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task StartCallAsync(string counterparty)
+    {
+        _isConnecting = true;
+        try
+        {
+            await CallingService.StartVoiceCallAsync(counterparty);
+        }
+        finally
+        {
+            _isConnecting = false;
+        }
+    }
+
+    private async Task AcceptIncomingCallAsync(string callId)
+    {
+        var invitation = MessagingProvider?.PendingIncomingCall;
+        if (invitation is null)
+        {
+            return;
+        }
+
+        if (ProfileManager.ActiveProfile is { } active)
+        {
+            MessagingProvider?.TrySetPendingIncomingCall(ProfileManager.CurrentEpoch, active.Identity.ProfileId, null);
+        }
+
+        await StartCallAsync(invitation.CallerDisplayName);
+    }
+
+    private void DeclineIncomingCall(string callId)
+    {
+        if (ProfileManager.ActiveProfile is { } active)
+        {
+            MessagingProvider?.TrySetPendingIncomingCall(ProfileManager.CurrentEpoch, active.Identity.ProfileId, null);
+        }
+    }
+
+    private void ToggleMute() => CallingService.ToggleMute();
+
+    private Task InterruptAsync() => CallingService.TriggerBargeInAsync();
+
+    private Task EndCallAsync(string _) => CallingService.EndCallAsync().AsTask();
 
     private async Task CheckMicAsync()
     {
@@ -44,5 +148,10 @@
         _micStatus = granted
             ? "Microphone permission granted for user-accepted calls."
             : "Microphone permission denied. Voice calls require microphone access.";
+    }
+
+    public void Dispose()
+    {
+        CallingService.StateChanged -= OnCallingStateChanged;
     }
 }

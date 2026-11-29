@@ -1,28 +1,167 @@
 @page "/inbox"
+@implements IDisposable
 @inject IMessagingProfileManager ProfileManager
+@inject IMobileWorkspaceService Workspace
 @inject NavigationManager Navigation
 
-<section aria-label="Inbox" style="max-width: 760px; margin: 0 auto;">
-    <h1 style="margin: 0 0 12px 0; font-size: 1.375rem; font-weight: 600;">Inbox</h1>
-    @if (ProfileManager.ActiveProfile is null)
+<section aria-label="Inbox" class="oc-mobile-page">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Inbox</h1>
+            <p class="oc-mobile-subtitle">
+                @(ProfileManager.ActiveProfile is { State: MessagingProfileState.Active } active
+                    ? $"{active.CompanyDisplayName} · Encrypted local cache enabled"
+                    : "Pair a company profile to view conversations.")
+            </p>
+        </div>
+        @if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            <MudButton Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Outlined.Refresh"
+                       Style="min-height: 44px;"
+                       Disabled="@_isLoading"
+                       OnClick="LoadInboxAsync">
+                @(_isLoading ? "Syncing…" : "Refresh")
+            </MudButton>
+        }
+    </header>
+
+    @if (ProfileManager.ActiveProfile is not { State: MessagingProfileState.Active })
     {
-        <div role="status" style="padding: 24px 16px; border: 1px dashed var(--oc-mobile-border); border-radius: 8px; text-align: center;">
-            <p style="margin: 0 0 8px 0;">No active company profile.</p>
-            <MudButton Variant="Variant.Outlined" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
+        <div role="status" class="oc-mobile-empty">
+            <p style="margin: 0 0 8px 0; font-weight: 600;">No active company profile</p>
+            <p class="oc-mobile-meta" style="margin: 0 0 12px 0;">
+                Pair with your desktop MiniComposer or activate an enrolled profile to load conversations.
+            </p>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
                 Pair with desktop
             </MudButton>
         </div>
     }
     else
     {
-        <MessagingInbox Conversations="@(MessagingProvider?.Conversations)"
-                        ConnectionState="@(MessagingProvider?.ConnectionState ?? MessagingConnectionState.Disconnected)"
-                        OnSelectConversation="OpenConversation" />
+        @if (_fromEncryptedCache)
+        {
+            <div role="status" class="oc-mobile-alert oc-mobile-alert--warning">
+                @(_warningMessage ?? "Showing conversations from encrypted local cache (offline).")
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <div role="alert" class="oc-mobile-alert oc-mobile-alert--error">
+                <div>@_errorMessage</div>
+                <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" Style="min-height: 44px; margin-top: 6px;" OnClick="LoadInboxAsync">
+                    Retry
+                </MudButton>
+            </div>
+        }
+
+        @if (_isLoading && _conversations.Count == 0)
+        {
+            <div role="status" aria-label="Loading conversations">
+                <MudSkeleton Height="68px" Class="mb-2" />
+                <MudSkeleton Height="68px" Class="mb-2" />
+                <MudSkeleton Height="68px" />
+            </div>
+        }
+        else
+        {
+            <MessagingInbox Conversations="@_conversations"
+                            ConnectionState="@_effectiveConnectionState"
+                            OnSelectConversation="OpenConversation" />
+        }
     }
 </section>
 
 @code {
     [CascadingParameter(Name = "MessagingProvider")] private MessagingProvider? MessagingProvider { get; set; }
 
-    private void OpenConversation(string id) => Navigation.NavigateTo($"/thread/{id}");
+    private IReadOnlyList<MessagingConversationSummary> _conversations = Array.Empty<MessagingConversationSummary>();
+    private bool _isLoading;
+    private bool _fromEncryptedCache;
+    private string? _warningMessage;
+    private string? _errorMessage;
+
+    private MessagingConnectionState _effectiveConnectionState =>
+        _fromEncryptedCache
+            ? MessagingConnectionState.Offline
+            : (MessagingProvider?.ConnectionState ?? MessagingConnectionState.Connected);
+
+    protected override async Task OnInitializedAsync()
+    {
+        ProfileManager.ActiveProfileChanged += OnActiveProfileChanged;
+        if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            await LoadInboxAsync();
+        }
+    }
+
+    private void OnActiveProfileChanged(MessagingProfileRecord? profile, long epoch)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            _conversations = Array.Empty<MessagingConversationSummary>();
+            _fromEncryptedCache = false;
+            _warningMessage = null;
+            _errorMessage = null;
+            if (profile is { State: MessagingProfileState.Active })
+            {
+                await LoadInboxAsync();
+            }
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadInboxAsync()
+    {
+        var active = ProfileManager.ActiveProfile;
+        if (active is not { State: MessagingProfileState.Active })
+        {
+            return;
+        }
+
+        var epoch = ProfileManager.CurrentEpoch;
+        _isLoading = true;
+        _errorMessage = null;
+        _warningMessage = null;
+        try
+        {
+            var result = await Workspace.LoadInboxAsync();
+            if (!ProfileManager.IsCurrentEpoch(epoch, active.Identity.ProfileId))
+            {
+                return;
+            }
+
+            _conversations = result.Conversations;
+            _fromEncryptedCache = result.FromEncryptedCache;
+            _warningMessage = result.WarningMessage;
+
+            MessagingProvider?.TrySetConversations(epoch, active.Identity.ProfileId, _conversations);
+            MessagingProvider?.TryUpdateConnectionState(
+                epoch,
+                active.Identity.ProfileId,
+                result.FromEncryptedCache ? MessagingConnectionState.Offline : MessagingConnectionState.Connected,
+                result.WarningMessage);
+        }
+        catch (OperationCanceledException)
+        {
+            // Profile switched or cancelled.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to load inbox: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OpenConversation(string id) => Navigation.NavigateTo($"/thread/{Uri.EscapeDataString(id)}");
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnActiveProfileChanged;
+    }
 }

@@ -17,6 +17,12 @@
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">26.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.19041.0</SupportedOSPlatformVersion>
     <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.19041.0</TargetPlatformMinVersion>
+    <!--
+      OpenConnect.Components.Blazor compiles against Microsoft.AspNetCore.App for server hosts;
+      Mono AOT fails to precompile its server-only host types once RemoveAspNetCoreRuntimePackOnAndroid
+      strips the ASP.NET Core runtime pack. Keep Release trimming enabled while running JIT/interpreter on Android.
+    -->
+    <RunAOTCompilation Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">false</RunAOTCompilation>
     <NoWarn>$(NoWarn);1591</NoWarn>
   </PropertyGroup>
 
@@ -28,10 +34,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\OpenConnect.Abstractions\OpenConnect.Abstractions.csproj" />
-    <ProjectReference Include="..\..\src\OpenConnect.Client\OpenConnect.Client.csproj" />
-    <ProjectReference Include="..\..\src\OpenConnect.Components.Contracts\OpenConnect.Components.Contracts.csproj" />
-    <ProjectReference Include="..\..\src\OpenConnect.Components.Blazor\OpenConnect.Components.Blazor.csproj" />
+    <ProjectReference Include="..\..\src\OpenConnect.Abstractions\OpenConnect.Abstractions.csproj" GlobalPropertiesToRemove="TargetFrameworks" />
+    <ProjectReference Include="..\..\src\OpenConnect.Client\OpenConnect.Client.csproj" GlobalPropertiesToRemove="TargetFrameworks" />
+    <ProjectReference Include="..\..\src\OpenConnect.Components.Contracts\OpenConnect.Components.Contracts.csproj" GlobalPropertiesToRemove="TargetFrameworks" />
+    <ProjectReference Include="..\..\src\OpenConnect.Components.Blazor\OpenConnect.Components.Blazor.csproj" GlobalPropertiesToRemove="TargetFrameworks" />
   </ItemGroup>
 
   <!--

@@ -1,12 +1,17 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using Microsoft.Extensions.DependencyInjection;
+using OpenConnect.Samples.Mobile.Services.NativeCalling;
+using OpenConnect.Samples.Mobile.Services.Notifications;
 
 namespace OpenConnect.Samples.Mobile;
 
 [Activity(
     Theme = "@style/Maui.SplashTheme",
     MainLauncher = true,
+    LaunchMode = LaunchMode.SingleTop,
     ConfigurationChanges = ConfigChanges.ScreenSize
         | ConfigChanges.Orientation
         | ConfigChanges.UiMode
@@ -19,6 +24,43 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnCreate(savedInstanceState);
         EnsureNotificationChannels();
+        DispatchWakeupIntent(Intent);
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        DispatchWakeupIntent(intent);
+    }
+
+    protected override void OnStop()
+    {
+        base.OnStop();
+        // Release microphone and native audio hardware cleanly when app enters background.
+        var calling = IPlatformApplication.Current?.Services.GetService<IMobileCallingService>();
+        if (calling is { IsCallActive: true })
+        {
+            _ = calling.HandleAppBackgroundedAsync();
+        }
+    }
+
+    private static void DispatchWakeupIntent(Intent? intent)
+    {
+        if (intent is null)
+        {
+            return;
+        }
+
+        var conversationId = intent.GetStringExtra("conversation_id")
+            ?? intent.GetStringExtra("oc_conversation_id");
+
+        if (string.IsNullOrWhiteSpace(conversationId))
+        {
+            return;
+        }
+
+        var notifications = IPlatformApplication.Current?.Services.GetService<IMobileNotificationService>();
+        notifications?.HandleIncomingWakeupIntent(conversationId);
     }
 
     private void EnsureNotificationChannels()

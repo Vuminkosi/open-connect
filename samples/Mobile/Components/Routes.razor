@@ -1,9 +1,12 @@
+@implements IDisposable
+@inject IMessagingProfileManager ProfileManager
+
 <MudThemeProvider />
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<MessagingProvider IsAuthenticated="true">
+<MessagingProvider IsAuthenticated="@IsAuthenticated">
     <Router AppAssembly="@typeof(MauiProgram).Assembly">
         <Found Context="routeData">
             <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
@@ -11,11 +14,30 @@
         </Found>
         <NotFound>
             <LayoutView Layout="@typeof(MainLayout)">
-                <section role="alert" style="padding: 24px;">
-                    <h1>Page not found</h1>
-                    <p>The requested destination does not exist in OpenConnect Mobile.</p>
+                <section role="alert" class="oc-mobile-card" style="max-width: 560px; margin: 24px auto;">
+                    <h1 style="margin: 0 0 8px 0; font-size: 1.25rem;">Page not found</h1>
+                    <p style="margin: 0; color: var(--oc-mobile-muted);">The requested destination does not exist in OpenConnect Mobile.</p>
                 </section>
             </LayoutView>
         </NotFound>
     </Router>
 </MessagingProvider>
+
+@code {
+    private bool IsAuthenticated =>
+        ProfileManager.ActiveProfile is { State: MessagingProfileState.Active };
+
+    protected override async Task OnInitializedAsync()
+    {
+        ProfileManager.ActiveProfileChanged += OnActiveProfileChanged;
+        await ProfileManager.InitializeAsync();
+    }
+
+    private void OnActiveProfileChanged(MessagingProfileRecord? profile, long epoch) =>
+        _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnActiveProfileChanged;
+    }
+}
