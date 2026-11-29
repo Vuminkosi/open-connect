@@ -9,6 +9,26 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class GeneratedBootstrapConfigurationTests
 {
     [Fact]
+    public void MinioIdentityIsLoadedOnlyFromBothProtectedFiles()
+    {
+        var access = Path.GetTempFileName();
+        var secret = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(access, "application-key");
+            File.WriteAllText(secret, "application-secret");
+            var configuration = new ConfigurationManager();
+            MinioSecretConfiguration.Add(configuration, access, secret);
+            Assert.Equal("application-key", configuration["OpenConnect:Storage:Minio:AccessKey"]);
+            Assert.Equal("application-secret", configuration["OpenConnect:Storage:Minio:SecretKey"]);
+            Assert.Throws<InvalidOperationException>(() => MinioSecretConfiguration.Add(configuration, access, null));
+            File.WriteAllText(secret, "application-key");
+            Assert.Throws<InvalidOperationException>(() => MinioSecretConfiguration.Add(configuration, access, secret));
+        }
+        finally { File.Delete(access); File.Delete(secret); }
+    }
+
+    [Fact]
     public void NatsSecretIsReadFromFileAndRequiresUncredentialedOrigin()
     {
         var path = Path.GetTempFileName();

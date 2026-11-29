@@ -35,6 +35,9 @@ OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
 OpenConnect.Bootstrap.NatsSecretConfiguration.Add(builder.Configuration,
     Environment.GetEnvironmentVariable("OPENCONNECT_NATS_PASSWORD_FILE"), "Nats:Url",
     builder.Configuration["OPENCONNECT_NATS_USER"] ?? "openconnect_app");
+OpenConnect.Bootstrap.MinioSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_ACCESS_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_SECRET_FILE"));
 
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {

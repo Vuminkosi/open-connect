@@ -33,6 +33,7 @@
 !site/OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs
 !site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs
 !site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs
+!site/OpenConnect.Docs/Cloud/MinioSecretConfiguration.cs
 !site/OpenConnect.Docs/Cloud/Identity/
 !site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs
 !site/OpenConnect.Docs/Cloud/Privacy/

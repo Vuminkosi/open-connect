@@ -712,6 +712,28 @@ services:
       minio-volume-init:
         condition: service_completed_successfully
 
+  minio-app-credential-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    group_add: ["10001"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_app.py"]
+    environment:
+      OC_STORAGE_BOOTSTRAP_ACCESS_KEY: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:-}
+      OC_STORAGE_BOOTSTRAP_SECRET_KEY: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_app_credential:/bootstrap-minio-app
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      minio-root-credential-init:
+        condition: service_completed_successfully
+
   minio:
     <<: *hardened-defaults
     image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
@@ -758,22 +780,28 @@ services:
     read_only: true
     mem_limit: 256m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "storage"]
+    entrypoint: ["python", "-m", "openconnect_knowledge.storage_account_init"]
     environment:
       OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
-      OC_STORAGE_BOOTSTRAP_TLS: "true"
       OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/current/ca.crt
-      OC_STORAGE_BOOTSTRAP_ACCESS_KEY: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:?OC_STORAGE_BOOTSTRAP_ACCESS_KEY is required}
-      OC_STORAGE_BOOTSTRAP_SECRET_KEY: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:?OC_STORAGE_BOOTSTRAP_SECRET_KEY is required}
+      OC_MINIO_ROOT_ACCESS_FILE: /run/openconnect-minio-root/access-key
+      OC_MINIO_ROOT_SECRET_FILE: /run/openconnect-minio-root/secret-key
+      OC_MINIO_APP_ACCESS_FILE: /run/openconnect-minio-app/access-key
+      OC_MINIO_APP_SECRET_FILE: /run/openconnect-minio-app/secret-key
       OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
     volumes:
-      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_pki_worker_trust:/run/worker-tls:ro
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
     depends_on:
       pki-init:
         condition: service_completed_successfully
       bootstrap-assets-init:
+        condition: service_completed_successfully
+      minio-app-credential-init:
         condition: service_completed_successfully
       minio:
         condition: service_healthy
@@ -965,8 +993,8 @@ services:
       Workers__RealtimeVoice__Endpoint: https://worker-tls:8445
       Workers__Document__SocketPath: /run/openconnect-document/worker.sock
       OpenConnect__Storage__Minio__Endpoint: https://worker-tls:9443
-      OpenConnect__Storage__Minio__AccessKey: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:?OC_STORAGE_BOOTSTRAP_ACCESS_KEY is required}
-      OpenConnect__Storage__Minio__SecretKey: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:?OC_STORAGE_BOOTSTRAP_SECRET_KEY is required}
+      OPENCONNECT_MINIO_ACCESS_FILE: /run/openconnect-minio-app/access-key
+      OPENCONNECT_MINIO_SECRET_FILE: /run/openconnect-minio-app/secret-key
       OpenConnect__Storage__Minio__QuarantineBucket: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OpenConnect__Storage__Minio__ResultsBucket: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
@@ -1006,6 +1034,7 @@ services:
       - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
     depends_on:
       pki-init:
         condition: service_completed_successfully
@@ -1831,6 +1860,7 @@ volumes:
   oc_beta_nats_admin_credential:
   oc_beta_minio_data:
   oc_beta_minio_root_credential:
+  oc_beta_minio_app_credential:
   oc_beta_docs_keys:
   oc_beta_app_keys:
   oc_beta_clamav_database:

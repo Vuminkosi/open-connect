@@ -439,6 +439,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         values = dict(self._env_values)
         values.pop("OC_MINIO_ROOT_USER", None)
         values.pop("OC_MINIO_ROOT_PASSWORD", None)
+        values.pop("OC_STORAGE_BOOTSTRAP_ACCESS_KEY", None)
+        values.pop("OC_STORAGE_BOOTSTRAP_SECRET_KEY", None)
         env_file = self._tmp_path / "generated-minio.env"
         write_env_file(env_file, values)
         result = subprocess.run(
@@ -457,8 +459,15 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("/run/openconnect-minio-root/secret-key", server["environment"]["MINIO_ROOT_PASSWORD_FILE"])
         mount = next(m for m in server["volumes"] if m["target"] == "/run/openconnect-minio-root")
         self.assertTrue(mount["read_only"])
-        for name in ("storage-init", "application-gateway", "worker-document"):
+        for name in ("application-gateway", "worker-document"):
             self.assertFalse(any(m["target"] == "/run/openconnect-minio-root" for m in services[name].get("volumes", [])))
+        storage = services["storage-init"]
+        self.assertEqual("service_completed_successfully", storage["depends_on"]["minio-app-credential-init"]["condition"])
+        for target in ("/run/openconnect-minio-root", "/run/openconnect-minio-app"):
+            self.assertTrue(next(m for m in storage["volumes"] if m["target"] == target)["read_only"])
+        application = services["application-gateway"]
+        self.assertNotIn("OpenConnect__Storage__Minio__SecretKey", application["environment"])
+        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-minio-app")["read_only"])
 
     def test_production_nats_uses_separate_persistent_credentials(self) -> None:
         values = dict(self._env_values)

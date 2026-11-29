@@ -10,6 +10,7 @@
     <Compile Include="../OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs" Link="Configuration/GeneratedBootstrapConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Configuration/PostgresSecretConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Configuration/NatsSecretConfiguration.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/MinioSecretConfiguration.cs" Link="Configuration/MinioSecretConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs" Link="Voice/SecurityWorkerMtlsTransport.cs" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
