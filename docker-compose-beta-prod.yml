@@ -323,6 +323,28 @@ services:
       worker-secrets-init:
         condition: service_completed_successfully
 
+  app-identity-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_app_identity.py"]
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_app_identity:/bootstrap-app-identity
+      - type: bind
+        source: ${OC_BETA_APP_KEY_CERT_DIR:-/dev/null}
+        target: /legacy/app
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+
   pki-init:
     <<: *oneshot-defaults
     image: vuminkosimatibe/openconnect-docs:latest
@@ -1082,7 +1104,7 @@ services:
       OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
       OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
       OpenConnect__Assistant__Model__ApiKeyFile: /run/openconnect-app-key/reasoning-api-key
-      OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-key/identity-signing-key
+      OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-identity/identity-signing-key
       OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
       OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
@@ -1105,7 +1127,10 @@ services:
       - oc_beta_worker_token:/run/openconnect-worker-token:ro
       - oc_beta_scan_token:/run/openconnect-scan-token:ro
       - oc_beta_worker_signing:/run/openconnect-signing-key:ro
+      - oc_beta_app_identity:/run/openconnect-app-identity:ro
     depends_on:
+      app-identity-init:
+        condition: service_completed_successfully
       worker-secrets-init:
         condition: service_completed_successfully
       pki-init:
@@ -2008,6 +2033,7 @@ volumes:
   oc_beta_cloud_gateway_secrets:
   oc_beta_cloud_inference_secret:
   oc_beta_cloud_liveui_secret:
+  oc_beta_app_identity:
   oc_beta_pki_state:
   oc_beta_pki_cloud_gateway:
   oc_beta_pki_inference:

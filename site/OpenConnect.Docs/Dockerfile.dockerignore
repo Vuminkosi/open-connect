@@ -62,6 +62,7 @@ cloud/gateway/*.test.mjs
 !scripts/beta/bootstrap_minio_app.py
 !scripts/beta/bootstrap_worker_secrets.py
 !scripts/beta/bootstrap_cloud_secrets.py
+!scripts/beta/bootstrap_app_identity.py
 !scripts/beta/worker_secrets_exec.py
 !scripts/beta/bootstrap_meta_key.py
 !scripts/beta/bootstrap_pki.py

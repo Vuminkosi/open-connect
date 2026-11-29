@@ -435,6 +435,25 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_production_application_identity_uses_persistent_secret_volume(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["app-identity-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        legacy = next(m for m in initializer["volumes"] if m["target"] == "/legacy/app")
+        self.assertEqual("bind", legacy["type"])
+        self.assertTrue(legacy["read_only"])
+        self.assertFalse(legacy.get("bind", {}).get("create_host_path", False))
+        application = services["application-gateway"]
+        self.assertEqual("service_completed_successfully", application["depends_on"]["app-identity-init"]["condition"])
+        self.assertEqual("/run/openconnect-app-identity/identity-signing-key",
+                         application["environment"]["OpenConnect__Assistant__Identity__SigningKeyFile"])
+        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-app-identity")["read_only"])
+
     def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
         values = dict(self._env_values)
         for key in ("CLOUD_GATEWAY_SECRETS_DIR", "CLOUD_INFERENCE_WORKER_SECRETS_DIR",

@@ -1,0 +1,54 @@
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "beta"))
+import bootstrap_app_identity as app
+import bootstrap_postgres as postgres
+
+
+@unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "requires root ownership checks")
+class AppIdentityTests(unittest.TestCase):
+    def _paths(self, directory, existing=False):
+        root = Path(directory)
+        state, output, data, legacy = (root / name for name in ("state", "output", "data", "legacy"))
+        data.mkdir()
+        if existing:
+            (data / "PG_VERSION").write_text("16", encoding="ascii")
+        postgres.publish(state, root / "postgres", "openconnect", "existing-password" if existing else "", data_root=data)
+        return state, output, legacy
+
+    def test_fresh_identity_is_persistent_and_restricted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, output, legacy = self._paths(directory)
+            app.publish(state, output, legacy)
+            key = (output / "identity-signing-key").read_bytes()
+            self.assertEqual(key, (state / "state/secrets/identity-signing-key").read_bytes())
+            self.assertEqual(0o440, (output / "identity-signing-key").stat().st_mode & 0o777)
+            app.publish(state, output, legacy)
+            self.assertEqual(key, (output / "identity-signing-key").read_bytes())
+            shutil.rmtree(state)
+            with self.assertRaisesRegex(ValueError, "app_identity_state_missing"):
+                app.publish(state, output, legacy)
+
+    def test_existing_database_requires_legacy_key_and_adopts_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, output, legacy = self._paths(directory, existing=True)
+            with self.assertRaisesRegex(ValueError, "app_identity_legacy_required"):
+                app.publish(state, output, legacy)
+            self.assertFalse((state / "app-identity-signing-key").exists())
+            legacy.mkdir()
+            value = b"existing-identity-key-0123456789abcdef"
+            (legacy / "identity-signing-key").write_bytes(value + b"\n")
+            app.publish(state, output, legacy)
+            self.assertEqual(value, (output / "identity-signing-key").read_bytes())
+            (output / "identity-signing-key").write_bytes(b"altered")
+            with self.assertRaisesRegex(ValueError, "app_identity_conflict"):
+                app.publish(state, output, legacy)
+
+
+if __name__ == "__main__":
+    unittest.main()

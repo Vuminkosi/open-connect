@@ -61,6 +61,7 @@ COPY scripts/beta/bootstrap_minio_root.py /app/bootstrap/bootstrap_minio_root.py
 COPY scripts/beta/bootstrap_minio_app.py /app/bootstrap/bootstrap_minio_app.py
 COPY scripts/beta/bootstrap_worker_secrets.py /app/bootstrap/bootstrap_worker_secrets.py
 COPY scripts/beta/bootstrap_cloud_secrets.py /app/bootstrap/bootstrap_cloud_secrets.py
+COPY scripts/beta/bootstrap_app_identity.py /app/bootstrap/bootstrap_app_identity.py
 COPY scripts/beta/bootstrap_meta_key.py /app/bootstrap/bootstrap_meta_key.py
 COPY scripts/beta/bootstrap_pki.py /app/bootstrap/bootstrap_pki.py
 COPY scripts/beta/bootstrap_pki_exports.py /app/bootstrap/bootstrap_pki_exports.py
