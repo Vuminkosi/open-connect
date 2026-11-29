@@ -56,9 +56,7 @@ REQUIRED_DEFAULT_SERVICES = {
     "clamav-database-init",
     "document-volume-init",
     "worker-document",
-    "inference-model-init",
     "liveui-model-init",
-    "transcription-model-init",
     "kokoro-model-init",
     "security-model-init",
     "document-model-init",
@@ -1213,7 +1211,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
             svc = self.default_config["services"][name]
             self.assertFalse(svc.get("profiles"), f"Required service '{name}' must not be hidden behind profiles")
 
-        # Only beta-acceptance uses the test profile.
+        for name in ("inference-model-init", "transcription-model-init"):
+            self.assertNotIn(name, default_services)
+            self.assertEqual(["local-fallback"], self.all_config["services"][name].get("profiles"))
+
         self.assertNotIn("beta-acceptance", default_services)
         self.assertIn("beta-acceptance", self.all_config["services"])
         self.assertEqual(["test"], self.all_config["services"]["beta-acceptance"].get("profiles"))
