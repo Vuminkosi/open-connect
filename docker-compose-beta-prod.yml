@@ -122,7 +122,12 @@ services:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
-      - ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}:/run/edge-tls:ro
+      - type: bind
+        source: ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}
+        target: /run/edge-tls
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       bootstrap-assets-init:
         condition: service_completed_successfully

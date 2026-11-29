@@ -499,10 +499,13 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
         valid_ipv4="$(printf '%s\n' "$edge_host" | awk -F. 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit; print "yes" }')"
         if [ "$valid_ipv4" = "yes" ]; then
             edge_host_check="-checkip"
+            edge_expected="IP $edge_host does match certificate"
         else
             edge_host_check="-checkhost"
+            edge_expected="Hostname $edge_host does match certificate"
         fi
-        if ! openssl x509 -in "$edge_dir/server.crt" -noout "$edge_host_check" "$edge_host" >/dev/null 2>&1; then
+        edge_host_result="$(openssl x509 -in "$edge_dir/server.crt" -noout "$edge_host_check" "$edge_host" 2>/dev/null || :)"
+        if [ "$edge_host_result" != "$edge_expected" ]; then
             fail "OC_BETA_EDGE_TLS_DIR server certificate does not match OC_BETA_PUBLIC_HOST"
         fi
         for binding in \

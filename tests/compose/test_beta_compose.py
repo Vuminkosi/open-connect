@@ -843,6 +843,18 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_edge_certificate_mount_cannot_create_missing_host_path(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        edge = json.loads(result.stdout)["services"]["edge"]
+        mount = next(m for m in edge["volumes"] if m["target"] == "/run/edge-tls")
+        self.assertEqual("bind", mount["type"])
+        self.assertTrue(mount["read_only"])
+        self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+
     def test_production_firebase_credentials_are_optional_and_do_not_create_host_paths(self) -> None:
         values = dict(self._env_values)
         values.pop("OC_BETA_IMESSAGING_SECRETS_DIR", None)
