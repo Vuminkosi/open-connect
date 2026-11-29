@@ -843,6 +843,32 @@ class BetaComposeTopologyTests(unittest.TestCase):
         for name in ("database-init", "broker-init", "storage-init"):
             self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
 
+    def test_production_private_network_defaults_reserve_waf_and_keep_metering_enabled(self) -> None:
+        import ipaddress
+
+        values = dict(self._env_values)
+        for name in ("OC_BETA_PRIVATE_SUBNET", "OC_BETA_PRIVATE_DYNAMIC_RANGE", "OC_BETA_WAF_PRIVATE_IP", "OC_KOKORO_CLOUD_CONSUMPTION_ENABLED"):
+            values.pop(name, None)
+        env_file = self._tmp_path / "generated-network.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        config = json.loads(result.stdout)
+        ipam = config["networks"]["beta-private"]["ipam"]["config"][0]
+        subnet = ipaddress.ip_network(ipam["subnet"])
+        dynamic = ipaddress.ip_network(ipam["ip_range"])
+        waf = ipaddress.ip_address(config["services"]["waf"]["networks"]["beta-private"]["ipv4_address"])
+        self.assertTrue(dynamic.subnet_of(subnet))
+        self.assertIn(waf, subnet)
+        self.assertNotIn(waf, dynamic)
+        for name in ("documentation-site", "application-gateway"):
+            setting = "OpenConnect__Cloud__Forwarding__TrustedProxyAddress" if name == "documentation-site" else "OpenConnect__Assistant__Forwarding__TrustedProxyAddress"
+            self.assertEqual(str(waf), config["services"][name]["environment"][setting])
+        self.assertEqual("true", config["services"]["worker-kokoro-cloud"]["environment"]["OPENCONNECT_CLOUD_CONSUMPTION_ENABLED"])
+
     def test_production_outbox_identity_does_not_require_operator_value(self) -> None:
         values = dict(self._env_values)
         values.pop("OC_BETA_OUTBOX_SUPERVISOR_TENANT", None)

@@ -166,7 +166,7 @@ services:
     networks:
       beta-edge: {}
       beta-private:
-        ipv4_address: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+        ipv4_address: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
       interval: 15s
@@ -1068,7 +1068,7 @@ services:
       OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
       OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:?CLOUD_OIDC_CLIENT_ID is required}
       OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:?CLOUD_OIDC_CLIENT_SECRET is required}
-      OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"
       OpenConnect__Cloud__QuotaRecovery__UnconsumedClaimsEnabled: "true"
@@ -1169,7 +1169,7 @@ services:
       OPENCONNECT_META_PROXY_REQUIRED: "true"
       OPENCONNECT_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-identity/identity-signing-key
-      OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
@@ -1837,7 +1837,7 @@ services:
       OC_KOKORO_VOICE: ${OC_KOKORO_VOICE:-af_heart}
       KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
       OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
-      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:?OC_KOKORO_CLOUD_CONSUMPTION_ENABLED is required}
+      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:-true}
       OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
       OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
       OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki/current/authority-ca.crt
@@ -2078,8 +2078,8 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: ${OC_BETA_PRIVATE_SUBNET:?OC_BETA_PRIVATE_SUBNET is required}
-          ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:?OC_BETA_PRIVATE_DYNAMIC_RANGE is required}
+        - subnet: ${OC_BETA_PRIVATE_SUBNET:-172.30.240.0/24}
+          ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:-172.30.240.128/25}
   beta-meta-private:
     driver: bridge
     internal: true
