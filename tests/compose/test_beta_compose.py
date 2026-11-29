@@ -680,6 +680,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
         command = [sh, "scripts/beta/preflight.sh", "--env-file", env_file.as_posix(), "--skip-file-checks"]
         result = subprocess.run(command + ["--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        values["CLOUD_INFERENCE_MODEL_ID"] = "muse-spark-1.3-contributor"
+        write_env_file(env_file, values)
+        contributor = subprocess.run(command + ["--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, contributor.returncode, contributor.stdout + contributor.stderr)
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(0, result.returncode)
         local_values = dict(self._env_values, CLOUD_INFERENCE_MODEL_CONTEXT_TOKENS="1048576")

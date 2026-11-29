@@ -305,7 +305,10 @@ inference_provider="$(get_var CLOUD_INFERENCE_PROVIDER)"
 inference_provider="${inference_provider:-local-gguf}"
 require_nonempty "CLOUD_INFERENCE_MODEL_REVISION"
 if [ "$inference_provider" = "meta-model-api" ] && [ "$META_OVERLAY" -eq 1 ]; then
-    [ "$(get_var CLOUD_INFERENCE_MODEL_ID)" = "muse-spark-1.3" ] || fail "Meta model ID must be muse-spark-1.3"
+    case "$(get_var CLOUD_INFERENCE_MODEL_ID)" in
+        muse-spark-1.3|muse-spark-1.3-contributor) ;;
+        *) fail "Meta model ID must be an approved Muse Spark 1.3 model" ;;
+    esac
     [ "$(get_var CLOUD_INFERENCE_CONTRACT_VERSION)" = "meta-contract-v1" ] || fail "Meta contract version must be meta-contract-v1"
     for key in OC_BETA_META_CONTRACT_FILE OC_BETA_META_API_KEY_FILE OC_BETA_META_PROXY_TOKEN_FILE; do
         require_nonempty "$key"
@@ -455,7 +458,7 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     elif [ "$inference_provider" = "meta-model-api" ] && [ "$META_OVERLAY" -eq 1 ]; then
         if ! command -v python3 >/dev/null 2>&1; then
             fail "python3 is required to validate Meta provider inputs"
-        elif ! python3 "$(dirname "$0")/validate_meta_inputs.py" "$(get_var OC_BETA_META_CONTRACT_FILE)" "$(get_var OC_BETA_META_API_KEY_FILE)" "$(get_var OC_BETA_META_PROXY_TOKEN_FILE)" "$(get_var CLOUD_INFERENCE_MODEL_REVISION)" "$(get_var CLOUD_INFERENCE_MODEL_DIGEST)"; then
+        elif ! python3 "$(dirname "$0")/validate_meta_inputs.py" "$(get_var OC_BETA_META_CONTRACT_FILE)" "$(get_var OC_BETA_META_API_KEY_FILE)" "$(get_var OC_BETA_META_PROXY_TOKEN_FILE)" "$(get_var CLOUD_INFERENCE_MODEL_REVISION)" "$(get_var CLOUD_INFERENCE_MODEL_DIGEST)" "$(get_var CLOUD_INFERENCE_MODEL_ID)"; then
             fail "Meta provider contract or secret files are invalid"
         fi
     fi
