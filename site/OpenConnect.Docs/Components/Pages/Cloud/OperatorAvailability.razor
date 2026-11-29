@@ -35,15 +35,80 @@ else
             <button class="button" type="button" @onclick="LoadAsync" disabled="@(!_interactive || _busy)">Reload saved availability</button>
         </section>
     }
+
+    <section aria-labelledby="operator-provider-health-heading" style="margin-top: 2rem;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
+            <div>
+                <h2 id="operator-provider-health-heading" style="margin:0;">Provider failover &amp; health</h2>
+                <p style="margin:0.25rem 0 0;opacity:0.8;">Live provider health, failure rates, circuit-breaker states, and fallback statistics from configured workers.</p>
+            </div>
+            <button class="button" type="button" @onclick="LoadProviderTelemetryAsync" disabled="@(!_interactive || _telemetryLoading)">Refresh provider telemetry</button>
+        </div>
+        @if (_telemetryLoading)
+        {
+            <p role="status">Loading provider failover telemetry…</p>
+        }
+        else if (_telemetryError is not null)
+        {
+            <p role="status">@_telemetryError</p>
+        }
+        else if (_providerTelemetry is not null)
+        {
+            <p>
+                <strong>Overall status:</strong> @FormatStatus(_providerTelemetry.OverallStatus) ·
+                <strong>Requests:</strong> @_providerTelemetry.TotalRequests.ToString("N0") ·
+                <strong>Failure rate:</strong> @FormatRate(_providerTelemetry.OverallFailureRate) ·
+                <strong>Fallbacks:</strong> @_providerTelemetry.TotalFallbacks.ToString("N0")
+            </p>
+            <ul class="cloud-list">
+                @foreach (var worker in _providerTelemetry.Workers)
+                {
+                    <li>
+                        <strong>@worker.DisplayName</strong> — @FormatStatus(worker.Status)
+                        @if (!worker.Configured)
+                        {
+                            <span> (Not configured)</span>
+                        }
+                        else if (!worker.Reachable)
+                        {
+                            <span> (@(worker.StatusDetail ?? "Worker telemetry endpoint unavailable."))</span>
+                        }
+                        else
+                        {
+                            <span>
+                                · Primary: @(worker.PrimaryProvider ?? "unknown")
+                                @if (!string.IsNullOrWhiteSpace(worker.ActiveModelId)) { <span> (<code>@worker.ActiveModelId</code>)</span> }
+                                · Circuit: @FormatCircuit(worker.CircuitState)
+                                · Failure rate: @FormatRate(worker.FailureRate) (@worker.FailedRequests/@worker.TotalRequests)
+                                · Fallbacks: @worker.FallbackCount.ToString("N0")
+                            </span>
+                            @if (worker.ExecutedProviderCounts.Count > 0)
+                            {
+                                <div>
+                                    Executed providers:
+                                    @string.Join(", ", worker.ExecutedProviderCounts.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key}={kv.Value}"))
+                                </div>
+                            }
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            <p>Provider failover telemetry is not registered in this host.</p>
+        }
+    </section>
 }
 <p><a href="/cloud/operator">Back to deployments</a> · <a href="/cloud">Organizations</a></p>
 
 @code {
     private IReadOnlyList<CloudCapabilityView> _catalog = [];
     private CloudCapabilityAvailabilityView? _current;
+    private CloudProviderFailoverSnapshot? _providerTelemetry;
     private string _capability = "", _state = "not_configured";
-    private string? _error, _notice;
-    private bool _loading = true, _interactive, _busy;
+    private string? _error, _notice, _telemetryError;
+    private bool _loading = true, _telemetryLoading = true, _interactive, _busy;
 
     protected override void OnAfterRender(bool firstRender) { if (firstRender) { _interactive = true; StateHasChanged(); } }
 
@@ -57,9 +122,34 @@ else
                 Services.GetService(typeof(CloudOperatorCapabilityAvailabilityService)) is not CloudOperatorCapabilityAvailabilityService)
             { _error = "The Cloud control plane is not configured."; return; }
             _catalog = await catalog.GetCatalogAsync(CancellationToken.None);
+            await LoadProviderTelemetryAsync();
         }
         catch (Exception) { Logger.LogWarning("Cloud availability could not be loaded."); _error = "The Cloud control plane is temporarily unavailable."; }
         finally { _loading = false; }
+    }
+
+    private async Task LoadProviderTelemetryAsync()
+    {
+        _telemetryLoading = true;
+        _telemetryError = null;
+        try
+        {
+            if (Services.GetService(typeof(CloudProviderFailoverTelemetryService)) is not CloudProviderFailoverTelemetryService telemetry)
+            {
+                _providerTelemetry = null;
+                return;
+            }
+            _providerTelemetry = await telemetry.GetSnapshotAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            Logger.LogWarning("Cloud provider failover telemetry could not be loaded on operator availability page.");
+            _telemetryError = "Provider failover telemetry is temporarily unavailable.";
+        }
+        finally
+        {
+            _telemetryLoading = false;
+        }
     }
 
     private async Task LoadAsync()
@@ -96,4 +186,23 @@ else
         catch (Exception) { Logger.LogWarning("Cloud availability update failed."); _notice = "The change was not confirmed."; }
         finally { _busy = false; }
     }
+
+    private static string FormatStatus(string status) => status switch
+    {
+        "healthy" => "Healthy",
+        "degraded" => "Degraded",
+        "unavailable" => "Unavailable",
+        "unconfigured" => "Unconfigured",
+        _ => status
+    };
+
+    private static string FormatCircuit(string state) => state switch
+    {
+        "closed" => "Closed",
+        "open" => "Open",
+        "half_open" => "Half-Open",
+        _ => "Unknown"
+    };
+
+    private static string FormatRate(double rate) => $"{Math.Clamp(rate, 0d, 1d) * 100d:0.0}%";
 }

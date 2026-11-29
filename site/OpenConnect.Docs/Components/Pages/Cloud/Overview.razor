@@ -89,6 +89,115 @@
     }
 </section>
 
+<section class="ov-provider-panel" aria-labelledby="provider-failover-title">
+    <div class="ov-section-header">
+        <div>
+            <h2 id="provider-failover-title">Provider failover &amp; health</h2>
+            <p class="ov-muted">Live provider health, failure rates, circuit-breaker state, and fallback statistics reported by configured inference and transcription workers.</p>
+        </div>
+        <div class="ov-provider-actions">
+            @if (_providerTelemetry is not null)
+            {
+                <span class="ov-readiness-badge @GetProviderOverallBadgeClass(_providerTelemetry.OverallStatus)" role="status">
+                    <span class="ov-status-dot" aria-hidden="true"></span>
+                    <span>Providers: @FormatProviderStatus(_providerTelemetry.OverallStatus)</span>
+                </span>
+            }
+            <button class="button" type="button" @onclick="LoadProviderTelemetryAsync" disabled="@(!_interactive || _providerTelemetryLoading)">Refresh</button>
+        </div>
+    </div>
+    @if (_providerTelemetryLoading)
+    {
+        <p class="ov-muted" role="status">Loading provider failover telemetry…</p>
+    }
+    else if (_providerTelemetryError is not null)
+    {
+        <p class="ov-muted" role="status">@_providerTelemetryError</p>
+    }
+    else if (_providerTelemetry is not null)
+    {
+        <div class="ov-kpi-strip" aria-label="Provider failover summary metrics">
+            <div class="ov-kpi-card">
+                <span class="ov-kpi-label">Total requests</span>
+                <strong class="ov-kpi-value">@_providerTelemetry.TotalRequests.ToString("N0")</strong>
+            </div>
+            <div class="ov-kpi-card">
+                <span class="ov-kpi-label">Failure rate</span>
+                <strong class="ov-kpi-value">@FormatFailureRate(_providerTelemetry.OverallFailureRate)</strong>
+            </div>
+            <div class="ov-kpi-card">
+                <span class="ov-kpi-label">Fallbacks triggered</span>
+                <strong class="ov-kpi-value">@_providerTelemetry.TotalFallbacks.ToString("N0")</strong>
+            </div>
+            <div class="ov-kpi-card">
+                <span class="ov-kpi-label">Checked</span>
+                <strong class="ov-kpi-value ov-kpi-time">@_providerTelemetry.CheckedAtUtc.UtcDateTime.ToString("HH:mm:ss") UTC</strong>
+            </div>
+        </div>
+
+        <div class="ov-worker-grid">
+            @foreach (var worker in _providerTelemetry.Workers)
+            {
+                <article class="ov-worker-card @GetWorkerStatusClass(worker.Status)">
+                    <div class="ov-component-head">
+                        <span class="ov-component-name">@worker.DisplayName</span>
+                        <span class="ov-component-state">@FormatProviderStatus(worker.Status)</span>
+                    </div>
+                    @if (!worker.Configured)
+                    {
+                        <p class="ov-component-meta">Not configured — connect a worker telemetry endpoint to inspect live provider health.</p>
+                    }
+                    else if (!worker.Reachable)
+                    {
+                        <p class="ov-component-meta">@(worker.StatusDetail ?? "Worker telemetry endpoint unavailable.")</p>
+                    }
+                    else
+                    {
+                        <dl class="ov-metric-list">
+                            <div>
+                                <dt>Primary</dt>
+                                <dd>@(worker.PrimaryProvider ?? "unknown")</dd>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(worker.ActiveModelId))
+                            {
+                                <div>
+                                    <dt>Model</dt>
+                                    <dd><code>@worker.ActiveModelId</code></dd>
+                                </div>
+                            }
+                            <div>
+                                <dt>Circuit</dt>
+                                <dd><span class="ov-circuit-pill @GetCircuitPillClass(worker.CircuitState)">@FormatCircuitState(worker.CircuitState)</span></dd>
+                            </div>
+                            <div>
+                                <dt>Failure rate</dt>
+                                <dd>@FormatFailureRate(worker.FailureRate) (@worker.FailedRequests/@worker.TotalRequests)</dd>
+                            </div>
+                            <div>
+                                <dt>Fallbacks</dt>
+                                <dd>@worker.FallbackCount.ToString("N0")</dd>
+                            </div>
+                        </dl>
+                        @if (worker.ExecutedProviderCounts.Count > 0)
+                        {
+                            <div class="ov-executed-row" aria-label="Executed providers breakdown">
+                                @foreach (var entry in worker.ExecutedProviderCounts.OrderByDescending(kv => kv.Value))
+                                {
+                                    <span class="ov-executed-chip">@entry.Key: @entry.Value.ToString("N0")</span>
+                                }
+                            </div>
+                        }
+                    }
+                </article>
+            }
+        </div>
+    }
+    else
+    {
+        <p class="ov-muted">Provider failover telemetry is unavailable because the telemetry service is not registered in this host.</p>
+    }
+</section>
+
 <section class="ov-section" aria-labelledby="organizations-title">
     <div class="ov-section-header">
         <div>
@@ -221,6 +330,9 @@
     private bool _readinessLoading = true;
     private bool _readinessUnavailable;
     private string? _readinessError;
+    private CloudProviderFailoverSnapshot? _providerTelemetry;
+    private bool _providerTelemetryLoading = true;
+    private string? _providerTelemetryError;
     private bool _loading = true;
     private bool _saving;
     private bool _interactive;
@@ -242,6 +354,7 @@
         _controlPlane = Services.GetService(typeof(CloudControlPlaneService)) as CloudControlPlaneService;
 
         await LoadReadinessAsync();
+        await LoadProviderTelemetryAsync();
 
         if (_controlPlane is null)
         {
@@ -278,6 +391,32 @@
         finally
         {
             _readinessLoading = false;
+        }
+    }
+
+    private async Task LoadProviderTelemetryAsync()
+    {
+        _providerTelemetryLoading = true;
+        _providerTelemetryError = null;
+        try
+        {
+            var telemetryService = Services.GetService(typeof(CloudProviderFailoverTelemetryService)) as CloudProviderFailoverTelemetryService;
+            if (telemetryService is null)
+            {
+                _providerTelemetry = null;
+                return;
+            }
+
+            _providerTelemetry = await telemetryService.GetSnapshotAsync(CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            Logger.LogWarning("Cloud provider failover telemetry check failed on overview page.");
+            _providerTelemetryError = "Provider failover telemetry could not be loaded right now.";
+        }
+        finally
+        {
+            _providerTelemetryLoading = false;
         }
     }
 
@@ -374,6 +513,50 @@
         if (component.Status is "unavailable" or "misconfigured") return "ov-comp-error";
         return "ov-comp-warn";
     }
+
+    private static string FormatProviderStatus(string status) => status switch
+    {
+        "healthy" => "Healthy",
+        "degraded" => "Degraded",
+        "unavailable" => "Unavailable",
+        "unconfigured" => "Unconfigured",
+        _ => status
+    };
+
+    private static string FormatCircuitState(string state) => state switch
+    {
+        "closed" => "Closed",
+        "open" => "Open",
+        "half_open" => "Half-Open",
+        _ => "Unknown"
+    };
+
+    private static string FormatFailureRate(double rate) =>
+        $"{Math.Clamp(rate, 0d, 1d) * 100d:0.0}%";
+
+    private static string GetProviderOverallBadgeClass(string status) => status switch
+    {
+        "healthy" => "ov-badge-ready",
+        "degraded" => "ov-badge-degraded",
+        "unavailable" => "ov-badge-error",
+        _ => "ov-badge-neutral"
+    };
+
+    private static string GetWorkerStatusClass(string status) => status switch
+    {
+        "healthy" => "ov-comp-ready",
+        "degraded" => "ov-comp-warn",
+        "unavailable" => "ov-comp-error",
+        _ => "ov-comp-neutral"
+    };
+
+    private static string GetCircuitPillClass(string state) => state switch
+    {
+        "closed" => "ov-circuit-closed",
+        "open" => "ov-circuit-open",
+        "half_open" => "ov-circuit-half-open",
+        _ => "ov-circuit-unknown"
+    };
 
     private sealed class TenantForm
     {

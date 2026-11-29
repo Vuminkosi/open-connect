@@ -140,6 +140,8 @@ builder.Services.AddAntiforgery(options =>
 });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<CloudOperatorAccess>();
+builder.Services.AddHttpClient<CloudProviderFailoverTelemetryService>()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
 builder.Services.AddSingleton<ICloudSecurityEvidenceStore, CloudSecurityEvidenceStore>();
 builder.Services.AddSingleton<ISecurityEvidenceSink>(sp => sp.GetRequiredService<ICloudSecurityEvidenceStore>());
 builder.Services.AddSingleton<SecurityPlaygroundDemoCounters>();
@@ -424,6 +426,7 @@ if (workerTrust is not null)
     app.MapCloudWorkerReadiness(workerTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 }
 app.MapCloudControlPlaneEndpoints(cloudOidc["Authority"], !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
+app.MapCloudProviderFailoverTelemetry();
 app.MapCloudLiveUIReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 app.MapCloudInferenceReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 app.MapCloudIdentityEndpoints(cloudIdentityEnabled, googleIdentityEnabled);

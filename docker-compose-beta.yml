@@ -1,8 +1,11 @@
 # =============================================================================
-# OpenConnect Production Beta — Canonical Compose Topology
+# OpenConnect Production Beta — Canonical Compose Topology (Meta-First Default)
 # =============================================================================
-# Every required server capability and its infrastructure is in the default
-# service graph. Only `beta-acceptance` uses the `test` profile.
+# Meta-first inference (muse-spark-1.3-contributor) and transcription
+# (muse-voice-transcribe-1.0) via controlled `meta-egress` are the default.
+# Local GGUF / Faster Whisper initializers are optional behind
+# `profiles: ["local-fallback"]`. `beta-acceptance` uses the `test` profile.
+# Tuned for Contabo Cloud VPS Core 6 (6 vCPU, 12 GB RAM, 100 GB NVMe, CPU-only).
 #
 # Operator validation (never prints secret values):
 #   ./scripts/beta/preflight.sh --env-file .env.beta
@@ -31,10 +34,11 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_AUTHORITY_KEY_FILE: /run/openconnect-cloud/gateway-client.key
   CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:?CLOUD_FINGERPRINT_ACTIVE_KEY_ID is required}
   CLOUD_FINGERPRINT_KEYS_FILE: /run/openconnect-cloud/fingerprint-keys.json
-  # Inference capability
+  # Inference capability (Meta-first default)
   CLOUD_INFERENCE_EXECUTION_ENABLED: ${CLOUD_INFERENCE_EXECUTION_ENABLED:-true}
   CLOUD_INFERENCE_TOKENIZER_ENABLED: ${CLOUD_INFERENCE_TOKENIZER_ENABLED:-true}
-  CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-local-gguf}
+  CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
+  CLOUD_INFERENCE_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
   CLOUD_INFERENCE_ORIGIN: https://worker-inference:8080
   CLOUD_INFERENCE_CA_FILE: /run/openconnect-cloud/inference-ca.crt
   CLOUD_INFERENCE_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
@@ -43,9 +47,9 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
   CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
   CLOUD_INFERENCE_REGION: ${OC_BETA_REGION:-eu-west-1}
-  CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-v1}
+  CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
   CLOUD_INFERENCE_MODEL_PATH: ${CLOUD_INFERENCE_MODEL_PATH:-/models/inference.gguf}
-  CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
+  CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
   CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
   CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
   CLOUD_INFERENCE_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
@@ -88,9 +92,9 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_VOICE_SCREEN_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
   CLOUD_VOICE_SCREEN_KEY_FILE: /run/openconnect-cloud/gateway-client.key
   CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-cloud/transcription-worker-token
-  CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
-  CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
-  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:?OC_TRANSCRIPTION_MODEL_FINGERPRINT is required}
+  CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
+  CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
+  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
 
 services:
@@ -102,7 +106,8 @@ services:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     user: "101:101"
     read_only: true
-    mem_limit: 256m
+    mem_limit: 128m
+    cpus: 0.25
     pids_limit: 128
     entrypoint: ["/bin/sh", "/run/openconnect-edge/entrypoint.sh"]
     environment:
@@ -132,7 +137,8 @@ services:
     <<: *hardened-defaults
     image: owasp/modsecurity-crs:4.11.0-nginx-alpine-202502070602@sha256:30cfe4e1285ebd127407cb844d812830e802eb83e1593a73ee613d6cfbeb1be7
     user: "101:101"
-    mem_limit: 512m
+    mem_limit: 256m
+    cpus: 0.50
     pids_limit: 128
     environment:
       BACKEND: http://documentation-site:8080
@@ -171,7 +177,8 @@ services:
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     user: "101:101"
     read_only: true
-    mem_limit: 256m
+    mem_limit: 128m
+    cpus: 0.25
     pids_limit: 128
     command: ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
     tmpfs:
@@ -203,6 +210,28 @@ services:
       retries: 5
       start_period: 10s
 
+  meta-egress:
+    <<: *hardened-defaults
+    build:
+      context: .
+      dockerfile: infra/beta/Dockerfile.meta-egress
+    image: openconnect-meta-egress:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "1000:1000"
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    volumes:
+      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
+    networks:
+      - beta-meta-private
+      - beta-egress
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   # ===========================================================================
   # 2. Core Stateful Infrastructure (PostgreSQL, NATS JetStream, MinIO, ClamAV)
   # ===========================================================================
@@ -210,7 +239,8 @@ services:
     <<: *hardened-defaults
     image: postgres:16-alpine
     user: "70:70"
-    mem_limit: 2g
+    mem_limit: 768m
+    cpus: 1.00
     pids_limit: 256
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-openconnect}
@@ -285,8 +315,8 @@ services:
       OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
       CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
       CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
-      CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-v1}
-      CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
+      CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
+      CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
       CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
       CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
       CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
@@ -352,7 +382,8 @@ services:
     image: nats:2.15.1-alpine3.22
     user: "1000:1000"
     read_only: true
-    mem_limit: 1g
+    mem_limit: 256m
+    cpus: 0.50
     pids_limit: 256
     entrypoint: ["/bin/sh", "/etc/nats/nats-entrypoint.sh"]
     environment:
@@ -430,7 +461,8 @@ services:
     image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
     user: "65532:65532"
     read_only: true
-    mem_limit: 1g
+    mem_limit: 384m
+    cpus: 0.50
     pids_limit: 256
     entrypoint: ["/bin/sh", "-ec"]
     command:
@@ -545,7 +577,8 @@ services:
     read_only: true
     network_mode: none
     entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/etc/clamav/clamd.conf"]
-    mem_limit: 2g
+    mem_limit: 1536m
+    cpus: 0.75
     pids_limit: 128
     environment:
       TZ: UTC
@@ -580,7 +613,8 @@ services:
       dockerfile: site/OpenConnect.Docs/Dockerfile
     image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
-    mem_limit: 1g
+    mem_limit: 512m
+    cpus: 0.50
     pids_limit: 256
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -651,7 +685,8 @@ services:
     image: openconnect-application-gateway:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
     group_add: ["10001"]
-    mem_limit: 2g
+    mem_limit: 768m
+    cpus: 1.00
     pids_limit: 256
     environment:
       ASPNETCORE_ENVIRONMENT: Production
@@ -665,7 +700,7 @@ services:
       Workers__Security__Endpoint: https://worker-tls:8441
       Workers__IMessaging__Endpoint: https://worker-tls:8442
       Workers__Transcription__Endpoint: https://worker-tls:8443
-      Workers__Transcription__RealtimeLocalOnly: "true"
+      Workers__Transcription__RealtimeLocalOnly: ${OC_BETA_TRANSCRIPTION_REALTIME_LOCAL_ONLY:-false}
       Workers__Kokoro__Endpoint: https://worker-tls:8444
       Workers__MutualTls__Enabled: "true"
       Workers__MutualTls__ClientCertificatePath: /run/openconnect-app-worker/client.crt
@@ -681,9 +716,20 @@ services:
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
       OPENCONNECT_WORKER_SIGNING_KEY: ${OPENCONNECT_WORKER_SIGNING_KEY:?OPENCONNECT_WORKER_SIGNING_KEY is required}
       OPENCONNECT_SCAN_TOKEN: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
-      # Tool-capable reasoning provider prerequisite (I1)
-      OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:?OPENCONNECT_REASONING_ENDPOINT is required}
-      OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:?OPENCONNECT_REASONING_MODEL is required}
+      # Meta-first reasoning & voice contract (secret API key mounted via ApiKeyFile)
+      OpenConnect__ApiUrl: ${OpenConnect__ApiUrl:-https://api.meta.ai/v1}
+      OpenConnect__ReasoningModel: ${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}
+      OpenConnect__ASR_MODEL: ${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}
+      OpenConnect__Asr__Language: ${OpenConnect__Asr__Language:-en}
+      OpenConnect__ASR_WSS: ${OpenConnect__ASR_WSS:-wss://api.meta.ai/v1/asr/realtime}
+      OpenConnect__ASRMode: ${OpenConnect__ASRMode:-DIARIZATION}
+      OpenConnect__ASR_Transcription__URL: ${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}
+      OpenConnect__TranscriptionApiUrl: ${OpenConnect__TranscriptionApiUrl:-https://api.meta.ai/v1/asr/transcribe}
+      OpenConnect__TranscriptionModel: ${OpenConnect__TranscriptionModel:-muse-voice-transcribe-1.0}
+      OpenConnect__VoiceModel: ${OpenConnect__VoiceModel:-muse-voice-transcribe-1.0}
+      # Tool-capable reasoning provider prerequisite (I1 — Meta-first default)
+      OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
+      OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
       OpenConnect__Assistant__Model__ApiKeyFile: /run/openconnect-app-key/reasoning-api-key
       OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-key/identity-signing-key
       OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
@@ -736,7 +782,8 @@ services:
     image: openconnect-cloud-gateway:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 1g
+    mem_limit: 384m
+    cpus: 0.50
     pids_limit: 128
     environment:
       <<: *cloud-gateway-environment
@@ -744,7 +791,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}:/run/openconnect-cloud:ro
-      - oc_beta_inference_models:/models:ro
+      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
     depends_on:
       documentation-site:
         condition: service_healthy
@@ -771,7 +818,8 @@ services:
     image: openconnect-worker-outbox:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
     read_only: true
-    mem_limit: 512m
+    mem_limit: 192m
+    cpus: 0.25
     pids_limit: 128
     environment:
       DOTNET_ENVIRONMENT: Production
@@ -803,6 +851,7 @@ services:
   # ===========================================================================
   inference-model-init:
     <<: *oneshot-defaults
+    profiles: ["local-fallback"]
     build:
       context: .
       dockerfile: cloud/inference-worker/Dockerfile
@@ -857,6 +906,7 @@ services:
 
   transcription-model-init:
     <<: *oneshot-defaults
+    profiles: ["local-fallback"]
     build:
       context: workers/transcription
       dockerfile: Dockerfile
@@ -873,17 +923,17 @@ services:
       - --cache
       - /models
       - --expected-model-id
-      - ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
+      - ${OC_TRANSCRIPTION_MODEL:-muse-voice-transcribe-1.0}
       - --expected-revision
-      - ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
+      - ${OC_TRANSCRIPTION_MODEL_REVISION:-}
       - --expected-fingerprint
-      - ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:?OC_TRANSCRIPTION_MODEL_FINGERPRINT is required}
+      - ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-}
       - --expected-model-sha256
-      - ${OC_TRANSCRIPTION_MODEL_DIGEST:?OC_TRANSCRIPTION_MODEL_DIGEST is required}
+      - ${OC_TRANSCRIPTION_MODEL_DIGEST:-}
     volumes:
       - oc_beta_transcription_models:/models
-      - ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:?OC_BETA_TRANSCRIPTION_SOURCE_DIR is required}:/input/assets:ro
-      - ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:?OC_BETA_TRANSCRIPTION_MANIFEST_FILE is required}:/input/manifest.json:ro
+      - ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:-/dev/null}:/input/assets:ro
+      - ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:-/dev/null}:/input/manifest.json:ro
     networks:
       - beta-private
 
@@ -992,15 +1042,26 @@ services:
   # ===========================================================================
   worker-inference:
     <<: *hardened-defaults
+    build:
+      context: .
+      dockerfile: cloud/inference-worker/Dockerfile
     image: openconnect-cloud-inference-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 4g
+    mem_limit: 384m
+    cpus: 0.50
     pids_limit: 128
     environment:
       OPENCONNECT_CLOUD_INFERENCE_ENABLED: "true"
-      OPENCONNECT_CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-local-gguf}
-      OPENCONNECT_CLOUD_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-v1}
+      OPENCONNECT_CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
+      OPENCONNECT_CLOUD_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
+      OPENCONNECT_CLOUD_META_ORIGIN: ${OPENCONNECT_CLOUD_META_ORIGIN:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
+      OPENCONNECT_CLOUD_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
+      OPENCONNECT_CLOUD_META_API_KEY_FILE: /run/openconnect-meta/api-key
+      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OPENCONNECT_CLOUD_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
+      OpenConnect__ApiUrl: ${OpenConnect__ApiUrl:-https://api.meta.ai/v1}
+      OpenConnect__ReasoningModel: ${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}
       OC_WORKER_ENGINE: real
       OPENCONNECT_FAKE_ENGINE: "0"
       OC_ENVIRONMENT: Production
@@ -1014,7 +1075,7 @@ services:
       OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-cloud/authority-client.crt
       OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-cloud/authority-client.key
       OPENCONNECT_CLOUD_MODEL_PATH: ${CLOUD_INFERENCE_MODEL_PATH:-/models/inference.gguf}
-      OPENCONNECT_CLOUD_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:?CLOUD_INFERENCE_MODEL_ID is required}
+      OPENCONNECT_CLOUD_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
       OPENCONNECT_CLOUD_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
       OPENCONNECT_CLOUD_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
       OPENCONNECT_CLOUD_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
@@ -1027,11 +1088,15 @@ services:
     volumes:
       - oc_beta_inference_models:/models:ro
       - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
+      - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
+      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
     depends_on:
-      inference-model-init:
-        condition: service_completed_successfully
+      meta-egress:
+        condition: service_healthy
     networks:
       - beta-private
+      - beta-meta-private
     healthcheck:
       test: ["CMD", "python", "-c", "import ssl, urllib.request; from pathlib import Path; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/health-client.crt','/run/openconnect-cloud/health-client.key'); token=Path('/run/openconnect-cloud/worker-token').read_text(encoding='ascii').rstrip('\\r\\n'); req=urllib.request.Request('https://worker-inference:8080/internal/cloud/v1/inference/ready', headers={'Authorization':'Bearer '+token}); urllib.request.urlopen(req, context=ctx, timeout=20)"]
       interval: 30s
@@ -1044,7 +1109,8 @@ services:
     image: openconnect-cloud-liveui-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 2g
+    mem_limit: 1024m
+    cpus: 1.00
     pids_limit: 128
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--ssl-certfile", "/run/openconnect-cloud/server.crt", "--ssl-keyfile", "/run/openconnect-cloud/server.key", "--ssl-ca-certs", "/run/openconnect-cloud/gateway-client-ca.crt", "--ssl-cert-reqs", "2", "--no-access-log"]
     environment:
@@ -1087,10 +1153,14 @@ services:
 
   worker-transcription:
     <<: *hardened-defaults
+    build:
+      context: workers/transcription
+      dockerfile: Dockerfile
     image: openconnect-worker-transcription:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 2g
+    mem_limit: 256m
+    cpus: 0.50
     pids_limit: 128
     environment:
       OC_WORKER_ENGINE: real
@@ -1101,10 +1171,28 @@ services:
       OC_MODEL_OFFLINE: "true"
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
-      TRANSCRIPTION_BACKEND: ${OC_BETA_TRANSCRIPTION_BACKEND:?OC_BETA_TRANSCRIPTION_BACKEND is required}
-      OC_TRANSCRIPTION_FILE_URL: ""
-      OC_TRANSCRIPTION_MODEL: ${OC_TRANSCRIPTION_MODEL:?OC_TRANSCRIPTION_MODEL is required}
-      TRANSCRIPTION_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:?OC_TRANSCRIPTION_MODEL_REVISION is required}
+      OC_TRANSCRIPTION_PROVIDER: ${OC_TRANSCRIPTION_PROVIDER:-meta-model-api}
+      TRANSCRIPTION_BACKEND: ${OC_BETA_TRANSCRIPTION_BACKEND:-remote-endpoint}
+      OC_TRANSCRIPTION_FILE_URL: ${OC_TRANSCRIPTION_FILE_URL:-${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}}
+      TRANSCRIPTION_PRIVACY_MODE: ${TRANSCRIPTION_PRIVACY_MODE:-policy-controlled}
+      OC_TRANSCRIPTION_MODE: ${OC_TRANSCRIPTION_MODE:-${OpenConnect__ASRMode:-DIARIZATION}}
+      OC_TRANSCRIPTION_MODEL: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
+      OC_TRANSCRIPTION_REALTIME_URL: ${OC_TRANSCRIPTION_REALTIME_URL:-${OpenConnect__ASR_WSS:-wss://api.meta.ai/v1/asr/realtime}}
+      OC_TRANSCRIPTION_BATCH_URL: ${OC_TRANSCRIPTION_BATCH_URL:-${OpenConnect__TranscriptionApiUrl:-${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}}}
+      OC_TRANSCRIPTION_META_API_KEY_FILE: /run/openconnect-meta/api-key
+      OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OC_TRANSCRIPTION_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
+      # Realtime Speak (duplex ASR) settings
+      OpenConnect__ASR_MODEL: ${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}
+      OpenConnect__Asr__Language: ${OpenConnect__Asr__Language:-en}
+      OpenConnect__ASR_WSS: ${OpenConnect__ASR_WSS:-wss://api.meta.ai/v1/asr/realtime}
+      OpenConnect__ASRMode: ${OpenConnect__ASRMode:-DIARIZATION}
+      # Voice-Only / Batch multipart transcription settings
+      OpenConnect__TranscriptionModel: ${OpenConnect__TranscriptionModel:-muse-voice-transcribe-1.0}
+      OpenConnect__TranscriptionApiUrl: ${OpenConnect__TranscriptionApiUrl:-https://api.meta.ai/v1/asr/transcribe}
+      OpenConnect__ASR_Transcription__URL: ${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}
+      OpenConnect__VoiceModel: ${OpenConnect__VoiceModel:-muse-voice-transcribe-1.0}
+      TRANSCRIPTION_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
       TRANSCRIPTION_MAX_AUDIO_BYTES: ${TRANSCRIPTION_MAX_AUDIO_BYTES:-5760044}
       TRANSCRIPTION_MAX_DURATION_MS: ${TRANSCRIPTION_MAX_DURATION_MS:-120000}
       OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
@@ -1112,11 +1200,14 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_transcription_models:/models:ro
+      - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
+      - ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}:/run/openconnect-meta/proxy-token:ro
     depends_on:
-      transcription-model-init:
-        condition: service_completed_successfully
+      meta-egress:
+        condition: service_healthy
     networks:
       - beta-private
+      - beta-meta-private
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=5)"]
       interval: 15s
@@ -1129,7 +1220,8 @@ services:
     image: openconnect-worker-realtime-voice:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 512m
+    mem_limit: 256m
+    cpus: 0.50
     pids_limit: 128
     environment:
       MODEL_DIR: /models
@@ -1165,7 +1257,8 @@ services:
     image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 2g
+    mem_limit: 512m
+    cpus: 0.75
     pids_limit: 128
     environment:
       OC_ENVIRONMENT: Production
@@ -1201,7 +1294,8 @@ services:
     image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 2g
+    mem_limit: 512m
+    cpus: 0.75
     pids_limit: 128
     environment:
       OC_ENVIRONMENT: Production
@@ -1244,7 +1338,8 @@ services:
     user: "10001:10001"
     group_add: ["101"]
     read_only: true
-    mem_limit: 2g
+    mem_limit: 256m
+    cpus: 0.50
     pids_limit: 128
     environment:
       OC_WORKER_ENGINE: real
@@ -1295,7 +1390,8 @@ services:
     image: openconnect-worker-imessaging:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
-    mem_limit: 512m
+    mem_limit: 256m
+    cpus: 0.25
     pids_limit: 128
     environment:
       OC_ENVIRONMENT: Production
@@ -1335,7 +1431,8 @@ services:
     group_add: ["101"]
     network_mode: none
     read_only: true
-    mem_limit: 2g
+    mem_limit: 512m
+    cpus: 0.75
     pids_limit: 128
     environment:
       OC_DOCUMENT_ENABLED: ${OC_DOCUMENT_ENABLED:-true}
@@ -1378,7 +1475,8 @@ services:
     image: otel/opentelemetry-collector-contrib:0.114.0
     user: "10001:10001"
     read_only: true
-    mem_limit: 512m
+    mem_limit: 192m
+    cpus: 0.25
     pids_limit: 128
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
@@ -1427,6 +1525,9 @@ networks:
       config:
         - subnet: ${OC_BETA_PRIVATE_SUBNET:?OC_BETA_PRIVATE_SUBNET is required}
           ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:?OC_BETA_PRIVATE_DYNAMIC_RANGE is required}
+  beta-meta-private:
+    driver: bridge
+    internal: true
   beta-egress:
     driver: bridge
   beta-init-egress:

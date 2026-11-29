@@ -1,0 +1,63 @@
+# Optional verified local inference and transcription assets. Enable the
+# local-fallback profile and provide the model identities, digests and sources.
+services:
+  inference-model-init:
+    volumes:
+      - ${OC_BETA_INFERENCE_SOURCE_FILE:?OC_BETA_INFERENCE_SOURCE_FILE is required}:/input/inference.gguf:ro
+    command:
+      - --source
+      - /input/inference.gguf
+      - --target
+      - /models/inference.gguf
+      - --digest
+      - ${OC_LOCAL_INFERENCE_MODEL_DIGEST:?OC_LOCAL_INFERENCE_MODEL_DIGEST is required}
+      - --license-accepted
+      - ${OC_LOCAL_INFERENCE_LICENSE_ACCEPTED:?OC_LOCAL_INFERENCE_LICENSE_ACCEPTED is required}
+      - --artifact-reviewed
+      - ${OC_LOCAL_INFERENCE_ARTIFACT_REVIEWED:?OC_LOCAL_INFERENCE_ARTIFACT_REVIEWED is required}
+
+  worker-inference:
+    mem_limit: ${OC_LOCAL_INFERENCE_MEMORY_LIMIT:-3g}
+    environment:
+      OPENCONNECT_CLOUD_LOCAL_FALLBACK_ENABLED: "true"
+      OPENCONNECT_CLOUD_FALLBACK_PROVIDER: local-gguf
+      OPENCONNECT_CLOUD_FALLBACK_MODEL_PATH: /models/inference.gguf
+      OPENCONNECT_CLOUD_FALLBACK_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-muse-spark-1.3-contributor}
+      OPENCONNECT_CLOUD_FALLBACK_MODEL_REVISION: ${OC_LOCAL_INFERENCE_MODEL_REVISION:?OC_LOCAL_INFERENCE_MODEL_REVISION is required}
+      OPENCONNECT_CLOUD_FALLBACK_MODEL_DIGEST: ${OC_LOCAL_INFERENCE_MODEL_DIGEST:?OC_LOCAL_INFERENCE_MODEL_DIGEST is required}
+      OPENCONNECT_CLOUD_MODEL_LICENSE_ACCEPTED: ${OC_LOCAL_INFERENCE_LICENSE_ACCEPTED:?OC_LOCAL_INFERENCE_LICENSE_ACCEPTED is required}
+      OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED: ${OC_LOCAL_INFERENCE_ARTIFACT_REVIEWED:?OC_LOCAL_INFERENCE_ARTIFACT_REVIEWED is required}
+    depends_on:
+      inference-model-init:
+        condition: service_completed_successfully
+
+  transcription-model-init:
+    volumes:
+      - ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:?OC_BETA_TRANSCRIPTION_SOURCE_DIR is required}:/input/assets:ro
+      - ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:?OC_BETA_TRANSCRIPTION_MANIFEST_FILE is required}:/input/manifest.json:ro
+    command:
+      - --source
+      - /input/assets
+      - --manifest
+      - /input/manifest.json
+      - --cache
+      - /models
+      - --expected-model-id
+      - ${OC_LOCAL_TRANSCRIPTION_MODEL_ID:?OC_LOCAL_TRANSCRIPTION_MODEL_ID is required}
+      - --expected-revision
+      - ${OC_LOCAL_TRANSCRIPTION_MODEL_REVISION:?OC_LOCAL_TRANSCRIPTION_MODEL_REVISION is required}
+      - --expected-fingerprint
+      - ${OC_LOCAL_TRANSCRIPTION_MODEL_FINGERPRINT:?OC_LOCAL_TRANSCRIPTION_MODEL_FINGERPRINT is required}
+      - --expected-model-sha256
+      - ${OC_LOCAL_TRANSCRIPTION_MODEL_DIGEST:?OC_LOCAL_TRANSCRIPTION_MODEL_DIGEST is required}
+
+  worker-transcription:
+    mem_limit: ${OC_LOCAL_TRANSCRIPTION_MEMORY_LIMIT:-1g}
+    environment:
+      TRANSCRIPTION_BACKEND: local-model
+      OC_TRANSCRIPTION_LOCAL_FALLBACK_ENABLED: "true"
+      OC_TRANSCRIPTION_LOCAL_MODEL_ID: ${OC_LOCAL_TRANSCRIPTION_MODEL_ID:?OC_LOCAL_TRANSCRIPTION_MODEL_ID is required}
+      OC_TRANSCRIPTION_LOCAL_MODEL_REVISION: ${OC_LOCAL_TRANSCRIPTION_MODEL_REVISION:?OC_LOCAL_TRANSCRIPTION_MODEL_REVISION is required}
+    depends_on:
+      transcription-model-init:
+        condition: service_completed_successfully

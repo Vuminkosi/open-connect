@@ -11,6 +11,7 @@ using OpenAI.Chat;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
+using OpenConnect.Core.Configuration;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
@@ -23,11 +24,36 @@ using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
 using OpenConnect.Persistence.EFCore.Messaging;
+using OpenConnect.Privacy.Policy;
 
 namespace OpenConnect.Docs.AssistantHost;
 
+/// <summary>Resolved Meta-first reasoning model configuration for the production host.</summary>
+internal sealed record MetaReasoningModelConfig(
+    Uri Endpoint,
+    string ModelId,
+    string ApiKey);
+
+/// <summary>Resolved Meta-first realtime &amp; batch voice pipeline configuration.</summary>
+internal sealed record MetaVoicePipelineConfig(
+    string RealtimeTranscriptionModelId,
+    Uri RealtimeWebSocketEndpoint,
+    string BatchTranscriptionModelId,
+    Uri BatchTranscriptionEndpoint,
+    string Language,
+    string AsrMode,
+    string ReasoningModelId);
+
 internal static class ProductionHostRegistration
 {
+    internal const string DefaultReasoningModelId = ContributorModeModels.DefaultInferenceModelId;
+    internal const string DefaultReasoningEndpoint = ContributorModeModels.DefaultInferenceEndpoint;
+    internal const string DefaultTranscriptionModelId = ContributorModeModels.DefaultTranscriptionModelId;
+    internal const string DefaultTranscriptionRealtimeEndpoint = ContributorModeModels.DefaultTranscriptionRealtimeEndpoint;
+    internal const string DefaultTranscriptionBatchEndpoint = "https://api.meta.ai/v1/asr/transcribe";
+    internal const string DefaultAsrLanguage = "en";
+    internal const string DefaultAsrMode = "ENDPOINTING";
+
     public static void ConfigureProductionServices(
         WebApplicationBuilder builder,
         Action<DbContextOptionsBuilder>? configureDb = null)
@@ -47,22 +73,8 @@ internal static class ProductionHostRegistration
             (!string.IsNullOrWhiteSpace(workerSigningKey) && string.Equals(signingKey, workerSigningKey, StringComparison.Ordinal)))
             throw new InvalidOperationException("Production application host requires a separate non-placeholder identity signing key of at least 32 bytes.");
 
-        var endpoint = config["OpenConnect:Assistant:Model:Endpoint"];
-        var model = config["OpenConnect:Assistant:Model:ModelId"] ?? config["OpenConnect:Assistant:Model:Name"];
-        var apiKeyPath = config["OpenConnect:Assistant:Model:ApiKeyFile"];
-        var apiKey = string.IsNullOrWhiteSpace(apiKeyPath)
-            ? config["OpenConnect:Assistant:Model:ApiKey"]
-            : File.ReadAllText(apiKeyPath).TrimEnd('\r', '\n');
-        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(apiKey) || IsPlaceholder(apiKey) ||
-            apiKey.Any(char.IsWhiteSpace) || apiKey.Any(char.IsControl) ||
-            !Uri.TryCreate(endpoint, UriKind.Absolute, out var modelEndpoint) ||
-            modelEndpoint.Scheme != Uri.UriSchemeHttps ||
-            !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
-            !string.IsNullOrEmpty(modelEndpoint.Query) ||
-            !string.IsNullOrEmpty(modelEndpoint.Fragment))
-        {
-            throw new InvalidOperationException("Production application host requires an HTTPS tool-capable reasoning model endpoint, model ID, and API key.");
-        }
+        var reasoningConfig = ResolveReasoningModelConfig(config);
+        var voicePipelineConfig = ResolveVoicePipelineConfig(config, reasoningConfig.ModelId);
 
         var keysPath = config["OpenConnect:Assistant:DataProtectionKeysPath"]
             ?? "/home/app/.aspnet/DataProtection-Keys";
@@ -135,7 +147,39 @@ internal static class ProductionHostRegistration
         });
         builder.Services.AddOpenConnectMessagingPersistence<OpenConnectDbContext>();
 
-        builder.Services.AddOpenConnect(options => options.Privacy.Enabled = true);
+        builder.Services.AddOpenConnect(options =>
+        {
+            options.Privacy.Enabled = true;
+        });
+        builder.Services.Configure<OpenConnectVoiceOptions>(voice =>
+        {
+            // Default realtime voice pipeline:
+            // Microphone -> Silero VAD -> Muse Voice Transcribe -> MAF -> Muse Spark 1.3 Contributor -> incremental Kokoro synthesis -> client playback.
+            voice.EnableLiveTranscription = true;
+            voice.EnableContinuousConversation = true;
+            voice.EnableStreamingSpeechOutput = true;
+            voice.Vad.ServerEngine = VadEngine.SileroOnnx;
+        });
+        builder.Services.Configure<ContributorModeAuthorizationOptions>(options =>
+        {
+            if (config.GetValue<bool>("OpenConnect:Privacy:ContributorModeAuthorized"))
+            {
+                options.ContributorModeAuthorized = true;
+            }
+            var allowedTenants = config.GetSection("OpenConnect:Privacy:AuthorizedContributorTenants").Get<string[]>();
+            if (allowedTenants is { Length: > 0 })
+            {
+                foreach (var tenant in allowedTenants)
+                {
+                    if (!string.IsNullOrWhiteSpace(tenant))
+                    {
+                        options.AuthorizedTenantIds.Add(tenant.Trim());
+                    }
+                }
+            }
+        });
+        builder.Services.AddSingleton(reasoningConfig);
+        builder.Services.AddSingleton(voicePipelineConfig);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
         builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 64; options.MaxRetainedTasks = 4096; });
         builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, DocumentationTaskAuthorizer>();
@@ -144,9 +188,123 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-        builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(model, new ApiKeyCredential(apiKey),
-            new OpenAIClientOptions { Endpoint = modelEndpoint }).AsIChatClient());
+        builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(
+            reasoningConfig.ModelId,
+            new ApiKeyCredential(reasoningConfig.ApiKey),
+            new OpenAIClientOptions { Endpoint = reasoningConfig.Endpoint }).AsIChatClient());
         builder.Services.AddOpenConnectLiveUIHostExecution();
+    }
+
+    internal static MetaReasoningModelConfig ResolveReasoningModelConfig(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+
+        var endpointRaw = FirstNonEmpty(
+            config["OpenConnect:Assistant:Model:Endpoint"],
+            config["OpenConnect:ApiUrl"],
+            DefaultReasoningEndpoint);
+        var model = FirstNonEmpty(
+            config["OpenConnect:Assistant:Model:ModelId"],
+            config["OpenConnect:Assistant:Model:Name"],
+            config["OpenConnect:ReasoningModel"],
+            DefaultReasoningModelId);
+
+        // Server-side secret files take precedence and never fall back to inline config when set.
+        var assistantApiKeyPath = config["OpenConnect:Assistant:Model:ApiKeyFile"];
+        var sharedApiKeyPath = config["OpenConnect:ApiKeyFile"];
+        string? apiKey;
+        if (!string.IsNullOrWhiteSpace(assistantApiKeyPath))
+        {
+            apiKey = File.ReadAllText(assistantApiKeyPath).TrimEnd('\r', '\n');
+        }
+        else if (!string.IsNullOrWhiteSpace(sharedApiKeyPath))
+        {
+            apiKey = File.ReadAllText(sharedApiKeyPath).TrimEnd('\r', '\n');
+        }
+        else
+        {
+            apiKey = FirstNonEmpty(
+                config["OpenConnect:Assistant:Model:ApiKey"],
+                config["OpenConnect:ApiKey"]);
+        }
+
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(apiKey) || IsPlaceholder(apiKey) ||
+            apiKey.Any(char.IsWhiteSpace) || apiKey.Any(char.IsControl) ||
+            !Uri.TryCreate(endpointRaw, UriKind.Absolute, out var modelEndpoint) ||
+            modelEndpoint.Scheme != Uri.UriSchemeHttps ||
+            !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
+            !string.IsNullOrEmpty(modelEndpoint.Query) ||
+            !string.IsNullOrEmpty(modelEndpoint.Fragment))
+        {
+            throw new InvalidOperationException("Production application host requires an HTTPS tool-capable reasoning model endpoint, model ID, and API key.");
+        }
+
+        return new MetaReasoningModelConfig(modelEndpoint, model, apiKey);
+    }
+
+    internal static MetaVoicePipelineConfig ResolveVoicePipelineConfig(IConfiguration config, string? reasoningModelId = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+
+        // Realtime Speak (live duplex conversation) binds to ASR_WSS, ASR_MODEL, Asr:Language, and ASRMode.
+        var realtimeTranscriptionModel = FirstNonEmpty(
+            config["OpenConnect:ASR_MODEL"],
+            config["Workers:Transcription:ModelId"],
+            DefaultTranscriptionModelId)!;
+
+        var realtimeRaw = FirstNonEmpty(
+            config["OpenConnect:ASR_WSS"],
+            DefaultTranscriptionRealtimeEndpoint)!;
+        if (!Uri.TryCreate(realtimeRaw, UriKind.Absolute, out var realtimeEndpoint) ||
+            (realtimeEndpoint.Scheme != "wss" && realtimeEndpoint.Scheme != "ws") ||
+            !string.IsNullOrEmpty(realtimeEndpoint.UserInfo))
+        {
+            throw new InvalidOperationException("Production application host requires a valid WebSocket URL for OpenConnect:ASR_WSS.");
+        }
+
+        // Voice-Only / Batch Multipart Transcription binds to TranscriptionApiUrl / ASR_Transcription:URL and TranscriptionModel / VoiceModel.
+        var batchTranscriptionModel = FirstNonEmpty(
+            config["OpenConnect:TranscriptionModel"],
+            config["OpenConnect:VoiceModel"],
+            config["OpenConnect:ASR_MODEL"],
+            DefaultTranscriptionModelId)!;
+
+        var batchRaw = FirstNonEmpty(
+            config["OpenConnect:TranscriptionApiUrl"],
+            config["OpenConnect:ASR_Transcription:URL"],
+            DefaultTranscriptionBatchEndpoint)!;
+        if (!Uri.TryCreate(batchRaw, UriKind.Absolute, out var batchEndpoint) ||
+            batchEndpoint.Scheme != Uri.UriSchemeHttps ||
+            !string.IsNullOrEmpty(batchEndpoint.UserInfo) ||
+            !string.IsNullOrEmpty(batchEndpoint.Query) ||
+            !string.IsNullOrEmpty(batchEndpoint.Fragment))
+        {
+            throw new InvalidOperationException("Production application host requires an HTTPS URL for OpenConnect:TranscriptionApiUrl / OpenConnect:ASR_Transcription:URL.");
+        }
+
+        var language = FirstNonEmpty(config["OpenConnect:Asr:Language"], DefaultAsrLanguage)!;
+        var rawMode = FirstNonEmpty(config["OpenConnect:ASRMode"], DefaultAsrMode)!.ToUpperInvariant();
+        var asrMode = rawMode switch
+        {
+            "ENDPOINTING" or "PUSH_TO_TALK" or "DIARIZATION" => rawMode,
+            _ => throw new InvalidOperationException("OpenConnect:ASRMode must be one of ENDPOINTING, PUSH_TO_TALK, or DIARIZATION.")
+        };
+
+        var effectiveReasoningModel = FirstNonEmpty(
+            reasoningModelId,
+            config["OpenConnect:Assistant:Model:ModelId"],
+            config["OpenConnect:Assistant:Model:Name"],
+            config["OpenConnect:ReasoningModel"],
+            DefaultReasoningModelId)!;
+
+        return new MetaVoicePipelineConfig(
+            RealtimeTranscriptionModelId: realtimeTranscriptionModel,
+            RealtimeWebSocketEndpoint: realtimeEndpoint,
+            BatchTranscriptionModelId: batchTranscriptionModel,
+            BatchTranscriptionEndpoint: batchEndpoint,
+            Language: language,
+            AsrMode: asrMode,
+            ReasoningModelId: effectiveReasoningModel);
     }
 
     public static async Task<int> RunMigrationsOnlyAsync(WebApplicationBuilder builder, CancellationToken cancellationToken = default)
@@ -163,6 +321,19 @@ internal static class ProductionHostRegistration
             throw new InvalidOperationException("Application database migrations are unavailable; refusing to create an unmanaged schema.");
         await db.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
         return 0;
+    }
+
+    private static string? FirstNonEmpty(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate.Trim();
+            }
+        }
+
+        return null;
     }
 
     private static bool IsPlaceholder(string value)

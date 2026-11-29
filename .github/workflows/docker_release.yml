@@ -1,7 +1,7 @@
-# Docker release — build all worker images, push to Docker Hub only when armed.
+# Docker release — build workers and beta application images; push only when armed.
 #
 # Namespace: docker.io/vuminkosimatibe.
-# Images: vuminkosimatibe/openconnect-worker-<name>:<version> + :latest (both tags published on armed runs).
+# Images use the beta Compose repository names, under the Docker Hub namespace.
 #
 # Auth model: Docker Hub username/password from the `production` environment
 # secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN (names only; values never appear
@@ -28,7 +28,7 @@
 #   - Secret  DOCKERHUB_TOKEN    : Docker Hub access token (write scope).
 #   - Protection: required reviewers (maintainer approval) + optional
 #                 deployment-branch/tag policy limiting runs to v* tags.
-name: Docker release (workers, dry-run by default)
+name: Docker release (dry-run by default)
 
 on:
   workflow_dispatch:
@@ -55,9 +55,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build worker images (push only when armed)
+  verify-image-coverage:
+    name: Verify production image coverage
     runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check production images against build matrix
+        shell: python
+        run: |
+          import pathlib
+          import re
+          workflow = pathlib.Path('.github/workflows/docker_release.yml').read_text(encoding='utf-8')
+          production = pathlib.Path('docker-compose-beta-prod.yml').read_text(encoding='utf-8')
+          entries = re.findall(r'\{ name: ([^,]+), context: ([^,]+), dockerfile: ([^ }]+) \}', workflow)
+          names = [name for name, _, _ in entries]
+          assert names and len(names) == len(set(names)), 'Image names must be unique.'
+          for name, context, dockerfile in entries:
+              assert pathlib.Path(context.strip("' ")).is_dir(), f'{name}: missing build context'
+              assert pathlib.Path(dockerfile).is_file(), f'{name}: missing Dockerfile'
+          required = set(re.findall(r'^\s*image: vuminkosimatibe/(openconnect-[a-z0-9-]+):latest\s*$', production, re.MULTILINE))
+          assert required, 'No production OpenConnect images found.'
+          assert not re.search(r'^\s*build:', production, re.MULTILINE), 'Production Compose must not build images.'
+          assert required.issubset(names), f'Production images missing from matrix: {sorted(required - set(names))}'
+          print(f'Production coverage: {len(required)} images; {len(names)} build entries.')
+
+  build:
+    name: Build ${{ matrix.image.name }} (push only when armed)
+    runs-on: ubuntu-latest
+    needs: verify-image-coverage
     timeout-minutes: 60
     environment: production
     permissions:
@@ -65,18 +91,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worker:
-          - classification
-          - inference
-          - kokoro
-          - mms-tts
-          - navigator-playwright
-          - nllb
-          - operational-agents
-          - outbox
-          - realtime-voice
-          - security
-          - transcription
+        image:
+          - { name: openconnect-worker-classification, context: workers/classification, dockerfile: workers/classification/Dockerfile }
+          - { name: openconnect-worker-inference, context: '.', dockerfile: workers/inference/Dockerfile }
+          - { name: openconnect-worker-kokoro, context: workers/kokoro, dockerfile: workers/kokoro/Dockerfile }
+          - { name: openconnect-worker-mms-tts, context: workers/mms-tts, dockerfile: workers/mms-tts/Dockerfile }
+          - { name: openconnect-worker-navigator-playwright, context: workers/navigator-playwright, dockerfile: workers/navigator-playwright/Dockerfile }
+          - { name: openconnect-worker-nllb, context: workers/nllb, dockerfile: workers/nllb/Dockerfile }
+          - { name: openconnect-worker-operational-agents, context: '.', dockerfile: workers/operational-agents/Dockerfile }
+          - { name: openconnect-worker-outbox, context: '.', dockerfile: src/OpenConnect.WorkerHosts.Outbox/Dockerfile }
+          - { name: openconnect-worker-realtime-voice, context: workers/realtime-voice, dockerfile: workers/realtime-voice/Dockerfile }
+          - { name: openconnect-worker-security, context: '.', dockerfile: workers/security/Dockerfile }
+          - { name: openconnect-worker-transcription, context: workers/transcription, dockerfile: workers/transcription/Dockerfile }
+          - { name: openconnect-worker-imessaging, context: '.', dockerfile: workers/imessaging/Dockerfile }
+          - { name: openconnect-worker-document, context: '.', dockerfile: workers/document-intelligence/Dockerfile }
+          - { name: openconnect-worker-knowledge, context: '.', dockerfile: workers/knowledge/Dockerfile }
+          - { name: openconnect-cloud-inference-worker, context: '.', dockerfile: cloud/inference-worker/Dockerfile }
+          - { name: openconnect-cloud-liveui-worker, context: workers/liveui-inference, dockerfile: workers/liveui-inference/Dockerfile }
+          - { name: openconnect-cloud-gateway, context: '.', dockerfile: cloud/gateway/Dockerfile }
+          - { name: openconnect-application-gateway, context: '.', dockerfile: site/OpenConnect.Docs.AssistantHost/Dockerfile }
+          - { name: openconnect-docs, context: '.', dockerfile: site/OpenConnect.Docs/Dockerfile }
+          - { name: openconnect-meta-egress, context: '.', dockerfile: infra/beta/Dockerfile.meta-egress }
+          - { name: openconnect-beta-acceptance, context: '.', dockerfile: samples/workers/shared/OpenConnect.Samples.Workers.TestKit/Dockerfile }
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,34 +150,14 @@ jobs:
         id: resolve-tags
         shell: pwsh
         run: |
-          $worker = '${{ matrix.worker }}'
+          $image = '${{ matrix.image.name }}'
           $version = '${{ steps.resolve-version.outputs.version }}'
-          $tagList = @("vuminkosimatibe/openconnect-worker-${worker}:${version}", "vuminkosimatibe/openconnect-worker-${worker}:latest")
+          $tagList = @("vuminkosimatibe/${image}:${version}", "vuminkosimatibe/${image}:latest")
           $delimiter = 'IMAGETAGS_EOF'
           "tags<<$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $tagList | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $delimiter | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host ('Image tags: ' + ($tagList -join ', '))
-
-      # operational-agents + outbox Dockerfiles (:2 "Build context is the
-      # repository root") COPY repo-relative paths — e.g. operational-agents
-      # COPYs Directory.Build.props + src/... + workers/operational-agents/,
-      # outbox COPYs Directory.Build.props + src/... + workers/outbox/ — so
-      # they REQUIRE repo-root context ".". The nine Python/Node workers are
-      # self-contained (e.g. security COPYs pyproject.toml + src/ relative)
-      # and keep worker-dir context workers/<worker>.
-      - name: Resolve build context
-        id: resolve-context
-        shell: pwsh
-        run: |
-          $worker = '${{ matrix.worker }}'
-          if (($worker -eq 'operational-agents') -or ($worker -eq 'outbox')) {
-            $context = '.'
-          } else {
-            $context = "workers/$worker"
-          }
-          "context=$context" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Build context for ${worker}: $context."
 
       # Armed-only login. Skipped on every dry-run, so no registry
       # credentials are touched unless publish == true.
@@ -152,11 +168,11 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build worker image (push only when armed)
+      - name: Build image (push only when armed)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ steps.resolve-context.outputs.context }}
-          file: workers/${{ matrix.worker }}/Dockerfile
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.dockerfile }}
           push: ${{ inputs.publish == true }}
           no-cache: true
           tags: ${{ steps.resolve-tags.outputs.tags }}

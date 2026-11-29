@@ -1,0 +1,13 @@
+**
+!workers/
+!workers/common/
+!workers/common/pyproject.toml
+!workers/common/src/
+!workers/common/src/**
+!workers/security/
+!workers/security/pyproject.toml
+!workers/security/uv.lock
+!workers/security/src/
+!workers/security/src/**
+**/__pycache__/
+**/*.pyc
