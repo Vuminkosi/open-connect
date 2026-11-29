@@ -14,6 +14,7 @@ public sealed class CloudKnowledgeDeploymentPostgresTests
             .UseNpgsql(Environment.GetEnvironmentVariable("OPENCONNECT_CLOUD_TEST_DATABASE")).Options;
         IDbContextFactory<CloudControlPlaneDbContext> factory = new Factory(options);
         await using (var db = await factory.CreateDbContextAsync()) await db.Database.MigrateAsync();
+        await using var capabilityState = await CloudCapabilityTestState.CaptureAsync(factory, "knowledge.embed");
         var tenant = await new EfCloudTenantStore(factory, TimeProvider.System)
             .CreateTenantAsync(new CloudSubject("test-issuer", Guid.NewGuid().ToString("N")), "Deployment", default);
         var reference = "embed-" + Guid.NewGuid().ToString("N");
