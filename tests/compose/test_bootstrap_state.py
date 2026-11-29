@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,15 @@ class BootstrapStateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "bootstrap_secret_missing"):
                 bootstrap.initialize(root)
             self.assertEqual(identity, (root / "state" / "identity.json").read_bytes())
+
+    def test_deleted_state_is_not_silently_regenerated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "private"
+            bootstrap.initialize(root)
+            shutil.rmtree(root / "state")
+            with self.assertRaisesRegex(ValueError, "bootstrap_state_missing"):
+                bootstrap.initialize(root)
+            self.assertFalse((root / "state").exists())
 
     def test_interrupted_publish_does_not_expose_partial_state_and_can_retry(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -21,6 +21,37 @@ SECRET_NAMES = (
 IDENTITY_NAMES = ("deployment", "supervisor-tenant", "inference", "liveui", "voice")
 
 
+def _sync_directory(path: Path) -> None:
+    if os.name != "nt":
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def _ensure_marker(root: Path) -> None:
+    marker = root / ".initialized"
+    if marker.is_symlink():
+        raise ValueError("bootstrap_marker_invalid")
+    if marker.exists():
+        if not marker.is_file() or marker.read_bytes() != b"openconnect-bootstrap-v1\n":
+            raise ValueError("bootstrap_marker_invalid") from None
+        return
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=root, prefix=".marker-staging-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(b"openconnect-bootstrap-v1\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, marker)
+        _sync_directory(root)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 @contextlib.contextmanager
 def _lock(path: Path):
     with path.open("a+b") as stream:
@@ -89,9 +120,13 @@ def initialize(root: Path) -> None:
         raise ValueError("bootstrap_lock_invalid")
     with _lock(lock):
         state = root / "state"
+        marker = root / ".initialized"
         if state.exists() or state.is_symlink():
             _validate(state)
+            _ensure_marker(root)
             return
+        if marker.exists() or marker.is_symlink():
+            raise ValueError("bootstrap_state_missing")
         staging = Path(tempfile.mkdtemp(prefix=".state-staging-", dir=root))
         try:
             secret_dir = staging / "secrets"
@@ -110,7 +145,11 @@ def initialize(root: Path) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
             _validate(staging)
+            _sync_directory(secret_dir)
+            _sync_directory(staging)
             os.rename(staging, state)
+            _sync_directory(root)
+            _ensure_marker(root)
         finally:
             if staging.exists():
                 shutil.rmtree(staging)
