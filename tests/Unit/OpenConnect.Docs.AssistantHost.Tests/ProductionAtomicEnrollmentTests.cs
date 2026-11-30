@@ -37,6 +37,7 @@ public sealed class ProductionAtomicEnrollmentTests
             var databaseOptions = new NpgsqlConnectionStringBuilder(adminOptions.ConnectionString) { Database = databaseName };
             var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(databaseOptions.ConnectionString).Options;
             await VerifyRollbackAsync(options);
+            await VerifyConcurrentRotationAsync(options);
         }
         finally
         {
@@ -46,6 +47,64 @@ public sealed class ProductionAtomicEnrollmentTests
                 await drop.ExecuteNonQueryAsync();
             }
         }
+    }
+
+    private static async Task VerifyConcurrentRotationAsync(DbContextOptions<OpenConnectDbContext> options)
+    {
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var (publicKey, privateKey) = MessagingCryptoEnvelopeService.GenerateDeviceKeyPair();
+        MobileTokenBundle initial;
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(setup);
+            var inner = new DeviceEnrollmentCoordinator(store, new Allow(), new TokenIssuer(), new MessagingCryptoEnvelopeService());
+            var coordinator = new ProductionAtomicEnrollmentCoordinator(inner, store, setup, TimeProvider.System);
+            var enrollment = await coordinator.InitiateEnrollmentAsync(tenant, "app", principal, "issuer", "subject", new Uri("https://gateway.example/"));
+            var challenge = DeviceEnrollmentCoordinator.BuildClaimChallengeBytes(enrollment.Record.EnrollmentId, enrollment.Record.TokenHashSha256, device);
+            var claimed = await coordinator.ClaimEnrollmentAsync(enrollment.PlaintextEnrollmentToken, device, publicKey, "phone", DevicePlatform.Android,
+                MessagingCryptoEnvelopeService.SignProofOfPossession(privateKey, challenge));
+            await coordinator.ApproveEnrollmentAsync(tenant, "app", principal, claimed.EnrollmentId);
+            var proof = MessagingCryptoEnvelopeService.SignProofOfPossession(privateKey, Convert.FromBase64String(claimed.ChallengeNonceBase64!));
+            initial = await coordinator.CompleteEnrollmentAsync(tenant, claimed.EnrollmentId, device, proof, "mobile");
+        }
+        var issuer = new TokenIssuer { BlockRotation = true };
+        async Task<string> RotateAsync()
+        {
+            await using var db = new OpenConnectDbContext(options);
+            var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+            var inner = new DeviceEnrollmentCoordinator(store, new Allow(), issuer, new MessagingCryptoEnvelopeService());
+            var coordinator = new ProductionAtomicEnrollmentCoordinator(inner, store, db, TimeProvider.System);
+            try { await coordinator.RotateRefreshTokenAsync(initial.RefreshToken, device); return "succeeded"; }
+            catch (MessagingDomainException exception) { return exception.ErrorCode; }
+        }
+        var first = RotateAsync();
+        Task<string>? second = null;
+        try
+        {
+            await issuer.RotationStarted.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            second = RotateAsync();
+            await using var observer = new NpgsqlConnection(options.Extensions.OfType<Microsoft.EntityFrameworkCore.Infrastructure.RelationalOptionsExtension>().Single().ConnectionString);
+            await observer.OpenAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                await using var query = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)", observer);
+                if ((bool)(await query.ExecuteScalarAsync(timeout.Token))!) break;
+                await Task.Delay(100, timeout.Token);
+            }
+        }
+        finally { issuer.ResumeRotation.TrySetResult(); }
+        Assert.NotNull(second);
+        var outcomes = await Task.WhenAll(first, second!).WaitAsync(TimeSpan.FromMinutes(2));
+        Assert.Single(outcomes, outcome => outcome == "succeeded");
+        Assert.Single(outcomes, outcome => outcome == ErrorCodes.TokenReuseDetected);
+        await using var verify = new OpenConnectDbContext(options);
+        var tenantKey = tenant.Value.ToString();
+        var grants = await verify.MessagingRefreshGrants.AsNoTracking().Where(item => item.TenantId == tenantKey).ToListAsync();
+        Assert.Equal(2, grants.Count);
+        Assert.All(grants, grant => Assert.Equal(nameof(RefreshGrantStatus.Revoked), grant.Status));
     }
 
     private static async Task VerifyRollbackAsync(DbContextOptions<OpenConnectDbContext> options)
@@ -95,20 +154,30 @@ public sealed class ProductionAtomicEnrollmentTests
 
     private sealed class TokenIssuer : IMobileTokenIssuer
     {
+        private readonly string _refresh = "refresh-" + Guid.NewGuid().ToString("N");
+        private readonly string _family = "family-" + Guid.NewGuid().ToString("N");
         public bool FailIssue { get; set; }
         public bool FailRotation { get; set; }
+        public bool BlockRotation { get; set; }
+        public TaskCompletionSource RotationStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ResumeRotation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ValueTask<MobileTokenBundle> IssueAsync(TenantId t, string a, PrincipalId p, DeviceId d, string i, string s, string audience, CancellationToken c = default)
         {
             if (FailIssue) throw new InvalidOperationException("issuer unavailable");
             var now = DateTimeOffset.UtcNow;
-            return ValueTask.FromResult(new MobileTokenBundle("access", now.AddMinutes(5), "refresh", now.AddHours(1), new RefreshGrantId(Ulid.NewUlid()), "family", d));
+            return ValueTask.FromResult(new MobileTokenBundle("access", now.AddMinutes(5), _refresh, now.AddHours(1), new RefreshGrantId(Ulid.NewUlid()), _family, d));
         }
-        public ValueTask<MobileTokenBundle> RotateAsync(RefreshGrantRecord grant, CancellationToken c = default)
+        public async ValueTask<MobileTokenBundle> RotateAsync(RefreshGrantRecord grant, CancellationToken c = default)
         {
             if (FailRotation) throw new InvalidOperationException("issuer unavailable");
+            if (BlockRotation)
+            {
+                RotationStarted.TrySetResult();
+                await ResumeRotation.Task.WaitAsync(c);
+            }
             var now = DateTimeOffset.UtcNow;
-            return ValueTask.FromResult(new MobileTokenBundle("next-access", now.AddMinutes(5), "next-refresh", grant.ExpiresAt,
-                new RefreshGrantId(Ulid.NewUlid()), grant.FamilyId, grant.DeviceId));
+            return new MobileTokenBundle("next-access", now.AddMinutes(5), "next-" + _refresh, grant.ExpiresAt,
+                new RefreshGrantId(Ulid.NewUlid()), grant.FamilyId, grant.DeviceId);
         }
     }
 }
