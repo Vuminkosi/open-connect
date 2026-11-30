@@ -45,6 +45,20 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
             await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false) && grant.ExpiresAtUtc > clock.GetUtcNow();
     }
 
+    internal async ValueTask<bool> IsMessagingRecipientAsync(ScopedIdentityGrant grant, HttpContext context, PrincipalId target, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ValidDeviceGrant(grant) || target == default || !TryOrigin(out var origin) ||
+            !await IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false)) return false;
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/messaging-recipient"));
+        request.Content = JsonContent.Create(new { grant = new { tenantId = grant.CloudTenantId,
+            applicationId = Guid.ParseExact(grant.ApplicationId, "D"), principalId = grant.PrincipalId.Value.ToString(),
+            tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
+            expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() }, targetPrincipalId = target.Value.ToString() });
+        return await SendDecisionAsync(request, "authorized", cancellationToken).ConfigureAwait(false) &&
+            await IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false);
+    }
+
     public async ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

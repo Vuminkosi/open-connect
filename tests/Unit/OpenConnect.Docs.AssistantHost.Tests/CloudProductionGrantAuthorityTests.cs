@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -72,6 +73,97 @@ public sealed class CloudProductionGrantAuthorityTests
         public ValueTask<MessagingAuthorizationDecision> AuthorizeInitiateAsync(TenantId tenant, string app, PrincipalId principal, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
         public ValueTask<MessagingAuthorizationDecision> AuthorizeConfirmAsync(TenantId tenant, string app, PrincipalId principal, EnrollmentId enrollment, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
         public ValueTask<MessagingAuthorizationDecision> AuthorizeRevokeAsync(TenantId tenant, string app, PrincipalId principal, DeviceId device, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
+    }
+
+    [Fact]
+    public async Task RecipientResolverUsesBoundDeviceIdentityAndFailsClosed()
+    {
+        var grant = Grant() with { Scope = "messaging.device", DeviceId = Ulid.NewUlid().ToString() };
+        var target = new PrincipalId(Ulid.NewUlid());
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/messaging/conversations";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("cloud_tenant_id", grant.CloudTenantId.ToString("D")), new Claim("tenant_id", grant.HostTenantId.Value.ToString()),
+            new Claim("application_id", grant.ApplicationId), new Claim(ClaimTypes.NameIdentifier, grant.PrincipalId.Value.ToString()),
+            new Claim("device_id", grant.DeviceId!), new Claim("token_id", grant.TokenId), new Claim("scope", grant.Scope),
+            new Claim("exp", grant.ExpiresAtUtc.ToUnixTimeSeconds().ToString())], ProductionAuthenticationHandler.SchemeName));
+        var authorizer = new ResolverAuthorizer();
+        var state = new DeviceState { Active = true };
+        using var http = Client(_ => Json(HttpStatusCode.OK, "{\"authorized\":true}"));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, state);
+        var resolver = new ProductionMessagingRecipientResolver(new HttpContextAccessor { HttpContext = context }, authorizer, authority);
+        var result = await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target);
+        Assert.Equal(target, result?.PrincipalId);
+        Assert.Equal(2, authorizer.Calls);
+        Assert.Null(await resolver.ResolveHumanAsync(CloudTenantIdentity.ToHostTenantId(Guid.NewGuid()), grant.ApplicationId, target));
+        Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, Guid.NewGuid().ToString("D"), target));
+        Assert.Null(await resolver.ResolveAgentAsync(grant.HostTenantId, grant.ApplicationId, new AgentId("agent")));
+        authorizer.Allowed = false;
+        Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+        authorizer.Allowed = true;
+        state.Active = false;
+        Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target, canceled.Token));
+    }
+
+    private sealed class ResolverAuthorizer : IMessagingAuthorizer
+    {
+        public bool Allowed { get; set; } = true;
+        public int Calls { get; private set; }
+        public ValueTask<MessagingAuthorizationDecision> AuthorizeAsync(MessagingActor actor, MessagingPermission permission,
+            ConversationId? conversationId = null, MessagingActor? target = null, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            return ValueTask.FromResult(new MessagingAuthorizationDecision(Allowed));
+        }
+    }
+
+    [Fact]
+    public async Task MessagingRecipientRequiresCurrentDeviceBeforeAndAfterCloudDecision()
+    {
+        var grant = Grant() with { Scope = "messaging.device", DeviceId = Ulid.NewUlid().ToString() };
+        var target = new PrincipalId(Ulid.NewUlid());
+        var state = new DeviceState { Active = true };
+        var recipientCalls = 0;
+        var revokeAfterRecipient = false;
+        using var http = Client(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/messaging-recipient", StringComparison.Ordinal))
+            {
+                recipientCalls++;
+                using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                Assert.Equal(target.Value.ToString(), body.RootElement.GetProperty("targetPrincipalId").GetString());
+                Assert.Equal(grant.TokenId, body.RootElement.GetProperty("grant").GetProperty("tokenId").GetString());
+                if (revokeAfterRecipient) state.Active = false;
+            }
+            return Json(HttpStatusCode.OK, "{\"authorized\":true}");
+        });
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, state);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/messaging/conversations";
+        Assert.True(await authority.IsMessagingRecipientAsync(grant, context, target, default));
+        Assert.Equal(1, recipientCalls);
+        state.Active = false;
+        Assert.False(await authority.IsMessagingRecipientAsync(grant, context, target, default));
+        Assert.Equal(1, recipientCalls);
+        state.RevokeAfterFirstCheck = false;
+        state.Active = true;
+        revokeAfterRecipient = true;
+        Assert.False(await authority.IsMessagingRecipientAsync(grant, context, target, default));
+        Assert.Equal(2, recipientCalls);
+        state.Active = true;
+        state.RevokeAfterFirstCheck = true;
+        state.Calls = 0;
+        Assert.False(await authority.IsMessagingRecipientAsync(grant, context, target, default));
+        Assert.Equal(2, recipientCalls);
+        Assert.False(await authority.IsMessagingRecipientAsync(grant with { Scope = "docs.assistant", DeviceId = null }, context, target, default));
+        Assert.False(await authority.IsMessagingRecipientAsync(grant, context, default, default));
     }
 
     [Fact]
