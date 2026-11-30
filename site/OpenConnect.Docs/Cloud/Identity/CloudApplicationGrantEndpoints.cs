@@ -4,6 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace OpenConnect.Docs.Cloud;
 
+internal sealed record CloudDeviceGrantRequest(Guid TenantId, Guid ApplicationId, string PrincipalId, string DeviceId);
+
 public static class CloudApplicationGrantEndpoints
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
@@ -23,6 +25,47 @@ public static class CloudApplicationGrantEndpoints
             HandleReadinessAsync(context, trust, databaseConfigured, cancellationToken));
         app.MapPost("/cloud/internal/v1/application-grants/delegated-credentials", (HttpContext context, CancellationToken cancellationToken) =>
             HandleDelegationAsync(context, trust, databaseConfigured, cancellationToken));
+        app.MapPost("/cloud/internal/v1/application-grants/device-grants", (HttpContext context, CancellationToken cancellationToken) =>
+            HandleDeviceGrantAsync(context, trust, databaseConfigured, cancellationToken));
+    }
+
+    internal static async Task<IResult> HandleDeviceGrantAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps || !trust.IsTrusted(context.Connection.ClientCertificate, DateTimeOffset.UtcNow)) return Results.Unauthorized();
+        if (!databaseConfigured) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!context.Request.HasJsonContentType() || context.Request.Headers.ContainsKey("Content-Encoding")) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int maximum = 2048;
+        if (context.Request.ContentLength > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var buffer = new byte[maximum + 1];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            var length = 0;
+            while (length < buffer.Length)
+            {
+                var read = await context.Request.Body.ReadAsync(buffer.AsMemory(length), timeout.Token);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            using var document = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 4 });
+            if (!UniqueProperties(document.RootElement)) return Results.BadRequest();
+            var request = document.RootElement.Deserialize<CloudDeviceGrantRequest>(Options);
+            if (request is null) return Results.BadRequest();
+            var issuer = context.RequestServices.GetService<CloudApplicationGrantIssuer>();
+            if (issuer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            var result = await issuer.IssueDeviceAsync(request.TenantId, request.ApplicationId, request.PrincipalId, request.DeviceId, timeout.Token);
+            return result.Status == "succeeded" ? Results.Ok(new { token = result.Token, expiresAt = result.ExpiresAtUtc }) :
+                result.Status is "not_found" or "forbidden" ? Results.StatusCode(StatusCodes.Status403Forbidden) :
+                result.Status == "invalid_request" ? Results.BadRequest() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
     }
 
     internal static async Task<IResult> HandleDelegationAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)

@@ -1,8 +1,11 @@
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -66,6 +69,32 @@ public sealed class CloudApplicationGrantIssuerTests
         Assert.Equal(principal, deviceWire.GetProperty("PrincipalId").GetString());
         Assert.Equal("not_found", (await issuer.IssueDeviceAsync(tenant, otherApplication, principal!, deviceId, default)).Status);
         Assert.Equal("invalid_request", (await issuer.IssueDeviceAsync(tenant, application, principal!, "invalid", default)).Status);
+        using (var rsa = RSA.Create(2048))
+        {
+            var certRequest = new CertificateRequest("CN=host", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            certRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.2") }, false));
+            using var certificate = certRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+            var trust = new CloudGatewayClientTrust([Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256))]);
+            using var services = new ServiceCollection().AddSingleton(issuer).BuildServiceProvider();
+            DefaultHttpContext Request(string body, bool trusted = true)
+            {
+                var context = new DefaultHttpContext { RequestServices = services };
+                context.Request.Scheme = "https";
+                context.Request.ContentType = "application/json";
+                context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+                if (trusted) context.Connection.ClientCertificate = certificate;
+                return context;
+            }
+            var payload = JsonSerializer.Serialize(new { tenantId = tenant, applicationId = application, principalId = principal, deviceId });
+            var denied = await CloudApplicationGrantEndpoints.HandleDeviceGrantAsync(Request(payload, false), trust, true, default);
+            Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(denied).StatusCode);
+            var duplicate = Request("{\"tenantId\":\"" + tenant + "\",\"TENANTID\":\"" + tenant + "\"}");
+            Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleDeviceGrantAsync(duplicate, trust, true, default)).StatusCode);
+            var acceptedContext = Request(payload);
+            var accepted = await CloudApplicationGrantEndpoints.HandleDeviceGrantAsync(acceptedContext, trust, true, default);
+            Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(accepted).StatusCode);
+            Assert.Equal("no-store", acceptedContext.Response.Headers.CacheControl.ToString());
+        }
         await using (var evidence = new CloudControlPlaneDbContext(options))
         {
             var firstId = wire.GetProperty("Tid").GetString();
@@ -96,8 +125,8 @@ public sealed class CloudApplicationGrantIssuerTests
         Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         await using var verify = new CloudControlPlaneDbContext(options);
-        Assert.Equal(4, await verify.ApplicationGrants.CountAsync());
-        Assert.Equal(4, await verify.AuditEvents.CountAsync());
+        Assert.Equal(5, await verify.ApplicationGrants.CountAsync());
+        Assert.Equal(5, await verify.AuditEvents.CountAsync());
         Assert.DoesNotContain(await verify.AuditEvents.ToListAsync(), audit => audit.ResourceId == first.Token);
     }
 
