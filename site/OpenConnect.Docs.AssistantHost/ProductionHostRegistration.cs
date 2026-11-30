@@ -118,6 +118,9 @@ internal static class ProductionHostRegistration
             sp.GetRequiredService<IIdentityRevocationStore>(),
             sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<CloudAuthorityTransport>();
+        builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
+            services.GetRequiredService<CloudAuthorityTransport>().Client,
+            services.GetRequiredService<TimeProvider>()));
         builder.Services.AddScoped<IProductionGrantAuthority>(services => new CloudProductionGrantAuthority(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
             services.GetRequiredService<OpenConnect.Abstractions.Persistence.ISessionStore>(),

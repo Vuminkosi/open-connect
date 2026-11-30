@@ -14,6 +14,52 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class CloudProductionGrantAuthorityTests
 {
     [Fact]
+    public async Task DelegatedCredentialIsBoundToTaskAndExactGrant()
+    {
+        var grant = Grant();
+        var task = new HostTaskExecution(new TaskId(Ulid.NewUlid()), grant.HostTenantId, grant.PrincipalId,
+            new SessionId(Ulid.NewUlid()), "hello", "key")
+        { Authorization = new HostTaskAuthorization(grant.CloudTenantId, grant.ApplicationId, grant.TokenId, null, grant.Scope, grant.ExpiresAtUtc) };
+        var secret = "oc_prd_" + Guid.NewGuid().ToString("N") + "_" + new string('a', 43);
+        var calls = 0;
+        using var http = Client(request =>
+        {
+            calls++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/cloud/internal/v1/application-grants/delegated-credentials", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal(task.TaskId.Value.ToString(), body.RootElement.GetProperty("taskId").GetString());
+            Assert.Equal(grant.TokenId, body.RootElement.GetProperty("grant").GetProperty("tokenId").GetString());
+            return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { secret, expiresAt = grant.ExpiresAtUtc }));
+        });
+        var client = new CloudDelegatedCredentialClient(http, TimeProvider.System);
+        Assert.Equal(secret, await client.IssueAsync(task, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => client.IssueAsync(task with { Authorization = task.Authorization! with { Scope = "other" } }, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task DelegatedCredentialRejectsAmbiguousOrExtendedResponsesWithoutRetry()
+    {
+        var grant = Grant();
+        var task = new HostTaskExecution(new TaskId(Ulid.NewUlid()), grant.HostTenantId, grant.PrincipalId,
+            new SessionId(Ulid.NewUlid()), "hello", "key")
+        { Authorization = new HostTaskAuthorization(grant.CloudTenantId, grant.ApplicationId, grant.TokenId, null, grant.Scope, grant.ExpiresAtUtc) };
+        var secret = "oc_prd_" + Guid.NewGuid().ToString("N") + "_" + new string('a', 43);
+        foreach (var body in new[] {
+            JsonSerializer.Serialize(new { secret, expiresAt = grant.ExpiresAtUtc.AddSeconds(1) }),
+            JsonSerializer.Serialize(new { secret, expiresAt = grant.ExpiresAtUtc, extra = true }),
+            "{\"secret\":\"" + secret + "\",\"secret\":\"" + secret + "\",\"expiresAt\":\"" + grant.ExpiresAtUtc.ToString("O") + "\"}",
+            "not-json" })
+        {
+            var calls = 0;
+            using var http = Client(_ => { calls++; return Json(HttpStatusCode.OK, body); });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => new CloudDelegatedCredentialClient(http, TimeProvider.System).IssueAsync(task, default));
+            Assert.Equal(1, calls);
+        }
+    }
+
+    [Fact]
     public async Task ReadinessRequiresAcknowledgmentFromPrivateAuthority()
     {
         using var good = Client(request =>
