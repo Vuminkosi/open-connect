@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenConnect.Abstractions;
 using OpenConnect.Agents.Execution;
@@ -51,17 +52,37 @@ public sealed class LiveUIHostTaskAgentExecutionFactory(
             IReadOnlyList<AITool> tools = inputs.AdditionalTools is { Count: > 0 }
                 ? [.. liveUiTools, .. inputs.AdditionalTools]
                 : liveUiTools;
+            var guardedTools = tools.Select(tool => tool is AIFunction function && tool.AdditionalProperties is not { Count: > 0 }
+                ? (AITool)new AuthorizedFunction(function, inputs.Context, inputs.IsExecutionRevoked)
+                : throw new InvalidOperationException("The task tool cannot be authorized.")).ToArray();
             var instructions = task.Origin == HostTaskOrigin.MiniComposer
                 ? string.IsNullOrWhiteSpace(inputs.Instructions) ? LiveUIAgentGuidance.Instructions
                     : inputs.Instructions + "\n\n" + LiveUIAgentGuidance.Instructions
                 : inputs.Instructions;
-            var runner = MafConversationRunner.CreateWithTools(inputs.AgentFactory, inputs.AgentId, tools, instructions);
+            var runner = MafConversationRunner.CreateWithTools(inputs.AgentFactory, inputs.AgentId, guardedTools, instructions);
             return new HostTaskAgentExecution(runner, inputs.Context, inputs.IsExecutionRevoked, inputs.PersistenceContext);
         }
         catch
         {
             inputs.Context?.Dispose();
             throw;
+        }
+    }
+
+    private sealed class AuthorizedFunction(AIFunction inner, AgentExecutionContext context, IsExecutionRevoked isRevoked) : AIFunction
+    {
+        public override string Name => inner.Name;
+        public override string Description => inner.Description;
+        public override JsonElement JsonSchema => inner.JsonSchema;
+        public override JsonElement? ReturnJsonSchema => inner.ReturnJsonSchema;
+
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (DateTimeOffset.UtcNow >= context.Deadline || await isRevoked(context, cancellationToken).ConfigureAwait(false))
+                throw new UnauthorizedAccessException("Task authorization is unavailable.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return await inner.InvokeAsync(arguments, cancellationToken).ConfigureAwait(false);
         }
     }
 }

@@ -20,6 +20,7 @@ using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Hosting.AspNetCore.Messaging;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Privacy;
@@ -273,6 +274,7 @@ public sealed class ProductionHostG2Tests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILiveUIHostExecutionInputsFactory>());
+            Assert.IsType<ProductionTaskAuthorizer>(scope.ServiceProvider.GetRequiredService<IHostTaskExecutionAuthorizer>());
             Assert.False(await ProductionReadiness.IsReasoningReadyAsync(scope.ServiceProvider, CancellationToken.None));
             var revocations = scope.ServiceProvider.GetRequiredService<IIdentityRevocationStore>();
             Assert.IsType<EfIdentityRevocationStore>(revocations);

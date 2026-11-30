@@ -184,7 +184,7 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton(voicePipelineConfig);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
         builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 64; options.MaxRetainedTasks = 4096; });
-        builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, DocumentationTaskAuthorizer>();
+        builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, ProductionTaskAuthorizer>();
         builder.Services.AddOpenConnectNativeAgentSessionProtection();
         // Single-replica turn gate; EF Core EfNativeAgentSessionStore handles durable CAS persistence.
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();

@@ -27,7 +27,8 @@ internal sealed class DocumentationExecutionInputsFactory(
     IEgressGate gate,
     INativeAgentSessionStore store,
     INativeAgentSessionProtector protector,
-    INativeSessionTurnGate turnGate) : ILiveUIHostExecutionInputsFactory
+    INativeSessionTurnGate turnGate,
+    IHostTaskExecutionAuthorizer authorizer) : ILiveUIHostExecutionInputsFactory
 {
     private const string Instructions =
         "You are the interactive assistant for OpenConnect, an open-source .NET-first, privacy-first AI application framework " +
@@ -78,7 +79,12 @@ internal sealed class DocumentationExecutionInputsFactory(
         var factory = new MafRealAgentFactory(registry, chat, gate, new FixedEgressContextProvider(egress));
         var persistence = new NativeSessionTurnPersistenceContext(new NativeAgentSessionPersistence(store, protector), binding, turnGate);
         return Task.FromResult(new LiveUIHostExecutionInputs(factory, new AgentId("documentation-assistant"), context,
-            (_, ct) => { ct.ThrowIfCancellationRequested(); return ValueTask.FromResult(false); }, persistence, Instructions, DocumentationTools));
+            async (_, ct) =>
+            {
+                try { await authorizer.AuthorizeAsync(task, ct).ConfigureAwait(false); return false; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { return true; }
+            }, persistence, Instructions, DocumentationTools));
     }
 
     private static string ListOpenConnectDocs()

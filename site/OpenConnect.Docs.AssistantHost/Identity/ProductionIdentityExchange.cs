@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
 
 namespace OpenConnect.Docs.AssistantHost.Identity;
@@ -36,6 +37,7 @@ internal interface ISharedIdentityRevocationStore : IIdentityRevocationStore;
 internal interface IProductionGrantAuthority
 {
     ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken);
+    ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken);
 }
 
 internal sealed class InMemoryIdentityRevocationStore : IIdentityRevocationStore

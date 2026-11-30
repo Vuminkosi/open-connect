@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;
@@ -113,6 +114,8 @@ public sealed class ProductionAuthenticationAuthorityTests
             OnAuthorize?.Invoke();
             return ValueTask.FromResult(context.Request.Path == "/allowed" && grant.Scope == "docs.assistant");
         }
+        public ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(false);
     }
 
     private sealed class AdjustableTimeProvider : TimeProvider
