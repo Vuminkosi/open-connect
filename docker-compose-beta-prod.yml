@@ -1304,6 +1304,8 @@ services:
         condition: service_healthy
       documentation-site:
         condition: service_healthy
+      cloud-gateway:
+        condition: service_healthy
     networks:
       - beta-private
     healthcheck:

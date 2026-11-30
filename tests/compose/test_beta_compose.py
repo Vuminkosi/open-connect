@@ -432,6 +432,18 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_application_gateway_waits_for_cloud_gateway(self) -> None:
+        for filename in ("docker-compose-beta.yml", "docker-compose-beta-prod.yml"):
+            with self.subTest(compose=filename):
+                result = subprocess.run(
+                    ["docker", "compose", "--env-file", str(self._env_file), "-f",
+                     str(ROOT / filename), "config", "--format", "json"],
+                    cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+                )
+                services = json.loads(result.stdout)["services"]
+                self.assertEqual("service_healthy", services["application-gateway"]["depends_on"]["cloud-gateway"]["condition"])
+                self.assertNotIn("application-gateway", services["cloud-gateway"]["depends_on"])
+
     def test_beta_grant_authority_shares_only_required_identity_files(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
