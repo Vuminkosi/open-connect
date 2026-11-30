@@ -691,6 +691,12 @@
           "OpenConnect.Privacy": "[1.0.0, )"
         }
       },
+      "openconnect.client": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.core": {
         "type": "Project",
         "dependencies": {
@@ -705,6 +711,7 @@
           "Microsoft.Extensions.AI.OpenAI": "[10.10.1, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )",
           "OpenAI": "[2.14.0, )",
+          "OpenConnect.Client": "[1.0.0, )",
           "OpenConnect.LiveUI.Hosting": "[1.0.0, )",
           "OpenConnect.LiveUI.Inference": "[1.0.0, )",
           "OpenConnect.Persistence.EFCore": "[1.0.0, )"

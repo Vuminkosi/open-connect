@@ -11,6 +11,8 @@
 !src/OpenConnect.Agents/**
 !src/OpenConnect.Core/
 !src/OpenConnect.Core/**
+!src/OpenConnect.Client/
+!src/OpenConnect.Client/**
 !src/OpenConnect.Hosting.AspNetCore/
 !src/OpenConnect.Hosting.AspNetCore/**
 !src/OpenConnect.LiveUI/
