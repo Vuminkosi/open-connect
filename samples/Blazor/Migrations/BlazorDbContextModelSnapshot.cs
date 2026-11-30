@@ -143,6 +143,11 @@ namespace OpenConnect.Samples.Blazor.Migrations
                     b.Property<Guid>("SessionId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(26)
+                        .IsUnicode(false)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TenantScope")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -671,6 +676,14 @@ namespace OpenConnect.Samples.Blazor.Migrations
                     b.Property<string>("ObjectVersion")
                         .IsRequired()
                         .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReservationDeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReservationPrincipalId")
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("State")
