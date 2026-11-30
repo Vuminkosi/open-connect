@@ -1149,6 +1149,9 @@ services:
       OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
       OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:?CLOUD_OIDC_CLIENT_ID is required}
       OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:?CLOUD_OIDC_CLIENT_SECRET is required}
+      OpenConnect__Cloud__Identity__Google__Enabled: ${CLOUD_OIDC_GOOGLE_ENABLED:-false}
+      OpenConnect__Cloud__Identity__Google__ClientId: ${CLOUD_OIDC_GOOGLE_CLIENT_ID:-${CLOUD_OIDC_CLIENT_ID:-}}
+      OpenConnect__Cloud__Identity__Google__ClientSecret: ${CLOUD_OIDC_GOOGLE_CLIENT_SECRET:-${CLOUD_OIDC_CLIENT_SECRET:-}}
       OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"

@@ -822,6 +822,23 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("/tmp", broker["working_dir"])
         self.assertTrue(any(value.startswith("/tmp:") for value in broker["tmpfs"]))
 
+    def test_production_google_identity_can_reuse_oidc_credentials(self) -> None:
+        values = dict(self._env_values)
+        values["CLOUD_OIDC_GOOGLE_ENABLED"] = "true"
+        values.pop("CLOUD_OIDC_GOOGLE_CLIENT_ID", None)
+        values.pop("CLOUD_OIDC_GOOGLE_CLIENT_SECRET", None)
+        env_file = self._tmp_path / "google-identity.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        identity = json.loads(result.stdout)["services"]["documentation-site"]["environment"]
+        self.assertEqual("true", identity["OpenConnect__Cloud__Identity__Google__Enabled"])
+        self.assertEqual(values["CLOUD_OIDC_CLIENT_ID"], identity["OpenConnect__Cloud__Identity__Google__ClientId"])
+        self.assertEqual(values["CLOUD_OIDC_CLIENT_SECRET"], identity["OpenConnect__Cloud__Identity__Google__ClientSecret"])
+
     def test_production_nats_uses_packaged_configuration(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
