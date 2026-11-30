@@ -30,6 +30,30 @@ public sealed class MessagingSdkHostRoundTripTests
 {
     private const string FixtureScheme = "Bearer";
     private const string AppId = "insurance-crm";
+
+    [Fact]
+    public async Task AttachmentEndpointsBoundKnownAndChunkedRequestBodies()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(maxRequestBodyBytes: 128, maxAttachmentBytes: 16);
+        using var http = host.CreateAuthenticatedHttpClient(new TenantId(Ulid.NewUlid()), new PrincipalId(Ulid.NewUlid()), null);
+        using var known = new StringContent("{}" + new string(' ', 200), Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/init", known)).StatusCode);
+        using var chunkedInit = new StreamingJsonContent("{}" + new string(' ', 200));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/init", chunkedInit)).StatusCode);
+        using var chunkedComplete = new StreamingJsonContent("{}" + new string(' ', 5000));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/complete", chunkedComplete)).StatusCode);
+        var tooLarge = new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String(new byte[17]));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge,
+            (await http.PostAsJsonAsync("openconnect/v1/messaging/attachments/complete", tooLarge, WireJson)).StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+    }
+
+    private sealed class StreamingJsonContent(string value) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(Encoding.UTF8.GetBytes(value)).AsTask();
+    }
     private static readonly JsonSerializerOptions WireJson = OpenConnectMessagingJson.CreateOptions();
 
     [Fact]
@@ -839,7 +863,9 @@ public sealed class MessagingSdkHostRoundTripTests
             bool registerDeviceStore = true,
             int maxKeyPackageConsumptionsPerMinute = 60,
             TimeSpan? deviceValidationInterval = null,
-            bool useAuthenticatedApplicationId = false)
+            bool useAuthenticatedApplicationId = false,
+            long? maxRequestBodyBytes = null,
+            long? maxAttachmentBytes = null)
         {
             var authorizer = new TestAuthorizer();
             var recipientResolver = new TestRecipientResolver();
@@ -871,6 +897,8 @@ public sealed class MessagingSdkHostRoundTripTests
                 o.Issuer = "https://auth.company.example";
                 o.Audience = "openconnect-messaging";
                 o.MaxKeyPackageConsumptionsPerMinute = maxKeyPackageConsumptionsPerMinute;
+                if (maxRequestBodyBytes is { } bodyLimit) o.MaxRequestBodyBytes = bodyLimit;
+                if (maxAttachmentBytes is { } attachmentLimit) o.MaxAttachmentBytes = attachmentLimit;
                 if (deviceValidationInterval is { } interval) o.WebSocketDeviceValidationInterval = interval;
             });
 
