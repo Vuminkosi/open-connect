@@ -454,6 +454,7 @@ services:
       - oc_beta_pki_worker_trust:/exports/worker-server-trust
       - oc_beta_pki_docs_worker:/exports/docs-worker
       - oc_beta_pki_app_worker:/exports/app-worker
+      - oc_beta_pki_app_authority_ca:/exports/app-authority-ca
       - oc_beta_pki_docs_server:/exports/docs-server
       - oc_beta_pki_host_privacy:/exports/host-privacy
       - oc_beta_pki_app_protection:/exports/app-data-protection
@@ -1275,6 +1276,7 @@ services:
       - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
       - oc_beta_document_api_socket:/run/openconnect-document:ro
       - oc_beta_pki_host_privacy:/run/openconnect-pki-privacy:ro
+      - oc_beta_pki_app_authority_ca:/run/openconnect-pki-authority-ca:ro
       - oc_beta_pki_app_protection:/run/openconnect-pki-app:ro
       - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
@@ -2240,6 +2242,7 @@ volumes:
   oc_beta_pki_app_worker:
   oc_beta_pki_docs_server:
   oc_beta_pki_host_privacy:
+  oc_beta_pki_app_authority_ca:
   oc_beta_pki_app_protection:
   oc_beta_pki_bindings:
   oc_beta_catalog_manifest:
