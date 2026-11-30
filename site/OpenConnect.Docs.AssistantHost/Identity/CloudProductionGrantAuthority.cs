@@ -1,0 +1,103 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Persistence;
+using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Privacy;
+
+namespace OpenConnect.Docs.AssistantHost.Identity;
+
+// The injected client must be configured with the dedicated host certificate
+// and validated Cloud server trust before this authority is registered.
+internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionStore sessions, TimeProvider clock) : IProductionGrantAuthority
+{
+    public async ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsAllowedRoute(context.Request.Method, context.Request.Path) || !ValidGrant(grant)) return false;
+        return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var binding = task.Authorization;
+        if (!ValidGrant(grant) || binding is null || task.TenantId != grant.HostTenantId || task.PrincipalId != grant.PrincipalId ||
+            binding.CloudTenantId != grant.CloudTenantId || binding.ApplicationId != grant.ApplicationId || binding.TokenId != grant.TokenId ||
+            binding.DeviceId != grant.DeviceId || binding.Scope != grant.Scope || binding.ExpiresAtUtc != grant.ExpiresAtUtc ||
+            task.SessionId == default || task.TaskId == default) return false;
+        var session = await sessions.GetAsync(task.SessionId, task.TenantId, task.PrincipalId, cancellationToken).ConfigureAwait(false);
+        if (session is null || session.Id != task.SessionId || session.TenantId != task.TenantId || session.PrincipalId != task.PrincipalId)
+            return false;
+        return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool ValidGrant(ScopedIdentityGrant grant) => grant is not null && grant.CloudTenantId != Guid.Empty &&
+        CloudTenantIdentity.ToHostTenantId(grant.CloudTenantId) == grant.HostTenantId && grant.PrincipalId != default &&
+        Guid.TryParseExact(grant.ApplicationId, "D", out var applicationId) && applicationId != Guid.Empty &&
+        !string.IsNullOrWhiteSpace(grant.TokenId) && grant.TokenId.Length <= 256 &&
+        grant.Scope == "docs.assistant" && grant.DeviceId is null && grant.ExpiresAtUtc > clock.GetUtcNow();
+
+    private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken)
+    {
+        if (client.BaseAddress is not { IsAbsoluteUri: true, Scheme: "https", AbsolutePath: "/" } origin ||
+            !string.IsNullOrEmpty(origin.UserInfo) || !string.IsNullOrEmpty(origin.Query) || !string.IsNullOrEmpty(origin.Fragment)) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/check"));
+            request.Content = JsonContent.Create(new { tenantId = grant.CloudTenantId, applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
+                principalId = grant.PrincipalId.Value.ToString(), tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
+                expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() });
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 1024 ||
+                response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json") return false;
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            var bytes = new byte[1025];
+            var length = 0;
+            while (length < bytes.Length)
+            {
+                var read = await stream.ReadAsync(bytes.AsMemory(length), timeout.Token).ConfigureAwait(false);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length > 1024) return false;
+            using var document = JsonDocument.Parse(bytes.AsMemory(0, length));
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var fields = document.RootElement.EnumerateObject().ToArray();
+            return fields.Length == 1 && fields[0].NameEquals("authorized") && fields[0].Value.ValueKind == JsonValueKind.True &&
+                grant.ExpiresAtUtc > clock.GetUtcNow();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { return false; }
+    }
+
+    private static bool IsAllowedRoute(string method, PathString path)
+    {
+        var value = path.Value;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
+        if (method == "GET" && value is "/openconnect/v1/capabilities" or "/openconnect/v1/capabilities/ready" or
+            "/openconnect/v1/components" or "/openconnect/v1/health/ready" or "/openconnect/v1/voice/status" or
+            "/openconnect/v1/liveui/inference/worker/availability" or "/internal/docs/voice/model-ready") return true;
+        if (method == "POST" && value is "/openconnect/v1/sessions" or "/openconnect/v1/tasks" or
+            "/openconnect/v1/minicomposer/tasks" or "/openconnect/v1/speech/synthesize" or "/openconnect/v1/liveui/inference/plan") return true;
+        var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 4 || parts[0] != "openconnect" || parts[1] != "v1") return false;
+        if (parts[2] == "sessions" && Identifier(parts[3]))
+            return method == "GET" && (parts.Length == 4 || parts.Length == 5 && parts[4] == "events") ||
+                method == "POST" && parts.Length == 6 && parts[4] == "liveui" && parts[5] == "responses";
+        if (parts[2] == "tasks" && Identifier(parts[3]))
+            return method == "GET" && (parts.Length == 4 || parts.Length == 6 && parts[4] == "tools" && Identifier(parts[5])) ||
+                method == "POST" && parts.Length == 5 && parts[4] == "cancel";
+        return method == "GET" && parts.Length == 5 && parts[2] == "voice" && parts[3] == "realtime" && Identifier(parts[4]);
+    }
+
+    private static bool Identifier(string value)
+    {
+        if (Guid.TryParseExact(value, "D", out var uuid)) return uuid != Guid.Empty;
+        try { var ulid = Ulid.Parse(value); return ulid != default && ulid.ToString() == value; }
+        catch (Exception exception) when (exception is FormatException or ArgumentException) { return false; }
+    }
+}

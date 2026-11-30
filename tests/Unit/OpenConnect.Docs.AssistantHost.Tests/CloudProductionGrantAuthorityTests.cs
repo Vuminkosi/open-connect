@@ -1,0 +1,112 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Persistence;
+using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Privacy;
+using Xunit;
+
+namespace OpenConnect.Docs.AssistantHost.Tests;
+
+public sealed class CloudProductionGrantAuthorityTests
+{
+    [Fact]
+    public async Task ChecksPrivateCloudAuthorityOnlyForAllowedRoutes()
+    {
+        var grant = Grant();
+        var calls = 0;
+        var sessions = new Sessions();
+        using var http = Client(request =>
+        {
+            calls++;
+            Assert.Equal("/cloud/internal/v1/application-grants/check", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal(grant.CloudTenantId, body.RootElement.GetProperty("tenantId").GetGuid());
+            Assert.Equal(grant.PrincipalId.Value.ToString(), body.RootElement.GetProperty("principalId").GetString());
+            Assert.Equal(grant.TokenId, body.RootElement.GetProperty("tokenId").GetString());
+            return Json(HttpStatusCode.OK, """{"authorized":true}""");
+        });
+        var authority = new CloudProductionGrantAuthority(http, sessions, TimeProvider.System);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/tasks";
+        Assert.True(await authority.IsAuthorizedAsync(grant, context, default));
+        foreach (var path in new[] { "/openconnect/v1/messaging/conversations", "/openconnect/v1/tasks/other/delete",
+            "/openconnect/v1/tasks//cancel", "/openconnect/v1/tasks%2fother", "/admin" })
+        {
+            context.Request.Path = path;
+            Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        }
+        context.Request.Method = "DELETE";
+        context.Request.Path = "/openconnect/v1/tasks";
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        context.Request.Method = "POST";
+        Assert.False(await authority.IsAuthorizedAsync(grant with { Scope = "voice" }, context, default));
+        Assert.False(await authority.IsAuthorizedAsync(grant with { DeviceId = "device" }, context, default));
+        Assert.False(await authority.IsAuthorizedAsync(grant with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1) }, context, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(403, "{}")]
+    [InlineData(503, "{}")]
+    [InlineData(200, "{\"authorized\":false}")]
+    [InlineData(200, "{\"authorized\":true,\"extra\":1}")]
+    [InlineData(200, "{\"authorized\":true,\"authorized\":true}")]
+    [InlineData(200, "not-json")]
+    public async Task AuthorityFailureOrAmbiguousResponseDenies(int status, string body)
+    {
+        using var http = Client(_ => Json((HttpStatusCode)status, body));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/tasks";
+        Assert.False(await authority.IsAuthorizedAsync(Grant(), context, default));
+    }
+
+    [Fact]
+    public async Task BackgroundTaskRequiresMatchingGrantAndDurableSession()
+    {
+        var grant = Grant();
+        var task = new HostTaskExecution(new TaskId(Ulid.NewUlid()), grant.HostTenantId, grant.PrincipalId,
+            new SessionId(Ulid.NewUlid()), "hello", "key")
+        { Authorization = new HostTaskAuthorization(grant.CloudTenantId, grant.ApplicationId, grant.TokenId, null, grant.Scope, grant.ExpiresAtUtc) };
+        var sessions = new Sessions { Current = new SessionRecord(task.SessionId, task.TenantId, task.PrincipalId, 1) };
+        var calls = 0;
+        using var http = Client(_ => { calls++; return Json(HttpStatusCode.OK, """{"authorized":true}"""); });
+        var authority = new CloudProductionGrantAuthority(http, sessions, TimeProvider.System);
+        Assert.True(await authority.IsTaskAuthorizedAsync(grant, task, default));
+        Assert.False(await authority.IsTaskAuthorizedAsync(grant, task with { Authorization = task.Authorization! with { TokenId = "different" } }, default));
+        sessions.Current = new SessionRecord(task.SessionId, task.TenantId, new PrincipalId(Ulid.NewUlid()), 1);
+        Assert.False(await authority.IsTaskAuthorizedAsync(grant, task, default));
+        Assert.Equal(1, calls);
+    }
+
+    private static ScopedIdentityGrant Grant()
+    {
+        var tenant = Guid.NewGuid();
+        return new ScopedIdentityGrant("token", tenant, CloudTenantIdentity.ToHostTenantId(tenant), Guid.NewGuid().ToString("D"),
+            new PrincipalId(Ulid.NewUlid()), null, "docs.assistant", DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds()));
+    }
+
+    private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> handler) =>
+        new(new Handler(handler)) { BaseAddress = new Uri("https://authority.example.test/") };
+
+    private static HttpResponseMessage Json(HttpStatusCode code, string body) =>
+        new(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(handler(request));
+    }
+
+    private sealed class Sessions : ISessionStore
+    {
+        public SessionRecord? Current { get; set; }
+        public Task<SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default) => Task.FromResult(Current);
+        public Task<SessionRecord> UpsertAsync(SessionRecord record, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+}
