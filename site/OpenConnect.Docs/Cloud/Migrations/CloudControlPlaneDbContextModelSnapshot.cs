@@ -81,6 +81,56 @@ namespace OpenConnect.Docs.Cloud.Migrations
                     b.ToTable("application_capability_selections", "cloud");
                 });
 
+            modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudApplicationGrant", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TokenId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("DeviceId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<long>("ExpiresAtUnix")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("MembershipRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PrincipalId")
+                        .IsRequired()
+                        .HasMaxLength(26)
+                        .HasColumnType("character varying(26)");
+
+                    b.Property<bool>("Revoked")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("SubjectId")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<string>("SubjectIssuer")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.HasKey("TenantId", "ApplicationId", "TokenId");
+
+                    b.ToTable("application_grants", "cloud");
+                });
+
             modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudAuditEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -912,6 +962,16 @@ namespace OpenConnect.Docs.Cloud.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("OpenConnect.Docs.Cloud.CloudApplication", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudApplicationGrant", b =>
+                {
                     b.HasOne("OpenConnect.Docs.Cloud.CloudApplication", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "ApplicationId")

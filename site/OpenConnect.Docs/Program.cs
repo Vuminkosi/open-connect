@@ -233,6 +233,7 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<ICloudLiveUIAccessStore, EfCloudLiveUIAccessStore>();
     builder.Services.AddScoped<ICloudPrivacyEvidenceStore, EfCloudPrivacyEvidenceStore>();
     builder.Services.AddScoped<ICloudHostPrivacyEvidenceStore, CloudHostPrivacyEvidenceStore>();
+    builder.Services.AddScoped<CloudApplicationGrantAuthority>();
     builder.Services.AddScoped<ICloudPrivacyObservationReader, EfCloudPrivacyObservationReader>();
     builder.Services.AddScoped<ICloudPrivacyCaseReader, EfCloudPrivacyCaseReader>();
     builder.Services.AddScoped<ICloudHostPrivacyObservationReader, CloudHostPrivacyObservationReader>();
@@ -415,6 +416,7 @@ if (gatewayTrust is not null)
 if (hostPrivacyTrust is not null)
 {
     app.MapCloudHostPrivacyEvidence(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
+    app.MapCloudApplicationGrantAuthority(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
     app.MapCloudSecurityEvidenceIngestion(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 }
 app.MapSecurityPlaygroundDemoEndpoints();

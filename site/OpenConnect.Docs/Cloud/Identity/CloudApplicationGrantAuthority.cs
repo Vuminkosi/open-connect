@@ -1,0 +1,42 @@
+using Microsoft.EntityFrameworkCore;
+using OpenConnect.Abstractions;
+
+namespace OpenConnect.Docs.Cloud;
+
+public sealed record CloudApplicationGrantCheck(Guid TenantId, Guid ApplicationId, string PrincipalId,
+    string TokenId, string Scope, string? DeviceId, long ExpiresAtUnix);
+
+// This checks current membership and the exact issued grant. A signature alone
+// cannot authorize a removed member, a different application, or a revoked grant.
+public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudControlPlaneDbContext> factory, TimeProvider clock)
+{
+    public async Task<bool> IsAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request is null || request.TenantId == Guid.Empty || request.ApplicationId == Guid.Empty ||
+            !CanonicalPrincipal(request.PrincipalId) || !Valid(request.TokenId, 256) ||
+            request.Scope != "docs.assistant" || request.DeviceId is not null ||
+            request.ExpiresAtUnix <= clock.GetUtcNow().ToUnixTimeSeconds()) return false;
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var allowed = await db.ApplicationGrants.AsNoTracking().AnyAsync(grant =>
+            grant.TenantId == request.TenantId && grant.ApplicationId == request.ApplicationId &&
+            grant.TokenId == request.TokenId && grant.PrincipalId == request.PrincipalId && grant.Scope == request.Scope &&
+            grant.DeviceId == request.DeviceId && grant.ExpiresAtUnix == request.ExpiresAtUnix && !grant.Revoked && grant.MembershipRevision > 0 &&
+            db.Applications.Any(application => application.TenantId == grant.TenantId && application.Id == grant.ApplicationId) &&
+            db.Memberships.Any(member => member.TenantId == grant.TenantId && member.SubjectIssuer == grant.SubjectIssuer &&
+                member.SubjectId == grant.SubjectId && member.Revision == grant.MembershipRevision &&
+                (member.Role == "Owner" || member.Role == "Administrator")), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return allowed && request.ExpiresAtUnix > clock.GetUtcNow().ToUnixTimeSeconds();
+    }
+
+    private static bool Valid(string? value, int limit) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= limit && value.All(character => !char.IsControl(character));
+
+    private static bool CanonicalPrincipal(string? value)
+    {
+        if (value is null || value.Length != 26) return false;
+        try { var parsed = Ulid.Parse(value); return parsed != default && parsed.ToString() == value; }
+        catch (FormatException) { return false; }
+    }
+}

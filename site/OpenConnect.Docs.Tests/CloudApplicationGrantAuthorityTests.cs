@@ -1,0 +1,119 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using OpenConnect.Docs.Cloud;
+using Xunit;
+
+namespace OpenConnect.Docs.Tests;
+
+public sealed class CloudApplicationGrantAuthorityTests
+{
+    [Fact]
+    public async Task ChecksExactGrantAndCurrentMembershipAcrossContexts()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>().UseSqlite(connection).Options;
+        await using (var setup = new CloudControlPlaneDbContext(options))
+        {
+            await setup.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE applications ("Id" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "Environment" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("Id"));
+                CREATE TABLE memberships ("TenantId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "Role" TEXT NOT NULL, "Revision" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("TenantId", "SubjectIssuer", "SubjectId"));
+                CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
+                """);
+        }
+        var clock = new Clock();
+        var tenant = Guid.NewGuid();
+        var application = Guid.NewGuid();
+        var principal = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        var expires = clock.Now.AddMinutes(5).ToUnixTimeSeconds();
+        await using (var seed = new CloudControlPlaneDbContext(options))
+        {
+            seed.Applications.Add(new CloudApplication { Id = application, TenantId = tenant, Name = "app", Environment = "Production", CreatedAt = clock.Now });
+            seed.Memberships.Add(new CloudMembership { TenantId = tenant, SubjectIssuer = "issuer", SubjectId = "subject", Role = "Owner", Revision = 1, CreatedAt = clock.Now });
+            seed.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenant, ApplicationId = application, TokenId = "token",
+                PrincipalId = principal, SubjectIssuer = "issuer", SubjectId = "subject", MembershipRevision = 1, Scope = "docs.assistant", ExpiresAtUnix = expires });
+            await seed.SaveChangesAsync();
+        }
+        var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
+        var check = new CloudApplicationGrantCheck(tenant, application, principal, "token", "docs.assistant", null, expires);
+        Assert.True(await authority.IsAuthorizedAsync(check, default));
+        using (var key = RSA.Create(2048))
+        {
+            var certificateRequest = new CertificateRequest("CN=host", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            certificateRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.2") }, false));
+            using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
+            var trust = new CloudGatewayClientTrust([Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256))]);
+            using var services = new ServiceCollection().AddSingleton(authority).BuildServiceProvider();
+            DefaultHttpContext Context(string body)
+            {
+                var context = new DefaultHttpContext { RequestServices = services };
+                context.Request.Scheme = "https";
+                context.Connection.ClientCertificate = certificate;
+                context.Request.ContentType = "application/json";
+                context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+                return context;
+            }
+            var json = JsonSerializer.Serialize(check, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var accepted = await CloudApplicationGrantEndpoints.HandleAsync(Context(json), trust, true, default);
+            Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(accepted).StatusCode);
+            var untrusted = Context(json);
+            untrusted.Connection.ClientCertificate = null;
+            Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(untrusted, trust, true, default)).StatusCode);
+            var duplicate = Context("{\"tenantId\":\"" + tenant + "\",\"TENANTID\":\"" + tenant + "\"}");
+            Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(duplicate, trust, true, default)).StatusCode);
+            var wrong = Context(JsonSerializer.Serialize(check with { ApplicationId = Guid.NewGuid() }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(wrong, trust, true, default)).StatusCode);
+        }
+        foreach (var changed in new[] { check with { TenantId = Guid.NewGuid() }, check with { ApplicationId = Guid.NewGuid() },
+            check with { PrincipalId = "01ARZ3NDEKTSV4RRFFQ69G5FAW" }, check with { TokenId = "other" },
+            check with { Scope = "voice" }, check with { DeviceId = "device" }, check with { ExpiresAtUnix = expires + 1 } })
+            Assert.False(await authority.IsAuthorizedAsync(changed, default));
+        await using (var update = new CloudControlPlaneDbContext(options))
+        {
+            var member = await update.Memberships.SingleAsync();
+            member.Revision++;
+            await update.SaveChangesAsync();
+        }
+        Assert.False(await authority.IsAuthorizedAsync(check, default));
+        await using (var update = new CloudControlPlaneDbContext(options))
+        {
+            var member = await update.Memberships.SingleAsync();
+            member.Revision = 1;
+            member.Role = "BillingReader";
+            await update.SaveChangesAsync();
+        }
+        Assert.False(await authority.IsAuthorizedAsync(check, default));
+        await using (var update = new CloudControlPlaneDbContext(options))
+        {
+            (await update.Memberships.SingleAsync()).Role = "Owner";
+            (await update.ApplicationGrants.SingleAsync()).Revoked = true;
+            await update.SaveChangesAsync();
+        }
+        Assert.False(await authority.IsAuthorizedAsync(check, default));
+        await using (var update = new CloudControlPlaneDbContext(options))
+        {
+            (await update.ApplicationGrants.SingleAsync()).Revoked = false;
+            await update.SaveChangesAsync();
+        }
+        Assert.True(await authority.IsAuthorizedAsync(check, default));
+        clock.Now = clock.Now.AddMinutes(6);
+        Assert.False(await authority.IsAuthorizedAsync(check, default));
+    }
+
+    private sealed class Factory(DbContextOptions<CloudControlPlaneDbContext> options) : IDbContextFactory<CloudControlPlaneDbContext>
+    {
+        public CloudControlPlaneDbContext CreateDbContext() => new(options);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

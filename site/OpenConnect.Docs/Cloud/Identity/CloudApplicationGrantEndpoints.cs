@@ -1,0 +1,59 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace OpenConnect.Docs.Cloud;
+
+public static class CloudApplicationGrantEndpoints
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 4,
+    };
+
+    public static void MapCloudApplicationGrantAuthority(this WebApplication app, CloudGatewayClientTrust trust, bool databaseConfigured) =>
+        app.MapPost("/cloud/internal/v1/application-grants/check", (HttpContext context, CancellationToken cancellationToken) =>
+            HandleAsync(context, trust, databaseConfigured, cancellationToken));
+
+    internal static async Task<IResult> HandleAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps || !trust.IsTrusted(context.Connection.ClientCertificate, DateTimeOffset.UtcNow)) return Results.Unauthorized();
+        if (!databaseConfigured) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!context.Request.HasJsonContentType() || context.Request.Headers.ContainsKey("Content-Encoding")) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int maximum = 4096;
+        if (context.Request.ContentLength > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var buffer = new byte[maximum + 1];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            var length = 0;
+            while (length < buffer.Length)
+            {
+                var read = await context.Request.Body.ReadAsync(buffer.AsMemory(length), timeout.Token);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            using var document = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 4 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return Results.BadRequest();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var property in document.RootElement.EnumerateObject())
+                if (!names.Add(property.Name)) return Results.BadRequest();
+            var check = document.RootElement.Deserialize<CloudApplicationGrantCheck>(Options);
+            if (check is null) return Results.BadRequest();
+            var authority = context.RequestServices.GetRequiredService<CloudApplicationGrantAuthority>();
+            return await authority.IsAuthorizedAsync(check, timeout.Token)
+                ? Results.Ok(new { authorized = true })
+                : Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
+    }
+}
