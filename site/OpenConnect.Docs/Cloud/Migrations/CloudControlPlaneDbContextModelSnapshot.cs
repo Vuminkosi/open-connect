@@ -128,7 +128,44 @@ namespace OpenConnect.Docs.Cloud.Migrations
 
                     b.HasKey("TenantId", "ApplicationId", "TokenId");
 
+                    b.HasIndex("TenantId", "ApplicationId", "PrincipalId");
+
                     b.ToTable("application_grants", "cloud");
+                });
+
+            modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudApplicationPrincipal", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PrincipalId")
+                        .HasMaxLength(26)
+                        .HasColumnType("character varying(26)");
+
+                    b.Property<Guid>("ApplicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SubjectHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("SubjectId")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<string>("SubjectIssuer")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.HasKey("TenantId", "PrincipalId");
+
+                    b.HasIndex("TenantId", "ApplicationId", "SubjectHash")
+                        .IsUnique();
+
+                    b.ToTable("application_principals", "cloud");
                 });
 
             modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudAuditEvent", b =>
@@ -971,6 +1008,23 @@ namespace OpenConnect.Docs.Cloud.Migrations
                 });
 
             modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudApplicationGrant", b =>
+                {
+                    b.HasOne("OpenConnect.Docs.Cloud.CloudApplication", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OpenConnect.Docs.Cloud.CloudApplicationPrincipal", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId", "PrincipalId")
+                        .HasPrincipalKey("TenantId", "ApplicationId", "PrincipalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudApplicationPrincipal", b =>
                 {
                     b.HasOne("OpenConnect.Docs.Cloud.CloudApplication", null)
                         .WithMany()

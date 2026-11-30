@@ -10,6 +10,7 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
     public DbSet<CloudMembershipRevision> MembershipRevisions => Set<CloudMembershipRevision>();
     public DbSet<CloudInvitation> Invitations => Set<CloudInvitation>();
     public DbSet<CloudApplication> Applications => Set<CloudApplication>();
+    public DbSet<CloudApplicationPrincipal> ApplicationPrincipals => Set<CloudApplicationPrincipal>();
     public DbSet<CloudApplicationGrant> ApplicationGrants => Set<CloudApplicationGrant>();
     public DbSet<CloudAuditEvent> AuditEvents => Set<CloudAuditEvent>();
     public DbSet<CloudCapabilityDefinition> Capabilities => Set<CloudCapabilityDefinition>();
@@ -97,6 +98,20 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
             entity.HasIndex(x => new { x.TenantId, x.Name });
         });
 
+        modelBuilder.Entity<CloudApplicationPrincipal>(entity =>
+        {
+            entity.ToTable("application_principals");
+            entity.HasKey(x => new { x.TenantId, x.PrincipalId });
+            entity.HasAlternateKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId });
+            entity.Property(x => x.PrincipalId).HasMaxLength(26).IsRequired();
+            entity.Property(x => x.SubjectIssuer).HasMaxLength(2048).IsRequired();
+            entity.Property(x => x.SubjectId).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.SubjectHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.ApplicationId, x.SubjectHash }).IsUnique();
+            entity.HasOne<CloudApplication>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<CloudApplicationGrant>(entity =>
         {
             entity.ToTable("application_grants");
@@ -109,6 +124,8 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
             entity.Property(x => x.DeviceId).HasMaxLength(256);
             entity.HasOne<CloudApplication>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CloudApplicationPrincipal>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId })
+                .HasPrincipalKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId }).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CloudAuditEvent>(entity =>
@@ -366,6 +383,16 @@ public sealed class CloudApplicationGrant
     public string? DeviceId { get; set; }
     public long ExpiresAtUnix { get; set; }
     public bool Revoked { get; set; }
+}
+
+public sealed class CloudApplicationPrincipal
+{
+    public Guid TenantId { get; set; }
+    public Guid ApplicationId { get; set; }
+    public required string PrincipalId { get; set; }
+    public required string SubjectIssuer { get; set; }
+    public required string SubjectId { get; set; }
+    public required string SubjectHash { get; set; }
 }
 
 public sealed class CloudAuditEvent

@@ -23,6 +23,8 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
             grant.TokenId == request.TokenId && grant.PrincipalId == request.PrincipalId && grant.Scope == request.Scope &&
             grant.DeviceId == request.DeviceId && grant.ExpiresAtUnix == request.ExpiresAtUnix && !grant.Revoked && grant.MembershipRevision > 0 &&
             db.Applications.Any(application => application.TenantId == grant.TenantId && application.Id == grant.ApplicationId) &&
+            db.ApplicationPrincipals.Any(principal => principal.TenantId == grant.TenantId && principal.ApplicationId == grant.ApplicationId &&
+                principal.PrincipalId == grant.PrincipalId && principal.SubjectIssuer == grant.SubjectIssuer && principal.SubjectId == grant.SubjectId) &&
             db.Memberships.Any(member => member.TenantId == grant.TenantId && member.SubjectIssuer == grant.SubjectIssuer &&
                 member.SubjectId == grant.SubjectId && member.Revision == grant.MembershipRevision &&
                 (member.Role == "Owner" || member.Role == "Administrator")), cancellationToken);

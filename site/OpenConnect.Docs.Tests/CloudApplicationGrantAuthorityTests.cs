@@ -24,6 +24,7 @@ public sealed class CloudApplicationGrantAuthorityTests
             await setup.Database.ExecuteSqlRawAsync("""
                 CREATE TABLE applications ("Id" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "Environment" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("Id"));
                 CREATE TABLE memberships ("TenantId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "Role" TEXT NOT NULL, "Revision" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("TenantId", "SubjectIssuer", "SubjectId"));
+                CREATE TABLE application_principals ("TenantId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "SubjectHash" TEXT NOT NULL, PRIMARY KEY ("TenantId", "PrincipalId"), UNIQUE ("TenantId", "ApplicationId", "SubjectHash"));
                 CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
                 """);
         }
@@ -36,6 +37,8 @@ public sealed class CloudApplicationGrantAuthorityTests
         {
             seed.Applications.Add(new CloudApplication { Id = application, TenantId = tenant, Name = "app", Environment = "Production", CreatedAt = clock.Now });
             seed.Memberships.Add(new CloudMembership { TenantId = tenant, SubjectIssuer = "issuer", SubjectId = "subject", Role = "Owner", Revision = 1, CreatedAt = clock.Now });
+            seed.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = application, PrincipalId = principal,
+                SubjectIssuer = "issuer", SubjectId = "subject", SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("issuer", "subject")) });
             seed.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenant, ApplicationId = application, TokenId = "token",
                 PrincipalId = principal, SubjectIssuer = "issuer", SubjectId = "subject", MembershipRevision = 1, Scope = "docs.assistant", ExpiresAtUnix = expires });
             await seed.SaveChangesAsync();
@@ -43,6 +46,12 @@ public sealed class CloudApplicationGrantAuthorityTests
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
         var check = new CloudApplicationGrantCheck(tenant, application, principal, "token", "docs.assistant", null, expires);
         Assert.True(await authority.IsAuthorizedAsync(check, default));
+        await using (var collision = new CloudControlPlaneDbContext(options))
+        {
+            collision.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = Guid.NewGuid(), PrincipalId = principal,
+                SubjectIssuer = "other", SubjectId = "other", SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("other", "other")) });
+            await Assert.ThrowsAsync<DbUpdateException>(() => collision.SaveChangesAsync());
+        }
         using (var key = RSA.Create(2048))
         {
             var certificateRequest = new CertificateRequest("CN=host", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
