@@ -722,6 +722,7 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )",
           "OpenAI": "[2.14.0, )",
           "OpenConnect.Client": "[1.0.0, )",
+          "OpenConnect.IMessaging": "[1.0.0, )",
           "OpenConnect.LiveUI.Hosting": "[1.0.0, )",
           "OpenConnect.LiveUI.Inference": "[1.0.0, )",
           "OpenConnect.Persistence.EFCore": "[1.0.0, )",
@@ -734,6 +735,13 @@
           "Microsoft.ML.OnnxRuntime": "[1.30.0, )",
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.Core": "[1.0.0, )"
+        }
+      },
+      "openconnect.imessaging": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Core": "[1.0.0, )",
+          "OpenConnect.Privacy": "[1.0.0, )"
         }
       },
       "openconnect.liveui": {

@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenConnect.Core.Tests" />
+    <InternalsVisibleTo Include="OpenConnect.Docs.AssistantHost" />
   </ItemGroup>
 </Project>

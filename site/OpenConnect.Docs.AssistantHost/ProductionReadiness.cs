@@ -30,6 +30,8 @@ internal static class ProductionReadiness
                 return "device_enrollment_unavailable";
             if (!HasMessagingServices(provider))
                 return "messaging_services_unavailable";
+            if (!await IsMessagingWorkerReadyAsync(provider, cancellationToken).ConfigureAwait(false))
+                return "messaging_worker_unavailable";
             if (!await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "reasoning_unavailable";
             if (provider.GetService<INativeAgentSessionStore>() is null or LocalNativeSessionStore)
@@ -75,6 +77,17 @@ internal static class ProductionReadiness
 
     internal static bool IsMessagingEnabled(IServiceProvider provider) =>
         provider.GetService<IOptions<MessagingHostingOptions>>()?.Value.Enabled == true;
+
+    internal static async ValueTask<bool> IsMessagingWorkerReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return provider.GetService<IMessagingWorkerClient>() is { } worker &&
+                (await worker.CheckReadinessAsync(cancellationToken).ConfigureAwait(false)).IsReady;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return false; }
+    }
 
     internal static bool HasMessagingServices(IServiceProvider provider)
     {

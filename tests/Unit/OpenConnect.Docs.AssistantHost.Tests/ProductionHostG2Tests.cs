@@ -371,6 +371,8 @@ public sealed class ProductionHostG2Tests
                 descriptor.ImplementationType == typeof(ProductionMobileTokenIssuer) && descriptor.Lifetime == ServiceLifetime.Scoped);
             Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IDeviceEnrollmentCoordinator) &&
                 descriptor.ImplementationType == typeof(ProductionAtomicEnrollmentCoordinator) && descriptor.Lifetime == ServiceLifetime.Scoped);
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IMessagingWorkerClient) &&
+                descriptor.ImplementationFactory is not null && descriptor.Lifetime == ServiceLifetime.Singleton);
 
             using var app = validBuilder.Build();
             using var scope = app.Services.CreateScope();

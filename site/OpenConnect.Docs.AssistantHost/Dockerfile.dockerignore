@@ -13,6 +13,8 @@
 !src/OpenConnect.Core/**
 !src/OpenConnect.Client/
 !src/OpenConnect.Client/**
+!src/OpenConnect.IMessaging/
+!src/OpenConnect.IMessaging/**
 !src/OpenConnect.Hosting.AspNetCore/
 !src/OpenConnect.Hosting.AspNetCore/**
 !src/OpenConnect.LiveUI/
