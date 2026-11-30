@@ -198,7 +198,7 @@ public sealed class SessionWebSocketStreamingTests
     [Fact]
     public async Task WebSocket_closes_when_authentication_expires_and_delivers_no_later_events()
     {
-        await using var server = await HostFixture.StartAsync(o => o.AuthorizationRecheckInterval = TimeSpan.FromMilliseconds(100));
+        await using var server = await HostFixture.StartAsync(configureServices: FastRecheck);
         var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal, TimeSpan.FromSeconds(2));
@@ -222,8 +222,11 @@ public sealed class SessionWebSocketStreamingTests
     {
         var validator = new ToggleValidator();
         await using var server = await HostFixture.StartAsync(
-            o => o.AuthorizationRecheckInterval = TimeSpan.FromMilliseconds(100),
-            services => services.AddSingleton<ISessionStreamAuthorizationValidator>(validator));
+            configureServices: services =>
+            {
+                FastRecheck(services);
+                services.AddSingleton<ISessionStreamAuthorizationValidator>(validator);
+            });
         var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
@@ -246,7 +249,7 @@ public sealed class SessionWebSocketStreamingTests
     [Fact]
     public async Task WebSocket_closes_when_session_is_removed()
     {
-        await using var server = await HostFixture.StartAsync(o => o.AuthorizationRecheckInterval = TimeSpan.FromMilliseconds(100));
+        await using var server = await HostFixture.StartAsync(configureServices: FastRecheck);
         var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
@@ -264,8 +267,11 @@ public sealed class SessionWebSocketStreamingTests
     public async Task WebSocket_fails_closed_when_host_validator_throws()
     {
         await using var server = await HostFixture.StartAsync(
-            o => o.AuthorizationRecheckInterval = TimeSpan.FromMilliseconds(100),
-            services => services.AddSingleton<ISessionStreamAuthorizationValidator>(new ToggleValidator { Throw = true }));
+            configureServices: services =>
+            {
+                FastRecheck(services);
+                services.AddSingleton<ISessionStreamAuthorizationValidator>(new ToggleValidator { Throw = true });
+            });
         var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
@@ -278,7 +284,7 @@ public sealed class SessionWebSocketStreamingTests
     [Fact]
     public async Task WebSocket_without_expiry_or_validator_keeps_streaming_across_rechecks()
     {
-        await using var server = await HostFixture.StartAsync(o => o.AuthorizationRecheckInterval = TimeSpan.FromMilliseconds(100));
+        await using var server = await HostFixture.StartAsync(configureServices: FastRecheck);
         var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
@@ -293,13 +299,98 @@ public sealed class SessionWebSocketStreamingTests
         Assert.Equal(WebSocketState.Open, socket.State);
     }
 
+    private static void FastRecheck(IServiceCollection services)
+        => services.Configure<SessionStreamAuthorizationOptions>(o => o.RecheckInterval = TimeSpan.FromMilliseconds(100));
+
+    [Fact]
+    public async Task WebSocket_fails_closed_when_host_validator_exceeds_timeout()
+    {
+        var validator = new HangingValidator();
+        await using var server = await HostFixture.StartAsync(configureServices: services =>
+        {
+            services.Configure<SessionStreamAuthorizationOptions>(o =>
+            {
+                o.RecheckInterval = TimeSpan.FromMilliseconds(100);
+                o.ValidatorTimeout = TimeSpan.FromMilliseconds(300);
+            });
+            services.AddSingleton<ISessionStreamAuthorizationValidator>(validator);
+        });
+        var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
+        var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+        using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
+
+        var (_, status, description) = await DrainAsync(socket);
+        Assert.Equal(WebSocketCloseStatus.InternalServerError, status);
+        Assert.Equal("authorization check failed", description);
+        Assert.True(validator.Calls >= 1);
+    }
+
+    [Fact]
+    public async Task WebSocket_enforces_expiry_from_exp_claim_when_scheme_supplies_no_expires_utc()
+    {
+        await using var server = await HostFixture.StartAsync(configureServices: FastRecheck);
+        var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
+        var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+        var exp = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeSeconds();
+        var wsUri = server.GetWebSocketUri(session.Id.Value.ToString(), 0);
+        using var socket = new ClientWebSocket();
+        socket.Options.AddSubProtocol("openconnect.v1");
+        socket.Options.SetRequestHeader("Authorization", $"{FixtureScheme} {Tenant}:{Principal}");
+        socket.Options.SetRequestHeader("X-Test-Exp", exp.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        await socket.ConnectAsync(wsUri, CancellationToken.None);
+
+        var (_, status, description) = await DrainAsync(socket);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, status);
+        Assert.Equal("authentication expired", description);
+    }
+
+    [Fact]
+    public async Task WebSocket_raises_recheck_interval_below_floor_to_100_ms()
+    {
+        var validator = new ToggleValidator();
+        await using var server = await HostFixture.StartAsync(configureServices: services =>
+        {
+            services.Configure<SessionStreamAuthorizationOptions>(o => o.RecheckInterval = TimeSpan.Zero);
+            services.AddSingleton<ISessionStreamAuthorizationValidator>(validator);
+        });
+        var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
+        var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+        using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
+        using (await ReceiveJsonAsync(socket).WaitAsync(TimeSpan.FromSeconds(5)))
+            Assert.True(socket.State == WebSocketState.Open);
+
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        // At the 100 ms floor a one second window allows at most about 10 checks plus the initial one.
+        Assert.InRange(validator.Calls, 1, 15);
+        Assert.Equal(WebSocketState.Open, socket.State);
+    }
+
+    private sealed class HangingValidator : ISessionStreamAuthorizationValidator
+    {
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
+
+        public ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, SessionId sessionId, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            // Deliberately ignores cancellation to prove the handler bounds the call itself.
+            return new ValueTask<bool>(new TaskCompletionSource<bool>().Task);
+        }
+    }
+
     private sealed class ToggleValidator : ISessionStreamAuthorizationValidator
     {
         public volatile bool Allowed = true;
         public volatile bool Throw;
+        private int _calls;
+        public int Calls => Volatile.Read(ref _calls);
 
         public ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, SessionId sessionId, CancellationToken cancellationToken)
-            => Throw ? throw new InvalidOperationException("secret-token-value") : ValueTask.FromResult(Allowed);
+        {
+            Interlocked.Increment(ref _calls);
+            return Throw ? throw new InvalidOperationException("secret-token-value") : ValueTask.FromResult(Allowed);
+        }
     }
 
     private static async Task<(int Frames, WebSocketCloseStatus? Status, string? Description)> DrainAsync(ClientWebSocket socket)
@@ -427,6 +518,8 @@ public sealed class SessionWebSocketStreamingTests
                 new Claim(ClaimTypes.NameIdentifier, parts[1]),
                 new Claim("sub", parts[1])
             };
+            if (Request.Headers.TryGetValue("X-Test-Exp", out var expHeader))
+                claims = [.. claims, new Claim("exp", expHeader.ToString())];
             var identity = new ClaimsIdentity(claims, FixtureScheme);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(
                 new ClaimsPrincipal(identity),

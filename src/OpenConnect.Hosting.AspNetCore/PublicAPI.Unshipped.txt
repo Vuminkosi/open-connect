@@ -523,6 +523,12 @@ OpenConnect.Hosting.AspNetCore.SessionRequest.SessionRequest(string? Name = null
 OpenConnect.Hosting.AspNetCore.SpeechToTextHostingServiceCollectionExtensions
 OpenConnect.Hosting.AspNetCore.Streaming.ISessionStreamAuthorizationValidator
 OpenConnect.Hosting.AspNetCore.Streaming.ISessionStreamAuthorizationValidator.IsAuthorizedAsync(System.Security.Claims.ClaimsPrincipal! principal, OpenConnect.Abstractions.SessionId sessionId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.RecheckInterval.get -> System.TimeSpan
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.RecheckInterval.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.SessionStreamAuthorizationOptions() -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.ValidatorTimeout.get -> System.TimeSpan
+OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.ValidatorTimeout.set -> void
 OpenConnect.Hosting.AspNetCore.TaskRequest
 OpenConnect.Hosting.AspNetCore.TaskRequest.<Clone>$() -> OpenConnect.Hosting.AspNetCore.TaskRequest!
 OpenConnect.Hosting.AspNetCore.TaskRequest.ClientConnectionId.get -> string?
@@ -676,3 +682,6 @@ static OpenConnect.Hosting.AspNetCore.TaskRequest.operator !=(OpenConnect.Hostin
 static OpenConnect.Hosting.AspNetCore.TaskRequest.operator ==(OpenConnect.Hosting.AspNetCore.TaskRequest? left, OpenConnect.Hosting.AspNetCore.TaskRequest? right) -> bool
 static OpenConnect.Hosting.AspNetCore.WorkerCapabilityMonitorServiceCollectionExtensions.AddOpenConnectWorkerCapabilityMonitor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IReadOnlyList<OpenConnect.Hosting.AspNetCore.WorkerCapabilitySource!>! sources, System.TimeSpan? interval = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static readonly OpenConnect.Hosting.AspNetCore.Fencing.FencedHttpMessageHandler.ExecutionContextOptionKey -> System.Net.Http.HttpRequestOptionsKey<OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingExecutionContext!>
+static readonly OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.DefaultRecheckInterval -> System.TimeSpan
+static readonly OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.DefaultValidatorTimeout -> System.TimeSpan
+static readonly OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.MinimumRecheckInterval -> System.TimeSpan

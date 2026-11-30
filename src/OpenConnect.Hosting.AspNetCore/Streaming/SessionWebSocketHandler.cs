@@ -43,18 +43,36 @@ internal sealed class SessionWebSocketOptions
     /// Gets or sets the supported WebSocket subprotocol (default: "openconnect.v1").
     /// </summary>
     public string SubProtocol { get; set; } = "openconnect.v1";
+}
+
+/// <summary>
+/// Host-configurable settings for re-checking authorization while a session event WebSocket is open.
+/// Configure with <c>services.Configure&lt;SessionStreamAuthorizationOptions&gt;(...)</c>.
+/// </summary>
+public sealed class SessionStreamAuthorizationOptions
+{
+    /// <summary>The smallest accepted <see cref="RecheckInterval"/>.</summary>
+    public static readonly TimeSpan MinimumRecheckInterval = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>The default <see cref="RecheckInterval"/>.</summary>
+    public static readonly TimeSpan DefaultRecheckInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>The default <see cref="ValidatorTimeout"/>.</summary>
+    public static readonly TimeSpan DefaultValidatorTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Gets the minimum permitted authorization recheck interval.
-    /// </summary>
-    public static TimeSpan MinimumAuthorizationRecheckInterval { get; } = TimeSpan.FromMilliseconds(100);
-
-    /// <summary>
-    /// Gets or sets how often session ownership and the optional host validator are re-verified
-    /// while streaming (default: 5 seconds, values below the minimum are raised to 100 ms).
+    /// Gets or sets how often session ownership and the optional validator are re-verified while streaming
+    /// (default: 5 seconds). Values below <see cref="MinimumRecheckInterval"/> (100 ms) are raised to it.
     /// Authentication expiry is enforced on every poll iteration regardless of this interval.
     /// </summary>
-    public TimeSpan AuthorizationRecheckInterval { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan RecheckInterval { get; set; } = DefaultRecheckInterval;
+
+    /// <summary>
+    /// Gets or sets the maximum time one <see cref="ISessionStreamAuthorizationValidator"/> call may take
+    /// (default: 5 seconds). A call that exceeds it closes the stream with status 1011 (fail closed).
+    /// Values that are zero or negative use the default.
+    /// </summary>
+    public TimeSpan ValidatorTimeout { get; set; } = DefaultValidatorTimeout;
 }
 
 /// <summary>
@@ -225,9 +243,14 @@ internal static class SessionWebSocketHandler
 
         var authenticationDeadline = await ResolveAuthenticationDeadlineAsync(context).ConfigureAwait(false);
         var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-        var recheckInterval = options.AuthorizationRecheckInterval < SessionWebSocketOptions.MinimumAuthorizationRecheckInterval
-            ? SessionWebSocketOptions.MinimumAuthorizationRecheckInterval
-            : options.AuthorizationRecheckInterval;
+        var authorizationOptions = context.RequestServices.GetService<IOptions<SessionStreamAuthorizationOptions>>()?.Value
+                                   ?? new SessionStreamAuthorizationOptions();
+        var recheckInterval = authorizationOptions.RecheckInterval < SessionStreamAuthorizationOptions.MinimumRecheckInterval
+            ? SessionStreamAuthorizationOptions.MinimumRecheckInterval
+            : authorizationOptions.RecheckInterval;
+        var validatorTimeout = authorizationOptions.ValidatorTimeout > TimeSpan.Zero
+            ? authorizationOptions.ValidatorTimeout
+            : SessionStreamAuthorizationOptions.DefaultValidatorTimeout;
         var validator = context.RequestServices.GetService<ISessionStreamAuthorizationValidator>();
 
         using var webSocket = await context.WebSockets.AcceptWebSocketAsync(agreedSubProtocol).ConfigureAwait(false);
@@ -251,7 +274,7 @@ internal static class SessionWebSocketHandler
         var token = combinedCts.Token;
         var nextRecheck = timeProvider.GetUtcNow() + recheckInterval;
 
-        async ValueTask<bool> RevokedAsync(bool forceRecheck)
+        async ValueTask<bool> RevokedAsync()
         {
             var now = timeProvider.GetUtcNow();
             string? reason = null;
@@ -260,7 +283,7 @@ internal static class SessionWebSocketHandler
             {
                 reason = AuthenticationExpiredDescription;
             }
-            else if (forceRecheck || now >= nextRecheck)
+            else if (now >= nextRecheck)
             {
                 nextRecheck = now + recheckInterval;
                 var current = sessionStore.Get(sessionUlid);
@@ -272,7 +295,14 @@ internal static class SessionWebSocketHandler
                 {
                     try
                     {
-                        if (!await validator.IsAuthorizedAsync(context.User, current.Id, token).ConfigureAwait(false))
+                        // Bound the call so a slow or hung validator cannot stall delivery or expiry enforcement.
+                        // A timeout surfaces as TimeoutException (or a cancellation while the connection is
+                        // still live) and takes the fail-closed path below.
+                        using var validatorCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        validatorCts.CancelAfter(validatorTimeout);
+                        var authorized = await validator.IsAuthorizedAsync(context.User, current.Id, validatorCts.Token)
+                            .AsTask().WaitAsync(validatorTimeout, token).ConfigureAwait(false);
+                        if (!authorized)
                             reason = AuthorizationRevokedDescription;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -309,7 +339,7 @@ internal static class SessionWebSocketHandler
 
         try
         {
-            if (await RevokedAsync(forceRecheck: false).ConfigureAwait(false))
+            if (await RevokedAsync().ConfigureAwait(false))
                 return;
 
             // Initial cursor replay: send all committed events > cursor
@@ -324,7 +354,7 @@ internal static class SessionWebSocketHandler
                     lastSentSequence = Math.Max(lastSentSequence, record.Sequence);
                     continue;
                 }
-                if (await RevokedAsync(forceRecheck: false).ConfigureAwait(false))
+                if (await RevokedAsync().ConfigureAwait(false))
                     return;
                 var sent = await SendRecordAsync(webSocket, record, isUuid, sessionUuid, token).ConfigureAwait(false);
                 if (!sent)
@@ -342,7 +372,7 @@ internal static class SessionWebSocketHandler
 
             while (webSocket.State == WebSocketState.Open && !token.IsCancellationRequested)
             {
-                if (await RevokedAsync(forceRecheck: false).ConfigureAwait(false))
+                if (await RevokedAsync().ConfigureAwait(false))
                     return;
 
                 pendingReceive ??= webSocket.ReceiveAsync(new ArraySegment<byte>(incomingBuffer), token);
@@ -378,7 +408,7 @@ internal static class SessionWebSocketHandler
                         lastSentSequence = Math.Max(lastSentSequence, record.Sequence);
                         continue;
                     }
-                    if (await RevokedAsync(forceRecheck: false).ConfigureAwait(false))
+                    if (await RevokedAsync().ConfigureAwait(false))
                         return;
                     var sent = await SendRecordAsync(webSocket, record, isUuid, sessionUuid, token).ConfigureAwait(false);
                     if (!sent)
