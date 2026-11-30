@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using Minio;
 using Xunit;
 
@@ -6,6 +7,41 @@ namespace OpenConnect.Storage.Minio.Tests;
 
 public sealed class MinioDocumentWriterSdkTests
 {
+    [Fact]
+    public async Task EncryptedAttachmentUsesScopedUniqueObjectAndVerifiesExactVersion()
+    {
+        using var handler = new S3Handler();
+        using var http = new HttpClient(handler);
+        using var client = new MinioClient().WithEndpoint("localhost:9000")
+            .WithCredentials("fixture-access", "fixture-secret").WithRegion("us-east-1").WithHttpClient(http).Build();
+        var storage = new MinioEncryptedAttachmentStore(client, "private-bucket");
+        const string tenant = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string attachment = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var app = Guid.NewGuid().ToString("D");
+        var data = new byte[] { 1, 2, 3 };
+        var digest = Convert.ToHexString(SHA256.HashData(data));
+        var saved = await storage.WriteAsync(tenant, app, attachment, data, digest);
+        Assert.Equal("version-1", saved.VersionId);
+        Assert.Equal(data, await storage.ReadAsync(tenant, app, attachment, saved.ObjectKey, saved.VersionId, digest, data.Length));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.ReadAsync(tenant, Guid.NewGuid().ToString("D"), attachment, saved.ObjectKey, saved.VersionId, digest, data.Length));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.WriteAsync(tenant, app, attachment, data, new string('0', 64)));
+        var next = await storage.WriteAsync(tenant, app, attachment, data, digest);
+        Assert.NotEqual(saved.ObjectKey, next.ObjectKey);
+    }
+
+    [Fact]
+    public async Task EncryptedAttachmentRejectsTamperedStorageReadback()
+    {
+        using var handler = new S3Handler { TamperRead = true };
+        using var http = new HttpClient(handler);
+        using var client = new MinioClient().WithEndpoint("localhost:9000")
+            .WithCredentials("fixture-access", "fixture-secret").WithRegion("us-east-1").WithHttpClient(http).Build();
+        var storage = new MinioEncryptedAttachmentStore(client, "private-bucket");
+        var data = new byte[] { 1, 2, 3 };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.WriteAsync("01ARZ3NDEKTSV4RRFFQ69G5FAV", Guid.NewGuid().ToString("D"),
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW", data, Convert.ToHexString(SHA256.HashData(data))));
+    }
+
     [Fact]
     public async Task UsesSdkToWriteAndReadBackAnExactVersion()
     {
