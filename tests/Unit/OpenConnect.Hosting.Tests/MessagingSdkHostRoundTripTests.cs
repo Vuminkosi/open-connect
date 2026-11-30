@@ -48,6 +48,17 @@ public sealed class MessagingSdkHostRoundTripTests
         Assert.Equal(0, host.AttachmentStore.Count);
     }
 
+    [Fact]
+    public async Task CompletionCanReadConfiguredAttachmentWhenServerDefaultIsSmaller()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(maxAttachmentBytes: 4096, maxServerBodyBytes: 1024);
+        using var http = host.CreateAuthenticatedHttpClient(new TenantId(Ulid.NewUlid()), new PrincipalId(Ulid.NewUlid()), null);
+        var payload = new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String(new byte[2048]));
+        var response = await http.PostAsJsonAsync("openconnect/v1/messaging/attachments/complete", payload, WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+    }
+
     private sealed class StreamingJsonContent(string value) : HttpContent
     {
         protected override bool TryComputeLength(out long length) { length = 0; return false; }
@@ -865,7 +876,8 @@ public sealed class MessagingSdkHostRoundTripTests
             TimeSpan? deviceValidationInterval = null,
             bool useAuthenticatedApplicationId = false,
             long? maxRequestBodyBytes = null,
-            long? maxAttachmentBytes = null)
+            long? maxAttachmentBytes = null,
+            long? maxServerBodyBytes = null)
         {
             var authorizer = new TestAuthorizer();
             var recipientResolver = new TestRecipientResolver();
@@ -881,7 +893,11 @@ public sealed class MessagingSdkHostRoundTripTests
             var tokenIssuer = new TestMobileTokenIssuer();
 
             var builder = WebApplication.CreateBuilder();
-            builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+            builder.WebHost.ConfigureKestrel(k =>
+            {
+                k.Listen(IPAddress.Loopback, 0);
+                if (maxServerBodyBytes is { } serverLimit) k.Limits.MaxRequestBodySize = serverLimit;
+            });
             builder.Services.AddAuthentication(FixtureScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestBearerAuthHandler>(FixtureScheme, _ => { });
             builder.Services.AddAuthorization();

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -687,6 +688,9 @@ internal static class MessagingEndpoints
         {
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment size configuration is invalid.");
         }
+        var serverLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (serverLimit is { IsReadOnly: false, MaxRequestBodySize: { } currentLimit } && currentLimit < maxBodyBytes)
+            serverLimit.MaxRequestBodySize = maxBodyBytes;
         var (ok, request, readError) = await TryReadJsonAsync<CompleteAttachmentRequest>(context, allowEmpty: false, cancellationToken,
             maxBodyBytes).ConfigureAwait(false);
         if (!ok)
