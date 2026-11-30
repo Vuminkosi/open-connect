@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -12,6 +13,27 @@ namespace OpenConnect.Docs.Tests;
 
 public sealed class CloudIdentityTests
 {
+    [Fact]
+    public void GoogleStepUpRequiresSameSubjectRecentTimeAndMfa()
+    {
+        var now = DateTimeOffset.UtcNow;
+        ClaimsPrincipal Principal(string subject, DateTimeOffset at, string method) => new(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, subject),
+            new Claim("auth_time", at.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new Claim("amr", method),
+            new Claim(CloudIdentity.IssuerClaim, CloudIdentity.GoogleIssuer, ClaimValueTypes.String, "OpenConnect.Cloud")
+        ], "oidc"));
+        var valid = Principal("subject", now, "mfa");
+        Assert.True(CloudGoogleStepUp.Valid(valid, "subject", now));
+        Assert.False(CloudGoogleStepUp.Valid(valid, "another-subject", now));
+        Assert.False(CloudGoogleStepUp.Valid(Principal("subject", now.AddMinutes(-6), "mfa"), "subject", now));
+        Assert.False(CloudGoogleStepUp.Valid(Principal("subject", now.AddMinutes(1), "mfa"), "subject", now));
+        Assert.False(CloudGoogleStepUp.Valid(Principal("subject", now, "pwd"), "subject", now));
+        Assert.False(CloudGoogleStepUp.Valid(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "subject")], "oidc")), "subject", now));
+        Assert.NotNull(CloudGoogleStepUp.Create(valid, "/cloud/organizations"));
+        Assert.Null(CloudGoogleStepUp.Create(new ClaimsPrincipal(new ClaimsIdentity()), "/cloud"));
+    }
+
     [Fact]
     public void ProviderSuppliedIssuerMarkerCannotOverrideLegacyIssuer()
     {
@@ -69,6 +91,29 @@ public sealed class CloudIdentityTests
 
         Assert.Equal(new CloudSubject(CloudIdentity.GoogleIssuer, "user"), CloudSubjectResolver.FromPrincipal(principal, "https://other.example"));
         Assert.Single(principal.FindAll(CloudIdentity.IssuerClaim));
+
+        var stepUpProperties = new AuthenticationProperties();
+        stepUpProperties.Items[CloudGoogleStepUp.SubjectKey] = "user";
+        var missingEvidence = new TokenValidatedContext(new DefaultHttpContext(),
+            new AuthenticationScheme(CloudIdentity.GoogleScheme, null, typeof(OpenIdConnectHandler)), options,
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], "oidc")), stepUpProperties);
+        await options.Events.OnTokenValidated(missingEvidence);
+        Assert.NotNull(missingEvidence.Result?.Failure);
+        var withEvidence = new TokenValidatedContext(new DefaultHttpContext(),
+            new AuthenticationScheme(CloudIdentity.GoogleScheme, null, typeof(OpenIdConnectHandler)), options,
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user"),
+                new Claim("auth_time", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString()), new Claim("amr", "mfa")], "oidc")), stepUpProperties);
+        await options.Events.OnTokenValidated(withEvidence);
+        Assert.Null(withEvidence.Result?.Failure);
+        Assert.True(CloudIdentity.IsGoogle(withEvidence.Principal!));
+        var redirect = new RedirectContext(new DefaultHttpContext(),
+            new AuthenticationScheme(CloudIdentity.GoogleScheme, null, typeof(OpenIdConnectHandler)), options, stepUpProperties)
+        { ProtocolMessage = new OpenIdConnectMessage() };
+        await options.Events.OnRedirectToIdentityProvider(redirect);
+        Assert.Equal("login", redirect.ProtocolMessage.Prompt);
+        Assert.Equal("0", redirect.ProtocolMessage.GetParameter("max_age"));
+        Assert.Contains("auth_time", redirect.ProtocolMessage.GetParameter("claims"));
+        Assert.Contains("amr", redirect.ProtocolMessage.GetParameter("claims"));
     }
 
     [Fact]

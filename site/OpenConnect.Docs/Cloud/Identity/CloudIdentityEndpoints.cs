@@ -36,6 +36,14 @@ public static class CloudIdentityEndpoints
             if (scheme is null) return Results.NotFound();
             return Results.Challenge(new AuthenticationProperties { RedirectUri = CloudReturnUrl(returnUrl) }, [scheme]);
         });
+        app.MapPost("/cloud/step-up/google", async (HttpContext context, IAntiforgery antiforgery, string? returnUrl) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (!googleEnabled) return Results.NotFound();
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            var properties = CloudGoogleStepUp.Create(context.User, returnUrl);
+            return properties is null ? Results.Forbid() : Results.Challenge(properties, [CloudIdentity.GoogleScheme]);
+        }).RequireAuthorization();
         app.MapPost("/cloud/sign-out", async (HttpContext context, IAntiforgery antiforgery) =>
         {
             try
