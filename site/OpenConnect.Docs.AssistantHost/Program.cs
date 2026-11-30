@@ -97,6 +97,7 @@ if (isDevelopment)
     builder.Services.AddSingleton<INativeAgentSessionStore, LocalNativeSessionStore>();
     builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
     builder.Services.AddSingleton<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
+    builder.Services.AddSingleton<IDocumentationTaskChatProvider, DevelopmentTaskChatProvider>();
     builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(model, new ApiKeyCredential(apiKey),
         new OpenAIClientOptions { Endpoint = modelEndpoint }).AsIChatClient());
     builder.Services.AddOpenConnectLiveUIHostExecution();

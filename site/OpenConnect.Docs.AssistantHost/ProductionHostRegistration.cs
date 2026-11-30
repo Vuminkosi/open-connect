@@ -195,6 +195,7 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
+        builder.Services.AddSingleton<IDocumentationTaskChatProvider, UnavailableProductionTaskChatProvider>();
         builder.Services.AddSingleton<IChatClient>(services => new ChatClient(
             reasoningConfig.ModelId,
             new ApiKeyCredential(reasoningConfig.ApiKey),
