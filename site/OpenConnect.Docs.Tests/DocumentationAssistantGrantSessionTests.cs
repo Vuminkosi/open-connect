@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Net;
 using Microsoft.AspNetCore.Components.Authorization;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Docs.Services;
@@ -87,6 +88,37 @@ public sealed class DocumentationAssistantGrantSessionTests
             (subject, tenant, app, cancellation) => Task.FromResult(new CloudApplicationGrantIssueResult("succeeded", "expired", DateTimeOffset.UtcNow.AddMinutes(-1))));
         await session.SelectAsync(Guid.NewGuid(), Guid.NewGuid());
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => session.GetTokenAsync());
+    }
+
+    [Fact]
+    public async Task GatewayHandlerLimitsCredentialToSelectedHttpsOriginAndApiPath()
+    {
+        var authentication = new TestAuthentication("first");
+        using var session = new DocumentationAssistantGrantSession(authentication, "https://issuer.example/", TimeProvider.System,
+            (subject, tenant, app, cancellation) => Task.FromResult(new CloudApplicationGrantIssueResult("succeeded", "grant", DateTimeOffset.UtcNow.AddMinutes(2))));
+        await session.SelectAsync(Guid.NewGuid(), Guid.NewGuid());
+        var transport = new CaptureHandler();
+        using var handler = new DocumentationAssistantAuthorizationHandler(session, new Uri("https://gateway.example/openconnect/v1/")) { InnerHandler = transport };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://gateway.example/openconnect/v1/") };
+        using var success = await client.GetAsync("sessions");
+        Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+        Assert.Equal("grant", transport.Bearer);
+        foreach (var target in new[] { "https://other.example/openconnect/v1/sessions", "http://gateway.example/openconnect/v1/sessions",
+            "https://gateway.example/openconnect/v10/sessions", "https://gateway.example/openconnect/v1/%2fadmin" })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync(target));
+        Assert.Equal(1, transport.Calls);
+    }
+
+    private sealed class CaptureHandler : HttpMessageHandler
+    {
+        internal int Calls { get; private set; }
+        internal string? Bearer { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Bearer = request.Headers.Authorization?.Parameter;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
     }
 
     private sealed class TestAuthentication(string? subject) : AuthenticationStateProvider
