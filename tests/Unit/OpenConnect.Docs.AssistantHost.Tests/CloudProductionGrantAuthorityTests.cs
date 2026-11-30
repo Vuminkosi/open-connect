@@ -3,11 +3,18 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
+using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Messaging;
 using OpenConnect.Privacy;
 using Xunit;
 
@@ -15,6 +22,45 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class CloudProductionGrantAuthorityTests
 {
+    [Fact]
+    public async Task MobileIssuerUsesVerifiedDeviceAndDoesNotExtendRefreshFamily()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var dbOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options;
+        await using var db = new OpenConnectDbContext(dbOptions);
+        await db.Database.EnsureCreatedAsync();
+        var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var app = Guid.NewGuid().ToString("D");
+        var now = DateTimeOffset.UtcNow;
+        var record = new DeviceRecord(tenant, app, principal, device, DevicePlatform.Android, "phone", "key", "fingerprint", DeviceStatus.Verified, now, now);
+        await store.UpsertDeviceAsync(record);
+        var exchange = new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", new InMemoryIdentityRevocationStore());
+        var accessExpiry = DateTimeOffset.FromUnixTimeSeconds(now.AddMinutes(4).ToUnixTimeSeconds());
+        using var http = Client(request => request.RequestUri!.AbsolutePath.EndsWith("/device-grants", StringComparison.Ordinal)
+            ? Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { token = exchange.IssueToken(cloud, app, principal, "messaging.device", accessExpiry, device.Value.ToString()), expiresAt = accessExpiry }))
+            : Json(HttpStatusCode.OK, "{\"authorized\":true}"));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, new ProductionDeviceStateReader(store));
+        var issuer = new ProductionMobileTokenIssuer(new CloudDeviceGrantClient(http, exchange, authority, TimeProvider.System), store,
+            Options.Create(new MessagingHostingOptions { Audience = "mobile" }), TimeProvider.System);
+        var first = await issuer.IssueAsync(tenant, app, principal, device, "issuer", "subject", "mobile");
+        Assert.Equal(43, first.RefreshToken.Length);
+        Assert.Equal(43, first.FamilyId.Length);
+        var grant = new RefreshGrantRecord(tenant, app, first.RefreshGrantId, first.FamilyId, device, principal,
+            "issuer", "subject", "mobile", "hash", RefreshGrantStatus.Active, now, first.RefreshTokenExpiresAt);
+        var second = await issuer.RotateAsync(grant);
+        Assert.Equal(first.FamilyId, second.FamilyId);
+        Assert.Equal(first.RefreshTokenExpiresAt, second.RefreshTokenExpiresAt);
+        Assert.NotEqual(first.RefreshToken, second.RefreshToken);
+        await store.UpsertDeviceAsync(record with { Status = DeviceStatus.Revoked, RevokedAt = now });
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await issuer.RotateAsync(grant));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await issuer.IssueAsync(tenant, app, principal, device, "issuer", "subject", "wrong-audience"));
+    }
+
     [Fact]
     public async Task DeviceGrantClientChecksSignedScopeIdentityAndCurrentDevice()
     {
