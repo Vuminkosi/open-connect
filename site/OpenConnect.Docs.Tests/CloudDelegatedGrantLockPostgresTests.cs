@@ -50,6 +50,8 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         var delegatedIssuer = new CloudDelegatedCredentialIssuer(factory, authority, delegatedAuthority, TimeProvider.System);
         var check = new CloudApplicationGrantCheck(tenant.Id, app.Id, grant.PrincipalId, grant.TokenId, grant.Scope, null, grant.ExpiresAtUnix);
         Assert.True(await authority.IsStepUpAuthorizedAsync(check, default));
+        var deviceId = Ulid.NewUlid().ToString();
+        Assert.Equal("succeeded", (await issuer.IssueDeviceAsync(tenant.Id, app.Id, grant.PrincipalId, deviceId, default)).Status);
         var request = new CloudDelegatedCredentialRequest(check, credential.DelegatedTaskId!);
         var issued = await delegatedIssuer.IssueAsync(request, default);
         Assert.Equal("succeeded", issued.Status);

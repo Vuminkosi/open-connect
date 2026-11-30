@@ -56,6 +56,16 @@ public sealed class CloudApplicationGrantIssuerTests
         var principal = wire.GetProperty("PrincipalId").GetString();
         Assert.Equal(principal, Verify(second.Token!, key).GetProperty("PrincipalId").GetString());
         Assert.NotEqual(principal, Verify(other.Token!, key).GetProperty("PrincipalId").GetString());
+        var deviceId = OpenConnect.Abstractions.Ulid.NewUlid().ToString();
+        var deviceGrant = await issuer.IssueDeviceAsync(tenant, application, principal!, deviceId, default);
+        Assert.Equal("succeeded", deviceGrant.Status);
+        Assert.True(deviceGrant.ExpiresAtUtc > clock.Now && deviceGrant.ExpiresAtUtc <= clock.Now.AddMinutes(5));
+        var deviceWire = Verify(deviceGrant.Token!, key);
+        Assert.Equal("messaging.device", deviceWire.GetProperty("Scope").GetString());
+        Assert.Equal(deviceId, deviceWire.GetProperty("DeviceId").GetString());
+        Assert.Equal(principal, deviceWire.GetProperty("PrincipalId").GetString());
+        Assert.Equal("not_found", (await issuer.IssueDeviceAsync(tenant, otherApplication, principal!, deviceId, default)).Status);
+        Assert.Equal("invalid_request", (await issuer.IssueDeviceAsync(tenant, application, principal!, "invalid", default)).Status);
         await using (var evidence = new CloudControlPlaneDbContext(options))
         {
             var firstId = wire.GetProperty("Tid").GetString();
@@ -64,6 +74,8 @@ public sealed class CloudApplicationGrantIssuerTests
             Assert.Null((await evidence.ApplicationGrants.SingleAsync(x => x.TokenId == secondId)).StrongAuthenticatedAtUnix);
         }
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
+        Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
+            deviceWire.GetProperty("Tid").GetString()!, "messaging.device", deviceId, deviceWire.GetProperty("Exp").GetInt64()), default));
         Assert.True(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         Assert.Equal("not_found", (await issuer.IssueAsync(new CloudSubject(subject.Issuer, "other"), tenant, application, default)).Status);
@@ -76,11 +88,12 @@ public sealed class CloudApplicationGrantIssuerTests
             await update.SaveChangesAsync();
         }
         Assert.Equal("forbidden", (await issuer.IssueAsync(subject, tenant, application, default)).Status);
+        Assert.Equal("forbidden", (await issuer.IssueDeviceAsync(tenant, application, principal!, deviceId, default)).Status);
         Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         await using var verify = new CloudControlPlaneDbContext(options);
-        Assert.Equal(3, await verify.ApplicationGrants.CountAsync());
-        Assert.Equal(3, await verify.AuditEvents.CountAsync());
+        Assert.Equal(4, await verify.ApplicationGrants.CountAsync());
+        Assert.Equal(4, await verify.AuditEvents.CountAsync());
         Assert.DoesNotContain(await verify.AuditEvents.ToListAsync(), audit => audit.ResourceId == first.Token);
     }
 

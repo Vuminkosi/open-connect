@@ -16,6 +16,48 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
 {
     private const string Scope = "docs.assistant";
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan DeviceLifetime = TimeSpan.FromMinutes(5);
+
+    // The caller must first verify the approved enrollment and device proof on the
+    // application gateway. The cloud independently rechecks the identity binding.
+    internal async Task<CloudApplicationGrantIssueResult> IssueDeviceAsync(Guid tenantId, Guid applicationId,
+        string principalId, string deviceId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (tenantId == Guid.Empty || applicationId == Guid.Empty || !CanonicalId(principalId) || !CanonicalId(deviceId) || signingKey.Length < 32)
+            return new("invalid_request");
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var principal = await db.ApplicationPrincipals.AsNoTracking().SingleOrDefaultAsync(item => item.TenantId == tenantId &&
+            item.ApplicationId == applicationId && item.PrincipalId == principalId, cancellationToken);
+        if (principal is null || !await db.Applications.AsNoTracking().AnyAsync(app => app.TenantId == tenantId && app.Id == applicationId, cancellationToken))
+            return new("not_found");
+        var membership = await db.Memberships.AsNoTracking().SingleOrDefaultAsync(member => member.TenantId == tenantId &&
+            member.SubjectIssuer == principal.SubjectIssuer && member.SubjectId == principal.SubjectId, cancellationToken);
+        if (membership is null || membership.Role is not ("Owner" or "Administrator") || membership.Revision < 1) return new("forbidden");
+        var now = clock.GetUtcNow();
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(now.Add(DeviceLifetime).ToUnixTimeSeconds());
+        var tokenId = Ulid.NewUlid().ToString();
+        const string deviceScope = "messaging.device";
+        db.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenantId, ApplicationId = applicationId,
+            TokenId = tokenId, PrincipalId = principalId, SubjectIssuer = principal.SubjectIssuer, SubjectId = principal.SubjectId,
+            MembershipRevision = membership.Revision, Scope = deviceScope, DeviceId = deviceId, ExpiresAtUnix = expiry.ToUnixTimeSeconds() });
+        db.AuditEvents.Add(new CloudAuditEvent { Id = Guid.NewGuid(), TenantId = tenantId, SubjectIssuer = principal.SubjectIssuer,
+            SubjectId = principal.SubjectId, ActorRole = membership.Role, Action = "application.device_grant.issued",
+            ResourceId = applicationId.ToString("D"), Outcome = "succeeded", OccurredAt = now });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        var wire = new ApplicationGrantWire(tokenId, tenantId.ToString("D"), CloudTenantIdentity.ToHostTenantId(tenantId).Value.ToString(),
+            applicationId.ToString("D"), principalId, deviceId, deviceScope, expiry.ToUnixTimeSeconds());
+        return new("succeeded", ApplicationGrantToken.Sign(signingKey, wire), expiry);
+    }
+
+    private static bool CanonicalId(string? value)
+    {
+        if (value is not { Length: 26 }) return false;
+        try { var id = Ulid.Parse(value); return id != default && id.ToString() == value; }
+        catch (FormatException) { return false; }
+    }
 
     internal static CloudApplicationGrantIssuer FromFile(IDbContextFactory<CloudControlPlaneDbContext> factory, TimeProvider clock, string path)
     {
