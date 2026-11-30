@@ -31,8 +31,10 @@ public sealed class ProductionMessagingAuthorizerTests
         var id = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
         var participant = new ConversationParticipant(id, ParticipantKind.Human, principal, null, ParticipantRole.Member, ParticipantStatus.Active, 1, JoinedAt: now);
+        var peer = new PrincipalId(Ulid.NewUlid());
+        var peerParticipant = new ConversationParticipant(id, ParticipantKind.Human, peer, null, ParticipantRole.Member, ParticipantStatus.Active, 1, JoinedAt: now);
         await store.CreateConversationAsync(new ConversationRecord(tenant, app, id, ConversationSecurityProfile.Governed,
-            ConversationState.Active, 1, 1, 1, now, [participant]));
+            ConversationState.Active, 1, 1, 1, now, [participant, peerParticipant]));
         var actor = new MessagingActor(tenant, app, ParticipantKind.Human, principal, DeviceId: device);
         var context = new DefaultHttpContext();
         context.Request.Method = "GET";
@@ -48,6 +50,16 @@ public sealed class ProductionMessagingAuthorizerTests
         var exchange = new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations);
         var authorizer = new ProductionMessagingAuthorizer(new HttpContextAccessor { HttpContext = context }, authority, revocations, exchange, store, TimeProvider.System);
         Assert.True((await authorizer.AuthorizeAsync(actor, MessagingPermission.Receive, id)).Allowed);
+        var peerActor = actor with { PrincipalId = peer, DeviceId = null };
+        Assert.True((await authorizer.AuthorizeAsync(actor, MessagingPermission.Send, id, peerActor)).Allowed);
+        Assert.False((await authorizer.AuthorizeAsync(actor, MessagingPermission.Send, id, peerActor with { PrincipalId = new PrincipalId(Ulid.NewUlid()) })).Allowed);
+        Assert.True((await authorizer.AuthorizeAsync(actor, MessagingPermission.Send, target: actor)).Allowed);
+        Assert.False((await authorizer.AuthorizeAsync(actor, MessagingPermission.Send, target: peerActor)).Allowed);
+        await db.MessagingParticipants.Where(item => item.PrincipalId == peer.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(ParticipantStatus.Removed)));
+        Assert.False((await authorizer.AuthorizeAsync(actor, MessagingPermission.Send, id, peerActor)).Allowed);
+        await db.MessagingParticipants.Where(item => item.PrincipalId == peer.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(ParticipantStatus.Active)));
         var identity = (ClaimsIdentity)context.User.Identity!;
         identity.AddClaim(new Claim("application_id", app));
         Assert.False((await authorizer.AuthorizeAsync(actor, MessagingPermission.Receive, id)).Allowed);

@@ -45,6 +45,8 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
             if (conversationId is null)
             {
                 if (permission is not (MessagingPermission.Discover or MessagingPermission.Initiate or MessagingPermission.Send)) return Denied();
+                if (permission == MessagingPermission.Send && target is not null &&
+                    (target.Kind != ParticipantKind.Human || target.PrincipalId != principalId || target.AgentId is not null)) return Denied();
             }
             else
             {
@@ -54,6 +56,7 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
                 var member = conversation.Participants.SingleOrDefault(item => item.Kind == ParticipantKind.Human &&
                     item.PrincipalId == principalId && item.Status == ParticipantStatus.Active);
                 if (member is null || permission == MessagingPermission.Invite && member.Role != ParticipantRole.Owner) return Denied();
+                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(conversation, target)) return Denied();
                 membershipVersion = conversation.MembershipVersion;
             }
             if (expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, app, tokenId, deviceClaim) ||
@@ -65,6 +68,7 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
                     current.State != ConversationState.Active || current.MembershipVersion != membershipVersion ||
                     !current.Participants.Any(item => item.Kind == ParticipantKind.Human && item.PrincipalId == principalId &&
                         item.Status == ParticipantStatus.Active && (permission != MessagingPermission.Invite || item.Role == ParticipantRole.Owner))) return Denied();
+                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(current, target)) return Denied();
             }
             return expiry > clock.GetUtcNow() && !revocations.IsRevoked(cloudId, app, tokenId, deviceClaim)
                 ? new MessagingAuthorizationDecision(true) : Denied();
@@ -72,6 +76,10 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return Denied(); }
     }
+
+    private static bool IsActiveHumanTarget(ConversationRecord conversation, MessagingActor target) =>
+        target.Kind == ParticipantKind.Human && target.PrincipalId is { } principal && principal != default && target.AgentId is null &&
+        conversation.Participants.Any(item => item.Kind == ParticipantKind.Human && item.PrincipalId == principal && item.Status == ParticipantStatus.Active);
 
     private static bool Single(ClaimsPrincipal principal, string type, out string value)
     {
