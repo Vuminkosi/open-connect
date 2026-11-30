@@ -12,6 +12,14 @@ namespace OpenConnect.Docs.AssistantHost.Identity;
 // and validated Cloud server trust before this authority is registered.
 internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionStore sessions, TimeProvider clock) : IProductionGrantAuthority
 {
+    public async ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryOrigin(out var origin)) return false;
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/cloud/internal/v1/application-grants/ready"));
+        return await SendDecisionAsync(request, "ready", cancellationToken).ConfigureAwait(false);
+    }
+
     public async ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -41,16 +49,28 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
 
     private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken)
     {
-        if (client.BaseAddress is not { IsAbsoluteUri: true, Scheme: "https", AbsolutePath: "/" } origin ||
-            !string.IsNullOrEmpty(origin.UserInfo) || !string.IsNullOrEmpty(origin.Query) || !string.IsNullOrEmpty(origin.Fragment)) return false;
+        if (!TryOrigin(out var origin)) return false;
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/check"));
+        request.Content = JsonContent.Create(new { tenantId = grant.CloudTenantId, applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
+            principalId = grant.PrincipalId.Value.ToString(), tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
+            expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() });
+        var allowed = await SendDecisionAsync(request, "authorized", cancellationToken).ConfigureAwait(false);
+        return allowed && grant.ExpiresAtUtc > clock.GetUtcNow();
+    }
+
+    private bool TryOrigin(out Uri origin)
+    {
+        origin = client.BaseAddress!;
+        return origin is { IsAbsoluteUri: true, Scheme: "https", AbsolutePath: "/" } &&
+            string.IsNullOrEmpty(origin.UserInfo) && string.IsNullOrEmpty(origin.Query) && string.IsNullOrEmpty(origin.Fragment);
+    }
+
+    private async Task<bool> SendDecisionAsync(HttpRequestMessage request, string property, CancellationToken cancellationToken)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/check"));
-            request.Content = JsonContent.Create(new { tenantId = grant.CloudTenantId, applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
-                principalId = grant.PrincipalId.Value.ToString(), tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
-                expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() });
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 1024 ||
                 response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json") return false;
@@ -67,8 +87,7 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
             using var document = JsonDocument.Parse(bytes.AsMemory(0, length));
             if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
             var fields = document.RootElement.EnumerateObject().ToArray();
-            return fields.Length == 1 && fields[0].NameEquals("authorized") && fields[0].Value.ValueKind == JsonValueKind.True &&
-                grant.ExpiresAtUtc > clock.GetUtcNow();
+            return fields.Length == 1 && fields[0].NameEquals(property) && fields[0].Value.ValueKind == JsonValueKind.True;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception) { return false; }

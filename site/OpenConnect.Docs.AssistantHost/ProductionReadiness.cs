@@ -31,7 +31,7 @@ internal static class ProductionReadiness
         {
             if (provider.GetService<IIdentityRevocationStore>() is not ISharedIdentityRevocationStore)
                 return "identity_revocation_unavailable";
-            if (provider.GetService<IProductionGrantAuthority>() is null)
+            if (!await IsGrantAuthorityReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "grant_authority_unavailable";
             if (!HasEnrollmentServices(provider))
                 return "device_enrollment_unavailable";
@@ -49,6 +49,17 @@ internal static class ProductionReadiness
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception) { return "readiness_dependency_unavailable"; }
+    }
+
+    internal static async ValueTask<bool> IsGrantAuthorityReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return provider.GetService<IProductionGrantAuthority>() is { } authority &&
+                await authority.IsReadyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return false; }
     }
 
     internal static async ValueTask<bool> IsReasoningReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)

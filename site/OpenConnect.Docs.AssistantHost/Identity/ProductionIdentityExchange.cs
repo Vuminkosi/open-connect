@@ -37,6 +37,7 @@ internal interface ISharedIdentityRevocationStore : IIdentityRevocationStore;
 // tenant, application, principal, device, session, and route-specific scope binding.
 internal interface IProductionGrantAuthority
 {
+    ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken);
     ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken);
     ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken);
 }
@@ -255,8 +256,14 @@ internal sealed class ProductionAuthenticationHandler(
             return AuthenticateResult.Fail("Identity authority is unavailable.");
         }
 
-        var revocationAuthority = Context.RequestServices.GetService<IIdentityRevocationStore>();
-        var authority = Context.RequestServices.GetService<IProductionGrantAuthority>();
+        IIdentityRevocationStore? revocationAuthority;
+        IProductionGrantAuthority? authority;
+        try
+        {
+            revocationAuthority = Context.RequestServices.GetService<IIdentityRevocationStore>();
+            authority = Context.RequestServices.GetService<IProductionGrantAuthority>();
+        }
+        catch (Exception) { return AuthenticateResult.Fail("Identity authority is unavailable."); }
         if (revocationAuthority is not ISharedIdentityRevocationStore ||
             !exchange.UsesRevocationStore(revocationAuthority) || authority is null)
             return AuthenticateResult.Fail("Identity authority is unavailable.");

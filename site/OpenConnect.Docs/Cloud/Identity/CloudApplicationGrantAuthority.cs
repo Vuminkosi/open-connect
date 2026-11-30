@@ -10,6 +10,18 @@ public sealed record CloudApplicationGrantCheck(Guid TenantId, Guid ApplicationI
 // cannot authorize a removed member, a different application, or a revoked grant.
 public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudControlPlaneDbContext> factory, TimeProvider clock)
 {
+    public async Task<bool> IsReadyAsync(CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        if (!await db.Database.CanConnectAsync(cancellationToken) || !db.Database.GetMigrations().Any() ||
+            (await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any()) return false;
+        _ = await db.Applications.AsNoTracking().AnyAsync(cancellationToken);
+        _ = await db.Memberships.AsNoTracking().AnyAsync(cancellationToken);
+        _ = await db.ApplicationPrincipals.AsNoTracking().AnyAsync(cancellationToken);
+        _ = await db.ApplicationGrants.AsNoTracking().AnyAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> IsAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -13,9 +13,31 @@ public static class CloudApplicationGrantEndpoints
         MaxDepth = 4,
     };
 
-    public static void MapCloudApplicationGrantAuthority(this WebApplication app, CloudGatewayClientTrust trust, bool databaseConfigured) =>
+    public static void MapCloudApplicationGrantAuthority(this WebApplication app, CloudGatewayClientTrust trust, bool databaseConfigured)
+    {
         app.MapPost("/cloud/internal/v1/application-grants/check", (HttpContext context, CancellationToken cancellationToken) =>
             HandleAsync(context, trust, databaseConfigured, cancellationToken));
+        app.MapGet("/cloud/internal/v1/application-grants/ready", (HttpContext context, CancellationToken cancellationToken) =>
+            HandleReadinessAsync(context, trust, databaseConfigured, cancellationToken));
+    }
+
+    internal static async Task<IResult> HandleReadinessAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps || !trust.IsTrusted(context.Connection.ClientCertificate, DateTimeOffset.UtcNow)) return Results.Unauthorized();
+        if (!databaseConfigured) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            if (context.RequestServices.GetService<CloudApplicationGrantIssuer>() is null ||
+                !await context.RequestServices.GetRequiredService<CloudApplicationGrantAuthority>().IsReadyAsync(timeout.Token))
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return Results.Ok(new { ready = true });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+    }
 
     internal static async Task<IResult> HandleAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
     {

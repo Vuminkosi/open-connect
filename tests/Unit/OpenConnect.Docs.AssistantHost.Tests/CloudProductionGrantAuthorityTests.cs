@@ -14,6 +14,20 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class CloudProductionGrantAuthorityTests
 {
     [Fact]
+    public async Task ReadinessRequiresAcknowledgmentFromPrivateAuthority()
+    {
+        using var good = Client(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("/cloud/internal/v1/application-grants/ready", request.RequestUri!.AbsolutePath);
+            return Json(HttpStatusCode.OK, """{"ready":true}""");
+        });
+        Assert.True(await new CloudProductionGrantAuthority(good, new Sessions(), TimeProvider.System).IsReadyAsync(default));
+        using var bad = Client(_ => Json(HttpStatusCode.OK, """{"ready":true,"extra":1}"""));
+        Assert.False(await new CloudProductionGrantAuthority(bad, new Sessions(), TimeProvider.System).IsReadyAsync(default));
+    }
+
+    [Fact]
     public async Task ChecksPrivateCloudAuthorityOnlyForAllowedRoutes()
     {
         var grant = Grant();

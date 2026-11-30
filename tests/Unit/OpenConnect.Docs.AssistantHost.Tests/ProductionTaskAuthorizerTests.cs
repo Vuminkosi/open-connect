@@ -76,6 +76,7 @@ public sealed class ProductionTaskAuthorizerTests
 
     private sealed class Authority : IProductionGrantAuthority
     {
+        public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken) => ValueTask.FromResult(true);
         public bool Allowed { get; set; } = true;
         public Action? OnCheck { get; set; }
         public ScopedIdentityGrant? LastGrant { get; private set; }

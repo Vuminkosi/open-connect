@@ -74,6 +74,9 @@ public sealed class CloudApplicationGrantAuthorityTests
             var untrusted = Context(json);
             untrusted.Connection.ClientCertificate = null;
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(untrusted, trust, true, default)).StatusCode);
+            Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(untrusted, trust, true, default)).StatusCode);
+            Assert.Equal(503, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(Context(json), trust, false, default)).StatusCode);
+            Assert.Equal(503, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(Context(json), trust, true, default)).StatusCode);
             var duplicate = Context("{\"tenantId\":\"" + tenant + "\",\"TENANTID\":\"" + tenant + "\"}");
             Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(duplicate, trust, true, default)).StatusCode);
             var wrong = Context(JsonSerializer.Serialize(check with { ApplicationId = Guid.NewGuid() }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));

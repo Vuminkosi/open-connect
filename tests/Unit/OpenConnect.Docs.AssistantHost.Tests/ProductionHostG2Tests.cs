@@ -70,6 +70,27 @@ public sealed class ProductionHostG2Tests
             await ProductionReadiness.IsReasoningReadyAsync(provider, canceled.Token));
     }
 
+    [Fact]
+    public async Task ProductionReadiness_RequiresLiveGrantAuthorityProbe()
+    {
+        var authority = new ReadinessGrantAuthority();
+        using var services = new ServiceCollection().AddSingleton<IProductionGrantAuthority>(authority).BuildServiceProvider();
+        Assert.False(await ProductionReadiness.IsGrantAuthorityReadyAsync(services, default));
+        authority.Ready = true;
+        Assert.True(await ProductionReadiness.IsGrantAuthorityReadyAsync(services, default));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ProductionReadiness.IsGrantAuthorityReadyAsync(services, canceled.Token));
+    }
+
+    private sealed class ReadinessGrantAuthority : IProductionGrantAuthority
+    {
+        public bool Ready { get; set; }
+        public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken) { cancellationToken.ThrowIfCancellationRequested(); return ValueTask.FromResult(Ready); }
+        public ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, Microsoft.AspNetCore.Http.HttpContext context, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+        public ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+    }
+
     private sealed class ReasoningClient : IProductionReasoningClient
     {
         public bool Ready { get; set; }

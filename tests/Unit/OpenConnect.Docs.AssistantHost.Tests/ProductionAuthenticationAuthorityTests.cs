@@ -125,6 +125,7 @@ public sealed class ProductionAuthenticationAuthorityTests
 
     private sealed class GrantAuthority : IProductionGrantAuthority
     {
+        public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken) => ValueTask.FromResult(true);
         public bool Throw { get; set; }
         public Action? OnAuthorize { get; set; }
         public ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
