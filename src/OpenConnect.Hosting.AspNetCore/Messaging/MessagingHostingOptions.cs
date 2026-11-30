@@ -12,6 +12,9 @@ public sealed class MessagingHostingOptions
     /// <summary>Bind authenticated requests to their verified application claim instead of the fixed application identifier.</summary>
     public bool UseAuthenticatedApplicationId { get; set; }
 
+    /// <summary>Require current credential authorization throughout realtime sessions.</summary>
+    public bool RequireRealtimeCredentialValidation { get; set; }
+
     internal MessagingHostingOptions ForApplication(string applicationId)
     {
         var copy = (MessagingHostingOptions)MemberwiseClone();

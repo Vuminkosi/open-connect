@@ -1084,7 +1084,18 @@ internal static class MessagingEndpoints
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Credential-bound WebSocket tickets are not configured.");
         try
         {
-            var issued = ticketService is IMessagingBoundWebSocketTicketService bound
+            MessagingWebSocketTicket issued;
+            if (options.RequireRealtimeCredentialValidation)
+            {
+                var validator = context.RequestServices.GetService<IMessagingRealtimeCredentialValidator>();
+                if (validator is null || ticketService is not IMessagingAuthenticatedWebSocketTicketService authenticated)
+                    return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Realtime authorization is not configured.");
+                if (!await validator.IsAuthorizedAsync(context.User, cancellationToken).ConfigureAwait(false))
+                    return Forbidden(context, ErrorCodes.Unauthorized, "Realtime authorization is unavailable.");
+                issued = await authenticated.IssueAuthenticatedAsync(tenantId, options.ApplicationId, principalId, deviceId,
+                    origin, credentialExpiry, context.User, cancellationToken).ConfigureAwait(false);
+            }
+            else issued = ticketService is IMessagingBoundWebSocketTicketService bound
                 ? await bound.IssueBoundAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, credentialExpiry, cancellationToken).ConfigureAwait(false)
                 : await ticketService.IssueAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, cancellationToken).ConfigureAwait(false);
             return JsonResult(context, new MessagingWebSocketTicketResponse(issued.Ticket, issued.ExpiresAtUtc), StatusCodes.Status201Created);
@@ -1093,6 +1104,8 @@ internal static class MessagingEndpoints
         {
             return Problem(context, ex.StatusCode is >= 400 and <= 599 ? ex.StatusCode : 400, ex.ErrorCode, ex.Message);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Realtime authorization is unavailable."); }
     }
 
     private static async Task<IResult> HandleInitiateEnrollmentAsync(HttpContext context, CancellationToken cancellationToken)

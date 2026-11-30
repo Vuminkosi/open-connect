@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -108,7 +109,7 @@ public sealed class MessagingCursorCodec
 }
 
 /// <summary>In-memory single-use short-lived WebSocket ticket store with atomic consumption and expiry.</summary>
-public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWebSocketTicketService
+public sealed class InMemoryMessagingWebSocketTicketService : IMessagingAuthenticatedWebSocketTicketService
 {
     private readonly ConcurrentDictionary<string, MessagingWebSocketTicket> _tickets = new(StringComparer.Ordinal);
     private readonly IOptions<MessagingHostingOptions> _options;
@@ -135,6 +136,23 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWeb
     public ValueTask<MessagingWebSocketTicket> IssueBoundAsync(
         TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
         string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default)
+        => IssueCoreAsync(tenantId, applicationId, principalId, deviceId, allowedOrigin, credentialExpiresAtUtc, null, cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<MessagingWebSocketTicket> IssueAuthenticatedAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal principal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (principal.Identity?.IsAuthenticated != true)
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Credential is invalid.", 401);
+        return IssueCoreAsync(tenantId, applicationId, principalId, deviceId, allowedOrigin, credentialExpiresAtUtc,
+            new ClaimsPrincipal(principal.Identities.Select(identity => new ClaimsIdentity(identity))), cancellationToken);
+    }
+
+    private ValueTask<MessagingWebSocketTicket> IssueCoreAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal? principal, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
@@ -155,7 +173,7 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWeb
             principalId,
             deviceId,
             string.IsNullOrWhiteSpace(allowedOrigin) ? null : allowedOrigin.Trim(),
-            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc };
+            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc, AuthorizationPrincipal = principal };
 
         _tickets[token] = ticket;
         return ValueTask.FromResult(ticket);

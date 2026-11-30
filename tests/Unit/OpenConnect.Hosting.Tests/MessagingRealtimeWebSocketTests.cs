@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Net.WebSockets;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -11,6 +13,85 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 
 public sealed class MessagingRealtimeWebSocketTests
 {
+    [Fact]
+    public async Task AuthenticatedTicketRetainsSnapshotWithoutSerializingIdentity()
+    {
+        var service = new InMemoryMessagingWebSocketTicketService(Options.Create(new MessagingHostingOptions()));
+        var identity = new ClaimsIdentity([new Claim("token_id", "original")], "test");
+        var issued = await service.IssueAuthenticatedAsync(new TenantId(Ulid.NewUlid()), "app", new PrincipalId(Ulid.NewUlid()),
+            null, null, DateTimeOffset.UtcNow.AddMinutes(1), new ClaimsPrincipal(identity));
+        identity.AddClaim(new Claim("token_id", "later"));
+        var consumed = await service.TryConsumeAsync(issued.Ticket, null);
+        Assert.NotNull(consumed?.AuthorizationPrincipal);
+        Assert.Single(consumed.AuthorizationPrincipal.FindAll("token_id"));
+        Assert.DoesNotContain("original", JsonSerializer.Serialize(consumed));
+    }
+
+    [Fact]
+    public async Task RealtimeRequiringValidationRejectsTicketWithoutBoundIdentity()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(options => { options.Enabled = true; options.RequireRealtimeCredentialValidation = true; });
+        services.AddSingleton<IMessagingRealtimeCredentialValidator>(new MutableRealtimeValidator());
+        using var provider = services.BuildServiceProvider();
+        var tickets = provider.GetRequiredService<IMessagingWebSocketTicketService>();
+        var ticket = await tickets.IssueAsync(new TenantId(Ulid.NewUlid()), "openconnect", new PrincipalId(Ulid.NewUlid()), null, null);
+        var context = new DefaultHttpContext { RequestServices = provider };
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(new FakeWebSocketFeature());
+        context.Request.QueryString = new QueryString("?ticket=" + ticket.Ticket);
+        await MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RealtimeAuthorizationStopsDeliveryWhenGrantIsRevoked()
+    {
+        var options = new MessagingHostingOptions { RequireRealtimeCredentialValidation = true, WebSocketDeviceValidationInterval = TimeSpan.FromSeconds(5) };
+        var validator = new MutableRealtimeValidator();
+        using var provider = new ServiceCollection().AddSingleton<IMessagingRealtimeCredentialValidator>(validator).BuildServiceProvider();
+        var hub = new MessagingRealtimeHub(Options.Create(options));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var socket = new RecordingWebSocket();
+        var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim("token_id", "test")], "test"));
+        var pump = MessagingRealtimeWebSocketHandler.PumpConnectionAsync(socket, hub, tenant, principal, null, options,
+            TimeProvider.System, CancellationToken.None, provider.GetRequiredService<IServiceScopeFactory>(), DateTimeOffset.UtcNow.AddMinutes(1), claims);
+        var envelope = new MessagingEventEnvelope(1, "first", MessagingEventTypes.MessageCommitted, tenant, null, 1, "cursor", DateTimeOffset.UtcNow, "{}");
+        await hub.PublishToPrincipalAsync(tenant, principal, envelope);
+        await socket.FirstSend.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        validator.Allowed = false;
+        await hub.PublishToPrincipalAsync(tenant, principal, envelope with { EventId = "second" });
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, socket.SendCount);
+        Assert.Equal("authorization_unavailable", socket.CloseStatusDescription);
+    }
+
+    private sealed class MutableRealtimeValidator : IMessagingRealtimeCredentialValidator
+    {
+        public bool Allowed { get; set; } = true;
+        public ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default) => ValueTask.FromResult(Allowed);
+    }
+
+    private sealed class RecordingWebSocket : WebSocket
+    {
+        private WebSocketState _state = WebSocketState.Open;
+        private string? _reason;
+        public TaskCompletionSource<bool> FirstSend { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int SendCount { get; private set; }
+        public override WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => _reason;
+        public override WebSocketState State => _state;
+        public override string? SubProtocol => null;
+        public override void Abort() => _state = WebSocketState.Aborted;
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        { _reason = statusDescription; _state = WebSocketState.Closed; return Task.CompletedTask; }
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => CloseAsync(closeStatus, statusDescription, cancellationToken);
+        public override void Dispose() => _state = WebSocketState.Closed;
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+        { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); throw new InvalidOperationException(); }
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        { SendCount++; FirstSend.TrySetResult(true); return Task.CompletedTask; }
+    }
     [Fact]
     public async Task RealtimeHubSeparatesApplicationsForTheSamePrincipal()
     {
