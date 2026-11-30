@@ -21,6 +21,7 @@ using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Sessions;
+using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Hosting;
@@ -34,6 +35,47 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class ProductionHostG2Tests
 {
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
+
+    [Fact]
+    public void AttachmentTransportRequiresTlsAndASeparateScopedIdentity()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"oc-attachment-transport-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (pfx, password) = EnsureTestCertificate(directory);
+            using var certificate = X509CertificateLoader.LoadPkcs12FromFile(pfx, File.ReadAllText(password), X509KeyStorageFlags.Exportable);
+            using var key = certificate.GetRSAPrivateKey()!;
+            var certFile = Path.Combine(directory, "client.crt");
+            var keyFile = Path.Combine(directory, "client.key");
+            var caFile = Path.Combine(directory, "ca.crt");
+            File.WriteAllText(certFile, certificate.ExportCertificatePem());
+            File.WriteAllText(caFile, certificate.ExportCertificatePem());
+            File.WriteAllText(keyFile, key.ExportPkcs8PrivateKeyPem());
+            var config = new ConfigurationManager();
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certFile,
+                ["Workers:MutualTls:ClientKeyPath"] = keyFile, ["Workers:MutualTls:ServerCaPath"] = caFile,
+                ["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443",
+                ["OpenConnect:Storage:Minio:AccessKey"] = "document-access", ["OpenConnect:Storage:Minio:SecretKey"] = "document-secret",
+                ["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access",
+                ["OpenConnect:Messaging:Attachments:Minio:SecretKey"] = "attachment-secret",
+                ["OpenConnect:Messaging:Attachments:Bucket"] = "messaging-attachments"
+            });
+            using var tls = new SecurityWorkerMtlsTransport(config, "Workers:MutualTls");
+            using (var valid = new ProductionAttachmentTransport(config, tls)) Assert.NotNull(valid.Store);
+            config["OpenConnect:Storage:Minio:Endpoint"] = "http://worker-tls:9443";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+            config["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443";
+            config["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "document-access";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+            config["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access";
+            config["OpenConnect:Storage:Minio:ResultsBucket"] = "messaging-attachments";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+        }
+        finally { TryDeleteDirectory(directory); }
+    }
 
     [Fact]
     public void EnrollmentReadinessRequiresApplicationBindingAuthorizerAndCrypto()

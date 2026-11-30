@@ -38,6 +38,9 @@ OpenConnect.Bootstrap.NatsSecretConfiguration.Add(builder.Configuration,
 OpenConnect.Bootstrap.MinioSecretConfiguration.Add(builder.Configuration,
     Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_ACCESS_FILE"),
     Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_SECRET_FILE"));
+OpenConnect.Bootstrap.MinioSecretConfiguration.AddMessaging(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_MESSAGING_MINIO_ACCESS_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_MESSAGING_MINIO_SECRET_FILE"));
 OpenConnect.Bootstrap.WorkerSecretConfiguration.Add(builder.Configuration,
     Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_TOKEN_FILE"),
     Environment.GetEnvironmentVariable("OPENCONNECT_SCAN_TOKEN_FILE"),

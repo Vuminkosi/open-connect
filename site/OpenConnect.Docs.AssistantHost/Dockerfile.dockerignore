@@ -27,6 +27,8 @@
 !src/OpenConnect.Privacy/**
 !src/OpenConnect.Persistence.EFCore/
 !src/OpenConnect.Persistence.EFCore/**
+!src/OpenConnect.Storage.Minio/
+!src/OpenConnect.Storage.Minio/**
 !site/
 !site/OpenConnect.Docs/
 !site/OpenConnect.Docs/Services/

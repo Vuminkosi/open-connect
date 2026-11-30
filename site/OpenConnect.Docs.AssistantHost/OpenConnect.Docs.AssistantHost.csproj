@@ -22,6 +22,7 @@
     <ProjectReference Include="../../src/OpenConnect.LiveUI.Inference/OpenConnect.LiveUI.Inference.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Client/OpenConnect.Client.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Persistence.EFCore/OpenConnect.Persistence.EFCore.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Storage.Minio/OpenConnect.Storage.Minio.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../OpenConnect.Docs/Content/**/*.md" Link="Content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

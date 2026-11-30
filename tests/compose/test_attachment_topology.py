@@ -12,6 +12,11 @@ from tests.compose.test_beta_compose import ROOT, build_clean_subprocess_env, bu
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class AttachmentTopologyTests(unittest.TestCase):
+    def test_application_gateway_build_context_contains_attachment_storage_project(self) -> None:
+        dockerignore = (ROOT / "site/OpenConnect.Docs.AssistantHost/Dockerfile.dockerignore").read_text(encoding="utf-8")
+        self.assertIn("!src/OpenConnect.Storage.Minio/", dockerignore.splitlines())
+        self.assertIn("!src/OpenConnect.Storage.Minio/**", dockerignore.splitlines())
+
     def test_production_attachment_storage_uses_separate_credentials_and_ordered_initialization(self) -> None:
         with tempfile.TemporaryDirectory(prefix="oc-attachment-compose-") as directory:
             base = Path(directory)
