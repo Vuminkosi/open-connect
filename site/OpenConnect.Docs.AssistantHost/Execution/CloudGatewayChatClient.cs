@@ -57,12 +57,61 @@ internal sealed class CloudGatewayChatClient(
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // The cloud gateway holds output until its complete privacy inspection.
-        var response = await GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
-        foreach (var update in response.ToChatResponseUpdates())
+        ArgumentNullException.ThrowIfNull(messages);
+        cancellationToken.ThrowIfCancellationRequested();
+        var input = CreateInput(messages, options);
+        var now = clock.GetUtcNow();
+        var expiresAt = deadline < now.AddMinutes(5) ? deadline : now.AddMinutes(5);
+        if (expiresAt <= now) throw new OperationCanceledException("The execution deadline has elapsed.");
+        using var deadlineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadlineCancellation.CancelAfter(expiresAt - now);
+        var hasOutput = false;
+        await foreach (var item in cloud.StreamChatAsync(new CloudChatRequest(modelId, input, ExpiresAtUtc: expiresAt), deadlineCancellation.Token)
+            .WithCancellation(deadlineCancellation.Token).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return update;
+            switch (item.Kind)
+            {
+                case CloudChatStreamEventKind.Started:
+                    yield return new ChatResponseUpdate(ChatRole.Assistant, []) { ResponseId = item.RequestId, ModelId = item.ModelId };
+                    break;
+                case CloudChatStreamEventKind.Delta:
+                    if (!string.IsNullOrEmpty(item.Delta))
+                    {
+                        hasOutput = true;
+                        yield return new ChatResponseUpdate(ChatRole.Assistant, item.Delta) { ResponseId = item.RequestId, ModelId = item.ModelId };
+                    }
+                    break;
+                case CloudChatStreamEventKind.Completed:
+                    var contents = new List<AIContent>();
+                    if (item.ToolCalls is not null)
+                    {
+                        foreach (var call in item.ToolCalls)
+                        {
+                            var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Function.Arguments)
+                                ?? throw new InvalidDataException("Tool arguments are invalid.");
+                            contents.Add(new FunctionCallContent(call.Id, call.Function.Name, arguments));
+                            hasOutput = true;
+                        }
+                    }
+                    if (!hasOutput) throw new InvalidDataException("The inference response is empty.");
+                    if (item.Usage is { } usage)
+                        contents.Add(new UsageContent(new UsageDetails { InputTokenCount = usage.InputTokens, OutputTokenCount = usage.OutputTokens }));
+                    yield return new ChatResponseUpdate(ChatRole.Assistant, contents)
+                    {
+                        ResponseId = item.RequestId, ModelId = item.ModelId,
+                        FinishReason = item.FinishReason switch
+                        {
+                            "stop" => ChatFinishReason.Stop, "length" => ChatFinishReason.Length,
+                            "tool_calls" => ChatFinishReason.ToolCalls, null => null,
+                            _ => throw new InvalidDataException("The inference finish reason is invalid.")
+                        }
+                    };
+                    break;
+                case CloudChatStreamEventKind.Canceled:
+                    throw new OperationCanceledException("The inference stream was canceled.", deadlineCancellation.Token);
+                default:
+                    throw new InvalidOperationException("The inference stream is unavailable.");
+            }
         }
     }
 
