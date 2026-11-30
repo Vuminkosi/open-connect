@@ -805,6 +805,14 @@ class BetaComposeTopologyTests(unittest.TestCase):
         production = (ROOT / "infra/beta/worker-tls-production.conf").read_text(encoding="utf-8")
         self.assertEqual(standard, production.replace("/run/worker-tls/current/", "/run/worker-tls/"))
         self.assertIn("ssl_verify_client on;", production)
+        cloud_listener = production.split("listen 8447 ssl;", 1)[1].split("# MinIO object storage", 1)[0]
+        self.assertIn("ssl_verify_client on;", cloud_listener)
+        self.assertIn("resolver 127.0.0.11", cloud_listener)
+        self.assertIn("location = /cloud/v1/inference/chat", cloud_listener)
+        self.assertIn("limit_except POST { deny all; }", cloud_listener)
+        self.assertIn("location = /cloud/v1/health/ready", cloud_listener)
+        self.assertIn("limit_except GET { deny all; }", cloud_listener)
+        self.assertIn("location / { return 404; }", cloud_listener)
         for name, service in (("edge", edge), ("worker-tls", proxy)):
             self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
             mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
