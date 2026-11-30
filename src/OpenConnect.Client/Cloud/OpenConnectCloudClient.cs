@@ -91,18 +91,19 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
     public Task<CloudChatResponse> ChatAsync(CloudChatRequest request, CancellationToken cancellationToken = default)
     {
         ValidateChatRequest(request);
+        var requestId = ResolveRequestId(request.RequestId);
 
         var envelope = new
         {
             schemaVersion = "openconnect.cloud.inference/v1",
-            requestId = ResolveRequestId(request.RequestId),
+            requestId,
             capability = "inference.chat",
             expiresAt = FormatExpiresAt(request.ExpiresAtUtc),
             modelId = request.ModelId,
             input = request.Input,
         };
 
-        return SendChatPostAsync(envelope, cancellationToken);
+        return SendChatPostAsync(envelope, request, requestId, cancellationToken);
     }
 
     public async IAsyncEnumerable<CloudChatStreamEvent> StreamChatAsync(
@@ -152,6 +153,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             {
                 throw new InvalidDataException("Buffered inference response does not match the active request.");
             }
+            ValidateToolResponse(buffered, request, resolvedRequestId, finishReason);
             var traceId = string.IsNullOrWhiteSpace(buffered.TraceId) ? headerTraceId : buffered.TraceId;
             yield return new CloudChatStreamEvent(
                 "openconnect.cloud.inference.stream/v1",
@@ -187,10 +189,12 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                 CloudChatStreamEventKind.Completed,
                 Sequence: nextSeq,
                 Usage: buffered.Usage,
-                Mode: "buffered") { FinishReason = finishReason };
+                Mode: "buffered") { FinishReason = finishReason, ToolCalls = buffered.ToolCalls };
             yield break;
         }
 
+        if (request.Input.Tools is { Count: > 0 })
+            throw new InvalidDataException("Incremental tool-call responses are not supported.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
 
@@ -342,6 +346,26 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         if (request.Input.MaxTokens is < 1 or > 4_096)
         {
             throw new ArgumentOutOfRangeException(nameof(request), "MaxTokens must be between 1 and 4096.");
+        }
+
+        if (request.Input.ToolChoice is not null && request.Input.ToolChoice is not ("auto" or "none" or "required"))
+            throw new ArgumentException("Tool choice is invalid.", nameof(request));
+        if (request.Input.Tools is null)
+        {
+            if (request.Input.ToolChoice is not null) throw new ArgumentException("Tool choice requires tools.", nameof(request));
+            return;
+        }
+        if (request.Input.Tools.Count is < 1 or > 64) throw new ArgumentException("Between 1 and 64 tools are required.", nameof(request));
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in request.Input.Tools)
+        {
+            if (tool is null || tool.Type != "function" || tool.Function is null ||
+                string.IsNullOrEmpty(tool.Function.Name) || tool.Function.Name.Length > 64 ||
+                tool.Function.Name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) ||
+                !names.Add(tool.Function.Name) || tool.Function.Description?.Length > 8192 ||
+                tool.Function.Parameters.ValueKind != JsonValueKind.Object ||
+                !tool.Function.Parameters.TryGetProperty("type", out var kind) || kind.ValueKind != JsonValueKind.String || kind.GetString() != "object")
+                throw new ArgumentException("Tool definition is invalid.", nameof(request));
         }
     }
 
@@ -497,7 +521,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<CloudChatResponse> SendChatPostAsync(object payload, CancellationToken cancellationToken)
+    private async Task<CloudChatResponse> SendChatPostAsync(object payload, CloudChatRequest chatRequest, string requestId, CancellationToken cancellationToken)
     {
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         using var request = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
@@ -506,15 +530,64 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         var result = await ReadJsonAsync<CloudChatResponse>(response.Content, MaxStandardResponseBytes, cancellationToken).ConfigureAwait(false);
-        return result with { FinishReason = GetFinishReason(response) };
+        var finishReason = GetFinishReason(response);
+        ValidateToolResponse(result, chatRequest, requestId, finishReason);
+        return result with { FinishReason = finishReason };
     }
 
     private static string? GetFinishReason(HttpResponseMessage response)
     {
         if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values)) return null;
         var reasons = values.ToArray();
-        return reasons.Length == 1 && reasons[0] is "stop" or "length"
+        return reasons.Length == 1 && reasons[0] is "stop" or "length" or "tool_calls"
             ? reasons[0] : throw new InvalidDataException("Invalid inference finish reason.");
+    }
+
+    private static void ValidateToolResponse(CloudChatResponse response, CloudChatRequest request, string requestId, string? finishReason)
+    {
+        if (response.ToolCalls is null)
+        {
+            if (finishReason == "tool_calls") throw new InvalidDataException("Inference response has no tool calls.");
+            return;
+        }
+        var offeredTools = request.Input.Tools;
+        if (finishReason != "tool_calls" || offeredTools is null || request.Input.ToolChoice == "none" ||
+            response.SchemaVersion != "openconnect.cloud.inference.result/v1" || response.RequestId != requestId ||
+            response.ModelId != request.ModelId || response.ToolCalls.Count is < 1 or > 64)
+            throw new InvalidDataException("Inference response contains unexpected tool calls.");
+        var names = new HashSet<string>(offeredTools.Where(t => t?.Function?.Name is not null).Select(t => t.Function.Name), StringComparer.Ordinal);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var call in response.ToolCalls)
+        {
+            if (call is null || call.Type != "function" || call.Id is null || call.Id.Length is < 1 or > 256 ||
+                call.Id.Any(c => c < '!' || c > '~') || !ids.Add(call.Id) || call.Function is null ||
+                call.Function.Name is null || !names.Contains(call.Function.Name) || call.Function.Arguments is null ||
+                Encoding.UTF8.GetByteCount(call.Function.Arguments) > 32768)
+                throw new InvalidDataException("Inference response contains an invalid tool call.");
+            try
+            {
+                using var document = JsonDocument.Parse(call.Function.Arguments, new JsonDocumentOptions { MaxDepth = 16 });
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !HasUniqueJsonNames(document.RootElement))
+                    throw new InvalidDataException("Inference response contains invalid tool arguments.");
+            }
+            catch (JsonException exception) { throw new InvalidDataException("Inference response contains invalid tool arguments.", exception); }
+        }
+    }
+
+    private static bool HasUniqueJsonNames(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+                if (!names.Add(property.Name) || !HasUniqueJsonNames(property.Value)) return false;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (!HasUniqueJsonNames(item)) return false;
+        }
+        return true;
     }
 
     private async Task<T> SendPostAsync<T>(string relativePath, object payload, int maxResponseBytes, CancellationToken cancellationToken)
