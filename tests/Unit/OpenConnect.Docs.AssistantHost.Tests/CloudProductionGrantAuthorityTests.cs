@@ -16,6 +16,57 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class CloudProductionGrantAuthorityTests
 {
     [Fact]
+    public async Task DeviceGrantClientChecksSignedScopeIdentityAndCurrentDevice()
+    {
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new OpenConnect.Abstractions.Messaging.DeviceId(Ulid.NewUlid());
+        var app = Guid.NewGuid().ToString("D");
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(4).ToUnixTimeSeconds());
+        var exchange = new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", new InMemoryIdentityRevocationStore());
+        var token = exchange.IssueToken(cloud, app, principal, "messaging.device", expiry, device.Value.ToString());
+        var state = new DeviceState { Active = true };
+        var calls = 0;
+        using var http = Client(request =>
+        {
+            calls++;
+            if (request.RequestUri!.AbsolutePath.EndsWith("/device-grants", StringComparison.Ordinal))
+                return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { token, expiresAt = expiry }));
+            Assert.EndsWith("/check", request.RequestUri.AbsolutePath);
+            return Json(HttpStatusCode.OK, "{\"authorized\":true}");
+        });
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, state);
+        var client = new CloudDeviceGrantClient(http, exchange, authority, TimeProvider.System);
+        var issued = await client.IssueAsync(tenant, app, principal, device, default);
+        Assert.Equal(token, issued.Token);
+        Assert.Equal(expiry, issued.Expiry);
+        Assert.Equal(2, calls);
+        state.Active = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.IssueAsync(tenant, app, principal, device, default));
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task DeviceGrantClientRejectsDifferentPrincipalBeforeCloudAdmission()
+    {
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new OpenConnect.Abstractions.Messaging.DeviceId(Ulid.NewUlid());
+        var app = Guid.NewGuid().ToString("D");
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(4).ToUnixTimeSeconds());
+        var exchange = new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", new InMemoryIdentityRevocationStore());
+        var wrong = exchange.IssueToken(cloud, app, new PrincipalId(Ulid.NewUlid()), "messaging.device", expiry, device.Value.ToString());
+        var calls = 0;
+        using var http = Client(_ => { calls++; return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { token = wrong, expiresAt = expiry })); });
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, new DeviceState { Active = true });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new CloudDeviceGrantClient(http, exchange, authority, TimeProvider.System)
+            .IssueAsync(tenant, app, principal, device, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task MobileGrantRequiresActiveDeviceBeforeAndAfterCloudDecision()
     {
         var device = Ulid.NewUlid().ToString();

@@ -26,16 +26,23 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         cancellationToken.ThrowIfCancellationRequested();
         if (ValidDeviceGrant(grant))
         {
-            if (!IsMobileRoute(context.Request.Method, context.Request.Path) || devices is null ||
-                !await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false)) return false;
-            return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false) &&
-                await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false) && grant.ExpiresAtUtc > clock.GetUtcNow();
+            if (!IsMobileRoute(context.Request.Method, context.Request.Path)) return false;
+            return await IsDeviceGrantActiveAsync(grant, cancellationToken).ConfigureAwait(false);
         }
         if (!ValidGrant(grant)) return false;
         if (IsEnrollmentRoute(context.Request.Method, context.Request.Path))
             return await CheckCloudAsync(grant, cancellationToken, requireStepUp: true).ConfigureAwait(false);
         if (!IsAllowedRoute(context.Request.Method, context.Request.Path)) return false;
         return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async ValueTask<bool> IsDeviceGrantActiveAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValidDeviceGrant(grant) && devices is not null &&
+            await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false) &&
+            await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false) &&
+            await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false) && grant.ExpiresAtUtc > clock.GetUtcNow();
     }
 
     public async ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken)
