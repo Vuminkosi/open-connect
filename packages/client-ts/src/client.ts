@@ -299,7 +299,16 @@ export class OpenConnectClient {
       throw await this.toError(response, path);
     }
     if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      throw new OpenConnectError(
+        "invalid_request",
+        "Response body was not valid JSON.",
+        { status: response.status, retryable: false },
+      );
+    }
   }
 
   private async toError(response: Response, path?: string): Promise<OpenConnectError> {
