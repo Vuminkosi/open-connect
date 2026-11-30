@@ -35,7 +35,8 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
     private IRenderedComponent<CascadingValue<ComposerSession>> RenderComposer(
         ComposerSession session,
         bool enableContinuousVoice = false,
-        bool? voiceInputAvailable = true)
+        bool? voiceInputAvailable = true,
+        Func<string, CancellationToken, Task<string?>>? issueTicket = null)
     {
         JSInterop.SetupVoid("mudPopover.dispose").SetVoidResult();
         JSInterop.Setup<int>("mudpopoverHelper.countProviders").SetResult(1);
@@ -49,8 +50,78 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
                 builder.AddAttribute(2, nameof(MiniComposer.StartOpen), true);
                 builder.AddAttribute(3, nameof(MiniComposer.EnableContinuousVoice), enableContinuousVoice);
                 builder.AddAttribute(4, nameof(MiniComposer.VoiceInputAvailable), voiceInputAvailable);
+                builder.AddAttribute(5, nameof(MiniComposer.VoiceConnectionTicketAsync), issueTicket);
                 builder.CloseComponent();
             })));
+    }
+
+    [Fact]
+    public async Task ContinuousVoiceWaitsForAsynchronousTicket()
+    {
+        var session = CreateAttachedSession();
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cut = RenderComposer(session, enableContinuousVoice: true, issueTicket: (id, cancellation) =>
+        {
+            Assert.Equal(session.SessionId, id);
+            return pending.Task;
+        });
+        var click = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
+        Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
+        pending.SetResult("one-use-ticket");
+        await click;
+        var invocation = Assert.Single(JSInterop.Invocations, item => item.Identifier == "ocComposerVoice.startDuplex");
+        Assert.Contains("one-use-ticket", invocation.Arguments);
+    }
+
+    [Fact]
+    public void ContinuousVoiceDoesNotStartWhenTicketIssuanceIsDenied()
+    {
+        var cut = RenderComposer(CreateAttachedSession(), enableContinuousVoice: true,
+            issueTicket: (_, _) => Task.FromException<string?>(new UnauthorizedAccessException()));
+        cut.Find("button.oc-live-voice-toggle").Click();
+        Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
+        Assert.Contains("unavailable", cut.Markup, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DisposedComposerDoesNotStartVoiceAfterTicketArrives()
+    {
+        var session = CreateAttachedSession();
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ticketCancellation = CancellationToken.None;
+        var cut = RenderComposer(session, enableContinuousVoice: true, issueTicket: (_, cancellation) =>
+        {
+            ticketCancellation = cancellation;
+            return pending.Task;
+        });
+        var click = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
+        await cut.FindComponent<MiniComposer>().Instance.DisposeAsync();
+        Assert.True(ticketCancellation.IsCancellationRequested);
+        pending.SetResult("one-use-ticket");
+        await click;
+        Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
+    }
+
+    [Fact]
+    public async Task UserCanCancelPendingTicketBeforeVoiceStarts()
+    {
+        var session = CreateAttachedSession();
+        var cancelled = CancellationToken.None;
+        var cut = RenderComposer(session, enableContinuousVoice: true, issueTicket: async (_, cancellation) =>
+        {
+            cancelled = cancellation;
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+            return "unused";
+        });
+        var start = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
+        await cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        await start;
+        Assert.True(cancelled.IsCancellationRequested);
+        Assert.False(session.IsContinuousVoiceActive);
+        Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
     }
 
     [Fact]

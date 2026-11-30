@@ -76,6 +76,32 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     /// <summary>Optionally issues a single-use voice connection ticket for the current session.</summary>
     [Parameter] public Func<string, string?>? VoiceConnectionTicket { get; set; }
 
+    /// <summary>Optionally issues a single-use voice ticket asynchronously for the current session.</summary>
+    [Parameter] public Func<string, CancellationToken, Task<string?>>? VoiceConnectionTicketAsync { get; set; }
+
+    private bool _voiceTicketPending;
+    private bool _voiceTicketCancelled;
+    private CancellationTokenSource? _voiceTicketCts;
+
+    private void CancelPendingVoiceTicket()
+    {
+        _voiceTicketCancelled = true;
+        try { _voiceTicketCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task<string?> GetVoiceConnectionTicketAsync(string sessionId)
+    {
+        if (VoiceConnectionTicketAsync is null) return VoiceConnectionTicket?.Invoke(sessionId);
+        _voiceTicketCancelled = false;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        _voiceTicketCts = cancellation;
+        string? ticket;
+        try { ticket = await VoiceConnectionTicketAsync(sessionId, cancellation.Token).WaitAsync(cancellation.Token).ConfigureAwait(false); }
+        finally { _voiceTicketCts = null; }
+        return !string.IsNullOrWhiteSpace(ticket) ? ticket : throw new InvalidOperationException("Voice connection authorization is unavailable.");
+    }
+
     /// <summary>Optional host-provided voice input availability; null preserves the host's existing behavior.</summary>
     [Parameter] public bool? VoiceInputAvailable { get; set; }
 
@@ -1302,6 +1328,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task ToggleContinuousVoiceAsync()
     {
+        if (_voiceTicketPending) { CancelPendingVoiceTicket(); return; }
         if (VoiceInputBlocked)
             return;
 
@@ -1339,7 +1366,12 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
                 await WaitForConnectionAsync(Session, Session.SessionId!, CancellationToken.None).ConfigureAwait(false);
 
             _dotNetRef ??= DotNetObjectReference.Create(this);
-            var ticket = VoiceConnectionTicket?.Invoke(Session.SessionId!);
+            _voiceTicketPending = true;
+            string? ticket;
+            try { ticket = await GetVoiceConnectionTicketAsync(Session.SessionId!).ConfigureAwait(false); }
+            finally { _voiceTicketPending = false; }
+            if (_voiceTicketCancelled) { _voiceTicketCancelled = false; Session.StopContinuousVoiceSession(); return; }
+            if (_disposed || !Session.IsContinuousVoiceActive || Session.SpeechEpoch != epoch || VoiceInputBlocked) return;
             await JS.InvokeVoidAsync(
                 "ocComposerVoice.startDuplex",
                 _dotNetRef,
@@ -1361,7 +1393,15 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
             _micOn = true;
             await InvokeAsync(StateHasChanged).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TimeoutException)
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (OperationCanceledException) when (_voiceTicketCancelled)
+        {
+            _voiceTicketCancelled = false;
+            _micOn = false;
+            Session.StopContinuousVoiceSession();
+            await InvokeAsync(StateHasChanged).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
         {
             _duplexVoiceActive = false;
             _duplexMuted = false;
@@ -1445,6 +1485,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task ToggleVoiceAsync()
     {
+        if (_voiceTicketPending) { CancelPendingVoiceTicket(); return; }
         if (EnableContinuousVoice)
         {
             await ToggleContinuousVoiceAsync().ConfigureAwait(false);
@@ -1487,7 +1528,12 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         {
             if (Client is IRealtimeOpenConnectClient)
                 await WaitForConnectionAsync(Session, Session.SessionId!, CancellationToken.None).ConfigureAwait(false);
-            var ticket = VoiceConnectionTicket?.Invoke(Session.SessionId!);
+            _voiceTicketPending = true;
+            string? ticket;
+            try { ticket = await GetVoiceConnectionTicketAsync(Session.SessionId!).ConfigureAwait(false); }
+            finally { _voiceTicketPending = false; }
+            if (_voiceTicketCancelled) { _voiceTicketCancelled = false; _micOn = false; Session.CancelLiveListening(); return; }
+            if (_disposed || !_micOn || Session.SpeechEpoch != epoch || VoiceInputBlocked) return;
             await JS.InvokeVoidAsync("ocComposerVoice.start", _dotNetRef, Session.SessionId, epoch, VoiceEndpoint, ticket, Session.ConnectionId).ConfigureAwait(false);
             if (!_micOn || VoiceInputBlocked)
             {
@@ -1496,7 +1542,14 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
             }
             _voiceActive = _micOn && Session.MicrophoneState == ComposerMicrophoneState.ListeningLive;
         }
-        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TimeoutException)
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (OperationCanceledException) when (_voiceTicketCancelled)
+        {
+            _voiceTicketCancelled = false;
+            _micOn = false;
+            Session.CancelLiveListening();
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
         {
             _voiceActive = false;
             _micOn = false;
@@ -1720,6 +1773,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
             _sendCts?.Cancel();
             _speechCts?.Cancel();
             _planningAckCts?.Cancel();
+            _voiceTicketCts?.Cancel();
         }
         catch (ObjectDisposedException) { }
 
