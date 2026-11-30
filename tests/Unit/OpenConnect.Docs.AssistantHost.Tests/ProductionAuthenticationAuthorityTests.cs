@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using Xunit;
 
@@ -10,6 +11,24 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class ProductionAuthenticationAuthorityTests
 {
+    [Fact]
+    public void CloudIssuedWireFormatIsAcceptedByApplicationIdentityExchange()
+    {
+        const string signingKey = "a-unique-signing-key-at-least-32-bytes";
+        var tenant = Guid.NewGuid();
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var expiry = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        var wire = new ApplicationGrantWire("token", tenant.ToString("D"),
+            OpenConnect.Privacy.CloudTenantIdentity.ToHostTenantId(tenant).Value.ToString(),
+            Guid.NewGuid().ToString("D"), principal.Value.ToString(), null, "docs.assistant", expiry);
+        var token = ApplicationGrantToken.Sign(System.Text.Encoding.UTF8.GetBytes(signingKey), wire);
+        var exchange = new ProductionIdentityExchange(signingKey, new InMemoryIdentityRevocationStore());
+        Assert.True(exchange.TryValidate(token, out var grant));
+        Assert.Equal(principal, grant!.PrincipalId);
+        Assert.Equal(wire.ApplicationId, grant.ApplicationId);
+        Assert.Equal(expiry, grant.ExpiresAtUtc.ToUnixTimeSeconds());
+    }
+
     [Fact]
     public void RevocationIsBoundToTenantAndApplication()
     {

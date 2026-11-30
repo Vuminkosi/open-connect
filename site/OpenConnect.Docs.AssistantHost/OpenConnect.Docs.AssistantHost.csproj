@@ -7,6 +7,7 @@
   <ItemGroup>
     <Compile Include="../OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs" Link="Identity/DocumentationGatewayVisitorTokens.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs" Link="Identity/CloudForwardedHeaders.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/Identity/ApplicationGrantToken.cs" Link="Identity/ApplicationGrantToken.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs" Link="Configuration/GeneratedBootstrapConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Configuration/PostgresSecretConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Configuration/NatsSecretConfiguration.cs" />

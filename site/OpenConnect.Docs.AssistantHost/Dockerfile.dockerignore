@@ -39,6 +39,7 @@
 !site/OpenConnect.Docs/Cloud/WorkerSecretConfiguration.cs
 !site/OpenConnect.Docs/Cloud/Identity/
 !site/OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs
+!site/OpenConnect.Docs/Cloud/Identity/ApplicationGrantToken.cs
 !site/OpenConnect.Docs/Cloud/Privacy/
 !site/OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs
 !site/OpenConnect.Docs/Content/

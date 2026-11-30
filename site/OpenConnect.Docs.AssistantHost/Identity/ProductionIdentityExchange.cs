@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
+using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
 
@@ -103,7 +104,7 @@ internal sealed class ProductionIdentityExchange
             throw new ArgumentException("Scope is required.", nameof(scope));
 
         var hostTenantId = CloudTenantIdentity.ToHostTenantId(cloudTenantId);
-        var payload = new WireGrant(
+        var payload = new ApplicationGrantWire(
             tokenId ?? Ulid.NewUlid().ToString(),
             cloudTenantId.ToString("D"),
             hostTenantId.Value.ToString(),
@@ -113,10 +114,7 @@ internal sealed class ProductionIdentityExchange
             scope.Trim(),
             expiresAtUtc.ToUnixTimeSeconds());
 
-        var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
-        var payloadB64 = Base64UrlEncode(payloadBytes);
-        var sigBytes = ComputeSignature(payloadB64);
-        return $"{payloadB64}.{Base64UrlEncode(sigBytes)}";
+        return ApplicationGrantToken.Sign(_signingKey, payload);
     }
 
     internal bool UsesRevocationStore(IIdentityRevocationStore store) => ReferenceEquals(_revocations, store);
@@ -143,10 +141,10 @@ internal sealed class ProductionIdentityExchange
         if (!TryBase64UrlDecode(payloadB64, out var payloadBytes))
             return false;
 
-        WireGrant? wire;
+        ApplicationGrantWire? wire;
         try
         {
-            wire = JsonSerializer.Deserialize<WireGrant>(payloadBytes);
+            wire = JsonSerializer.Deserialize<ApplicationGrantWire>(payloadBytes);
         }
         catch (JsonException)
         {
@@ -209,9 +207,6 @@ internal sealed class ProductionIdentityExchange
     private byte[] ComputeSignature(string payloadB64) =>
         HMACSHA256.HashData(_signingKey, Encoding.ASCII.GetBytes(payloadB64));
 
-    private static string Base64UrlEncode(byte[] data) =>
-        Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
     private static bool TryBase64UrlDecode(string input, out byte[] bytes)
     {
         bytes = [];
@@ -231,15 +226,6 @@ internal sealed class ProductionIdentityExchange
         }
     }
 
-    private sealed record WireGrant(
-        string Tid,
-        string CloudTenantId,
-        string HostTenantId,
-        string ApplicationId,
-        string PrincipalId,
-        string? DeviceId,
-        string Scope,
-        long Exp);
 }
 
 internal sealed class ProductionAuthenticationHandler(

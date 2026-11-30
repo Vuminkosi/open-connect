@@ -186,6 +186,11 @@ var cloudDatabaseConnection = builder.Configuration.GetConnectionString("CloudCo
 if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
 {
     builder.Services.AddDbContextFactory<CloudControlPlaneDbContext>(options => options.UseNpgsql(cloudDatabaseConnection));
+    var applicationGrantKeyPath = builder.Configuration["OpenConnect:Cloud:ApplicationGrantKeyFile"];
+    if (!string.IsNullOrWhiteSpace(applicationGrantKeyPath))
+        builder.Services.AddSingleton(services => CloudApplicationGrantIssuer.FromFile(
+            services.GetRequiredService<IDbContextFactory<CloudControlPlaneDbContext>>(),
+            services.GetRequiredService<TimeProvider>(), applicationGrantKeyPath));
     builder.Services.AddPersistentCloudSecurityEvidence<CloudControlPlaneDbContext>();
     builder.Services.AddScoped<ICloudTenantStore, EfCloudTenantStore>();
     builder.Services.AddScoped<ICloudInvitationStore, EfCloudInvitationStore>();

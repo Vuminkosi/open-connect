@@ -1152,6 +1152,7 @@ services:
       OpenConnect__Cloud__GatewayTrust__Enabled: ${CLOUD_GATEWAY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
+      OpenConnect__Cloud__ApplicationGrantKeyFile: /run/openconnect-app-identity/identity-signing-key
       # Identity provider (OIDC)
       OpenConnect__Cloud__Identity__Enabled: ${CLOUD_OIDC_ENABLED:-true}
       OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
@@ -1178,11 +1179,14 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
+      - oc_beta_app_identity:/run/openconnect-app-identity:ro
       - oc_beta_pki_docs_server:/run/openconnect-pki-docs:ro
       - oc_beta_pki_docs_worker:/run/openconnect-pki-docs-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_scan_token:/run/openconnect-scan-token:ro
     depends_on:
+      app-identity-init:
+        condition: service_completed_successfully
       worker-secrets-init:
         condition: service_completed_successfully
       pki-init:
