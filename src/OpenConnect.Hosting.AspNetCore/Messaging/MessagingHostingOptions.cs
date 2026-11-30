@@ -9,6 +9,16 @@ public sealed class MessagingHostingOptions
     /// <summary>Application identifier bound to messaging conversations, devices, and tokens.</summary>
     public string ApplicationId { get; set; } = "openconnect";
 
+    /// <summary>Bind authenticated requests to their verified application claim instead of the fixed application identifier.</summary>
+    public bool UseAuthenticatedApplicationId { get; set; }
+
+    internal MessagingHostingOptions ForApplication(string applicationId)
+    {
+        var copy = (MessagingHostingOptions)MemberwiseClone();
+        copy.ApplicationId = applicationId;
+        return copy;
+    }
+
     /// <summary>Verified company or tenant display name advertised via <c>GET /messaging/compatibility</c>.</summary>
     public string CompanyDisplayName { get; set; } = "OpenConnect";
 

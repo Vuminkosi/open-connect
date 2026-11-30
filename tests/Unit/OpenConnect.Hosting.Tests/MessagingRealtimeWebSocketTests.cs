@@ -11,6 +11,22 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 
 public sealed class MessagingRealtimeWebSocketTests
 {
+    [Fact]
+    public async Task RealtimeHubSeparatesApplicationsForTheSamePrincipal()
+    {
+        var hub = new MessagingRealtimeHub(Options.Create(new MessagingHostingOptions { UseAuthenticatedApplicationId = true }));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        using var first = hub.RegisterConnection(tenant, principal, null, default, "app-a");
+        using var second = hub.RegisterConnection(tenant, principal, null, default, "app-b");
+        var message = new MessagingEventEnvelope(1, "event", MessagingEventTypes.MessageCommitted, tenant, null, 1, "cursor", DateTimeOffset.UtcNow, "{}");
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await hub.PublishToPrincipalAsync(tenant, principal, message));
+        await hub.PublishToApplicationPrincipalAsync(tenant, "app-a", principal, message);
+        Assert.True(first.Reader.TryRead(out var delivered));
+        Assert.Equal("event", delivered!.EventId);
+        Assert.False(second.Reader.TryRead(out _));
+    }
+
     [Theory]
     [InlineData("?access_token=secret")]
     [InlineData("?token=secret")]
@@ -188,6 +204,11 @@ public sealed class MessagingRealtimeWebSocketTests
         Assert.True(MessagingIdentityBinding.HasApplication(Principal(new Claim("application_id", "app"), new Claim("app_id", "app")), "app"));
         Assert.False(MessagingIdentityBinding.HasApplication(Principal(new Claim("application_id", "app"), new Claim("azp", "other")), "app"));
         Assert.False(MessagingIdentityBinding.HasApplication(new ClaimsPrincipal(new ClaimsIdentity([new Claim("application_id", "app")])), "app"));
+        Assert.True(MessagingIdentityBinding.TryGetApplication(Principal(new Claim("application_id", "app"), new Claim("app_id", "app")), out var application));
+        Assert.Equal("app", application);
+        Assert.False(MessagingIdentityBinding.TryGetApplication(Principal(), out _));
+        Assert.False(MessagingIdentityBinding.TryGetApplication(Principal(new Claim("application_id", "app"), new Claim("azp", "other")), out _));
+        Assert.False(MessagingIdentityBinding.TryGetApplication(Principal(new Claim("application_id", "bad app")), out _));
     }
 
     [Fact]

@@ -1433,6 +1433,16 @@ internal static class MessagingEndpoints
             return false;
         }
 
+        if (options.UseAuthenticatedApplicationId && context.User.Identity?.IsAuthenticated == true)
+        {
+            if (!MessagingIdentityBinding.TryGetApplication(context.User, out var applicationId))
+            {
+                errorResult = Forbidden(context, ErrorCodes.Unauthorized, "Application identity is unavailable.");
+                return false;
+            }
+            options = options.ForApplication(applicationId);
+        }
+
         errorResult = null;
         return true;
     }

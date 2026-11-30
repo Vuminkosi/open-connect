@@ -486,6 +486,8 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MessagingHostin
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.PreviousCursorSigningKeys.get -> System.Collections.Generic.IDictionary<string!, byte[]!>!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireEncryption.get -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireEncryption.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.UseAuthenticatedApplicationId.get -> bool
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.UseAuthenticatedApplicationId.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketDeviceValidationInterval.get -> System.TimeSpan
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketDeviceValidationInterval.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketHeartbeatInterval.get -> System.TimeSpan
@@ -497,6 +499,7 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.ActiveConnectionCount.get -> int
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.CloseDeviceConnectionsAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, string! reason, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<int>
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.MessagingRealtimeHub(Microsoft.Extensions.Options.IOptions<OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions!>! options) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.PublishToApplicationPrincipalAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.PublishToPrincipalAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeWebSocketHandler
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingVoiceAdmission

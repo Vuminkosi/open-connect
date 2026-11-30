@@ -72,7 +72,8 @@ public static class MessagingRealtimeWebSocketHandler
             }
 
             var ticket = await ticketService.TryConsumeAsync(ticketParam, origin, cancellationToken).ConfigureAwait(false);
-            if (ticket is null || !string.Equals(ticket.ApplicationId, options.ApplicationId, StringComparison.Ordinal) ||
+            if (ticket is null || !MessagingIdentityBinding.ValidApplication(ticket.ApplicationId) ||
+                (!options.UseAuthenticatedApplicationId && !string.Equals(ticket.ApplicationId, options.ApplicationId, StringComparison.Ordinal)) ||
                 ticket.TenantId.Value == default || ticket.PrincipalId.Value == default ||
                 ticket.ExpiresAtUtc <= timeProvider.GetUtcNow() || ticket.CredentialExpiresAtUtc <= timeProvider.GetUtcNow())
             {
@@ -84,9 +85,19 @@ public static class MessagingRealtimeWebSocketHandler
             principalId = ticket.PrincipalId;
             deviceId = ticket.DeviceId;
             credentialExpiry = ticket.CredentialExpiresAtUtc;
+            if (options.UseAuthenticatedApplicationId) options = options.ForApplication(ticket.ApplicationId);
         }
         else
         {
+            if (options.UseAuthenticatedApplicationId)
+            {
+                if (!MessagingIdentityBinding.TryGetApplication(context.User, out var applicationId))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                options = options.ForApplication(applicationId);
+            }
             if (!MessagingIdentityBinding.HasApplication(context.User, options.ApplicationId) ||
                 !TryExtractIdentity(context.User, out tenantId, out principalId, out deviceId) ||
                 !MessagingIdentityBinding.TryGetCredentialExpiry(context.User, out credentialExpiry) ||
@@ -153,7 +164,7 @@ public static class MessagingRealtimeWebSocketHandler
         DateTimeOffset? credentialExpiry = null)
     {
         ArgumentNullException.ThrowIfNull(hub);
-        var registration = hub.RegisterConnection(tenantId, principalId, deviceId, cancellationToken);
+        var registration = hub.RegisterConnection(tenantId, principalId, deviceId, cancellationToken, options.ApplicationId);
         var connToken = registration.Token;
 
         try

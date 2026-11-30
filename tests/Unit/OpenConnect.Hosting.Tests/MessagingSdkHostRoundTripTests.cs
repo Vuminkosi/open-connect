@@ -33,6 +33,49 @@ public sealed class MessagingSdkHostRoundTripTests
     private static readonly JsonSerializerOptions WireJson = OpenConnectMessagingJson.CreateOptions();
 
     [Fact]
+    public async Task AuthenticatedApplicationScopesEnrollmentAcrossApplications()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        using var first = new HttpClient { BaseAddress = host.BaseAddress };
+        using var second = new HttpClient { BaseAddress = host.BaseAddress };
+        first.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-a");
+        second.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-b");
+        using var created = await first.PostAsJsonAsync("openconnect/v1/devices/enrollment", new InitiateEnrollmentRequest("https://gateway.company.example/"), WireJson);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var enrollment = await created.Content.ReadFromJsonAsync<DeviceEnrollmentCreationResult>(WireJson);
+        Assert.NotNull(enrollment);
+        Assert.Equal("app-a", enrollment.Record.ApplicationId);
+        using var wrongApp = await second.PostAsJsonAsync($"openconnect/v1/devices/enrollment/{enrollment.Record.EnrollmentId.Value}/confirm", new ConfirmEnrollmentRequest(true), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, wrongApp.StatusCode);
+    }
+
+    [Fact]
+    public async Task RealtimeTicketUsesTheAuthenticatedApplication()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, "app-a", principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-a");
+        using var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        Assert.NotNull(ticket);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        socket.Options.AddSubProtocol(MessagingRealtimeWebSocketHandler.SubProtocol);
+        await socket.ConnectAsync(uri, timeout.Token);
+        Assert.Equal(WebSocketState.Open, socket.State);
+        socket.Abort();
+    }
+
+    [Fact]
     public async Task SdkHostRoundTrip_CoversAllRepairedWireContracts()
     {
         await using var host = await MessagingHostFixture.StartAsync();
@@ -789,7 +832,8 @@ public sealed class MessagingSdkHostRoundTripTests
             bool registerAuthorizer = true,
             bool registerDeviceStore = true,
             int maxKeyPackageConsumptionsPerMinute = 60,
-            TimeSpan? deviceValidationInterval = null)
+            TimeSpan? deviceValidationInterval = null,
+            bool useAuthenticatedApplicationId = false)
         {
             var authorizer = new TestAuthorizer();
             var recipientResolver = new TestRecipientResolver();
@@ -814,6 +858,7 @@ public sealed class MessagingSdkHostRoundTripTests
             {
                 o.Enabled = true;
                 o.ApplicationId = AppId;
+                o.UseAuthenticatedApplicationId = useAuthenticatedApplicationId;
                 o.CursorSigningKey = Enumerable.Repeat((byte)7, 32).ToArray();
                 o.CompanyDisplayName = "Acme Insurance";
                 o.ApplicationDisplayName = "Claims Workspace";

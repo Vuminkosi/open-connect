@@ -211,10 +211,11 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         TenantId tenantId,
         PrincipalId principalId,
         DeviceId? deviceId,
-        CancellationToken connectionToken)
+        CancellationToken connectionToken,
+        string? applicationId = null)
     {
         var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
-        var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken);
+        var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken, applicationId ?? _options.Value.ApplicationId);
         _connections[conn.ConnectionId] = conn;
         return conn;
     }
@@ -237,12 +238,26 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         ArgumentNullException.ThrowIfNull(envelope);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (_options.Value.UseAuthenticatedApplicationId)
+            throw new InvalidOperationException("Application-scoped event delivery is required.");
+
+        return PublishToApplicationPrincipalAsync(tenantId, _options.Value.ApplicationId, principalId, envelope, cancellationToken);
+    }
+
+    /// <summary>Publishes an event only to connections bound to the same application and principal.</summary>
+    public ValueTask PublishToApplicationPrincipalAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        MessagingEventEnvelope envelope, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!MessagingIdentityBinding.ValidApplication(applicationId)) throw new ArgumentException("Application identity is invalid.", nameof(applicationId));
+
         if (envelope.TenantId != tenantId)
             throw new MessagingDomainException(ErrorCodes.Unauthorized, "Cross-tenant event delivery is forbidden.", 403);
 
         foreach (var conn in _connections.Values)
         {
-            if (conn.TenantId == tenantId && conn.PrincipalId == principalId)
+            if (conn.TenantId == tenantId && conn.PrincipalId == principalId && conn.ApplicationId == applicationId)
             {
                 if (!conn.TryEnqueue(envelope))
                 {
@@ -287,12 +302,14 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
             PrincipalId principalId,
             DeviceId? deviceId,
             int maxQueueDepth,
-            CancellationToken linkedToken)
+            CancellationToken linkedToken,
+            string applicationId)
         {
             ConnectionId = connectionId;
             TenantId = tenantId;
             PrincipalId = principalId;
             DeviceId = deviceId;
+            ApplicationId = applicationId;
             _channel = Channel.CreateBounded<MessagingEventEnvelope>(new BoundedChannelOptions(maxQueueDepth)
             {
                 SingleReader = true,
@@ -306,6 +323,7 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         public TenantId TenantId { get; }
         public PrincipalId PrincipalId { get; }
         public DeviceId? DeviceId { get; }
+        public string ApplicationId { get; }
         public ChannelReader<MessagingEventEnvelope> Reader => _channel.Reader;
         public CancellationToken Token => _cts.Token;
         public string? CloseReason => Volatile.Read(ref _closeReason);
