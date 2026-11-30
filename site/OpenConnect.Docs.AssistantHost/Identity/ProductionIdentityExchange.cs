@@ -276,6 +276,10 @@ internal sealed class ProductionAuthenticationHandler(
         {
             if (!await authority.IsAuthorizedAsync(grant, Context, Context.RequestAborted).ConfigureAwait(false))
                 return AuthenticateResult.Fail("Credential is not authorized.");
+            // Authorization can involve I/O. Do not accept a credential that expired or
+            // was revoked while the authority was evaluating the request.
+            if (!exchange.TryValidate(token, out var currentGrant) || currentGrant != grant)
+                return AuthenticateResult.Fail("Invalid, expired, or revoked credential.");
         }
         catch (OperationCanceledException) when (Context.RequestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { return AuthenticateResult.Fail("Identity authority is unavailable."); }

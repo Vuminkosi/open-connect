@@ -31,6 +31,31 @@ public sealed class ProductionAuthenticationAuthorityTests
     }
 
     [Fact]
+    public async Task GrantRevokedDuringAuthorityCheckIsRejected()
+    {
+        var revocations = new SharedRevocations();
+        var authority = new GrantAuthority { OnAuthorize = () => revocations.Revoked = true };
+        var exchange = new ProductionIdentityExchange("a-unique-signing-key-at-least-32-bytes", revocations);
+        var token = exchange.IssueToken(Guid.NewGuid(), "app-1", new PrincipalId(Ulid.NewUlid()),
+            "docs.assistant", DateTimeOffset.UtcNow.AddMinutes(5));
+
+        Assert.False((await AuthenticateAsync(exchange, revocations, authority, token)).Succeeded);
+    }
+
+    [Fact]
+    public async Task GrantExpiredDuringAuthorityCheckIsRejected()
+    {
+        var revocations = new SharedRevocations();
+        var clock = new AdjustableTimeProvider();
+        var authority = new GrantAuthority { OnAuthorize = () => clock.Now = clock.Now.AddMinutes(2) };
+        var exchange = new ProductionIdentityExchange("a-unique-signing-key-at-least-32-bytes", revocations, clock);
+        var token = exchange.IssueToken(Guid.NewGuid(), "app-1", new PrincipalId(Ulid.NewUlid()),
+            "docs.assistant", clock.Now.AddMinutes(1));
+
+        Assert.False((await AuthenticateAsync(exchange, revocations, authority, token)).Succeeded);
+    }
+
+    [Fact]
     public async Task SignedGrantRequiresSharedRevocationAndCurrentRouteAuthorization()
     {
         var revocations = new SharedRevocations();
@@ -72,7 +97,8 @@ public sealed class ProductionAuthenticationAuthorityTests
 
     private sealed class SharedRevocations : ISharedIdentityRevocationStore
     {
-        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public bool Revoked { get; set; }
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => Revoked;
         public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
         public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
     }
@@ -80,11 +106,19 @@ public sealed class ProductionAuthenticationAuthorityTests
     private sealed class GrantAuthority : IProductionGrantAuthority
     {
         public bool Throw { get; set; }
+        public Action? OnAuthorize { get; set; }
         public ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
         {
             if (Throw) throw new InvalidOperationException("unavailable");
+            OnAuthorize?.Invoke();
             return ValueTask.FromResult(context.Request.Path == "/allowed" && grant.Scope == "docs.assistant");
         }
+    }
+
+    private sealed class AdjustableTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private sealed class FailingRevocations : ISharedIdentityRevocationStore
