@@ -1227,7 +1227,10 @@ internal static class MessagingEndpoints
         if (coordinator is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Device enrollment is not configured.");
 
-        var audience = string.IsNullOrWhiteSpace(request.Audience) ? options!.Audience : request.Audience;
+        if (!string.IsNullOrWhiteSpace(request.Audience) &&
+            !string.Equals(request.Audience, options!.Audience, StringComparison.Ordinal))
+            return BadRequest(context, ErrorCodes.InvalidRequest, "The requested token audience is invalid.");
+        var audience = options!.Audience;
         return await ExecuteDomainAsync(context, async () =>
         {
             var bundle = await coordinator.CompleteEnrollmentAsync(

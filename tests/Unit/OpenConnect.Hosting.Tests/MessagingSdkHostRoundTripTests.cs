@@ -261,6 +261,12 @@ public sealed class MessagingSdkHostRoundTripTests
         var completionChallenge = Convert.FromBase64String(claimed.ChallengeNonceBase64!);
         var completionSig = mobileKey.SignData(completionChallenge, HashAlgorithmName.SHA256);
 
+        using (var unauthenticated = new HttpClient { BaseAddress = host.BaseAddress })
+        using (var wrongAudience = await unauthenticated.PostAsJsonAsync(
+            $"openconnect/v1/devices/enrollment/{initiated.Record.EnrollmentId.Value}/complete",
+            new CompleteEnrollmentRequest(tenantA, newMobileDeviceId, Convert.ToBase64String(completionSig), "other-audience"), WireJson))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongAudience.StatusCode);
+
         var tokenBundle = await sdk.CompleteEnrollmentAsync(
             host.BaseAddress,
             initiated.Record.EnrollmentId,
