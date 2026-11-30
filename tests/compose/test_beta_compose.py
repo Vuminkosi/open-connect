@@ -153,7 +153,6 @@ def build_valid_sanitized_env(base_dir: Path) -> dict[str, str]:
     (base_dir / "app-key" / "certificate.pfx").write_bytes(b"fixture")
     (base_dir / "app-key" / "password").write_text("fixture-password", encoding="utf-8")
     (base_dir / "app-key" / "identity-signing-key").write_text("H7s2zP8cQ4vN9mW5bT6yR1kF3xL0jD8e", encoding="utf-8")
-    (base_dir / "app-key" / "reasoning-api-key").write_text("R9m4kP7vN2xQ8tL3bW6zY5cV", encoding="utf-8")
     (base_dir / "cloud-gateway" / "fingerprint-keys.json").write_text(
         "fp-key-2026-11:" + base64.b64encode(bytes(range(32))).decode("ascii") + "\n", encoding="ascii")
     for name in ("kokoro-worker-token", "transcription-worker-token"):
@@ -2438,7 +2437,7 @@ assert opener.open(base, timeout=5).status == 200
             f"dotnet:{docs.as_posix()}:--bootstrap-beta-catalog",
         ], events)
 
-    def test_preflight_rejects_invalid_reasoning_key_file_without_printing_it(self) -> None:
+    def test_preflight_accepts_application_identity_without_provider_key(self) -> None:
         sh = shutil.which("sh")
         git = shutil.which("git")
         if not sh and os.name == "nt" and git:
@@ -2448,17 +2447,10 @@ assert opener.open(base, timeout=5).status == 200
         if not sh or "system32" in sh.lower() or not shutil.which("openssl"):
             self.skipTest("A POSIX shell with mounted-file and OpenSSL support is required")
         secret_file = Path(self._env_values["OC_BETA_APP_KEY_CERT_DIR"]) / "reasoning-api-key"
-        original = secret_file.read_text(encoding="utf-8")
-        invalid = "placeholder-reasoning-secret-unique"
-        try:
-            secret_file.write_text(invalid, encoding="utf-8")
-            result = subprocess.run([sh, "scripts/beta/preflight.sh", "--env-file", self._env_file.resolve().as_posix()],
-                                    cwd=ROOT, capture_output=True, text=True)
-            self.assertNotEqual(0, result.returncode)
-            self.assertIn("reasoning API key", result.stderr)
-            self.assertNotIn(invalid, result.stdout + result.stderr)
-        finally:
-            secret_file.write_text(original, encoding="utf-8")
+        self.assertFalse(secret_file.exists())
+        result = subprocess.run([sh, "scripts/beta/preflight.sh", "--env-file", self._env_file.resolve().as_posix()],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_preflight_script_accepts_valid_and_rejects_invalid_without_leaking_secrets(self) -> None:
         sh = shutil.which("sh")

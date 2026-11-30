@@ -713,17 +713,11 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     done
     app_key_dir="$(get_var "OC_BETA_APP_KEY_CERT_DIR")"
     if [ -n "$app_key_dir" ] && [ -d "$app_key_dir" ]; then
-        for name in certificate.pfx password identity-signing-key reasoning-api-key; do
+        for name in certificate.pfx password identity-signing-key; do
             if [ ! -r "$app_key_dir/$name" ] || [ ! -s "$app_key_dir/$name" ]; then
                 fail "OC_BETA_APP_KEY_CERT_DIR must contain readable, non-empty $name"
             fi
         done
-        if [ -r "$app_key_dir/reasoning-api-key" ] && [ -s "$app_key_dir/reasoning-api-key" ]; then
-            reasoning_key="$(cat "$app_key_dir/reasoning-api-key")"
-            if [ "${#reasoning_key}" -lt 12 ] || is_placeholder "$reasoning_key" || printf '%s' "$reasoning_key" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
-                fail "reasoning API key must be non-placeholder, at least 12 characters, and contain no whitespace"
-            fi
-        fi
         if [ -r "$app_key_dir/identity-signing-key" ] && [ -s "$app_key_dir/identity-signing-key" ]; then
             identity_key="$(cat "$app_key_dir/identity-signing-key")"
             identity_key_bytes="$(printf '%s' "$identity_key" | LC_ALL=C wc -c | tr -d ' ')"
