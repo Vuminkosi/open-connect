@@ -433,6 +433,24 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_beta_grant_authority_shares_only_required_identity_files(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        docs, app = services["documentation-site"], services["application-gateway"]
+        self.assertEqual("/run/openconnect-app-identity/identity-signing-key", docs["environment"]["OpenConnect__Cloud__ApplicationGrantKeyFile"])
+        self.assertEqual("/run/openconnect-authority/authority-ca.crt", app["environment"]["OpenConnect__Cloud__AuthorityServerCaPath"])
+        self.assertEqual("https://worker-tls:8447", app["environment"]["OpenConnect__Cloud__GatewayOrigin"])
+        for service, target in ((docs, "/run/openconnect-app-identity/identity-signing-key"),
+                                (app, "/run/openconnect-authority/authority-ca.crt")):
+            mount = next(item for item in service["volumes"] if item["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+
     def test_production_application_identity_uses_persistent_secret_volume(self) -> None:
         values = dict(self._env_values)
         values.pop("OC_BETA_APP_KEY_CERT_DIR", None)

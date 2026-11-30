@@ -642,6 +642,7 @@ services:
       OpenConnect__Cloud__WorkerTrust__Certificates__2__ClientCertificateSha256: ${CLOUD_VOICE_WORKER_CERT_SHA256:?CLOUD_VOICE_WORKER_CERT_SHA256 is required}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__ClientCertificateSha256__0: ${CLOUD_HOST_PRIVACY_CERT_SHA256:?CLOUD_HOST_PRIVACY_CERT_SHA256 is required}
+      OpenConnect__Cloud__ApplicationGrantKeyFile: /run/openconnect-app-identity/identity-signing-key
       # Identity provider (OIDC)
       OpenConnect__Cloud__Identity__Enabled: ${CLOUD_OIDC_ENABLED:-true}
       OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
@@ -668,6 +669,12 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
+      - type: bind
+        source: ${OC_BETA_APP_KEY_CERT_DIR:?OC_BETA_APP_KEY_CERT_DIR is required}/identity-signing-key
+        target: /run/openconnect-app-identity/identity-signing-key
+        read_only: true
+        bind:
+          create_host_path: false
       - ${OC_BETA_DOCS_TLS_DIR:?OC_BETA_DOCS_TLS_DIR is required}:/run/openconnect-docs-tls:ro
       - ${OC_BETA_DOCS_WORKER_TLS_DIR:?OC_BETA_DOCS_WORKER_TLS_DIR is required}:/run/openconnect-docs-worker:ro
     depends_on:
@@ -747,6 +754,7 @@ services:
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
+      OpenConnect__Cloud__AuthorityServerCaPath: /run/openconnect-authority/authority-ca.crt
       OpenConnect__Cloud__GatewayOrigin: https://worker-tls:8447
       OpenConnect__CloudPrivacy__Enabled: "true"
       OpenConnect__CloudPrivacy__Origin: https://documentation-site:8443
@@ -758,6 +766,12 @@ services:
       - ${OC_BETA_APP_KEY_CERT_DIR:?OC_BETA_APP_KEY_CERT_DIR is required}:/run/openconnect-app-key:ro
       - oc_beta_document_api_socket:/run/openconnect-document:ro
       - ${OC_BETA_HOST_PRIVACY_SECRETS_DIR:?OC_BETA_HOST_PRIVACY_SECRETS_DIR is required}:/run/openconnect-host-privacy:ro
+      - type: bind
+        source: ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}/authority-ca.crt
+        target: /run/openconnect-authority/authority-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
       - ${OC_BETA_APP_WORKER_TLS_DIR:?OC_BETA_APP_WORKER_TLS_DIR is required}:/run/openconnect-app-worker:ro
     depends_on:
       application-migrate:
