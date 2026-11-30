@@ -598,6 +598,20 @@ internal static class MessagingEndpoints
         }).ConfigureAwait(false);
     }
 
+    private static async Task<bool> IsActiveAttachmentParticipantAsync(
+        IMessagingConversationStore conversationStore,
+        TenantId tenantId,
+        string applicationId,
+        PrincipalId principalId,
+        ConversationId conversationId,
+        CancellationToken cancellationToken)
+    {
+        var conversation = await conversationStore.GetConversationAsync(tenantId, conversationId, cancellationToken).ConfigureAwait(false);
+        return conversation is not null && conversation.TenantId == tenantId &&
+            string.Equals(conversation.ApplicationId, applicationId, StringComparison.Ordinal) &&
+            conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active);
+    }
+
     private static async Task<IResult> HandleInitAttachmentAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (!TryGetEnabledOptions(context, out var options, out var disabledResult))
@@ -627,6 +641,10 @@ internal static class MessagingEndpoints
         if (reservationStore is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment reservation store is not configured.");
 
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
         if (deviceId.HasValue)
         {
             var deviceCheckError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, deviceId.Value, cancellationToken).ConfigureAwait(false);
@@ -635,17 +653,8 @@ internal static class MessagingEndpoints
         }
 
         var convId = request.ConversationId;
-        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
-        if (conversationStore is not null)
-        {
-            var conversation = await conversationStore.GetConversationAsync(tenantId, convId, cancellationToken).ConfigureAwait(false);
-            if (conversation is null || conversation.TenantId != tenantId ||
-                !string.Equals(conversation.ApplicationId, options.ApplicationId, StringComparison.Ordinal) ||
-                !conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active))
-            {
-                return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
-            }
-        }
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options.ApplicationId, principalId, convId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
 
         var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, convId, null, cancellationToken).ConfigureAwait(false);
@@ -701,6 +710,10 @@ internal static class MessagingEndpoints
         if (reservationStore is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment reservation store is not configured.");
 
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
         if (deviceId.HasValue)
         {
             var deviceCheckError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, deviceId.Value, cancellationToken).ConfigureAwait(false);
@@ -721,6 +734,9 @@ internal static class MessagingEndpoints
         {
             return Forbidden(context, ErrorCodes.Unauthorized, "Authenticated actor does not own this attachment reservation.");
         }
+
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options.ApplicationId, principalId, reservation.ConversationId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment reservation not found.");
 
         var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, reservation.ConversationId, null, cancellationToken).ConfigureAwait(false);
@@ -752,21 +768,16 @@ internal static class MessagingEndpoints
         if (authorizer is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging authorizer is not configured.");
 
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
         var download = await store.DownloadAsync(tenantId, new AttachmentId(attUlid), cancellationToken).ConfigureAwait(false);
         if (download is null || download.Metadata.TenantId != tenantId)
             return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
 
-        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
-        if (conversationStore is not null)
-        {
-            var conversation = await conversationStore.GetConversationAsync(tenantId, download.Metadata.ConversationId, cancellationToken).ConfigureAwait(false);
-            if (conversation is null || conversation.TenantId != tenantId ||
-                !string.Equals(conversation.ApplicationId, options!.ApplicationId, StringComparison.Ordinal) ||
-                !conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active))
-            {
-                return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
-            }
-        }
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options!.ApplicationId, principalId, download.Metadata.ConversationId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
 
         var actor = new MessagingActor(tenantId, options!.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, download.Metadata.ConversationId, null, cancellationToken).ConfigureAwait(false);
