@@ -25,6 +25,7 @@ public sealed class EfCloudInferenceConsumptionStore(IDbContextFactory<CloudCont
         var application = await db.Applications.FromSqlInterpolated($"SELECT * FROM cloud.applications WHERE \"Id\" = {claim.ApplicationId} AND \"TenantId\" = {claim.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (application is null || application.Environment != credential.Environment) return new("unavailable");
+        if (!await EfCloudDelegatedGrantLock.IsAllowedAsync(db, credential, "inference.chat", timeProvider, cancellationToken)) return new("unavailable");
         var capabilities = await EfCloudClaimCapabilitySnapshot.LockAsync(db, claim.TenantId, claim.ApplicationId, cancellationToken);
         var modelId = await db.Database.SqlQuery<string>($"SELECT \"ModelId\" AS \"Value\" FROM cloud.execution_claim_inference_models WHERE \"ReservationId\" = {reservationId}").SingleOrDefaultAsync(cancellationToken);
         if (!await EfCloudInferenceModelAdmission.LockAllowedAsync(db, claim.TenantId, modelId, cancellationToken)) return new("unavailable");

@@ -57,6 +57,8 @@ public sealed class CloudApplicationGrantAuthorityTests
         credential.DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires + 1);
         Assert.False(await delegated.IsAuthorizedAsync(credential, default));
+        credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires).AddMilliseconds(1);
+        Assert.False(await delegated.IsAuthorizedAsync(credential, default));
         credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires);
         await using (var collision = new CloudControlPlaneDbContext(options))
         {

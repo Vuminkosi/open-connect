@@ -19,7 +19,7 @@ public sealed class CloudDelegatedCredentialAuthority(IDbContextFactory<CloudCon
         var grant = await db.ApplicationGrants.AsNoTracking().SingleOrDefaultAsync(item =>
             item.TenantId == credential.TenantId && item.ApplicationId == credential.ApplicationId && item.TokenId == token,
             cancellationToken);
-        if (grant is null || expires.ToUnixTimeSeconds() > grant.ExpiresAtUnix) return false;
+        if (grant is null || expires > DateTimeOffset.FromUnixTimeSeconds(grant.ExpiresAtUnix)) return false;
         return await grants.IsAuthorizedAsync(new CloudApplicationGrantCheck(grant.TenantId, grant.ApplicationId,
             grant.PrincipalId, grant.TokenId, grant.Scope, grant.DeviceId, grant.ExpiresAtUnix), cancellationToken) &&
             expires > clock.GetUtcNow();
