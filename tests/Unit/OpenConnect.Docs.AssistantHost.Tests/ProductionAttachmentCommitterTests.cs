@@ -67,14 +67,33 @@ public sealed class ProductionAttachmentCommitterTests
         async Task<AttachmentRecord> CommitAsync()
         {
             await using var db = new OpenConnectDbContext(options);
-            return await new ProductionAttachmentCommitter(db, accessor, storage, conditional, TimeProvider.System)
-                .CommitAsync(tenant, reservation.AttachmentId, data, default);
+            return await new ProductionAttachmentStore(db, accessor, storage, conditional, TimeProvider.System)
+                .CompleteUploadAsync(tenant, reservation.AttachmentId, data);
         }
         var results = await Task.WhenAll(CommitAsync(), CommitAsync());
         Assert.All(results, result => Assert.Equal(AttachmentState.Committed, result.State));
         Assert.Equal(results[0].ObjectVersion, results[1].ObjectVersion);
         Assert.Equal(data, await storage.ReadAsync(tenant.Value.ToString(), app, reservation.AttachmentId.Value.ToString(),
             reservation.ObjectKey, results[0].ObjectVersion, digest, data.Length));
+        await using (var db = new OpenConnectDbContext(options))
+        {
+            var store = new ProductionAttachmentStore(db, accessor, storage, conditional, TimeProvider.System);
+            Assert.Equal(data, (await store.DownloadAsync(tenant, reservation.AttachmentId))!.EncryptedBytes.ToArray());
+            var identity = (ClaimsIdentity)context.User.Identity!;
+            identity.RemoveClaim(identity.FindFirst("application_id")!);
+            identity.AddClaim(new Claim("application_id", Guid.NewGuid().ToString("D")));
+            Assert.Null(await store.DownloadAsync(tenant, reservation.AttachmentId));
+            identity.RemoveClaim(identity.FindFirst("application_id")!);
+            identity.AddClaim(new Claim("application_id", app));
+        }
+        await using (var db = new OpenConnectDbContext(options))
+        {
+            var row = await db.MessagingDevices.SingleAsync(item => item.TenantId == tenant.Value.ToString() && item.ApplicationId == app);
+            row.Status = nameof(DeviceStatus.Revoked);
+            await db.SaveChangesAsync();
+            var store = new ProductionAttachmentStore(db, accessor, storage, conditional, TimeProvider.System);
+            Assert.Null(await store.DownloadAsync(tenant, reservation.AttachmentId));
+        }
         var secondKey = MinioEncryptedAttachmentStore.CreateObjectKey(tenant.Value.ToString(), app, reservation.AttachmentId.Value.ToString());
         var conditionalResults = await Task.WhenAll(
             conditional.WriteAsync(tenant.Value.ToString(), app, reservation.AttachmentId.Value.ToString(), secondKey, data, digest, default),

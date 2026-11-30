@@ -105,6 +105,13 @@ public sealed class ProductionAttachmentReservationStoreTests
             Assert.Equal("pending", row.ObjectVersion);
             Assert.Equal(principal.Value.ToString(), row.ReservationPrincipalId);
             Assert.Equal(device.Value.ToString(), row.ReservationDeviceId);
+            row.State = nameof(AttachmentState.Committed);
+            row.ObjectVersion = "version-1";
+            await verify.SaveChangesAsync();
+            var reservations = new ProductionAttachmentReservationStore(verify, new HttpContextAccessor { HttpContext = context }, TimeProvider.System);
+            Assert.NotNull(await reservations.GetAsync(tenant, record.AttachmentId));
+            await reservations.RemoveAsync(tenant, record.AttachmentId);
+            Assert.NotNull(await reservations.GetAsync(tenant, record.AttachmentId));
             var storedDevice = await verify.MessagingDevices.SingleAsync();
             storedDevice.Status = nameof(DeviceStatus.Revoked);
             await verify.SaveChangesAsync();

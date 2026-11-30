@@ -45,7 +45,7 @@ internal sealed class ProductionAttachmentReservationStore(OpenConnectDbContext 
         var attachmentText = attachmentId.Value.ToString();
         var now = clock.GetUtcNow().UtcDateTime;
         var row = await db.MessagingAttachments.AsNoTracking().SingleOrDefaultAsync(item => item.TenantId == tenantText && item.ApplicationId == app &&
-            item.AttachmentId == attachmentText && item.State == nameof(AttachmentState.Reserved) && item.ExpiresAtUtc > now &&
+            item.AttachmentId == attachmentText && (item.State == nameof(AttachmentState.Reserved) || item.State == nameof(AttachmentState.Committed)) && item.ExpiresAtUtc > now &&
             item.ReservationPrincipalId == principalText && item.ReservationDeviceId == deviceText, cancellationToken).ConfigureAwait(false);
         return row is null ? null : new MessagingAttachmentReservation(tenant, app, attachmentId, new ConversationId(Ulid.Parse(row.ConversationId)),
             principal, device, new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAtUtc, DateTimeKind.Utc)));
@@ -60,7 +60,7 @@ internal sealed class ProductionAttachmentReservationStore(OpenConnectDbContext 
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();
         await db.MessagingAttachments.Where(item => item.TenantId == tenantText && item.ApplicationId == app && item.AttachmentId == attachmentText &&
-            item.ReservationPrincipalId == principalText && item.ReservationDeviceId == deviceText)
+            item.State == nameof(AttachmentState.Reserved) && item.ReservationPrincipalId == principalText && item.ReservationDeviceId == deviceText)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.ReservationPrincipalId, (string?)null)
                 .SetProperty(item => item.ReservationDeviceId, (string?)null), cancellationToken).ConfigureAwait(false);
     }

@@ -126,6 +126,13 @@ internal static class ProductionHostRegistration
         builder.Services.AddScoped<IMessagingPushRegistrationStore, ProductionMessagingPushRegistrationStore>();
         builder.Services.AddScoped<IMessagingEventReplayStore, ProductionMessagingHistoryStore>();
         builder.Services.AddScoped<IMessagingAttachmentReservationStore, ProductionAttachmentReservationStore>();
+        builder.Services.AddSingleton(services => new ProductionAttachmentTransport(config, services.GetRequiredService<SecurityWorkerMtlsTransport>()));
+        builder.Services.AddScoped<IMessagingAttachmentStore>(services =>
+        {
+            var storage = services.GetRequiredService<ProductionAttachmentTransport>();
+            return new ProductionAttachmentStore(services.GetRequiredService<OpenConnectDbContext>(),
+                services.GetRequiredService<IHttpContextAccessor>(), storage.Store, storage.Writer, services.GetRequiredService<TimeProvider>());
+        });
         builder.Services.AddSingleton<IMessagingWorkerClient>(services => ProductionMessagingWorkerTransport.Create(
             config, services.GetRequiredService<SecurityWorkerMtlsTransport>(), services.GetRequiredService<TimeProvider>()));
         builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
