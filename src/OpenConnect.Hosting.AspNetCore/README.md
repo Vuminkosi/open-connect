@@ -56,6 +56,32 @@ successful execution. The authenticated `/capabilities/ready` endpoint returns
 ready, non-expired host registry descriptors; applications still authorize and
 privacy-screen each worker request.
 
+## Session event WebSocket authorization
+
+`GET /openconnect/v1/sessions/{id}/events` upgrades to a WebSocket. Authentication and
+session ownership are checked before the upgrade and then re-checked while the stream is open:
+
+- **Expiry.** The deadline comes from `AuthenticationProperties.ExpiresUtc` of the default
+  authentication scheme, or the numeric `exp` claim (Unix seconds) when that is absent. It is
+  enforced on every poll iteration (about every 50 ms) and before each event is sent. A token with
+  no expiry never times out on its own.
+- **Ownership.** At most every 5 seconds (`AuthorizationRecheckInterval`, minimum 100 ms) the
+  host confirms the session still exists and still belongs to the same tenant and principal.
+- **Revocation hook.** Register an `ISessionStreamAuthorizationValidator` to revoke a live stream.
+  It runs at the same interval. Without it, only expiry and ownership are enforced.
+
+On failure the server closes the socket and sends no further events:
+
+| Condition | Close status | Reason text |
+| --- | --- | --- |
+| Authentication expired | 1008 (policy violation) | `authentication expired` |
+| Session removed, reassigned, or hook returned `false` | 1008 (policy violation) | `authorization revoked` |
+| Hook threw (fails closed) | 1011 (internal error) | `authorization check failed` |
+
+Reason texts are fixed and never contain token data. Clients should treat these closes as
+non-retryable until they hold a fresh credential. After re-authenticating, reconnect and pass
+`afterSequence=<last received sequence>` to resume without gaps or duplicates.
+
 ## License
 
 Same terms as the OpenConnect repository.
