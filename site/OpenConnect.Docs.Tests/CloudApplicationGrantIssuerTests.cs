@@ -2,11 +2,14 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Docs.Cloud;
+using OpenConnect.Docs.Services;
 using Xunit;
 
 namespace OpenConnect.Docs.Tests;
@@ -110,6 +113,15 @@ public sealed class CloudApplicationGrantIssuerTests
         Assert.False(await authority.IsAuthorizedAsync(deviceCheck with { DeviceId = OpenConnect.Abstractions.Ulid.NewUlid().ToString() }, default));
         Assert.True(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
+        var authentication = new TestAuthentication(subject.SubjectId);
+        using var assistant = new DocumentationAssistantGrantSession(authentication, subject.Issuer, clock,
+            (actor, tenantId, applicationId, cancellation) => issuer.IssueAsync(actor, tenantId, applicationId, cancellation));
+        await assistant.SelectAsync(tenant, application);
+        var assistantWire = Verify(await assistant.GetTokenAsync(), key);
+        Assert.Equal(principal, assistantWire.GetProperty("PrincipalId").GetString());
+        var assistantCheck = new CloudApplicationGrantCheck(tenant, application, principal!,
+            assistantWire.GetProperty("Tid").GetString()!, "docs.assistant", null, assistantWire.GetProperty("Exp").GetInt64());
+        Assert.True(await authority.IsAuthorizedAsync(assistantCheck, default));
         Assert.Equal("not_found", (await issuer.IssueAsync(new CloudSubject(subject.Issuer, "other"), tenant, application, default)).Status);
         Assert.Equal("not_found", (await issuer.IssueAsync(subject, tenant, Guid.NewGuid(), default)).Status);
         await using (var update = new CloudControlPlaneDbContext(options))
@@ -122,11 +134,12 @@ public sealed class CloudApplicationGrantIssuerTests
         Assert.Equal("forbidden", (await issuer.IssueAsync(subject, tenant, application, default)).Status);
         Assert.Equal("forbidden", (await issuer.IssueDeviceAsync(tenant, application, principal!, deviceId, default)).Status);
         Assert.False(await authority.IsAuthorizedAsync(deviceCheck, default));
+        Assert.False(await authority.IsAuthorizedAsync(assistantCheck, default));
         Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         await using var verify = new CloudControlPlaneDbContext(options);
-        Assert.Equal(5, await verify.ApplicationGrants.CountAsync());
-        Assert.Equal(5, await verify.AuditEvents.CountAsync());
+        Assert.Equal(6, await verify.ApplicationGrants.CountAsync());
+        Assert.Equal(6, await verify.AuditEvents.CountAsync());
         Assert.DoesNotContain(await verify.AuditEvents.ToListAsync(), audit => audit.ResourceId == first.Token);
     }
 
@@ -148,6 +161,12 @@ public sealed class CloudApplicationGrantIssuerTests
 
     private sealed class Factory(DbContextOptions<CloudControlPlaneDbContext> options) : IDbContextFactory<CloudControlPlaneDbContext>
     { public CloudControlPlaneDbContext CreateDbContext() => new(options); }
+
+    private sealed class TestAuthentication(string subject) : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject)], "test"))));
+    }
 
     private sealed class Clock : TimeProvider
     {
