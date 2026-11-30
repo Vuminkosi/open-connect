@@ -5,6 +5,9 @@ public sealed class OpenConnectVoiceBridgeOptions
 {
     public Uri? GatewayBaseAddress { get; set; }
 
+    /// <summary>Apply configured trusted forwarded headers before the bridge processes a request.</summary>
+    public bool ApplyForwardedHeaders { get; set; }
+
     /// <summary>
     /// Allows plain HTTP WebSocket upgrades on loopback hosts (<c>localhost</c>, <c>127.0.0.1</c>, <c>::1</c>)
     /// while still enforcing HTTPS for all non-loopback hosts. Defaults to <see langword="true"/>.

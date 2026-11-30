@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Components.Blazor.Voice;
 using Xunit;
@@ -49,6 +50,63 @@ public sealed class DocumentationVoiceBridgeTests
         using var replay = fixture.Socket(first);
         await Assert.ThrowsAsync<WebSocketException>(() => replay.ConnectAsync(fixture.VoiceUri(Session), CancellationToken.None));
         Assert.False(fixture.Authorization.Task.IsCompleted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ForwardedHttpsIsAcceptedOnlyFromConfiguredProxy(bool trusted)
+    {
+        var gatewayBuilder = WebApplication.CreateSlimBuilder();
+        gatewayBuilder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        await using var gateway = gatewayBuilder.Build();
+        gateway.UseWebSockets();
+        gateway.Run(async context =>
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync("openconnect.voice.v1");
+            var buffer = new byte[16];
+            var received = await socket.ReceiveAsync(buffer, context.RequestAborted);
+            await socket.SendAsync(buffer.AsMemory(0, received.Count), received.MessageType, received.EndOfMessage, context.RequestAborted);
+        });
+        await gateway.StartAsync();
+        var gatewayAddress = gateway.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var siteBuilder = WebApplication.CreateSlimBuilder();
+        siteBuilder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        siteBuilder.Services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+            options.KnownProxies.Clear();
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Add(trusted ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1"));
+        });
+        siteBuilder.Services.AddOpenConnectVoiceBridge(options =>
+        {
+            options.GatewayBaseAddress = new Uri(gatewayAddress);
+            options.AllowLoopbackHttp = false;
+            options.ApplyForwardedHeaders = true;
+        });
+        await using var site = siteBuilder.Build();
+        site.Run(context => { context.Response.StatusCode = 404; return Task.CompletedTask; });
+        await site.StartAsync();
+        var siteAddress = site.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var ticket = site.Services.GetRequiredService<OpenConnectVoiceTicketStore>().Issue(Session, "scoped-token");
+        using var client = new ClientWebSocket();
+        client.Options.SetRequestHeader("Origin", "https://docs.example.test");
+        client.Options.SetRequestHeader("X-Forwarded-Proto", "https");
+        client.Options.SetRequestHeader("X-Forwarded-Host", "docs.example.test");
+        client.Options.AddSubProtocol("openconnect.voice.v1");
+        client.Options.AddSubProtocol($"oc-ticket.{ticket}");
+        var address = new Uri(siteAddress.Replace("http://", "ws://", StringComparison.Ordinal) + OpenConnectVoiceBridge.RoutePrefix + Session);
+        if (!trusted)
+        {
+            await Assert.ThrowsAsync<WebSocketException>(() => client.ConnectAsync(address, CancellationToken.None));
+            return;
+        }
+        await client.ConnectAsync(address, CancellationToken.None);
+        await client.SendAsync(Encoding.UTF8.GetBytes("test"), WebSocketMessageType.Text, true, CancellationToken.None);
+        var response = new byte[16];
+        var result = await client.ReceiveAsync(response, CancellationToken.None);
+        Assert.Equal("test", Encoding.UTF8.GetString(response, 0, result.Count));
     }
 
     private sealed class Fixture(WebApplication gateway, WebApplication site, X509Certificate2 certificate,
