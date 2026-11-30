@@ -67,6 +67,7 @@ public sealed class DocumentationVoiceBridgeTests
             var buffer = new byte[16];
             var received = await socket.ReceiveAsync(buffer, context.RequestAborted);
             await socket.SendAsync(buffer.AsMemory(0, received.Count), received.MessageType, received.EndOfMessage, context.RequestAborted);
+            await socket.ReceiveAsync(buffer, context.RequestAborted);
         });
         await gateway.StartAsync();
         var gatewayAddress = gateway.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -107,6 +108,7 @@ public sealed class DocumentationVoiceBridgeTests
         var response = new byte[16];
         var result = await client.ReceiveAsync(response, CancellationToken.None);
         Assert.Equal("test", Encoding.UTF8.GetString(response, 0, result.Count));
+        await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
     }
 
     private sealed class Fixture(WebApplication gateway, WebApplication site, X509Certificate2 certificate,
