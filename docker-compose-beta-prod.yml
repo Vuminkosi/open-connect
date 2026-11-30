@@ -929,6 +929,30 @@ services:
       minio-root-credential-init:
         condition: service_completed_successfully
 
+  minio-attachment-credential-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    group_add: ["10001"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_app.py"]
+    environment:
+      OC_MINIO_IDENTITY_ROLE: attachment
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_attachment_credential:/bootstrap-minio-app
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-document-app:ro
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      minio-root-credential-init:
+        condition: service_completed_successfully
+      minio-app-credential-init:
+        condition: service_completed_successfully
+
   minio:
     <<: *hardened-defaults
     image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
@@ -1002,6 +1026,40 @@ services:
         condition: service_healthy
       worker-tls:
         condition: service_healthy
+    networks:
+      - beta-private
+
+  storage-attachment-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-worker-knowledge:latest
+    pull_policy: always
+    user: "10001:10001"
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 64
+    entrypoint: ["python", "-m", "openconnect_knowledge.storage_account_init"]
+    environment:
+      OC_STORAGE_PROFILE: attachments
+      OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
+      OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/current/ca.crt
+      OC_MINIO_ROOT_ACCESS_FILE: /run/openconnect-minio-root/access-key
+      OC_MINIO_ROOT_SECRET_FILE: /run/openconnect-minio-root/secret-key
+      OC_MINIO_APP_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OC_MINIO_APP_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
+      OC_MESSAGING_ATTACHMENT_BUCKET: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
+      OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
+    volumes:
+      - oc_beta_pki_worker_trust:/run/worker-tls:ro
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      minio-attachment-credential-init:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
 
@@ -1241,6 +1299,9 @@ services:
       OpenConnect__Storage__Minio__Endpoint: https://worker-tls:9443
       OPENCONNECT_MINIO_ACCESS_FILE: /run/openconnect-minio-app/access-key
       OPENCONNECT_MINIO_SECRET_FILE: /run/openconnect-minio-app/secret-key
+      OpenConnect__Messaging__Attachments__Bucket: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OPENCONNECT_MESSAGING_MINIO_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OPENCONNECT_MESSAGING_MINIO_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
       OpenConnect__Storage__Minio__QuarantineBucket: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OpenConnect__Storage__Minio__ResultsBucket: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
       OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
@@ -1281,6 +1342,7 @@ services:
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
       - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
       - oc_beta_worker_token:/run/openconnect-worker-token:ro
       - oc_beta_scan_token:/run/openconnect-scan-token:ro
       - oc_beta_worker_signing:/run/openconnect-signing-key:ro
@@ -1297,6 +1359,8 @@ services:
       broker-init:
         condition: service_completed_successfully
       storage-init:
+        condition: service_completed_successfully
+      storage-attachment-init:
         condition: service_completed_successfully
       worker-tls:
         condition: service_healthy
@@ -2201,6 +2265,7 @@ volumes:
   oc_beta_minio_data:
   oc_beta_minio_root_credential:
   oc_beta_minio_app_credential:
+  oc_beta_minio_attachment_credential:
   oc_beta_docs_keys:
   oc_beta_app_keys:
   oc_beta_clamav_database:
