@@ -230,7 +230,7 @@ services:
           create_host_path: false
     networks:
       - beta-meta-private
-      - beta-egress
+      - beta-meta-egress
     healthcheck:
       test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
       interval: 15s
@@ -1556,6 +1556,9 @@ networks:
   beta-meta-private:
     driver: bridge
     internal: true
+  beta-meta-egress:
+    driver: bridge
+    enable_ipv6: true
   beta-egress:
     driver: bridge
   beta-init-egress:

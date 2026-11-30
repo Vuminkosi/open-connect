@@ -839,6 +839,19 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual(values["CLOUD_OIDC_CLIENT_ID"], identity["OpenConnect__Cloud__Identity__Google__ClientId"])
         self.assertEqual(values["CLOUD_OIDC_CLIENT_SECRET"], identity["OpenConnect__Cloud__Identity__Google__ClientSecret"])
 
+    def test_production_meta_relay_has_dedicated_dual_stack_egress(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        config = json.loads(result.stdout)
+        relay = config["services"]["meta-egress"]
+        self.assertEqual({"beta-meta-private", "beta-meta-egress"}, set(relay["networks"]))
+        self.assertTrue(config["networks"]["beta-meta-egress"]["enable_ipv6"])
+        self.assertNotIn("ports", relay)
+        self.assertNotIn("beta-meta-egress", config["services"]["worker-inference"]["networks"])
+
     def test_production_nats_uses_packaged_configuration(self) -> None:
         result = subprocess.run(
             ["docker", "compose", "--env-file", str(self._env_file), "-f",
@@ -1200,7 +1213,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("meta-contract-v1", worker["environment"]["OPENCONNECT_CLOUD_CONTRACT_VERSION"])
         self.assertEqual("meta-model-api", gateway["environment"]["CLOUD_INFERENCE_PROVIDER"])
         self.assertEqual({"beta-private", "beta-meta-private"}, set(worker["networks"]))
-        self.assertEqual({"beta-meta-private", "beta-egress"}, set(services["meta-egress"]["networks"]))
+        self.assertEqual({"beta-meta-private", "beta-meta-egress"}, set(services["meta-egress"]["networks"]))
+        self.assertTrue(config["networks"]["beta-meta-egress"]["enable_ipv6"])
         self.assertNotIn("ports", services["meta-egress"])
         self.assertEqual({"meta-egress"}, set(worker["depends_on"]))
         self.assertTrue(config["networks"]["beta-meta-private"]["internal"])
