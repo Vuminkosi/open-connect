@@ -24,6 +24,19 @@ test('worker output and accounting are bounded before egress inspection', () => 
     ]) { const value = response(); mutate(value); assert.equal(validateInferenceWorkerResponse(value, id, 'model', 20, 5), null); }
 });
 
+test('tool calls require an offered function, valid arguments, and a matching finish reason', () => {
+    const names = new Set(['lookup']);
+    const call = { id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{"query":"ok"}' } };
+    const value = { ...response(), output: '', finishReason: 'tool_calls', toolCalls: [call] };
+    assert.deepEqual(validateInferenceWorkerResponse(value, id, 'model', 20, 5, names).toolCalls, [call]);
+    assert.equal(validateInferenceWorkerResponse(value, id, 'model', 20, 5), null);
+    assert.equal(validateInferenceWorkerResponse({ ...value, finishReason: 'stop' }, id, 'model', 20, 5, names), null);
+    assert.equal(validateInferenceWorkerResponse({ ...value, toolCalls: [call, call] }, id, 'model', 20, 5, names), null);
+    for (const fn of [ { ...call.function, name: 'other' }, { ...call.function, arguments: '{"x":1,"x":2}' },
+        { ...call.function, arguments: '[]' }, { ...call.function, arguments: '{bad}' } ])
+        assert.equal(validateInferenceWorkerResponse({ ...value, toolCalls: [{ ...call, function: fn }] }, id, 'model', 20, 5, names), null);
+});
+
 test('dispatcher rejects untrusted destinations, unclaimed payloads, streaming and invalid TLS', async () => {
     const config = { origin: 'https://localhost', ca: 'bad', certificate: 'bad', privateKey: 'bad', workerToken: 'secret' };
     for (const origin of ['http://localhost', 'https://user:pass@localhost', 'https://localhost/path', 'https://localhost/?target=x'])

@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { parseUniqueJson } from './classification-request.mjs';
+import { parseInferenceInput } from './inference-admission.mjs';
 
 // The whole documented context window is reserved as an input upper bound.
 // This is deliberately conservative and can require a large tenant quota.
@@ -29,17 +30,9 @@ export function createMetaContextBoundQuote({ modelId = DEFAULT_META_MODEL_ID, m
                 const request = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(payload));
                 if (!only(request, ['schemaVersion', 'requestId', 'modelId', 'input']) ||
                     request.schemaVersion !== 'openconnect.cloud.inference.worker/v1' || !guid.test(request.requestId ?? '') ||
-                    request.modelId !== modelId || !only(request.input, ['messages', 'maxTokens', 'stream']) ||
-                    request.input.stream !== false || !Number.isInteger(request.input.maxTokens) ||
-                    request.input.maxTokens < 1 || request.input.maxTokens > 4096 || !Array.isArray(request.input.messages) ||
-                    request.input.messages.length < 1 || request.input.messages.length > 64) return null;
-                let length = 0;
-                for (const message of request.input.messages) {
-                    if (!only(message, ['role', 'content']) || !['system', 'user', 'assistant'].includes(message.role) ||
-                        typeof message.content !== 'string' || message.content.length > 32768) return null;
-                    length += message.content.length;
-                }
-                if (length < 1 || length > 65536) return null;
+                    request.modelId !== modelId || request.input?.stream !== false) return null;
+                const validated = parseInferenceInput(request.input);
+                if (request.input.messages.some(message => message.role === 'tool') && !validated.input.tools) return null;
                 return { requestId: request.requestId, modelId, maxOutputTokens: request.input.maxTokens,
                     inputTokenUpperBound: contextWindow,
                     workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') };
