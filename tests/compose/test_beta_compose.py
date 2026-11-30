@@ -1285,6 +1285,16 @@ class BetaComposeTopologyTests(unittest.TestCase):
         mount = next(v for v in service["volumes"] if v["target"] == "/run/openconnect-app-key")
         self.assertTrue(mount["read_only"])
 
+    def test_beta_dotnet_runtime_images_use_reachable_signed_package_mirror(self) -> None:
+        for directory in ("site/OpenConnect.Docs", "site/OpenConnect.Docs.AssistantHost"):
+            dockerfile = (ROOT / directory / "Dockerfile").read_text(encoding="utf-8")
+            runtime = dockerfile.split("FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@", 1)[1]
+            self.assertIn("https://azure.archive.ubuntu.com/ubuntu/", runtime, directory)
+            self.assertIn("/etc/apt/sources.list.d/ubuntu.sources", runtime, directory)
+            self.assertIn("apt-get update --error-on=any", runtime, directory)
+            self.assertIn("Acquire::Retries=3", runtime, directory)
+            self.assertNotIn("--allow-unauthenticated", runtime, directory)
+
     def test_application_image_includes_persistence_and_assistant_content(self) -> None:
         directory = ROOT / "site/OpenConnect.Docs.AssistantHost"
         dockerfile = (directory / "Dockerfile").read_text(encoding="utf-8")
