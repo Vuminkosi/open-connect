@@ -5,6 +5,7 @@
     <NoWarn>$(NoWarn);1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
     <Compile Include="../OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs" Link="Identity/DocumentationGatewayVisitorTokens.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs" Link="Identity/CloudForwardedHeaders.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Identity/ApplicationGrantToken.cs" Link="Identity/ApplicationGrantToken.cs" />

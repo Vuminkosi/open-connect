@@ -7,6 +7,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenConnect.Docs.AssistantHost" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Minio" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers">
       <PrivateAssets>all</PrivateAssets>

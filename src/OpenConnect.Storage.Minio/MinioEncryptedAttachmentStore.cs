@@ -146,7 +146,7 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         finally { if (buffer.TryGetBuffer(out var segment)) CryptographicOperations.ZeroMemory(segment.AsSpan()); }
     }
 
-    private static void ValidateKey(string tenantId, string applicationId, string attachmentId, string objectKey)
+    internal static void ValidateKey(string tenantId, string applicationId, string attachmentId, string objectKey)
     {
         var prefix = ObjectPrefix(tenantId, applicationId, attachmentId);
         if (objectKey is null || !objectKey.StartsWith(prefix, StringComparison.Ordinal) || objectKey.Length != prefix.Length + 64 ||

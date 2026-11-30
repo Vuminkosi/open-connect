@@ -1,4 +1,6 @@
 using Minio;
+using Amazon.Runtime;
+using Amazon.S3;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Storage.Minio;
 
@@ -8,6 +10,7 @@ internal sealed class ProductionAttachmentTransport : IDisposable
 {
     private readonly HttpClient _http;
     private readonly IMinioClient _client;
+    private readonly IAmazonS3 _s3;
 
     internal ProductionAttachmentTransport(IConfiguration configuration, SecurityWorkerMtlsTransport transport)
     {
@@ -32,15 +35,34 @@ internal sealed class ProductionAttachmentTransport : IDisposable
             _client = new MinioClient().WithEndpoint(endpoint.Host, endpoint.Port).WithSSL()
                 .WithCredentials(access, secret).WithRegion("us-east-1").WithHttpClient(_http).Build();
             Store = new MinioEncryptedAttachmentStore(_client, bucket);
+            try
+            {
+                _s3 = new AmazonS3Client(new BasicAWSCredentials(access, secret), new AmazonS3Config
+                {
+                    ServiceURL = endpoint.AbsoluteUri, ForcePathStyle = true, AuthenticationRegion = "us-east-1",
+                    MaxErrorRetry = 0, HttpClientFactory = new PrivateHttpClientFactory(transport.Handler),
+                    RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED
+                });
+                Writer = new ConditionalAttachmentWriter(_s3, bucket, Store);
+            }
+            catch { _client.Dispose(); throw; }
         }
         catch { _http.Dispose(); throw; }
     }
 
     internal MinioEncryptedAttachmentStore Store { get; }
+    internal ConditionalAttachmentWriter Writer { get; }
 
     public void Dispose()
     {
+        _s3.Dispose();
         _client.Dispose();
         _http.Dispose();
+    }
+
+    private sealed class PrivateHttpClientFactory(HttpMessageHandler handler) : Amazon.Runtime.HttpClientFactory
+    {
+        public override HttpClient CreateHttpClient(IClientConfig clientConfig) =>
+            new(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(2) };
     }
 }
