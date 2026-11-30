@@ -14,7 +14,7 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
     public async ValueTask<DeviceKeyPackage> PublishAsync(DeviceKeyPackage package, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(package);
-        var (tenant, app, principal, device) = Scope();
+        var (tenant, app, principal, device) = Scope(accessor);
         var now = clock.GetUtcNow();
         if (package.TenantId != tenant || package.OwnerPrincipalId != principal || package.OwnerAgentId is not null ||
             package.DeviceId != device || package.KeyPackageId.Value == default || package.Consumed || package.ExpiresAt <= now ||
@@ -31,7 +31,7 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
     public async ValueTask<DeviceKeyPackage?> ConsumeOneAsync(TenantId tenantId, PrincipalId? ownerPrincipalId, AgentId? ownerAgentId,
         DeviceId? deviceId, CancellationToken cancellationToken = default)
     {
-        var (tenant, app, _, _) = Scope();
+        var (tenant, app, _, _) = Scope(accessor);
         if (tenantId != tenant || ownerPrincipalId is not { } owner || owner == default || ownerAgentId is not null) return null;
         var tenantText = tenant.Value.ToString();
         var ownerText = owner.Value.ToString();
@@ -70,7 +70,7 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, item => item.Status), cancellationToken).ConfigureAwait(false) == 1;
     }
 
-    private (TenantId Tenant, string Application, PrincipalId Principal, DeviceId Device) Scope()
+    internal static (TenantId Tenant, string Application, PrincipalId Principal, DeviceId Device) Scope(IHttpContextAccessor accessor)
     {
         var user = accessor.HttpContext?.User;
         if (user?.Identity?.IsAuthenticated != true || user.Identity.AuthenticationType != ProductionAuthenticationHandler.SchemeName)
