@@ -1,16 +1,47 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
+using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Messaging;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class ProductionDeviceEnrollmentAuthorizerTests
 {
+    [Fact]
+    public async Task DeviceStateReaderRequiresExactVerifiedDevice()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options;
+        await using var db = new OpenConnectDbContext(options);
+        await db.Database.EnsureCreatedAsync();
+        var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var deviceId = new DeviceId(Ulid.NewUlid());
+        var app = Guid.NewGuid().ToString("D");
+        var now = DateTimeOffset.UtcNow;
+        var record = new DeviceRecord(tenant, app, principal, deviceId, DevicePlatform.Android, "phone", "public-key", "fingerprint",
+            DeviceStatus.Verified, now, now);
+        await store.UpsertDeviceAsync(record);
+        var grant = new ScopedIdentityGrant("token", cloud, tenant, app, principal, deviceId.Value.ToString(), "messaging.device", now.AddMinutes(5));
+        var reader = new ProductionDeviceStateReader(store);
+        Assert.True(await reader.IsActiveAsync(grant, default));
+        Assert.False(await reader.IsActiveAsync(grant with { ApplicationId = Guid.NewGuid().ToString("D") }, default));
+        Assert.False(await reader.IsActiveAsync(grant with { PrincipalId = new PrincipalId(Ulid.NewUlid()) }, default));
+        await store.UpsertDeviceAsync(record with { Status = DeviceStatus.Revoked, RevokedAt = now });
+        Assert.False(await reader.IsActiveAsync(grant, default));
+    }
+
     [Fact]
     public async Task RequiresExactIdentityRouteAndLiveStepUpAuthority()
     {

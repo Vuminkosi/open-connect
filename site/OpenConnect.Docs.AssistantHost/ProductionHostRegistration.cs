@@ -116,13 +116,14 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<CloudAuthorityTransport>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer, ProductionDeviceEnrollmentAuthorizer>();
+        builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
         builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
             services.GetRequiredService<TimeProvider>()));
         builder.Services.AddScoped<IProductionGrantAuthority>(services => new CloudProductionGrantAuthority(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
             services.GetRequiredService<OpenConnect.Abstractions.Persistence.ISessionStore>(),
-            services.GetRequiredService<TimeProvider>()));
+            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<IProductionDeviceStateReader>()));
 
         builder.Services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ProductionAuthenticationHandler>(

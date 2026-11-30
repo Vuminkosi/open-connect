@@ -16,6 +16,56 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class CloudProductionGrantAuthorityTests
 {
     [Fact]
+    public async Task MobileGrantRequiresActiveDeviceBeforeAndAfterCloudDecision()
+    {
+        var device = Ulid.NewUlid().ToString();
+        var grant = Grant() with { Scope = "messaging.device", DeviceId = device };
+        var state = new DeviceState { Active = true };
+        using var http = Client(_ => Json(HttpStatusCode.OK, "{\"authorized\":true}"));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, state);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "GET";
+        context.Request.Path = "/openconnect/v1/messaging/conversations";
+        Assert.True(await authority.IsAuthorizedAsync(grant, context, default));
+        Assert.Equal(2, state.Calls);
+        state.Active = false;
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        state.Active = true;
+        state.RevokeAfterFirstCheck = true;
+        state.Calls = 0;
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        state.RevokeAfterFirstCheck = false;
+        state.Active = true;
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/devices/enrollment";
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        context.Request.Path = "/openconnect/v1/messaging/conversations/invalid/messages";
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        foreach (var route in new[] { ("DELETE", "/openconnect/v1/messaging/conversations"),
+            ("POST", "/openconnect/v1/messaging/events"), ("GET", "/openconnect/v1/messaging/calls/" + Ulid.NewUlid() + "/accept"),
+            ("POST", "/openconnect/v1/tasks"), ("GET", "/openconnect/v1/devices/" + device + "/push"),
+            ("POST", "/openconnect/v1/messaging/realtime/ticket"), ("GET", "/openconnect/v1/messaging/realtime") })
+        {
+            context.Request.Method = route.Item1;
+            context.Request.Path = route.Item2;
+            Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        }
+        Assert.False(await new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System).IsAuthorizedAsync(grant, context, default));
+    }
+
+    private sealed class DeviceState : IProductionDeviceStateReader
+    {
+        public bool Active { get; set; }
+        public bool RevokeAfterFirstCheck { get; set; }
+        public int Calls { get; set; }
+        public ValueTask<bool> IsActiveAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return ValueTask.FromResult(Active && (!RevokeAfterFirstCheck || Calls == 1));
+        }
+    }
+
+    [Fact]
     public async Task EnrollmentRoutesRequireGrantBoundStepUpCheck()
     {
         var calls = 0;

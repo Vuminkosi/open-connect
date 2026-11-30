@@ -10,7 +10,8 @@ namespace OpenConnect.Docs.AssistantHost.Identity;
 
 // The injected client must be configured with the dedicated host certificate
 // and validated Cloud server trust before this authority is registered.
-internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionStore sessions, TimeProvider clock) : IProductionGrantAuthority
+internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionStore sessions, TimeProvider clock,
+    IProductionDeviceStateReader? devices = null) : IProductionGrantAuthority
 {
     public async ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
     {
@@ -23,6 +24,13 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     public async ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (ValidDeviceGrant(grant))
+        {
+            if (!IsMobileRoute(context.Request.Method, context.Request.Path) || devices is null ||
+                !await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false)) return false;
+            return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false) &&
+                await devices.IsActiveAsync(grant, cancellationToken).ConfigureAwait(false) && grant.ExpiresAtUtc > clock.GetUtcNow();
+        }
         if (!ValidGrant(grant)) return false;
         if (IsEnrollmentRoute(context.Request.Method, context.Request.Path))
             return await CheckCloudAsync(grant, cancellationToken, requireStepUp: true).ConfigureAwait(false);
@@ -49,6 +57,12 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         Guid.TryParseExact(grant.ApplicationId, "D", out var applicationId) && applicationId != Guid.Empty &&
         !string.IsNullOrWhiteSpace(grant.TokenId) && grant.TokenId.Length <= 256 &&
         grant.Scope == "docs.assistant" && grant.DeviceId is null && grant.ExpiresAtUtc > clock.GetUtcNow();
+
+    private bool ValidDeviceGrant(ScopedIdentityGrant grant) => grant is not null && grant.CloudTenantId != Guid.Empty &&
+        CloudTenantIdentity.ToHostTenantId(grant.CloudTenantId) == grant.HostTenantId && grant.PrincipalId != default &&
+        Guid.TryParseExact(grant.ApplicationId, "D", out var applicationId) && applicationId != Guid.Empty &&
+        !string.IsNullOrWhiteSpace(grant.TokenId) && grant.TokenId.Length <= 256 && grant.Scope == "messaging.device" &&
+        grant.DeviceId is { Length: 26 } && Identifier(grant.DeviceId) && grant.ExpiresAtUtc > clock.GetUtcNow();
 
     private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken, bool requireStepUp = false)
     {
@@ -127,6 +141,29 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
             parts[2] == "devices" && parts[3] == "enrollment" && Identifier(parts[4]) && parts[5] == "confirm") return true;
         return parts.Length == 4 && method == "DELETE" && parts[0] == "openconnect" && parts[1] == "v1" &&
             parts[2] == "devices" && Identifier(parts[3]);
+    }
+
+    private static bool IsMobileRoute(string method, PathString path)
+    {
+        var value = path.Value;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
+        if (method == "GET" && value is "/openconnect/v1/agents/discover" or "/openconnect/v1/devices" or
+            "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or "/openconnect/v1/messaging/events" or "/openconnect/v1/messaging/followups") return true;
+        if (method == "POST" && value is "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or
+            "/openconnect/v1/messaging/attachments/init" or "/openconnect/v1/messaging/attachments/complete" or "/openconnect/v1/messaging/calls" or
+            "/openconnect/v1/messaging/followups") return true;
+        var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 5 || parts[0] != "openconnect" || parts[1] != "v1") return false;
+        if (parts[2] == "devices" && parts.Length == 5 && Identifier(parts[3]) && parts[4] == "push") return method is "POST" or "DELETE";
+        if (parts[2] != "messaging" || !Identifier(parts[4])) return false;
+        if (parts[3] == "conversations")
+            return parts.Length == 5 && method == "GET" || parts.Length == 6 && parts[5] == "messages" && method is "GET" or "POST" ||
+                parts.Length == 6 && parts[5] == "participants" && method == "POST" ||
+                parts.Length == 7 && parts[5] == "participants" && Identifier(parts[6]) && method == "DELETE";
+        if (parts[3] == "messages") return parts.Length == 6 && parts[5] == "receipts" && method == "POST";
+        if (parts[3] == "attachments") return parts.Length == 5 && method == "GET";
+        if (parts[3] == "followups") return parts.Length == 5 && method == "DELETE";
+        return parts[3] == "calls" && parts.Length == 6 && parts[5] is "accept" or "decline" or "end" && method == "POST";
     }
 
     private static bool Identifier(string value)

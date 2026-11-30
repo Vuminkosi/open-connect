@@ -74,8 +74,11 @@ public sealed class CloudApplicationGrantIssuerTests
             Assert.Null((await evidence.ApplicationGrants.SingleAsync(x => x.TokenId == secondId)).StrongAuthenticatedAtUnix);
         }
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
-        Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
-            deviceWire.GetProperty("Tid").GetString()!, "messaging.device", deviceId, deviceWire.GetProperty("Exp").GetInt64()), default));
+        var deviceCheck = new CloudApplicationGrantCheck(tenant, application, principal!,
+            deviceWire.GetProperty("Tid").GetString()!, "messaging.device", deviceId, deviceWire.GetProperty("Exp").GetInt64());
+        Assert.True(await authority.IsAuthorizedAsync(deviceCheck, default));
+        Assert.False(await authority.IsStepUpAuthorizedAsync(deviceCheck, default));
+        Assert.False(await authority.IsAuthorizedAsync(deviceCheck with { DeviceId = OpenConnect.Abstractions.Ulid.NewUlid().ToString() }, default));
         Assert.True(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         Assert.Equal("not_found", (await issuer.IssueAsync(new CloudSubject(subject.Issuer, "other"), tenant, application, default)).Status);
@@ -89,6 +92,7 @@ public sealed class CloudApplicationGrantIssuerTests
         }
         Assert.Equal("forbidden", (await issuer.IssueAsync(subject, tenant, application, default)).Status);
         Assert.Equal("forbidden", (await issuer.IssueDeviceAsync(tenant, application, principal!, deviceId, default)).Status);
+        Assert.False(await authority.IsAuthorizedAsync(deviceCheck, default));
         Assert.False(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));
         await using var verify = new CloudControlPlaneDbContext(options);

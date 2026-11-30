@@ -33,7 +33,8 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
         cancellationToken.ThrowIfCancellationRequested();
         if (request is null || request.TenantId == Guid.Empty || request.ApplicationId == Guid.Empty ||
             !CanonicalPrincipal(request.PrincipalId) || !Valid(request.TokenId, 256) ||
-            request.Scope != "docs.assistant" || request.DeviceId is not null ||
+            !(request.Scope == "docs.assistant" && request.DeviceId is null ||
+              !requireStepUp && request.Scope == "messaging.device" && CanonicalPrincipal(request.DeviceId)) ||
             request.ExpiresAtUnix <= clock.GetUtcNow().ToUnixTimeSeconds()) return false;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var grantState = await db.ApplicationGrants.AsNoTracking().Where(grant =>
