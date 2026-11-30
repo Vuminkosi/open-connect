@@ -7,9 +7,16 @@ using OpenConnect.Persistence.EFCore.Entities;
 namespace OpenConnect.Persistence.EFCore.Messaging;
 
 public sealed class EfMessagingConversationStore<TContext>(TContext context)
-    : IMessagingConversationStore
+    : IMessagingConversationStore, IAtomicMessagingCommitStore
     where TContext : DbContext
 {
+    async ValueTask<MessageCommitResult> IAtomicMessagingCommitStore.CommitMessageAtomicallyAsync(MessageRecord message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var committed = await CommitMessageAsync(message, cancellationToken).ConfigureAwait(false);
+        return new MessageCommitResult(committed, committed.MessageId != message.MessageId);
+    }
+
     public async ValueTask<ConversationRecord> CreateConversationAsync(
         ConversationRecord conversation,
         CancellationToken cancellationToken = default)
