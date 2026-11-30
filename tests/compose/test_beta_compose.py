@@ -1043,6 +1043,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertTrue(all(mount["type"] != "bind" for mount in services["clamav-database-init"]["volumes"]))
         self.assertEqual("none", services["clamav"]["network_mode"])
         self.assertEqual("service_healthy", services["clamav-refresh"]["depends_on"]["clamav"]["condition"])
+        refresh = services["clamav-refresh"]
+        self.assertTrue(next(m for m in refresh["volumes"] if m["target"] == "/run/clamav")["read_only"])
+        self.assertIn("/proc/1/comm", refresh["healthcheck"]["test"][1])
+        self.assertIn("clamdscan", refresh["healthcheck"]["test"][1])
         self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["entrypoint"])
         self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["healthcheck"]["test"])
 

@@ -1076,6 +1076,7 @@ services:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
       - oc_beta_clamav_database:/var/lib/clamav
+      - oc_beta_clamav_socket:/run/clamav:ro
     depends_on:
       clamav:
         condition: service_healthy
@@ -1083,6 +1084,12 @@ services:
         condition: service_healthy
     networks:
       - beta-clamav-private
+    healthcheck:
+      test: ["CMD-SHELL", "read -r process < /proc/1/comm; { [ \"$$process\" = sh ] || [ \"$$process\" = freshclam ]; } && clamdscan --config-file=/bootstrap-assets/current/document/clamd.conf --ping 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   clamav:
     <<: *hardened-defaults
