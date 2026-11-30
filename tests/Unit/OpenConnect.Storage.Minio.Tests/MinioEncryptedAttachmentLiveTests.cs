@@ -32,9 +32,13 @@ public sealed class MinioEncryptedAttachmentLiveTests
         const string attachment = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
         var data = RandomNumberGenerator.GetBytes(1024);
         var digest = Convert.ToHexString(SHA256.HashData(data));
-        var saved = await storage.WriteAsync(tenant, app, attachment, data, digest);
+        var key = MinioEncryptedAttachmentStore.CreateObjectKey(tenant, app, attachment);
+        Assert.Null(await storage.RecoverAsync(tenant, app, attachment, key, digest, data.Length));
+        var saved = await storage.WritePreparedAsync(tenant, app, attachment, key, data, digest);
         try
         {
+            Assert.Equal(saved, await storage.RecoverAsync(tenant, app, attachment, key, digest, data.Length));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => storage.RecoverAsync(tenant, app, attachment, key, new string('0', 64), data.Length));
             Assert.Equal(data, await storage.ReadAsync(tenant, app, attachment, saved.ObjectKey, saved.VersionId, digest, data.Length));
             await Assert.ThrowsAsync<ArgumentException>(() => storage.ReadAsync(tenant, Guid.NewGuid().ToString("D"), attachment,
                 saved.ObjectKey, saved.VersionId, digest, data.Length));

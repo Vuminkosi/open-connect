@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Minio;
 using Minio.DataModel.Args;
+using Minio.Exceptions;
 
 namespace OpenConnect.Storage.Minio;
 
@@ -20,7 +21,47 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
     public async Task<MinioEncryptedAttachmentReference> WriteAsync(string tenantId, string applicationId, string attachmentId, ReadOnlyMemory<byte> ciphertext,
         string sha256, CancellationToken cancellationToken = default)
     {
-        var key = ObjectPrefix(tenantId, applicationId, attachmentId) + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        var key = CreateObjectKey(tenantId, applicationId, attachmentId);
+        return await WriteCoreAsync(tenantId, applicationId, attachmentId, key, ciphertext, sha256, true, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates a scoped object key that can be persisted before an upload starts.</summary>
+    public static string CreateObjectKey(string tenantId, string applicationId, string attachmentId) =>
+        ObjectPrefix(tenantId, applicationId, attachmentId) + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+
+    /// <summary>Uploads using a previously persisted key. The caller must serialize attempts for that key.</summary>
+    /// <remarks>On an ambiguous failure, retain the key and recover the object before attempting another upload.</remarks>
+    public Task<MinioEncryptedAttachmentReference> WritePreparedAsync(string tenantId, string applicationId, string attachmentId, string objectKey,
+        ReadOnlyMemory<byte> ciphertext, string sha256, CancellationToken cancellationToken = default) =>
+        WriteCoreAsync(tenantId, applicationId, attachmentId, objectKey, ciphertext, sha256, false, cancellationToken);
+
+    /// <summary>Finds and verifies an uploaded object for a persisted key, or returns null if it does not exist.</summary>
+    /// <remarks>The caller must serialize recovery and upload attempts for the same key.</remarks>
+    public async Task<MinioEncryptedAttachmentReference?> RecoverAsync(string tenantId, string applicationId, string attachmentId, string objectKey,
+        string sha256, int expectedSize, CancellationToken cancellationToken = default)
+    {
+        ValidateKey(tenantId, applicationId, attachmentId, objectKey);
+        ValidateBucket();
+        _ = Digest(sha256);
+        if (expectedSize is <= 0 or > MaximumBytes) throw new ArgumentException("Invalid encrypted attachment reference.");
+        try
+        {
+            var observed = await client.StatObjectAsync(new StatObjectArgs().WithBucket(bucket).WithObject(objectKey), cancellationToken).ConfigureAwait(false);
+            if (observed is null || observed.DeleteMarker || observed.Size != expectedSize || !ValidVersion(observed.VersionId))
+                throw new InvalidOperationException();
+            var verified = await ReadAsync(tenantId, applicationId, attachmentId, objectKey, observed.VersionId, sha256, expectedSize, cancellationToken).ConfigureAwait(false);
+            CryptographicOperations.ZeroMemory(verified);
+            return new MinioEncryptedAttachmentReference(objectKey, observed.VersionId);
+        }
+        catch (ObjectNotFoundException) { return null; }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { throw new InvalidOperationException("Attachment storage is unavailable."); }
+    }
+
+    private async Task<MinioEncryptedAttachmentReference> WriteCoreAsync(string tenantId, string applicationId, string attachmentId, string key,
+        ReadOnlyMemory<byte> ciphertext, string sha256, bool cleanupOnFailure, CancellationToken cancellationToken)
+    {
+        ValidateKey(tenantId, applicationId, attachmentId, key);
         ValidateBucket();
         var expected = Digest(sha256);
         if (ciphertext.IsEmpty || ciphertext.Length > MaximumBytes || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(ciphertext.Span), expected))
@@ -51,7 +92,7 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         }
         catch (Exception exception)
         {
-            if (version is not null)
+            if (cleanupOnFailure && version is not null)
             {
                 try
                 {
@@ -70,10 +111,7 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
     public async Task<byte[]> ReadAsync(string tenantId, string applicationId, string attachmentId, string objectKey, string version, string sha256,
         int expectedSize, CancellationToken cancellationToken = default)
     {
-        var prefix = ObjectPrefix(tenantId, applicationId, attachmentId);
-        if (objectKey is null || !objectKey.StartsWith(prefix, StringComparison.Ordinal) || objectKey.Length != prefix.Length + 64 ||
-            !objectKey.AsSpan(prefix.Length).ToString().All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
-            throw new ArgumentException("Invalid encrypted attachment reference.");
+        ValidateKey(tenantId, applicationId, attachmentId, objectKey);
         var key = objectKey;
         ValidateBucket();
         var expected = Digest(sha256);
@@ -106,6 +144,14 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { throw new InvalidOperationException("Attachment storage is unavailable."); }
         finally { if (buffer.TryGetBuffer(out var segment)) CryptographicOperations.ZeroMemory(segment.AsSpan()); }
+    }
+
+    private static void ValidateKey(string tenantId, string applicationId, string attachmentId, string objectKey)
+    {
+        var prefix = ObjectPrefix(tenantId, applicationId, attachmentId);
+        if (objectKey is null || !objectKey.StartsWith(prefix, StringComparison.Ordinal) || objectKey.Length != prefix.Length + 64 ||
+            !objectKey.AsSpan(prefix.Length).ToString().All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+            throw new ArgumentException("Invalid encrypted attachment reference.");
     }
 
     private static string ObjectPrefix(string tenant, string application, string attachment)

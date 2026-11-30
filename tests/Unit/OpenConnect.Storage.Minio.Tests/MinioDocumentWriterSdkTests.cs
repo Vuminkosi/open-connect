@@ -8,6 +8,59 @@ namespace OpenConnect.Storage.Minio.Tests;
 public sealed class MinioDocumentWriterSdkTests
 {
     [Fact]
+    public async Task PreparedUploadCanBeRecoveredWithoutAnotherWrite()
+    {
+        using var handler = new S3Handler();
+        using var http = new HttpClient(handler);
+        using var client = new MinioClient().WithEndpoint("localhost:9000")
+            .WithCredentials("fixture-access", "fixture-secret").WithRegion("us-east-1").WithHttpClient(http).Build();
+        var storage = new MinioEncryptedAttachmentStore(client, "private-bucket");
+        const string tenant = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string attachment = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var app = Guid.NewGuid().ToString("D");
+        var data = new byte[] { 1, 2, 3 };
+        var digest = Convert.ToHexString(SHA256.HashData(data));
+        var key = MinioEncryptedAttachmentStore.CreateObjectKey(tenant, app, attachment);
+        var saved = await storage.WritePreparedAsync(tenant, app, attachment, key, data, digest);
+        var recovered = await storage.RecoverAsync(tenant, app, attachment, key, digest, data.Length);
+        Assert.Equal(saved, recovered);
+        Assert.Single(handler.Requests, request => request.StartsWith("PUT ", StringComparison.Ordinal));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.RecoverAsync(tenant, app, attachment, key, new string('0', 64), data.Length));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.RecoverAsync(tenant, Guid.NewGuid().ToString("D"), attachment, key, digest, data.Length));
+    }
+
+    [Fact]
+    public async Task RecoveryFailsClosedWhenStorageDeniesAccess()
+    {
+        using var handler = new S3Handler { DenyHead = true };
+        using var http = new HttpClient(handler);
+        using var client = new MinioClient().WithEndpoint("localhost:9000")
+            .WithCredentials("fixture-access", "fixture-secret").WithRegion("us-east-1").WithHttpClient(http).Build();
+        var storage = new MinioEncryptedAttachmentStore(client, "private-bucket");
+        const string tenant = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string attachment = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var app = Guid.NewGuid().ToString("D");
+        var key = MinioEncryptedAttachmentStore.CreateObjectKey(tenant, app, attachment);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.RecoverAsync(tenant, app, attachment, key, new string('0', 64), 3));
+        Assert.DoesNotContain(handler.Requests, request => request.StartsWith("PUT ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RecoveryReturnsNullForMissingObject()
+    {
+        using var handler = new S3Handler { MissingHead = true };
+        using var http = new HttpClient(handler);
+        using var client = new MinioClient().WithEndpoint("localhost:9000")
+            .WithCredentials("fixture-access", "fixture-secret").WithRegion("us-east-1").WithHttpClient(http).Build();
+        var storage = new MinioEncryptedAttachmentStore(client, "private-bucket");
+        const string tenant = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        const string attachment = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        var app = Guid.NewGuid().ToString("D");
+        var key = MinioEncryptedAttachmentStore.CreateObjectKey(tenant, app, attachment);
+        Assert.Null(await storage.RecoverAsync(tenant, app, attachment, key, new string('0', 64), 3));
+    }
+
+    [Fact]
     public async Task EncryptedAttachmentUsesScopedUniqueObjectAndVerifiesExactVersion()
     {
         using var handler = new S3Handler();
@@ -91,11 +144,19 @@ public sealed class MinioDocumentWriterSdkTests
         public byte[]? Stored { get; private set; }
         public string Versioning { get; init; } = "Enabled";
         public bool TamperRead { get; init; }
+        public bool DenyHead { get; init; }
+        public bool MissingHead { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!;
             Requests.Add($"{request.Method} {uri.PathAndQuery}");
+            if (DenyHead && request.Method == HttpMethod.Head)
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (MissingHead && request.Method == HttpMethod.Head && uri.AbsolutePath.Trim('/') == "private-bucket")
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            if (MissingHead && request.Method == HttpMethod.Head)
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
             if (uri.Query.Contains("versioning", StringComparison.Ordinal))
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"<VersioningConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>{Versioning}</Status></VersioningConfiguration>") };
             if (request.Method == HttpMethod.Put)
