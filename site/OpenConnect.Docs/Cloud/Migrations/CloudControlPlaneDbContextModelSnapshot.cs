@@ -300,6 +300,14 @@ namespace OpenConnect.Docs.Cloud.Migrations
                     b.Property<Guid>("ApplicationId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("DelegatedGrantTokenId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("DelegatedTaskId")
+                        .HasMaxLength(26)
+                        .HasColumnType("character varying(26)");
+
                     b.Property<string>("Environment")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -337,7 +345,13 @@ namespace OpenConnect.Docs.Cloud.Migrations
 
                     b.HasIndex("TenantId", "ApplicationId");
 
-                    b.ToTable("credentials", "cloud");
+                    b.HasIndex("TenantId", "ApplicationId", "DelegatedGrantTokenId", "DelegatedTaskId")
+                        .IsUnique();
+
+                    b.ToTable("credentials", "cloud", t =>
+                        {
+                            t.HasCheckConstraint("CK_credentials_delegation_pair", "(\"DelegatedGrantTokenId\" IS NULL AND \"DelegatedTaskId\" IS NULL) OR (\"DelegatedGrantTokenId\" IS NOT NULL AND \"DelegatedTaskId\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudExecutionClaim", b =>
@@ -1051,6 +1065,11 @@ namespace OpenConnect.Docs.Cloud.Migrations
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("OpenConnect.Docs.Cloud.CloudApplicationGrant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId", "DelegatedGrantTokenId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("OpenConnect.Docs.Cloud.CloudExecutionClaim", b =>

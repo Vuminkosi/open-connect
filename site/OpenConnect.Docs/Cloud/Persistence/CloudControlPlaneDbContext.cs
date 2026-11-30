@@ -306,17 +306,24 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
 
         modelBuilder.Entity<CloudCredential>(entity =>
         {
-            entity.ToTable("credentials");
+            entity.ToTable("credentials", table => table.HasCheckConstraint("CK_credentials_delegation_pair",
+                "(\"DelegatedGrantTokenId\" IS NULL AND \"DelegatedTaskId\" IS NULL) OR (\"DelegatedGrantTokenId\" IS NOT NULL AND \"DelegatedTaskId\" IS NOT NULL)"));
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Environment).HasMaxLength(16).IsRequired();
             entity.Property(x => x.KeyHash).HasColumnType("bytea").IsRequired();
             entity.Property(x => x.Fingerprint).HasMaxLength(16).IsRequired();
             entity.Property(x => x.Scopes).HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.IssuedAt).IsRequired();
+            entity.Property(x => x.DelegatedGrantTokenId).HasMaxLength(256);
+            entity.Property(x => x.DelegatedTaskId).HasMaxLength(26);
             entity.HasOne<CloudApplication>().WithMany()
                 .HasPrincipalKey(x => new { x.TenantId, x.Id })
                 .HasForeignKey(x => new { x.TenantId, x.ApplicationId }).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.TenantId, x.ApplicationId });
+            entity.HasOne<CloudApplicationGrant>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.DelegatedGrantTokenId })
+                .HasPrincipalKey(x => new { x.TenantId, x.ApplicationId, x.TokenId }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.TenantId, x.ApplicationId, x.DelegatedGrantTokenId, x.DelegatedTaskId }).IsUnique();
         });
 
         modelBuilder.ConfigureCloudSecurityEvidence();

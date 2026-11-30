@@ -46,6 +46,18 @@ public sealed class CloudApplicationGrantAuthorityTests
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
         var check = new CloudApplicationGrantCheck(tenant, application, principal, "token", "docs.assistant", null, expires);
         Assert.True(await authority.IsAuthorizedAsync(check, default));
+        var delegated = new CloudDelegatedCredentialAuthority(new Factory(options), authority, clock);
+        var credential = new CloudCredential { Id = Guid.NewGuid(), TenantId = tenant, ApplicationId = application,
+            Environment = "Production", KeyHash = new byte[32], Fingerprint = "fingerprint", Scopes = "[\"inference.chat\"]",
+            IssuedAt = clock.Now, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires),
+            DelegatedGrantTokenId = "token", DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
+        Assert.True(await delegated.IsAuthorizedAsync(credential, default));
+        credential.DelegatedTaskId = "invalid";
+        Assert.False(await delegated.IsAuthorizedAsync(credential, default));
+        credential.DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires + 1);
+        Assert.False(await delegated.IsAuthorizedAsync(credential, default));
+        credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires);
         await using (var collision = new CloudControlPlaneDbContext(options))
         {
             collision.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = Guid.NewGuid(), PrincipalId = principal,
@@ -93,6 +105,7 @@ public sealed class CloudApplicationGrantAuthorityTests
             await update.SaveChangesAsync();
         }
         Assert.False(await authority.IsAuthorizedAsync(check, default));
+        Assert.False(await delegated.IsAuthorizedAsync(credential, default));
         await using (var update = new CloudControlPlaneDbContext(options))
         {
             var member = await update.Memberships.SingleAsync();
