@@ -28,6 +28,21 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
     public Task<bool> IsStepUpAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken) =>
         CheckAsync(request, true, cancellationToken);
 
+    internal async Task<bool> IsMessagingRecipientAsync(CloudApplicationGrantCheck request, string targetPrincipalId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request is null || request.Scope != "messaging.device" || !CanonicalPrincipal(targetPrincipalId) ||
+            !await IsAuthorizedAsync(request, cancellationToken)) return false;
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var targetExists = await db.ApplicationPrincipals.AsNoTracking().AnyAsync(principal =>
+            principal.TenantId == request.TenantId && principal.ApplicationId == request.ApplicationId &&
+            principal.PrincipalId == targetPrincipalId && db.Memberships.Any(member =>
+                member.TenantId == principal.TenantId && member.SubjectIssuer == principal.SubjectIssuer &&
+                member.SubjectId == principal.SubjectId && member.Revision > 0 &&
+                (member.Role == "Owner" || member.Role == "Administrator")), cancellationToken);
+        return targetExists && await IsAuthorizedAsync(request, cancellationToken);
+    }
+
     private async Task<bool> CheckAsync(CloudApplicationGrantCheck request, bool requireStepUp, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
