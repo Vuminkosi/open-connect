@@ -30,7 +30,7 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
     }
 
     internal async Task<CloudApplicationGrantIssueResult> IssueAsync(CloudSubject subject, Guid tenantId, Guid applicationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long? strongAuthenticatedAtUnix = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (subject is null || tenantId == Guid.Empty || applicationId == Guid.Empty ||
@@ -39,7 +39,7 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
             return new("invalid_request");
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            try { return await IssueOnceAsync(subject, tenantId, applicationId, cancellationToken); }
+            try { return await IssueOnceAsync(subject, tenantId, applicationId, cancellationToken, strongAuthenticatedAtUnix); }
             catch (Exception exception) when (IsConcurrentConflict(exception))
             {
                 if (attempt == 1) return new("unavailable");
@@ -49,7 +49,7 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
     }
 
     private async Task<CloudApplicationGrantIssueResult> IssueOnceAsync(CloudSubject subject, Guid tenantId, Guid applicationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long? strongAuthenticatedAtUnix)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
@@ -70,11 +70,13 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
         else if (principal.SubjectIssuer != subject.Issuer || principal.SubjectId != subject.SubjectId)
             return new("unavailable");
         var now = clock.GetUtcNow();
+        if (strongAuthenticatedAtUnix is { } evidence && (evidence > now.ToUnixTimeSeconds() + 30 || evidence < now.AddMinutes(-5).ToUnixTimeSeconds()))
+            strongAuthenticatedAtUnix = null;
         var expiry = DateTimeOffset.FromUnixTimeSeconds(now.Add(Lifetime).ToUnixTimeSeconds());
         var tokenId = Ulid.NewUlid().ToString();
         db.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenantId, ApplicationId = applicationId,
             TokenId = tokenId, PrincipalId = principal.PrincipalId, SubjectIssuer = subject.Issuer, SubjectId = subject.SubjectId,
-            MembershipRevision = membership.Revision, Scope = Scope, ExpiresAtUnix = expiry.ToUnixTimeSeconds() });
+            MembershipRevision = membership.Revision, Scope = Scope, ExpiresAtUnix = expiry.ToUnixTimeSeconds(), StrongAuthenticatedAtUnix = strongAuthenticatedAtUnix });
         db.AuditEvents.Add(new CloudAuditEvent { Id = Guid.NewGuid(), TenantId = tenantId, SubjectIssuer = subject.Issuer,
             SubjectId = subject.SubjectId, ActorRole = membership.Role, Action = "application.assistant_grant.issued",
             ResourceId = applicationId.ToString("D"), Outcome = "succeeded", OccurredAt = now });

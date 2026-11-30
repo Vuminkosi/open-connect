@@ -19,7 +19,8 @@ public static class CloudApplicationGrantIssuanceEndpoints
             try { issuer = context.RequestServices.GetService<CloudApplicationGrantIssuer>(); }
             catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
             if (issuer is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            var result = await issuer.IssueAsync(subject, tenantId, applicationId, cancellationToken);
+            var evidence = CloudGoogleStepUp.GetEvidence(principal, context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow());
+            var result = await issuer.IssueAsync(subject, tenantId, applicationId, cancellationToken, evidence);
             return result.Status switch
             {
                 "succeeded" => Results.Ok(new { token = result.Token, expiresAtUtc = result.ExpiresAtUtc }),

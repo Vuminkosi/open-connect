@@ -22,7 +22,7 @@ public sealed class CloudApplicationGrantIssuerTests
                 CREATE TABLE applications ("Id" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "Environment" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("Id"));
                 CREATE TABLE memberships ("TenantId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "Role" TEXT NOT NULL, "Revision" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("TenantId", "SubjectIssuer", "SubjectId"));
                 CREATE TABLE application_principals ("TenantId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "SubjectHash" TEXT NOT NULL, PRIMARY KEY ("TenantId", "PrincipalId"), UNIQUE ("TenantId", "ApplicationId", "SubjectHash"));
-                CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
+                CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "StrongAuthenticatedAtUnix" INTEGER, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
                 CREATE TABLE audit_events ("Id" TEXT NOT NULL PRIMARY KEY, "TenantId" TEXT, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "ActorRole" TEXT NOT NULL, "Action" TEXT NOT NULL, "ResourceId" TEXT, "Outcome" TEXT NOT NULL, "TraceId" TEXT, "OccurredAt" TEXT NOT NULL);
                 """);
         }
@@ -41,8 +41,8 @@ public sealed class CloudApplicationGrantIssuerTests
         }
         var key = Encoding.UTF8.GetBytes("a-unique-signing-key-at-least-32-bytes");
         using var issuer = new CloudApplicationGrantIssuer(new Factory(options), clock, key);
-        var first = await issuer.IssueAsync(subject, tenant, application, default);
-        var second = await issuer.IssueAsync(subject, tenant, application, default);
+        var first = await issuer.IssueAsync(subject, tenant, application, default, clock.Now.ToUnixTimeSeconds());
+        var second = await issuer.IssueAsync(subject, tenant, application, default, clock.Now.AddMinutes(-6).ToUnixTimeSeconds());
         var other = await issuer.IssueAsync(subject, tenant, otherApplication, default);
         Assert.Equal("succeeded", first.Status);
         Assert.Equal("succeeded", second.Status);
@@ -56,6 +56,13 @@ public sealed class CloudApplicationGrantIssuerTests
         var principal = wire.GetProperty("PrincipalId").GetString();
         Assert.Equal(principal, Verify(second.Token!, key).GetProperty("PrincipalId").GetString());
         Assert.NotEqual(principal, Verify(other.Token!, key).GetProperty("PrincipalId").GetString());
+        await using (var evidence = new CloudControlPlaneDbContext(options))
+        {
+            var firstId = wire.GetProperty("Tid").GetString();
+            var secondId = Verify(second.Token!, key).GetProperty("Tid").GetString();
+            Assert.Equal(clock.Now.ToUnixTimeSeconds(), (await evidence.ApplicationGrants.SingleAsync(x => x.TokenId == firstId)).StrongAuthenticatedAtUnix);
+            Assert.Null((await evidence.ApplicationGrants.SingleAsync(x => x.TokenId == secondId)).StrongAuthenticatedAtUnix);
+        }
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
         Assert.True(await authority.IsAuthorizedAsync(new CloudApplicationGrantCheck(tenant, application, principal!,
             wire.GetProperty("Tid").GetString()!, "docs.assistant", null, wire.GetProperty("Exp").GetInt64()), default));

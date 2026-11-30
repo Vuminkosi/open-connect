@@ -81,7 +81,8 @@ public sealed class CloudIdentityTests
         Assert.Equal("/cloud/signin-google", options.CallbackPath.Value);
         var principal = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, "user"),
-            new Claim(CloudIdentity.IssuerClaim, "https://attacker.example")
+            new Claim(CloudIdentity.IssuerClaim, "https://attacker.example"),
+            new Claim("openconnect:cloud:strong-auth-time", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64, "OpenConnect.Cloud")
         ], "oidc"));
         var context = new TokenValidatedContext(new DefaultHttpContext(),
             new AuthenticationScheme(CloudIdentity.GoogleScheme, null, typeof(OpenIdConnectHandler)),
@@ -106,6 +107,9 @@ public sealed class CloudIdentityTests
         await options.Events.OnTokenValidated(withEvidence);
         Assert.Null(withEvidence.Result?.Failure);
         Assert.True(CloudIdentity.IsGoogle(withEvidence.Principal!));
+        Assert.NotNull(CloudGoogleStepUp.GetEvidence(withEvidence.Principal!, DateTimeOffset.UtcNow));
+        Assert.Null(CloudGoogleStepUp.GetEvidence(withEvidence.Principal!, DateTimeOffset.UtcNow.AddMinutes(6)));
+        Assert.Null(CloudGoogleStepUp.GetEvidence(principal, DateTimeOffset.UtcNow));
         var redirect = new RedirectContext(new DefaultHttpContext(),
             new AuthenticationScheme(CloudIdentity.GoogleScheme, null, typeof(OpenIdConnectHandler)), options, stepUpProperties)
         { ProtocolMessage = new OpenIdConnectMessage() };

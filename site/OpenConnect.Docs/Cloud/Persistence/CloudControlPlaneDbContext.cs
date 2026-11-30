@@ -389,6 +389,7 @@ public sealed class CloudApplicationGrant
     public required string Scope { get; set; }
     public string? DeviceId { get; set; }
     public long ExpiresAtUnix { get; set; }
+    public long? StrongAuthenticatedAtUnix { get; set; }
     public bool Revoked { get; set; }
 }
 

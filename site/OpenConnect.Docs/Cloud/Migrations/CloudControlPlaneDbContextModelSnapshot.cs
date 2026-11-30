@@ -116,6 +116,9 @@ namespace OpenConnect.Docs.Cloud.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)");
 
+                    b.Property<long?>("StrongAuthenticatedAtUnix")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("SubjectId")
                         .IsRequired()
                         .HasMaxLength(1024)

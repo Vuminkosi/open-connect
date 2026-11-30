@@ -8,6 +8,8 @@ namespace OpenConnect.Docs.Cloud;
 internal static class CloudGoogleStepUp
 {
     internal const string SubjectKey = "openconnect:step-up:subject";
+    private const string EvidenceClaim = "openconnect:cloud:strong-auth-time";
+    private const string LocalIssuer = "OpenConnect.Cloud";
     private const string AuthenticationMethods = "http://schemas.microsoft.com/claims/authnmethodsreferences";
     private static readonly TimeSpan MaximumAge = TimeSpan.FromMinutes(5);
 
@@ -37,13 +39,34 @@ internal static class CloudGoogleStepUp
             context.Fail("Authentication state is unavailable.");
             return Task.CompletedTask;
         }
-        if (context.Properties.Items.TryGetValue(SubjectKey, out var expected) &&
-            (context.Principal is null || !Valid(context.Principal, expected, TimeProvider.System.GetUtcNow())))
+        var stepUp = context.Properties.Items.TryGetValue(SubjectKey, out var expected);
+        if (stepUp && (context.Principal is null || !Valid(context.Principal, expected, TimeProvider.System.GetUtcNow())))
         {
             context.Fail("Recent multifactor authentication is unavailable.");
             return Task.CompletedTask;
         }
+        if (context.Principal is not null)
+        {
+            foreach (var identity in context.Principal.Identities)
+                foreach (var claim in identity.FindAll(EvidenceClaim).ToArray()) identity.RemoveClaim(claim);
+            if (stepUp && context.Principal.Identity is ClaimsIdentity targetIdentity)
+                targetIdentity.AddClaim(new Claim(EvidenceClaim, context.Principal.FindFirst("auth_time")!.Value, ClaimValueTypes.Integer64, LocalIssuer));
+        }
         return CloudIdentity.StampIssuerAsync(context, CloudIdentity.GoogleIssuer);
+    }
+
+    internal static long? GetEvidence(ClaimsPrincipal principal, DateTimeOffset now)
+    {
+        if (principal.Identity?.IsAuthenticated != true || !CloudIdentity.IsGoogle(principal)) return null;
+        var claims = principal.FindAll(EvidenceClaim).ToArray();
+        if (claims.Length != 1 || claims[0].Issuer != LocalIssuer ||
+            !long.TryParse(claims[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
+        try
+        {
+            var at = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            return at <= now.AddSeconds(30) && at >= now.Subtract(MaximumAge) ? seconds : null;
+        }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
     internal static bool Valid(ClaimsPrincipal principal, string? expectedSubject, DateTimeOffset now)

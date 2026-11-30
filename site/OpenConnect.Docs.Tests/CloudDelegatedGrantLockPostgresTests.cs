@@ -20,7 +20,7 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         var tenant = await store.CreateTenantAsync(subject, "Delegated grant", default);
         var app = (await store.CreateApplicationAsync(subject, tenant.Id, "App", "Development", default)).Application!;
         using var issuer = new CloudApplicationGrantIssuer(factory, TimeProvider.System, new byte[32]);
-        Assert.Equal("succeeded", (await issuer.IssueAsync(subject, tenant.Id, app.Id, default)).Status);
+        Assert.Equal("succeeded", (await issuer.IssueAsync(subject, tenant.Id, app.Id, default, DateTimeOffset.UtcNow.ToUnixTimeSeconds())).Status);
         CloudApplicationGrant grant;
         await using (var db = factory.CreateDbContext()) grant = await db.ApplicationGrants.SingleAsync(x => x.TenantId == tenant.Id);
         var credential = new CloudCredential { Id = Guid.NewGuid(), TenantId = tenant.Id, ApplicationId = app.Id,
@@ -49,6 +49,7 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         var delegatedAuthority = new CloudDelegatedCredentialAuthority(factory, authority, TimeProvider.System);
         var delegatedIssuer = new CloudDelegatedCredentialIssuer(factory, authority, delegatedAuthority, TimeProvider.System);
         var check = new CloudApplicationGrantCheck(tenant.Id, app.Id, grant.PrincipalId, grant.TokenId, grant.Scope, null, grant.ExpiresAtUnix);
+        Assert.True(await authority.IsStepUpAuthorizedAsync(check, default));
         var request = new CloudDelegatedCredentialRequest(check, credential.DelegatedTaskId!);
         var issued = await delegatedIssuer.IssueAsync(request, default);
         Assert.Equal("succeeded", issued.Status);
@@ -64,6 +65,7 @@ public sealed class CloudDelegatedGrantLockPostgresTests
             await db.SaveChangesAsync();
         }
         Assert.False(await Check("inference.chat"));
+        Assert.False(await authority.IsStepUpAuthorizedAsync(check, default));
         Assert.Null(await credentialService.ValidateAsync(issued.Secret, default));
     }
 

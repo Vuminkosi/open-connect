@@ -25,7 +25,7 @@ public sealed class CloudApplicationGrantAuthorityTests
                 CREATE TABLE applications ("Id" TEXT NOT NULL, "TenantId" TEXT NOT NULL, "Name" TEXT NOT NULL, "Environment" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("Id"));
                 CREATE TABLE memberships ("TenantId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "Role" TEXT NOT NULL, "Revision" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL, PRIMARY KEY ("TenantId", "SubjectIssuer", "SubjectId"));
                 CREATE TABLE application_principals ("TenantId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "SubjectHash" TEXT NOT NULL, PRIMARY KEY ("TenantId", "PrincipalId"), UNIQUE ("TenantId", "ApplicationId", "SubjectHash"));
-                CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
+                CREATE TABLE application_grants ("TenantId" TEXT NOT NULL, "ApplicationId" TEXT NOT NULL, "TokenId" TEXT NOT NULL, "PrincipalId" TEXT NOT NULL, "SubjectIssuer" TEXT NOT NULL, "SubjectId" TEXT NOT NULL, "MembershipRevision" INTEGER NOT NULL, "Scope" TEXT NOT NULL, "DeviceId" TEXT, "ExpiresAtUnix" INTEGER NOT NULL, "StrongAuthenticatedAtUnix" INTEGER, "Revoked" INTEGER NOT NULL, PRIMARY KEY ("TenantId", "ApplicationId", "TokenId"));
                 """);
         }
         var clock = new Clock();
@@ -46,6 +46,25 @@ public sealed class CloudApplicationGrantAuthorityTests
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
         var check = new CloudApplicationGrantCheck(tenant, application, principal, "token", "docs.assistant", null, expires);
         Assert.True(await authority.IsAuthorizedAsync(check, default));
+        Assert.False(await authority.IsStepUpAuthorizedAsync(check, default));
+        await using (var evidenceWriter = new CloudControlPlaneDbContext(options))
+        {
+            (await evidenceWriter.ApplicationGrants.SingleAsync()).StrongAuthenticatedAtUnix = clock.Now.ToUnixTimeSeconds();
+            await evidenceWriter.SaveChangesAsync();
+        }
+        Assert.True(await authority.IsStepUpAuthorizedAsync(check, default));
+        await using (var staleWriter = new CloudControlPlaneDbContext(options))
+        {
+            (await staleWriter.ApplicationGrants.SingleAsync()).StrongAuthenticatedAtUnix = clock.Now.AddMinutes(-6).ToUnixTimeSeconds();
+            await staleWriter.SaveChangesAsync();
+        }
+        Assert.True(await authority.IsAuthorizedAsync(check, default));
+        Assert.False(await authority.IsStepUpAuthorizedAsync(check, default));
+        await using (var currentWriter = new CloudControlPlaneDbContext(options))
+        {
+            (await currentWriter.ApplicationGrants.SingleAsync()).StrongAuthenticatedAtUnix = clock.Now.ToUnixTimeSeconds();
+            await currentWriter.SaveChangesAsync();
+        }
         var delegated = new CloudDelegatedCredentialAuthority(new Factory(options), authority, clock);
         var credential = new CloudCredential { Id = Guid.NewGuid(), TenantId = tenant, ApplicationId = application,
             Environment = "Production", KeyHash = new byte[32], Fingerprint = "fingerprint", Scopes = "[\"inference.chat\"]",
@@ -85,9 +104,12 @@ public sealed class CloudApplicationGrantAuthorityTests
             var json = JsonSerializer.Serialize(check, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             var accepted = await CloudApplicationGrantEndpoints.HandleAsync(Context(json), trust, true, default);
             Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(accepted).StatusCode);
+            var stepUp = await CloudApplicationGrantEndpoints.HandleAsync(Context(json), trust, true, default, requireStepUp: true);
+            Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(stepUp).StatusCode);
             var untrusted = Context(json);
             untrusted.Connection.ClientCertificate = null;
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(untrusted, trust, true, default)).StatusCode);
+            Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(untrusted, trust, true, default, requireStepUp: true)).StatusCode);
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(untrusted, trust, true, default)).StatusCode);
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleDelegationAsync(untrusted, trust, true, default)).StatusCode);
             Assert.Equal(503, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(Context(json), trust, false, default)).StatusCode);

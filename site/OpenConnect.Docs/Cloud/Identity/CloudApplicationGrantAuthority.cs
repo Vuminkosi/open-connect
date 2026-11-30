@@ -22,7 +22,13 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
         return true;
     }
 
-    public async Task<bool> IsAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken)
+    public Task<bool> IsAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken) =>
+        CheckAsync(request, false, cancellationToken);
+
+    public Task<bool> IsStepUpAuthorizedAsync(CloudApplicationGrantCheck request, CancellationToken cancellationToken) =>
+        CheckAsync(request, true, cancellationToken);
+
+    private async Task<bool> CheckAsync(CloudApplicationGrantCheck request, bool requireStepUp, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request is null || request.TenantId == Guid.Empty || request.ApplicationId == Guid.Empty ||
@@ -30,7 +36,7 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
             request.Scope != "docs.assistant" || request.DeviceId is not null ||
             request.ExpiresAtUnix <= clock.GetUtcNow().ToUnixTimeSeconds()) return false;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var allowed = await db.ApplicationGrants.AsNoTracking().AnyAsync(grant =>
+        var grantState = await db.ApplicationGrants.AsNoTracking().Where(grant =>
             grant.TenantId == request.TenantId && grant.ApplicationId == request.ApplicationId &&
             grant.TokenId == request.TokenId && grant.PrincipalId == request.PrincipalId && grant.Scope == request.Scope &&
             grant.DeviceId == request.DeviceId && grant.ExpiresAtUnix == request.ExpiresAtUnix && !grant.Revoked && grant.MembershipRevision > 0 &&
@@ -39,9 +45,12 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
                 principal.PrincipalId == grant.PrincipalId && principal.SubjectIssuer == grant.SubjectIssuer && principal.SubjectId == grant.SubjectId) &&
             db.Memberships.Any(member => member.TenantId == grant.TenantId && member.SubjectIssuer == grant.SubjectIssuer &&
                 member.SubjectId == grant.SubjectId && member.Revision == grant.MembershipRevision &&
-                (member.Role == "Owner" || member.Role == "Administrator")), cancellationToken);
+                (member.Role == "Owner" || member.Role == "Administrator")))
+            .Select(grant => new { grant.StrongAuthenticatedAtUnix }).SingleOrDefaultAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return allowed && request.ExpiresAtUnix > clock.GetUtcNow().ToUnixTimeSeconds();
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        return grantState is not null && request.ExpiresAtUnix > now &&
+            (!requireStepUp || grantState.StrongAuthenticatedAtUnix is { } at && at >= now - 300 && at <= now + 30);
     }
 
     private static bool Valid(string? value, int limit) =>

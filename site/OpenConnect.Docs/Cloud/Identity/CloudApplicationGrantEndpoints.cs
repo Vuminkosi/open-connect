@@ -17,6 +17,8 @@ public static class CloudApplicationGrantEndpoints
     {
         app.MapPost("/cloud/internal/v1/application-grants/check", (HttpContext context, CancellationToken cancellationToken) =>
             HandleAsync(context, trust, databaseConfigured, cancellationToken));
+        app.MapPost("/cloud/internal/v1/application-grants/step-up-check", (HttpContext context, CancellationToken cancellationToken) =>
+            HandleAsync(context, trust, databaseConfigured, cancellationToken, requireStepUp: true));
         app.MapGet("/cloud/internal/v1/application-grants/ready", (HttpContext context, CancellationToken cancellationToken) =>
             HandleReadinessAsync(context, trust, databaseConfigured, cancellationToken));
         app.MapPost("/cloud/internal/v1/application-grants/delegated-credentials", (HttpContext context, CancellationToken cancellationToken) =>
@@ -89,7 +91,7 @@ public static class CloudApplicationGrantEndpoints
         catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
     }
 
-    internal static async Task<IResult> HandleAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
+    internal static async Task<IResult> HandleAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken, bool requireStepUp = false)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (!context.Request.IsHttps || !trust.IsTrusted(context.Connection.ClientCertificate, DateTimeOffset.UtcNow)) return Results.Unauthorized();
@@ -118,7 +120,8 @@ public static class CloudApplicationGrantEndpoints
             var check = document.RootElement.Deserialize<CloudApplicationGrantCheck>(Options);
             if (check is null) return Results.BadRequest();
             var authority = context.RequestServices.GetRequiredService<CloudApplicationGrantAuthority>();
-            return await authority.IsAuthorizedAsync(check, timeout.Token)
+            var allowed = requireStepUp ? await authority.IsStepUpAuthorizedAsync(check, timeout.Token) : await authority.IsAuthorizedAsync(check, timeout.Token);
+            return allowed
                 ? Results.Ok(new { authorized = true })
                 : Results.StatusCode(StatusCodes.Status403Forbidden);
         }
