@@ -2,9 +2,11 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.AI;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
 using Xunit;
@@ -13,6 +15,45 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class CloudProductionGrantAuthorityTests
 {
+    [Fact]
+    public async Task TaskProviderUsesIssuedCredentialOnlyForItsCloudRequest()
+    {
+        var grant = Grant();
+        var task = new HostTaskExecution(new TaskId(Ulid.NewUlid()), grant.HostTenantId, grant.PrincipalId,
+            new SessionId(Ulid.NewUlid()), "hello", "key")
+        { Authorization = new HostTaskAuthorization(grant.CloudTenantId, grant.ApplicationId, grant.TokenId, null, grant.Scope, grant.ExpiresAtUtc) };
+        var secret = "oc_prd_" + Guid.NewGuid().ToString("N") + "_" + new string('a', 43);
+        using var authority = Client(_ => Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { secret, expiresAt = grant.ExpiresAtUtc })));
+        using var gateway = Client(request =>
+        {
+            if (request.Method == HttpMethod.Get) return Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[\"inference.chat\"]}");
+            Assert.Equal("/cloud/v1/inference/chat", request.RequestUri!.AbsolutePath);
+            Assert.Equal(secret, request.Headers.Authorization!.Parameter);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = body.RootElement;
+            var response = Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId = root.GetProperty("requestId").GetString(), modelId = root.GetProperty("modelId").GetString(), traceId = "trace",
+                output = "answer", usage = new { inputTokens = 1, outputTokens = 1 } }));
+            response.Headers.Add("x-openconnect-finish-reason", "stop");
+            return response;
+        });
+        var provider = new CloudTaskChatProvider(() => new CloudDelegatedCredentialClient(authority, TimeProvider.System),
+            () => gateway, new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+        Assert.True(await provider.IsReadyAsync(default));
+        var chat = await provider.CreateAsync(task, default);
+        var response = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")]);
+        Assert.Equal("answer", response.Text);
+    }
+
+    [Fact]
+    public async Task TaskProviderReadinessRequiresInferenceCapability()
+    {
+        using var gateway = Client(_ => Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[]}"));
+        var provider = new CloudTaskChatProvider(() => throw new InvalidOperationException(), () => gateway,
+            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+        Assert.False(await provider.IsReadyAsync(default));
+    }
+
     [Fact]
     public async Task DelegatedCredentialIsBoundToTaskAndExactGrant()
     {

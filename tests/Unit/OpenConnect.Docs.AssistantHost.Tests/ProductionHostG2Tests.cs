@@ -18,6 +18,7 @@ using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Execution;
@@ -58,7 +59,7 @@ public sealed class ProductionHostG2Tests
     {
         var services = new ServiceCollection();
         var client = new ReasoningClient();
-        services.AddSingleton<IChatClient>(client);
+        services.AddSingleton<IDocumentationTaskChatProvider>(client);
         using var provider = services.BuildServiceProvider();
 
         Assert.False(await ProductionReadiness.IsReasoningReadyAsync(provider, CancellationToken.None));
@@ -91,7 +92,7 @@ public sealed class ProductionHostG2Tests
         public ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken) => ValueTask.FromResult(false);
     }
 
-    private sealed class ReasoningClient : IProductionReasoningClient
+    private sealed class ReasoningClient : IProductionTaskChatProvider
     {
         public bool Ready { get; set; }
         public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
@@ -99,12 +100,7 @@ public sealed class ProductionHostG2Tests
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(Ready);
         }
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose() { }
+        public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     [Fact]

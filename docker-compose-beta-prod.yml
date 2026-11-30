@@ -1271,7 +1271,7 @@ services:
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
       OpenConnect__Cloud__AuthorityServerCaPath: /run/openconnect-pki-authority-ca/current/ca.crt
-      OpenConnect__Cloud__GatewayOrigin: http://cloud-gateway:8091
+      OpenConnect__Cloud__GatewayOrigin: https://worker-tls:8447
       OpenConnect__CloudPrivacy__Enabled: "true"
       OpenConnect__CloudPrivacy__Origin: https://documentation-site:8443
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318

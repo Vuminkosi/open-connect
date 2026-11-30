@@ -1,21 +1,14 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
 
 namespace OpenConnect.Docs.AssistantHost;
-
-// The client used for execution must implement tenant/application admission, privacy,
-// usage settlement and recovery, and probe its actual dependencies before reporting ready.
-internal interface IProductionReasoningClient : IChatClient
-{
-    ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken);
-}
 
 internal static class ProductionReadiness
 {
@@ -64,7 +57,7 @@ internal static class ProductionReadiness
 
     internal static async ValueTask<bool> IsReasoningReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)
     {
-        if (provider.GetService<IChatClient>() is not IProductionReasoningClient client)
+        if (provider.GetService<IDocumentationTaskChatProvider>() is not IProductionTaskChatProvider client)
             return false;
         return await client.IsReadyAsync(cancellationToken).ConfigureAwait(false);
     }

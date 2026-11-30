@@ -747,7 +747,7 @@ services:
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
-      OpenConnect__Cloud__GatewayOrigin: http://cloud-gateway:8091
+      OpenConnect__Cloud__GatewayOrigin: https://worker-tls:8447
       OpenConnect__CloudPrivacy__Enabled: "true"
       OpenConnect__CloudPrivacy__Origin: https://documentation-site:8443
       OpenConnect__CloudPrivacy__CertificatePath: /run/openconnect-host-privacy/client.pfx

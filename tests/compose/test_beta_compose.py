@@ -798,6 +798,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         )
         services = json.loads(result.stdout)["services"]
         edge, proxy = services["edge"], services["worker-tls"]
+        self.assertEqual("https://worker-tls:8447", services["application-gateway"]["environment"]["OpenConnect__Cloud__GatewayOrigin"])
+        self.assertNotIn("application-gateway", services["cloud-gateway"]["depends_on"])
         self.assertEqual("/bootstrap-assets/current/infra/edge-production.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
         self.assertIn("/bootstrap-assets/current/scripts/edge-acme-entrypoint.sh", edge["entrypoint"])
         self.assertIn("/bootstrap-assets/current/infra/worker-tls-production.conf", proxy["command"])

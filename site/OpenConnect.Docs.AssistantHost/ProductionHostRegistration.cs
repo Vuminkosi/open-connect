@@ -1,13 +1,9 @@
-using System.ClientModel;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.AI;
-using OpenAI;
-using OpenAI.Chat;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
@@ -187,8 +183,6 @@ internal static class ProductionHostRegistration
             }
         });
         builder.Services.AddSingleton(reasoningConfig);
-        builder.Services.AddSingleton(_ => new MetaProxyTransport(config, reasoningConfig.Endpoint,
-            required: config.GetValue<bool>("OPENCONNECT_META_PROXY_REQUIRED")));
         builder.Services.AddSingleton(voicePipelineConfig);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
         builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 64; options.MaxRetainedTasks = 4096; });
@@ -198,12 +192,10 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-        builder.Services.AddSingleton<IDocumentationTaskChatProvider, UnavailableProductionTaskChatProvider>();
-        builder.Services.AddSingleton<IChatClient>(services => new ChatClient(
-            reasoningConfig.ModelId,
-            new ApiKeyCredential(reasoningConfig.ApiKey),
-            new OpenAIClientOptions { Endpoint = reasoningConfig.Endpoint,
-                Transport = new System.ClientModel.Primitives.HttpClientPipelineTransport(services.GetRequiredService<MetaProxyTransport>().Client) }).AsIChatClient());
+        builder.Services.AddSingleton<CloudGatewayTransport>();
+        builder.Services.AddScoped<IDocumentationTaskChatProvider>(services => new CloudTaskChatProvider(
+            () => services.GetRequiredService<CloudDelegatedCredentialClient>(), () => services.GetRequiredService<CloudGatewayTransport>().Client,
+            services.GetRequiredService<MetaReasoningModelConfig>(), services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOpenConnectLiveUIHostExecution();
     }
 
