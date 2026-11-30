@@ -68,8 +68,8 @@ internal static class ProductionReadiness
         provider.GetService<IDeviceEnrollmentStore>() is IAtomicDeviceRevocationStore &&
         provider.GetService<IDeviceEnrollmentAuthorizer>() is not null &&
         provider.GetService<IMessagingCryptoProvider>() is not null &&
-        provider.GetService<IMobileTokenIssuer>() is not null &&
-        provider.GetService<IDeviceEnrollmentCoordinator>() is not null;
+        provider.GetService<IMobileTokenIssuer>() is ProductionMobileTokenIssuer &&
+        provider.GetService<IDeviceEnrollmentCoordinator>() is ProductionAtomicEnrollmentCoordinator;
 
     internal static bool IsMessagingEnabled(IServiceProvider provider) =>
         provider.GetService<IOptions<MessagingHostingOptions>>()?.Value.Enabled == true;

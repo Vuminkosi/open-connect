@@ -52,7 +52,7 @@ public sealed class ProductionHostG2Tests
         values[typeof(IDeviceEnrollmentAuthorizer)] = System.Reflection.DispatchProxy.Create<IDeviceEnrollmentAuthorizer, ReadinessProxy>();
         Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
         values[typeof(IMessagingCryptoProvider)] = System.Reflection.DispatchProxy.Create<IMessagingCryptoProvider, ReadinessProxy>();
-        Assert.True(ProductionReadiness.HasEnrollmentServices(provider));
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
     }
 
     public class ReadinessProxy : System.Reflection.DispatchProxy
@@ -296,6 +296,10 @@ public sealed class ProductionHostG2Tests
             var dbPath = Path.Combine(tempDir, "app.db");
             var keysPath = Path.Combine(tempDir, "keys");
             var (certificatePath, passwordPath) = EnsureTestCertificate(tempDir);
+            var authorityPath = Path.Combine(tempDir, "authority.pem");
+            var certificatePassword = File.ReadAllText(passwordPath);
+            using (var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, certificatePassword))
+                File.WriteAllText(authorityPath, certificate.ExportCertificatePem());
             var validBuilder = CreateProductionBuilder(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = $"Data Source={dbPath}",
@@ -303,6 +307,10 @@ public sealed class ProductionHostG2Tests
                 ["OpenConnect:Assistant:DataProtectionCertificatePath"] = certificatePath,
                 ["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"] = passwordPath,
                 ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+                ["OpenConnect:Cloud:AuthorityOrigin"] = "https://cloud.example.test/",
+                ["OpenConnect:Cloud:AuthorityServerCaPath"] = authorityPath,
+                ["OpenConnect:CloudPrivacy:CertificatePath"] = certificatePath,
+                ["OpenConnect:CloudPrivacy:CertificatePassword"] = certificatePassword,
                 ["OpenConnect:Assistant:Forwarding:TrustedProxyAddress"] = "172.30.41.10",
                 ["OpenConnect:Assistant:Forwarding:PublicHost"] = "beta.example.test",
                 ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
@@ -313,6 +321,11 @@ public sealed class ProductionHostG2Tests
             ProductionHostRegistration.ConfigureProductionServices(
                 validBuilder,
                 options => options.UseSqlite($"Data Source={dbPath}"));
+
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IMobileTokenIssuer) &&
+                descriptor.ImplementationType == typeof(ProductionMobileTokenIssuer) && descriptor.Lifetime == ServiceLifetime.Scoped);
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IDeviceEnrollmentCoordinator) &&
+                descriptor.ImplementationType == typeof(ProductionAtomicEnrollmentCoordinator) && descriptor.Lifetime == ServiceLifetime.Scoped);
 
             using var app = validBuilder.Build();
             using var scope = app.Services.CreateScope();
@@ -330,6 +343,10 @@ public sealed class ProductionHostG2Tests
             Assert.True(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>().UsesRevocationStore(revocations));
             Assert.Equal("grant_authority_unavailable", await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
             Assert.IsAssignableFrom<IAtomicDeviceRevocationStore>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentStore>());
+            Assert.IsType<ProductionMobileTokenIssuer>(scope.ServiceProvider.GetRequiredService<IMobileTokenIssuer>());
+            Assert.IsType<ProductionAtomicEnrollmentCoordinator>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentCoordinator>());
+            Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
+                scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
             var forwarded = scope.ServiceProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
             Assert.Contains(IPAddress.Parse("172.30.41.10"), forwarded.KnownProxies);

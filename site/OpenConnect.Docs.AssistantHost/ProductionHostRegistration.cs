@@ -4,16 +4,19 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
 using OpenConnect.Core.Configuration;
+using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Protection;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Configuration;
@@ -120,10 +123,21 @@ internal static class ProductionHostRegistration
         builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
             services.GetRequiredService<TimeProvider>()));
-        builder.Services.AddScoped<IProductionGrantAuthority>(services => new CloudProductionGrantAuthority(
+        builder.Services.AddScoped(services => new CloudProductionGrantAuthority(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
             services.GetRequiredService<OpenConnect.Abstractions.Persistence.ISessionStore>(),
             services.GetRequiredService<TimeProvider>(), services.GetRequiredService<IProductionDeviceStateReader>()));
+        builder.Services.AddScoped<IProductionGrantAuthority>(services => services.GetRequiredService<CloudProductionGrantAuthority>());
+        builder.Services.AddScoped(services => new CloudDeviceGrantClient(
+            services.GetRequiredService<CloudAuthorityTransport>().Client,
+            services.GetRequiredService<ProductionIdentityExchange>(),
+            services.GetRequiredService<CloudProductionGrantAuthority>(),
+            services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddScoped<IMobileTokenIssuer, ProductionMobileTokenIssuer>();
+        builder.Services.AddSingleton<IMessagingCryptoProvider, MessagingCryptoEnvelopeService>();
+        builder.Services.AddScoped<DeviceEnrollmentCoordinator>();
+        builder.Services.AddScoped<IDeviceEnrollmentCoordinator, ProductionAtomicEnrollmentCoordinator>();
+        builder.Services.Configure<MessagingHostingOptions>(options => options.UseAuthenticatedApplicationId = true);
 
         builder.Services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ProductionAuthenticationHandler>(
