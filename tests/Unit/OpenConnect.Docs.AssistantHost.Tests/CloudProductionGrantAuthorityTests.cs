@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Abstractions.Persistence;
+using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Hosting.AspNetCore.Execution;
@@ -22,6 +23,57 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class CloudProductionGrantAuthorityTests
 {
+    [Fact]
+    public async Task TransactionalEnrollmentIssuesAndRotatesCloudValidatedDeviceGrants()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new OpenConnectDbContext(new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var app = Guid.NewGuid().ToString("D");
+        var exchange = new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", new InMemoryIdentityRevocationStore());
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(4).ToUnixTimeSeconds());
+        using var http = Client(request => request.RequestUri!.AbsolutePath.EndsWith("/device-grants", StringComparison.Ordinal)
+            ? Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { token = exchange.IssueToken(cloud, app, principal, "messaging.device", expiry, device.Value.ToString()), expiresAt = expiry }))
+            : Json(HttpStatusCode.OK, "{\"authorized\":true}"));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, new ProductionDeviceStateReader(store));
+        var issuer = new ProductionMobileTokenIssuer(new CloudDeviceGrantClient(http, exchange, authority, TimeProvider.System), store,
+            Options.Create(new MessagingHostingOptions { Audience = "mobile" }), TimeProvider.System);
+        var inner = new DeviceEnrollmentCoordinator(store, new AllowEnrollment(), issuer, new MessagingCryptoEnvelopeService());
+        var coordinator = new ProductionAtomicEnrollmentCoordinator(inner, store, db, TimeProvider.System);
+        var (publicKey, privateKey) = MessagingCryptoEnvelopeService.GenerateDeviceKeyPair();
+        var enrollment = await coordinator.InitiateEnrollmentAsync(tenant, app, principal, "issuer", "subject", new Uri("https://gateway.example/"));
+        var challenge = DeviceEnrollmentCoordinator.BuildClaimChallengeBytes(enrollment.Record.EnrollmentId, enrollment.Record.TokenHashSha256, device);
+        var claimed = await coordinator.ClaimEnrollmentAsync(enrollment.PlaintextEnrollmentToken, device, publicKey, "phone", DevicePlatform.Android,
+            MessagingCryptoEnvelopeService.SignProofOfPossession(privateKey, challenge));
+        await coordinator.ApproveEnrollmentAsync(tenant, app, principal, claimed.EnrollmentId);
+        var proof = MessagingCryptoEnvelopeService.SignProofOfPossession(privateKey, Convert.FromBase64String(claimed.ChallengeNonceBase64!));
+        var initial = await coordinator.CompleteEnrollmentAsync(tenant, claimed.EnrollmentId, device, proof, "mobile");
+        Assert.True(exchange.TryValidate(initial.AccessToken, out var grant));
+        var context = new DefaultHttpContext();
+        context.Request.Method = "GET";
+        context.Request.Path = "/openconnect/v1/messaging/conversations";
+        Assert.True(await authority.IsAuthorizedAsync(grant!, context, default));
+        var rotated = await coordinator.RotateRefreshTokenAsync(initial.RefreshToken, device);
+        Assert.NotEqual(initial.RefreshToken, rotated.RefreshToken);
+        Assert.Equal(initial.RefreshTokenExpiresAt, rotated.RefreshTokenExpiresAt);
+        await coordinator.RevokeDeviceAsync(tenant, app, principal, device);
+        Assert.False(await authority.IsAuthorizedAsync(grant!, context, default));
+        await Assert.ThrowsAsync<MessagingDomainException>(async () => await coordinator.RotateRefreshTokenAsync(rotated.RefreshToken, device));
+    }
+
+    private sealed class AllowEnrollment : IDeviceEnrollmentAuthorizer
+    {
+        public ValueTask<MessagingAuthorizationDecision> AuthorizeInitiateAsync(TenantId tenant, string app, PrincipalId principal, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
+        public ValueTask<MessagingAuthorizationDecision> AuthorizeConfirmAsync(TenantId tenant, string app, PrincipalId principal, EnrollmentId enrollment, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
+        public ValueTask<MessagingAuthorizationDecision> AuthorizeRevokeAsync(TenantId tenant, string app, PrincipalId principal, DeviceId device, CancellationToken cancellationToken = default) => ValueTask.FromResult(new MessagingAuthorizationDecision(true));
+    }
+
     [Fact]
     public async Task MobileIssuerUsesVerifiedDeviceAndDoesNotExtendRefreshFamily()
     {
