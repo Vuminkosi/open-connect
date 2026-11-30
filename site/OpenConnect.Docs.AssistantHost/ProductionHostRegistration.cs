@@ -112,7 +112,7 @@ internal static class ProductionHostRegistration
         });
 
         builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-        builder.Services.AddSingleton<IIdentityRevocationStore, InMemoryIdentityRevocationStore>();
+        builder.Services.AddSingleton<IIdentityRevocationStore, EfIdentityRevocationStore>();
         builder.Services.AddSingleton(sp => new ProductionIdentityExchange(
             signingKey,
             sp.GetRequiredService<IIdentityRevocationStore>(),

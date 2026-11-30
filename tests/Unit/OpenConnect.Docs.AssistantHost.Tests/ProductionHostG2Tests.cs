@@ -274,7 +274,10 @@ public sealed class ProductionHostG2Tests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILiveUIHostExecutionInputsFactory>());
             Assert.False(await ProductionReadiness.IsReasoningReadyAsync(scope.ServiceProvider, CancellationToken.None));
-            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>());
+            var revocations = scope.ServiceProvider.GetRequiredService<IIdentityRevocationStore>();
+            Assert.IsType<EfIdentityRevocationStore>(revocations);
+            Assert.True(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>().UsesRevocationStore(revocations));
+            Assert.Equal("grant_authority_unavailable", await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
             Assert.IsAssignableFrom<IAtomicDeviceRevocationStore>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentStore>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
             var forwarded = scope.ServiceProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
