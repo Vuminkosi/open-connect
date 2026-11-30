@@ -347,6 +347,8 @@ public sealed class ProductionHostG2Tests
             Assert.IsType<ProductionMessagingAuthorizer>(scope.ServiceProvider.GetRequiredService<IMessagingAuthorizer>());
             Assert.IsType<ProductionMessagingRecipientResolver>(scope.ServiceProvider.GetRequiredService<IMessagingRecipientResolver>());
             Assert.IsType<ConversationCoordinator>(scope.ServiceProvider.GetRequiredService<IMessagingCoordinator>());
+            Assert.IsType<ProductionMessagingRealtimeCredentialValidator>(scope.ServiceProvider.GetRequiredService<IMessagingRealtimeCredentialValidator>());
+            Assert.True(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.RequireRealtimeCredentialValidation);
             Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
                 scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));

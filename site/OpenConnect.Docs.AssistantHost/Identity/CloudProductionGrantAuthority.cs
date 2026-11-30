@@ -169,10 +169,11 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         var value = path.Value;
         if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
         if (method == "GET" && value is "/openconnect/v1/agents/discover" or "/openconnect/v1/devices" or
-            "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or "/openconnect/v1/messaging/events" or "/openconnect/v1/messaging/followups") return true;
+            "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or "/openconnect/v1/messaging/events" or "/openconnect/v1/messaging/followups" or
+            "/openconnect/v1/messaging/realtime") return true;
         if (method == "POST" && value is "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or
             "/openconnect/v1/messaging/attachments/init" or "/openconnect/v1/messaging/attachments/complete" or "/openconnect/v1/messaging/calls" or
-            "/openconnect/v1/messaging/followups") return true;
+            "/openconnect/v1/messaging/followups" or "/openconnect/v1/messaging/realtime/ticket") return true;
         var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 5 || parts[0] != "openconnect" || parts[1] != "v1") return false;
         if (parts[2] == "devices" && parts.Length == 5 && Identifier(parts[3]) && parts[4] == "push") return method is "POST" or "DELETE";

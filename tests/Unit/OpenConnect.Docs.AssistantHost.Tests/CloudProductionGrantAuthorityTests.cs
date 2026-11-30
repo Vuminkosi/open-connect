@@ -105,20 +105,29 @@ public sealed class CloudProductionGrantAuthorityTests
             new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations),
             new EfMessagingConversationStore<OpenConnectDbContext>(db), TimeProvider.System);
         var resolver = new ProductionMessagingRecipientResolver(accessor, authorizer, authority);
+        var validator = new ProductionMessagingRealtimeCredentialValidator(authority, revocations,
+            new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations), TimeProvider.System);
         var target = new PrincipalId(Ulid.NewUlid());
         Assert.Equal(target, (await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target))?.PrincipalId);
+        Assert.True(await validator.IsAuthorizedAsync(context.User));
         var identity = (ClaimsIdentity)context.User.Identity!;
         var duplicate = new Claim("token_id", grant.TokenId);
         identity.AddClaim(duplicate);
         Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+        Assert.False(await validator.IsAuthorizedAsync(context.User));
         identity.RemoveClaim(identity.FindAll("token_id").Last());
+        revocations.Revoked = true;
+        Assert.False(await validator.IsAuthorizedAsync(context.User));
+        revocations.Revoked = false;
         await deviceStore.UpsertDeviceAsync(deviceRecord with { Status = DeviceStatus.Revoked, RevokedAt = now });
         Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+        Assert.False(await validator.IsAuthorizedAsync(context.User));
     }
 
     private sealed class ResolverRevocations : ISharedIdentityRevocationStore
     {
-        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public bool Revoked { get; set; }
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => Revoked;
         public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
         public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
     }
@@ -330,10 +339,16 @@ public sealed class CloudProductionGrantAuthorityTests
         Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
         context.Request.Path = "/openconnect/v1/messaging/conversations/invalid/messages";
         Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/messaging/realtime/ticket";
+        Assert.True(await authority.IsAuthorizedAsync(grant, context, default));
+        context.Request.Method = "GET";
+        context.Request.Path = "/openconnect/v1/messaging/realtime";
+        Assert.True(await authority.IsAuthorizedAsync(grant, context, default));
         foreach (var route in new[] { ("DELETE", "/openconnect/v1/messaging/conversations"),
             ("POST", "/openconnect/v1/messaging/events"), ("GET", "/openconnect/v1/messaging/calls/" + Ulid.NewUlid() + "/accept"),
             ("POST", "/openconnect/v1/tasks"), ("GET", "/openconnect/v1/devices/" + device + "/push"),
-            ("POST", "/openconnect/v1/messaging/realtime/ticket"), ("GET", "/openconnect/v1/messaging/realtime") })
+            ("GET", "/openconnect/v1/messaging/realtime/ticket"), ("POST", "/openconnect/v1/messaging/realtime") })
         {
             context.Request.Method = route.Item1;
             context.Request.Path = route.Item2;

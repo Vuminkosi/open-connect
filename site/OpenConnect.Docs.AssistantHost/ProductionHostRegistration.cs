@@ -121,6 +121,7 @@ internal static class ProductionHostRegistration
         builder.Services.AddScoped<IMessagingAuthorizer, ProductionMessagingAuthorizer>();
         builder.Services.AddScoped<IMessagingRecipientResolver, ProductionMessagingRecipientResolver>();
         builder.Services.AddScoped<IMessagingCoordinator, ConversationCoordinator>();
+        builder.Services.AddScoped<IMessagingRealtimeCredentialValidator, ProductionMessagingRealtimeCredentialValidator>();
         builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
         builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
             services.GetRequiredService<CloudAuthorityTransport>().Client,
@@ -139,7 +140,11 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<IMessagingCryptoProvider, MessagingCryptoEnvelopeService>();
         builder.Services.AddScoped<DeviceEnrollmentCoordinator>();
         builder.Services.AddScoped<IDeviceEnrollmentCoordinator, ProductionAtomicEnrollmentCoordinator>();
-        builder.Services.Configure<MessagingHostingOptions>(options => options.UseAuthenticatedApplicationId = true);
+        builder.Services.Configure<MessagingHostingOptions>(options =>
+        {
+            options.UseAuthenticatedApplicationId = true;
+            options.RequireRealtimeCredentialValidation = true;
+        });
 
         builder.Services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ProductionAuthenticationHandler>(
