@@ -19,26 +19,36 @@ internal interface IProductionReasoningClient : IChatClient
 
 internal static class ProductionReadiness
 {
-    internal static async Task<bool> IsReadyAsync(IServiceProvider services, CancellationToken cancellationToken)
+    internal static async Task<bool> IsReadyAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        await GetFailureReasonAsync(services, cancellationToken).ConfigureAwait(false) is null;
+
+    // Only stable, nonsecret reason codes are returned; dependency errors remain fail-closed.
+    internal static async Task<string?> GetFailureReasonAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         using var scope = services.CreateScope();
         var provider = scope.ServiceProvider;
         try
         {
-            // A local empty revocation list is not an identity authority and is lost on restart.
-            if (provider.GetService<IIdentityRevocationStore>() is not ISharedIdentityRevocationStore ||
-                provider.GetService<IProductionGrantAuthority>() is null ||
-                !HasEnrollmentServices(provider) ||
-                !await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false) ||
-                provider.GetService<INativeAgentSessionStore>() is null or LocalNativeSessionStore ||
-                provider.GetService<OpenConnectDbContext>() is not { } db)
-                return false;
-            if (!await db.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false) || !db.Database.GetMigrations().Any())
-                return false;
-            return !(await db.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any();
+            if (provider.GetService<IIdentityRevocationStore>() is not ISharedIdentityRevocationStore)
+                return "identity_revocation_unavailable";
+            if (provider.GetService<IProductionGrantAuthority>() is null)
+                return "grant_authority_unavailable";
+            if (!HasEnrollmentServices(provider))
+                return "device_enrollment_unavailable";
+            if (!await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false))
+                return "reasoning_unavailable";
+            if (provider.GetService<INativeAgentSessionStore>() is null or LocalNativeSessionStore)
+                return "session_store_unavailable";
+            if (provider.GetService<OpenConnectDbContext>() is not { } db ||
+                !await db.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false))
+                return "database_unavailable";
+            if (!db.Database.GetMigrations().Any() ||
+                (await db.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any())
+                return "database_migrations_unavailable";
+            return null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception) { return false; }
+        catch (Exception) { return "readiness_dependency_unavailable"; }
     }
 
     internal static async ValueTask<bool> IsReasoningReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)

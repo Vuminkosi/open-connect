@@ -152,9 +152,11 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
 {
     if (isDevelopment)
         return Results.Ok(new { status = "ready", mode = "development" });
-    return await ProductionReadiness.IsReadyAsync(services, cancellationToken)
-        ? Results.Ok(new { status = "ready", mode = "production" })
-        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    var failure = await ProductionReadiness.GetFailureReasonAsync(services, cancellationToken);
+    if (failure is null)
+        return Results.Ok(new { status = "ready", mode = "production" });
+    app.Logger.LogWarning("Application gateway readiness unavailable: {Reason}", failure);
+    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
 app.MapGet("/internal/docs/voice/model-ready", async (HttpContext context, DocumentationVoiceReadiness readiness, CancellationToken cancellationToken) =>

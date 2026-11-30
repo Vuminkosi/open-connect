@@ -32,6 +32,27 @@ public sealed class ProductionHostG2Tests
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
 
     [Fact]
+    public async Task ProductionReadiness_ReportsMissingIdentityPrerequisitesWithoutAuthorizing()
+    {
+        using var missing = new ServiceCollection().BuildServiceProvider();
+        Assert.Equal("identity_revocation_unavailable", await ProductionReadiness.GetFailureReasonAsync(missing, CancellationToken.None));
+        Assert.False(await ProductionReadiness.IsReadyAsync(missing, CancellationToken.None));
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IIdentityRevocationStore, SharedReadinessRevocations>();
+        using var noGrantAuthority = services.BuildServiceProvider();
+        Assert.Equal("grant_authority_unavailable", await ProductionReadiness.GetFailureReasonAsync(noGrantAuthority, CancellationToken.None));
+        Assert.False(await ProductionReadiness.IsReadyAsync(noGrantAuthority, CancellationToken.None));
+    }
+
+    private sealed class SharedReadinessRevocations : ISharedIdentityRevocationStore
+    {
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
+        public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
+    }
+
+    [Fact]
     public async Task ProductionReadiness_RequiresActualReasoningClientToReportReady()
     {
         var services = new ServiceCollection();
