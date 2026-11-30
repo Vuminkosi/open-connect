@@ -228,6 +228,45 @@ public sealed class MessagingPersistenceTests
     }
 
     [Fact]
+    public async Task CommitMessage_rechecks_sender_membership_and_encryption_epoch_before_writing()
+    {
+        var (connection, db) = await CreateDbAsync();
+        await using var _ = connection;
+        await using var __ = db;
+        var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
+        var removed = new PrincipalId(Ulid.NewUlid());
+        var remaining = new PrincipalId(Ulid.NewUlid());
+        var conversation = await store.CreateConversationAsync(
+            MakeConversation(TenantA, ConversationSecurityProfile.PrivateE2EE, Human(removed), Human(remaining)));
+        var prior = new MessageRecord(TenantA, conversation.ConversationId, new MessageId(Ulid.NewUlid()), 0,
+            ParticipantKind.Human, removed, null, new DeviceId(Ulid.NewUlid()), Envelope(), "prior", "digest", DateTimeOffset.UtcNow);
+        await store.CommitMessageAsync(prior);
+        var updated = conversation with
+        {
+            MembershipVersion = 2,
+            CryptoEpoch = 2,
+            Participants = conversation.Participants.Select(participant => participant.PrincipalId == removed
+                ? participant with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : participant).ToArray()
+        };
+        await store.UpdateConversationAsync(updated, 1);
+        var initialOutboxCount = await db.Set<OutboxEntity>().AsNoTracking().CountAsync();
+        MessageRecord Message(PrincipalId sender, long epoch) => new(TenantA, conversation.ConversationId,
+            new MessageId(Ulid.NewUlid()), 0, ParticipantKind.Human, sender, null, new DeviceId(Ulid.NewUlid()),
+            Envelope() with { CryptoEpoch = epoch }, "operation-" + Ulid.NewUlid(), "digest", DateTimeOffset.UtcNow);
+        var denied = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(Message(removed, 2)).AsTask());
+        Assert.Equal(ErrorCodes.Unauthorized, denied.ErrorCode);
+        var deniedRetry = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(prior).AsTask());
+        Assert.Equal(ErrorCodes.Unauthorized, deniedRetry.ErrorCode);
+        var stale = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(Message(remaining, 1)).AsTask());
+        Assert.Equal(ErrorCodes.CryptoEpochMismatch, stale.ErrorCode);
+        Assert.Single(await db.MessagingMessages.AsNoTracking().ToListAsync());
+        Assert.Equal(initialOutboxCount, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+        var accepted = await store.CommitMessageAsync(Message(remaining, 2));
+        Assert.Equal(2, accepted.Sequence);
+        Assert.Equal(initialOutboxCount + 1, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+    }
+
+    [Fact]
     public async Task UpsertReceipt_is_monotonic_and_read_implies_delivered()
     {
         var (conn, db) = await CreateDbAsync();

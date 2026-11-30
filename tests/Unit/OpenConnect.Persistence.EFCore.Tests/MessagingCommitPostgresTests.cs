@@ -1,0 +1,135 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Messaging;
+using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Entities;
+using OpenConnect.Persistence.EFCore.Messaging;
+using Xunit;
+
+namespace OpenConnect.Persistence.EFCore.Tests;
+
+public sealed class MessagingCommitPostgresTests
+{
+    [DeviceRevocationPostgresFact]
+    public async Task ConcurrentRemovalPreventsDuplicateResultFromEscaping()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var sender = new PrincipalId(Ulid.NewUlid());
+        var other = new PrincipalId(Ulid.NewUlid());
+        var id = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        ConversationParticipant Participant(PrincipalId principal) => new(id, ParticipantKind.Human, principal, null,
+            ParticipantRole.Member, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", id, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [Participant(sender), Participant(other)]);
+        var message = new MessageRecord(tenant, id, new MessageId(Ulid.NewUlid()), 0, ParticipantKind.Human,
+            sender, null, new DeviceId(Ulid.NewUlid()), new EncryptedMessageEnvelope("test", 1, "YQ==", "Yg==", "Yw=="),
+            "operation", "digest", now);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            var store = new EfMessagingConversationStore<OpenConnectDbContext>(setup);
+            await store.CreateConversationAsync(initial);
+            await store.CommitMessageAsync(message);
+        }
+        var gate = new CommitGate();
+        var gatedOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(gate).Options;
+        await using var writer = new OpenConnectDbContext(gatedOptions);
+        var pending = new EfMessagingConversationStore<OpenConnectDbContext>(writer).CommitMessageAsync(message).AsTask();
+        try
+        {
+            await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await using var remover = new OpenConnectDbContext(options);
+            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+                Participants = initial.Participants.Select(item => item.PrincipalId == sender
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+            await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
+        }
+        finally { gate.Resume.TrySetResult(); }
+        var conflict = await Assert.ThrowsAsync<MessagingDomainException>(() => pending);
+        Assert.Equal("conflict", conflict.ErrorCode);
+        await using var verify = new OpenConnectDbContext(options);
+        Assert.Single(await verify.MessagingMessages.AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
+        Assert.Single(await verify.Set<OutboxEntity>().AsNoTracking().Where(item => item.TenantScope == tenant.Value.ToString()).ToListAsync(),
+            item => item.EventId == $"msg-{message.MessageId.Value}");
+    }
+
+    [DeviceRevocationPostgresFact]
+    public async Task ConcurrentRemovalPreventsStaleMessageAndOutboxCommit()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var sender = new PrincipalId(Ulid.NewUlid());
+        var other = new PrincipalId(Ulid.NewUlid());
+        var id = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        ConversationParticipant Participant(PrincipalId principal) => new(id, ParticipantKind.Human, principal, null,
+            ParticipantRole.Member, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", id, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [Participant(sender), Participant(other)]);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(initial);
+        }
+        var gate = new CommitGate();
+        var gatedOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(gate).Options;
+        await using var writer = new OpenConnectDbContext(gatedOptions);
+        var message = new MessageRecord(tenant, id, new MessageId(Ulid.NewUlid()), 0, ParticipantKind.Human,
+            sender, null, new DeviceId(Ulid.NewUlid()), new EncryptedMessageEnvelope("test", 1, "YQ==", "Yg==", "Yw=="),
+            "operation", "digest", now);
+        var pending = new EfMessagingConversationStore<OpenConnectDbContext>(writer).CommitMessageAsync(message).AsTask();
+        try
+        {
+            await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await using var remover = new OpenConnectDbContext(options);
+            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+                Participants = initial.Participants.Select(item => item.PrincipalId == sender
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+            await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
+        }
+        finally { gate.Resume.TrySetResult(); }
+        var conflict = await Assert.ThrowsAsync<MessagingDomainException>(() => pending);
+        Assert.Equal("conflict", conflict.ErrorCode);
+        await using var verify = new OpenConnectDbContext(options);
+        Assert.Empty(await verify.MessagingMessages.AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
+        Assert.DoesNotContain(await verify.Set<OutboxEntity>().AsNoTracking().Where(item => item.TenantScope == tenant.Value.ToString()).ToListAsync(),
+            item => item.EventId == $"msg-{message.MessageId.Value}");
+    }
+
+    private sealed class CommitGate : DbCommandInterceptor
+    {
+        internal TaskCompletionSource Arrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) &&
+                command.CommandText.Contains("MessagingConversations", StringComparison.Ordinal) &&
+                command.CommandText.Contains("NextSequence", StringComparison.Ordinal))
+            {
+                Arrived.TrySetResult();
+                await Resume.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) &&
+                command.CommandText.Contains("MessagingConversations", StringComparison.Ordinal) &&
+                command.CommandText.Contains("NextSequence", StringComparison.Ordinal))
+            {
+                Arrived.TrySetResult();
+                await Resume.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return result;
+        }
+    }
+}

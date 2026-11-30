@@ -294,6 +294,29 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         if (conversation is null)
             throw new MessagingDomainException("not_found", "Conversation not found.", 404);
 
+        if (!string.Equals(conversation.State, nameof(ConversationState.Active), StringComparison.Ordinal))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Cannot commit a message to a non-active conversation.", 409);
+        }
+
+        var hasActiveHuman = conversation.Participants.Any(p =>
+            string.Equals(p.Kind, nameof(ParticipantKind.Human), StringComparison.Ordinal)
+            && string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal));
+        if (!hasActiveHuman)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Conversation has no active human participant.", 409);
+        }
+
+        if (!conversation.Participants.Any(p =>
+                string.Equals(p.ParticipantKey, senderKey, StringComparison.Ordinal) &&
+                string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal)))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Sender is not an active conversation participant.", 403);
+        }
+
         var existingByOp = await context.Set<MessagingMessageEntity>()
             .AsNoTracking()
             .SingleOrDefaultAsync(
@@ -316,6 +339,17 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                     409);
             }
 
+            // Fence a concurrent membership change before returning a prior result.
+            var guarded = await context.Set<MessagingConversationEntity>()
+                .Where(c => c.TenantId == tenant && c.ApplicationId == conversation.ApplicationId && c.ConversationId == conv &&
+                    c.MembershipVersion == conversation.MembershipVersion && c.State == nameof(ConversationState.Active))
+                .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+                .ConfigureAwait(false);
+            if (guarded != 1)
+            {
+                context.ChangeTracker.Clear();
+                throw new MessagingDomainException("conflict", "Conversation membership changed during message retrieval.", 409);
+            }
             if (tx is not null)
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -323,19 +357,10 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             return MessagingPersistenceHelpers.ToRecord(existingByOp);
         }
 
-        if (!string.Equals(conversation.State, nameof(ConversationState.Active), StringComparison.Ordinal))
+        if (message.Envelope.CryptoEpoch != conversation.CryptoEpoch)
         {
             context.ChangeTracker.Clear();
-            throw new MessagingDomainException("conflict", "Cannot commit a message to a non-active conversation.", 409);
-        }
-
-        var hasActiveHuman = conversation.Participants.Any(p =>
-            string.Equals(p.Kind, nameof(ParticipantKind.Human), StringComparison.Ordinal)
-            && string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal));
-        if (!hasActiveHuman)
-        {
-            context.ChangeTracker.Clear();
-            throw new MessagingDomainException("conflict", "Conversation has no active human participant.", 409);
+            throw new MessagingDomainException(ErrorCodes.CryptoEpochMismatch, "Message encryption epoch is no longer current.", 409);
         }
 
         var assignedSequence = conversation.NextSequence <= 0 ? 1L : conversation.NextSequence;
