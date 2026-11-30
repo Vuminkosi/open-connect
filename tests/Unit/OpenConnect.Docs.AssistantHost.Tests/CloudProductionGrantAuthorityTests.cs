@@ -76,6 +76,54 @@ public sealed class CloudProductionGrantAuthorityTests
     }
 
     [Fact]
+    public async Task RecipientResolverRechecksProductionAuthorizerAndPersistedDevice()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new OpenConnectDbContext(new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var grant = Grant() with { Scope = "messaging.device", DeviceId = Ulid.NewUlid().ToString() };
+        var device = new DeviceId(Ulid.Parse(grant.DeviceId!));
+        var now = DateTimeOffset.UtcNow;
+        var deviceStore = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
+        var deviceRecord = new DeviceRecord(grant.HostTenantId, grant.ApplicationId, grant.PrincipalId, device,
+            DevicePlatform.Android, "phone", "key", "fingerprint", DeviceStatus.Verified, now, now);
+        await deviceStore.UpsertDeviceAsync(deviceRecord);
+        var context = new DefaultHttpContext();
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/messaging/conversations";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("cloud_tenant_id", grant.CloudTenantId.ToString("D")), new Claim("tenant_id", grant.HostTenantId.Value.ToString()),
+            new Claim("application_id", grant.ApplicationId), new Claim(ClaimTypes.NameIdentifier, grant.PrincipalId.Value.ToString()),
+            new Claim("device_id", grant.DeviceId!), new Claim("token_id", grant.TokenId), new Claim("scope", grant.Scope),
+            new Claim("exp", grant.ExpiresAtUtc.ToUnixTimeSeconds().ToString())], ProductionAuthenticationHandler.SchemeName));
+        using var http = Client(_ => Json(HttpStatusCode.OK, "{\"authorized\":true}"));
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System, new ProductionDeviceStateReader(deviceStore));
+        var revocations = new ResolverRevocations();
+        var accessor = new HttpContextAccessor { HttpContext = context };
+        var authorizer = new ProductionMessagingAuthorizer(accessor, authority, revocations,
+            new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations),
+            new EfMessagingConversationStore<OpenConnectDbContext>(db), TimeProvider.System);
+        var resolver = new ProductionMessagingRecipientResolver(accessor, authorizer, authority);
+        var target = new PrincipalId(Ulid.NewUlid());
+        Assert.Equal(target, (await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target))?.PrincipalId);
+        var identity = (ClaimsIdentity)context.User.Identity!;
+        var duplicate = new Claim("token_id", grant.TokenId);
+        identity.AddClaim(duplicate);
+        Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+        identity.RemoveClaim(identity.FindAll("token_id").Last());
+        await deviceStore.UpsertDeviceAsync(deviceRecord with { Status = DeviceStatus.Revoked, RevokedAt = now });
+        Assert.Null(await resolver.ResolveHumanAsync(grant.HostTenantId, grant.ApplicationId, target));
+    }
+
+    private sealed class ResolverRevocations : ISharedIdentityRevocationStore
+    {
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
+        public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
+    }
+
+    [Fact]
     public async Task RecipientResolverUsesBoundDeviceIdentityAndFailsClosed()
     {
         var grant = Grant() with { Scope = "messaging.device", DeviceId = Ulid.NewUlid().ToString() };
