@@ -118,6 +118,9 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<CloudAuthorityTransport>();
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer, ProductionDeviceEnrollmentAuthorizer>();
+        builder.Services.AddScoped<IMessagingAuthorizer, ProductionMessagingAuthorizer>();
+        builder.Services.AddScoped<IMessagingRecipientResolver, ProductionMessagingRecipientResolver>();
+        builder.Services.AddScoped<IMessagingCoordinator, ConversationCoordinator>();
         builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
         builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
             services.GetRequiredService<CloudAuthorityTransport>().Client,

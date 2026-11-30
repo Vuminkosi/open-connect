@@ -17,6 +17,7 @@ using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
+using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Sessions;
@@ -343,6 +344,9 @@ public sealed class ProductionHostG2Tests
             Assert.IsAssignableFrom<IAtomicDeviceRevocationStore>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentStore>());
             Assert.IsType<ProductionMobileTokenIssuer>(scope.ServiceProvider.GetRequiredService<IMobileTokenIssuer>());
             Assert.IsType<ProductionAtomicEnrollmentCoordinator>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentCoordinator>());
+            Assert.IsType<ProductionMessagingAuthorizer>(scope.ServiceProvider.GetRequiredService<IMessagingAuthorizer>());
+            Assert.IsType<ProductionMessagingRecipientResolver>(scope.ServiceProvider.GetRequiredService<IMessagingRecipientResolver>());
+            Assert.IsType<ConversationCoordinator>(scope.ServiceProvider.GetRequiredService<IMessagingCoordinator>());
             Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
                 scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
