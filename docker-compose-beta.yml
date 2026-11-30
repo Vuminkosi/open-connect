@@ -745,7 +745,6 @@ services:
       # Tool-capable reasoning provider prerequisite (I1 — Meta-first default)
       OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
       OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-      OpenConnect__Assistant__Model__ApiKeyFile: /run/openconnect-app-key/reasoning-api-key
       OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-key/identity-signing-key
       OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
       OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}

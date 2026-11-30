@@ -473,12 +473,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("/run/openconnect-app-identity/identity-signing-key",
                          application["environment"]["OpenConnect__Assistant__Identity__SigningKeyFile"])
         self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-app-identity")["read_only"])
-        self.assertEqual("/run/openconnect-meta-api/api-key", application["environment"]["OpenConnect__Assistant__Model__ApiKeyFile"])
-        self.assertEqual("http://meta-egress:8080", application["environment"]["OPENCONNECT_META_PROXY_URL"])
-        self.assertEqual("true", str(application["environment"]["OPENCONNECT_META_PROXY_REQUIRED"]).lower())
-        self.assertEqual("/run/openconnect-meta-token/proxy-token", application["environment"]["OPENCONNECT_META_PROXY_TOKEN_FILE"])
-        self.assertEqual({"beta-private", "beta-meta-private"}, set(application["networks"]))
-        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-meta-api")["read_only"])
+        self.assertNotIn("OpenConnect__Assistant__Model__ApiKeyFile", application["environment"])
+        self.assertNotIn("OPENCONNECT_META_PROXY_TOKEN_FILE", application["environment"])
+        self.assertEqual({"beta-private"}, set(application["networks"]))
+        self.assertFalse(any(m["target"] in {"/run/openconnect-meta-api", "/run/openconnect-meta-token"} for m in application["volumes"]))
 
     def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
         values = dict(self._env_values)
@@ -1324,7 +1322,7 @@ class BetaComposeTopologyTests(unittest.TestCase):
         service = self.default_config["services"]["application-gateway"]
         env = service["environment"]
         self.assertEqual("/run/openconnect-app-key/identity-signing-key", env["OpenConnect__Assistant__Identity__SigningKeyFile"])
-        self.assertEqual("/run/openconnect-app-key/reasoning-api-key", env["OpenConnect__Assistant__Model__ApiKeyFile"])
+        self.assertNotIn("OpenConnect__Assistant__Model__ApiKeyFile", env)
         self.assertNotIn("OpenConnect__Assistant__Model__ApiKey", env)
         self.assertEqual("/run/openconnect-app-key/certificate.pfx", env["OpenConnect__Assistant__DataProtectionCertificatePath"])
         self.assertEqual("/run/openconnect-app-key/password", env["OpenConnect__Assistant__DataProtectionCertificatePasswordFile"])

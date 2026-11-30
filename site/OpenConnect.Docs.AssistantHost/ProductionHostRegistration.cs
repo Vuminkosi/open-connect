@@ -30,8 +30,7 @@ namespace OpenConnect.Docs.AssistantHost;
 /// <summary>Resolved Meta-first reasoning model configuration for the production host.</summary>
 internal sealed record MetaReasoningModelConfig(
     Uri Endpoint,
-    string ModelId,
-    string ApiKey);
+    string ModelId);
 
 /// <summary>Resolved Meta-first realtime &amp; batch voice pipeline configuration.</summary>
 internal sealed record MetaVoicePipelineConfig(
@@ -230,37 +229,17 @@ internal static class ProductionHostRegistration
             config["OpenConnect:ReasoningModel"],
             DefaultReasoningModelId);
 
-        // Server-side secret files take precedence and never fall back to inline config when set.
-        var assistantApiKeyPath = config["OpenConnect:Assistant:Model:ApiKeyFile"];
-        var sharedApiKeyPath = config["OpenConnect:ApiKeyFile"];
-        string? apiKey;
-        if (!string.IsNullOrWhiteSpace(assistantApiKeyPath))
-        {
-            apiKey = File.ReadAllText(assistantApiKeyPath).TrimEnd('\r', '\n');
-        }
-        else if (!string.IsNullOrWhiteSpace(sharedApiKeyPath))
-        {
-            apiKey = File.ReadAllText(sharedApiKeyPath).TrimEnd('\r', '\n');
-        }
-        else
-        {
-            apiKey = FirstNonEmpty(
-                config["OpenConnect:Assistant:Model:ApiKey"],
-                config["OpenConnect:ApiKey"]);
-        }
-
-        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(apiKey) || IsPlaceholder(apiKey) ||
-            apiKey.Any(char.IsWhiteSpace) || apiKey.Any(char.IsControl) ||
+        if (string.IsNullOrWhiteSpace(model) || model.Any(char.IsControl) ||
             !Uri.TryCreate(endpointRaw, UriKind.Absolute, out var modelEndpoint) ||
             modelEndpoint.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
             !string.IsNullOrEmpty(modelEndpoint.Query) ||
             !string.IsNullOrEmpty(modelEndpoint.Fragment))
         {
-            throw new InvalidOperationException("Production application host requires an HTTPS tool-capable reasoning model endpoint, model ID, and API key.");
+            throw new InvalidOperationException("Production application host requires an HTTPS reasoning model endpoint and model ID.");
         }
 
-        return new MetaReasoningModelConfig(modelEndpoint, model, apiKey);
+        return new MetaReasoningModelConfig(modelEndpoint, model);
     }
 
     internal static MetaVoicePipelineConfig ResolveVoicePipelineConfig(IConfiguration config, string? reasoningModelId = null)

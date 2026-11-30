@@ -210,7 +210,7 @@ public sealed class ProductionHostG2Tests
     }
 
     [Fact]
-    public void ProductionHost_ReadsReasoningKeyFromFileAndDoesNotFallBackWhenInvalid()
+    public void ProductionHost_DoesNotReadProviderKeyForCloudReasoning()
     {
         var path = Path.GetTempFileName();
         try
@@ -224,12 +224,10 @@ public sealed class ProductionHostG2Tests
                 ["OpenConnect:Assistant:Model:ApiKey"] = "valid-fallback-key-9876543210",
                 ["OpenConnect:Assistant:Model:ApiKeyFile"] = path,
             };
-            File.WriteAllText(path, "file-key-9876543210\n");
-            var valid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
-            Assert.Contains("key protection certificate", valid.Message);
             File.WriteAllText(path, "bad key\n");
-            var invalid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
-            Assert.Contains("reasoning model", invalid.Message);
+            File.Delete(path);
+            var result = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+            Assert.Contains("key protection certificate", result.Message);
         }
         finally { File.Delete(path); }
     }

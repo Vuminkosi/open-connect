@@ -267,7 +267,7 @@ public sealed class CloudProductionGrantAuthorityTests
             return response;
         });
         var provider = new CloudTaskChatProvider(() => new CloudDelegatedCredentialClient(authority, TimeProvider.System),
-            () => gateway, new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+            () => gateway, new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1"), TimeProvider.System);
         Assert.True(await provider.IsReadyAsync(default));
         var chat = await provider.CreateAsync(task, default);
         var response = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")]);
@@ -279,7 +279,7 @@ public sealed class CloudProductionGrantAuthorityTests
     {
         using var gateway = Client(_ => Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[]}"));
         var provider = new CloudTaskChatProvider(() => throw new InvalidOperationException(), () => gateway,
-            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1"), TimeProvider.System);
         Assert.False(await provider.IsReadyAsync(default));
     }
 
@@ -288,7 +288,7 @@ public sealed class CloudProductionGrantAuthorityTests
     {
         using var gateway = new HttpClient(new DelayedReadinessHandler()) { BaseAddress = new Uri("https://gateway.example.test/") };
         var provider = new CloudTaskChatProvider(() => throw new InvalidOperationException(), () => gateway,
-            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1"), TimeProvider.System);
         Assert.True(await provider.IsReadyAsync(default));
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
