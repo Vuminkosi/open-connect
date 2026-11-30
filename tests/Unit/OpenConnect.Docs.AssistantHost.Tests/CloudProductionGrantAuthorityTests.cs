@@ -16,6 +16,36 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class CloudProductionGrantAuthorityTests
 {
     [Fact]
+    public async Task EnrollmentRoutesRequireGrantBoundStepUpCheck()
+    {
+        var calls = 0;
+        using var http = Client(request =>
+        {
+            calls++;
+            Assert.Equal("/cloud/internal/v1/application-grants/step-up-check", request.RequestUri!.AbsolutePath);
+            return Json(HttpStatusCode.OK, "{\"authorized\":true}");
+        });
+        var authority = new CloudProductionGrantAuthority(http, new Sessions(), TimeProvider.System);
+        var grant = Grant();
+        var context = new DefaultHttpContext();
+        var id = Ulid.NewUlid().ToString();
+        foreach (var route in new[] { ("POST", "/openconnect/v1/devices/enrollment"),
+            ("POST", $"/openconnect/v1/devices/enrollment/{id}/confirm"), ("DELETE", $"/openconnect/v1/devices/{id}") })
+        {
+            context.Request.Method = route.Item1;
+            context.Request.Path = route.Item2;
+            Assert.True(await authority.IsAuthorizedAsync(grant, context, default));
+        }
+        context.Request.Method = "POST";
+        context.Request.Path = "/openconnect/v1/devices/token/refresh";
+        Assert.False(await authority.IsAuthorizedAsync(grant, context, default));
+        Assert.Equal(3, calls);
+        using var denied = Client(_ => Json(HttpStatusCode.Forbidden, "{}"));
+        context.Request.Path = "/openconnect/v1/devices/enrollment";
+        Assert.False(await new CloudProductionGrantAuthority(denied, new Sessions(), TimeProvider.System).IsAuthorizedAsync(grant, context, default));
+    }
+
+    [Fact]
     public async Task TaskProviderUsesIssuedCredentialOnlyForItsCloudRequest()
     {
         var grant = Grant();

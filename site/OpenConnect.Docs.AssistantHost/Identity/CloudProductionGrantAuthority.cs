@@ -23,7 +23,10 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     public async ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!IsAllowedRoute(context.Request.Method, context.Request.Path) || !ValidGrant(grant)) return false;
+        if (!ValidGrant(grant)) return false;
+        if (IsEnrollmentRoute(context.Request.Method, context.Request.Path))
+            return await CheckCloudAsync(grant, cancellationToken, requireStepUp: true).ConfigureAwait(false);
+        if (!IsAllowedRoute(context.Request.Method, context.Request.Path)) return false;
         return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false);
     }
 
@@ -47,10 +50,11 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         !string.IsNullOrWhiteSpace(grant.TokenId) && grant.TokenId.Length <= 256 &&
         grant.Scope == "docs.assistant" && grant.DeviceId is null && grant.ExpiresAtUtc > clock.GetUtcNow();
 
-    private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken)
+    private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken, bool requireStepUp = false)
     {
         if (!TryOrigin(out var origin)) return false;
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/check"));
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, requireStepUp
+            ? "/cloud/internal/v1/application-grants/step-up-check" : "/cloud/internal/v1/application-grants/check"));
         request.Content = JsonContent.Create(new { tenantId = grant.CloudTenantId, applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
             principalId = grant.PrincipalId.Value.ToString(), tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
             expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() });
@@ -111,6 +115,18 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
             return method == "GET" && (parts.Length == 4 || parts.Length == 6 && parts[4] == "tools" && Identifier(parts[5])) ||
                 method == "POST" && parts.Length == 5 && parts[4] == "cancel";
         return method == "GET" && parts.Length == 5 && parts[2] == "voice" && parts[3] == "realtime" && Identifier(parts[4]);
+    }
+
+    internal static bool IsEnrollmentRoute(string method, PathString path)
+    {
+        var value = path.Value;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
+        if (method == "POST" && value == "/openconnect/v1/devices/enrollment") return true;
+        var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 6 && method == "POST" && parts[0] == "openconnect" && parts[1] == "v1" &&
+            parts[2] == "devices" && parts[3] == "enrollment" && Identifier(parts[4]) && parts[5] == "confirm") return true;
+        return parts.Length == 4 && method == "DELETE" && parts[0] == "openconnect" && parts[1] == "v1" &&
+            parts[2] == "devices" && Identifier(parts[3]);
     }
 
     private static bool Identifier(string value)
