@@ -92,6 +92,7 @@ internal static class ProductionReadiness
             provider.GetService<IMessagingCompositeEventReplayStore>() is not null &&
             provider.GetService<IMessagingKeyPackageStore>() is ProductionMessagingKeyPackageStore &&
             provider.GetService<IMessagingPushRegistrationStore>() is ProductionMessagingPushRegistrationStore &&
+            provider.GetService<IMessagingAttachmentReservationStore>() is ProductionAttachmentReservationStore &&
             provider.GetService<IMessagingAttachmentStore>() is not null;
     }
 }

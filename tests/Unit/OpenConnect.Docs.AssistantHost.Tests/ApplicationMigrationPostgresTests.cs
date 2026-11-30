@@ -51,7 +51,7 @@ public sealed class ApplicationMigrationPostgresTests
             await using (var db = new OpenConnectDbContext(options))
             {
                 await db.Database.MigrateAsync();
-                Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
+                Assert.Equal(4, (await db.Database.GetAppliedMigrationsAsync()).Count());
                 await using var connection = new NpgsqlConnection(databaseBuilder.ConnectionString);
                 await connection.OpenAsync();
                 await using var query = new NpgsqlCommand("SELECT \"TenantScope\" FROM openconnect.\"Sessions\" WHERE \"SessionId\" = @id", connection);

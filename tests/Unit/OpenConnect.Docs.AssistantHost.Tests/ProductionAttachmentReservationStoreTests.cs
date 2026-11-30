@@ -1,0 +1,67 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Messaging;
+using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Hosting.AspNetCore.Messaging;
+using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Messaging;
+using OpenConnect.Privacy;
+using Xunit;
+
+namespace OpenConnect.Docs.AssistantHost.Tests;
+
+public sealed class ProductionAttachmentReservationStoreTests
+{
+    [Fact]
+    public async Task ReservationSurvivesContextRecreationAndIsBoundToVerifiedOwner()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options;
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var app = Guid.NewGuid().ToString("D");
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var attachment = new AttachmentId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var expiry = now.AddMinutes(10);
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
+            new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfDeviceEnrollmentStore<OpenConnectDbContext>(setup).UpsertDeviceAsync(new DeviceRecord(tenant, app, principal, device,
+                DevicePlatform.Android, "phone", "key", "fingerprint", DeviceStatus.Verified, now, now));
+            var member = new ConversationParticipant(conversation, ParticipantKind.Human, principal, null, ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(new ConversationRecord(tenant, app, conversation,
+                ConversationSecurityProfile.PrivateE2EE, ConversationState.Active, 1, 1, 1, now, [member]));
+            setup.MessagingAttachments.Add(new MessagingAttachmentEntity { TenantId = tenant.Value.ToString(), ApplicationId = app,
+                AttachmentId = attachment.Value.ToString(), ConversationId = conversation.Value.ToString(), ObjectKey = "pending", ObjectVersion = "pending",
+                EncryptedSizeBytes = 3, EncryptedDigestSha256 = "digest", State = nameof(AttachmentState.Reserved), CreatedAtUtc = now.UtcDateTime, ExpiresAtUtc = expiry.UtcDateTime });
+            await setup.SaveChangesAsync();
+            var store = new ProductionAttachmentReservationStore(setup, new HttpContextAccessor { HttpContext = context }, TimeProvider.System);
+            await store.SaveAsync(new MessagingAttachmentReservation(tenant, app, attachment, conversation, principal, device, expiry));
+        }
+        await using var db = new OpenConnectDbContext(options);
+        var reservations = new ProductionAttachmentReservationStore(db, new HttpContextAccessor { HttpContext = context }, TimeProvider.System);
+        Assert.NotNull(await reservations.GetAsync(tenant, attachment));
+        await reservations.SaveAsync(new MessagingAttachmentReservation(tenant, app, attachment, conversation, principal, device, expiry));
+        var identity = (ClaimsIdentity)context.User.Identity!;
+        var claim = identity.FindFirst("device_id")!;
+        identity.RemoveClaim(claim);
+        identity.AddClaim(new Claim("device_id", Ulid.NewUlid().ToString()));
+        Assert.Null(await reservations.GetAsync(tenant, attachment));
+        await Assert.ThrowsAsync<MessagingDomainException>(async () => await reservations.SaveAsync(new MessagingAttachmentReservation(tenant, app, attachment, conversation, principal, device, expiry)));
+        identity.RemoveClaim(identity.FindFirst("device_id")!);
+        identity.AddClaim(new Claim("device_id", device.Value.ToString()));
+        await reservations.RemoveAsync(tenant, attachment);
+        Assert.Null(await reservations.GetAsync(tenant, attachment));
+    }
+}

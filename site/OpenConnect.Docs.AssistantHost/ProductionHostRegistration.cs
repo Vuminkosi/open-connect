@@ -125,6 +125,7 @@ internal static class ProductionHostRegistration
         builder.Services.AddScoped<IMessagingKeyPackageStore, ProductionMessagingKeyPackageStore>();
         builder.Services.AddScoped<IMessagingPushRegistrationStore, ProductionMessagingPushRegistrationStore>();
         builder.Services.AddScoped<IMessagingEventReplayStore, ProductionMessagingHistoryStore>();
+        builder.Services.AddScoped<IMessagingAttachmentReservationStore, ProductionAttachmentReservationStore>();
         builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
         builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
             services.GetRequiredService<CloudAuthorityTransport>().Client,

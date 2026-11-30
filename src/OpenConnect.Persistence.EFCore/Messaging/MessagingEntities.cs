@@ -125,6 +125,8 @@ public sealed class MessagingAttachmentEntity
     public string State { get; set; } = null!;
     public DateTime CreatedAtUtc { get; set; }
     public DateTime ExpiresAtUtc { get; set; }
+    public string? ReservationPrincipalId { get; set; }
+    public string? ReservationDeviceId { get; set; }
 
     public MessagingConversationEntity Conversation { get; set; } = null!;
 }

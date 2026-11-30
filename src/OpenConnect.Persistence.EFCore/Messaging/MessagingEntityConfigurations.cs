@@ -175,6 +175,8 @@ internal sealed class MessagingAttachmentEntityConfiguration(OpenConnectModelOpt
         b.Property(x => x.ObjectVersion).HasMaxLength(128).IsRequired();
         b.Property(x => x.EncryptedDigestSha256).HasMaxLength(128).IsRequired();
         b.Property(x => x.State).HasMaxLength(32).IsRequired();
+        b.Property(x => x.ReservationPrincipalId).HasMaxLength(64);
+        b.Property(x => x.ReservationDeviceId).HasMaxLength(64);
         b.HasOne(x => x.Conversation)
             .WithMany()
             .HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.ConversationId })

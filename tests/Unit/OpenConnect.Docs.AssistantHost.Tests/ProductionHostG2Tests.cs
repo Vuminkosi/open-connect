@@ -257,10 +257,13 @@ public sealed class ProductionHostG2Tests
                 npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName))
             .Options;
         using var db = new OpenConnectDbContext(options);
-        Assert.Equal(3, db.Database.GetMigrations().Count());
+        var migrations = db.Database.GetMigrations().ToArray();
+        Assert.Equal(4, migrations.Length);
+        Assert.Contains("20261130222044_BindMessagingAttachmentReservation", migrations);
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
+        Assert.Contains("\"ReservationPrincipalId\"", sql);
         Assert.Contains("__EFMigrationsHistory", sql);
     }
 
@@ -352,6 +355,7 @@ public sealed class ProductionHostG2Tests
             Assert.IsType<ProductionMessagingKeyPackageStore>(scope.ServiceProvider.GetRequiredService<IMessagingKeyPackageStore>());
             Assert.IsType<ProductionMessagingPushRegistrationStore>(scope.ServiceProvider.GetRequiredService<IMessagingPushRegistrationStore>());
             Assert.IsType<ProductionMessagingHistoryStore>(scope.ServiceProvider.GetRequiredService<IMessagingEventReplayStore>());
+            Assert.IsType<ProductionAttachmentReservationStore>(scope.ServiceProvider.GetRequiredService<IMessagingAttachmentReservationStore>());
             Assert.True(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.RequireRealtimeCredentialValidation);
             Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
                 scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
