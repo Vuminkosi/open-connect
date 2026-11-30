@@ -2192,6 +2192,18 @@ assert opener.open(base, timeout=5).status == 200
         seconds = int(match.group(1) or 0) * 60 + int(match.group(2))
         self.assertGreater(seconds, 60)
 
+    def test_application_healthcheck_allows_cloud_readiness_probe(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        for config in (self.default_config, json.loads(result.stdout)):
+            timeout = config["services"]["application-gateway"]["healthcheck"]["timeout"]
+            match = re.fullmatch(r"(?:(\d+)m)?(\d+)s", timeout)
+            self.assertIsNotNone(match, f"Unexpected Compose duration: {timeout}")
+            self.assertGreater(int(match.group(1) or 0) * 60 + int(match.group(2)), 75)
+
     def test_health_identity_performs_mutual_tls_with_worker_hostname(self) -> None:
         if not shutil.which("openssl"):
             self.skipTest("OpenSSL is required to generate test certificates")

@@ -23,7 +23,9 @@ internal sealed class CloudGatewayTransport : IDisposable
             origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/" || !string.IsNullOrEmpty(origin.UserInfo) ||
             !string.IsNullOrEmpty(origin.Query) || !string.IsNullOrEmpty(origin.Fragment))
             throw new InvalidOperationException("Cloud gateway transport configuration is invalid.");
-        Client = new HttpClient(transport.Handler, disposeHandler: false) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(65) };
+        // Each operation supplies its own bounded cancellation token: readiness has
+        // a probe timeout and inference is limited by the task's execution deadline.
+        Client = new HttpClient(transport.Handler, disposeHandler: false) { BaseAddress = origin, Timeout = Timeout.InfiniteTimeSpan };
     }
     internal HttpClient Client { get; }
     public void Dispose() => Client.Dispose();
@@ -47,7 +49,7 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
     public async ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        timeout.CancelAfter(TimeSpan.FromSeconds(65));
         try
         {
             var gateway = gatewayClient();

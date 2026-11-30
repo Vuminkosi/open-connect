@@ -284,6 +284,27 @@ public sealed class CloudProductionGrantAuthorityTests
     }
 
     [Fact]
+    public async Task TaskProviderWaitsForCloudDependencyChecksAndHonorsCancellation()
+    {
+        using var gateway = new HttpClient(new DelayedReadinessHandler()) { BaseAddress = new Uri("https://gateway.example.test/") };
+        var provider = new CloudTaskChatProvider(() => throw new InvalidOperationException(), () => gateway,
+            new MetaReasoningModelConfig(new Uri("https://api.meta.ai/v1"), "model-1", "unused"), TimeProvider.System);
+        Assert.True(await provider.IsReadyAsync(default));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await provider.IsReadyAsync(cancellation.Token));
+    }
+
+    private sealed class DelayedReadinessHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(11), cancellationToken);
+            return Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[\"inference.chat\"]}");
+        }
+    }
+
+    [Fact]
     public async Task DelegatedCredentialIsBoundToTaskAndExactGrant()
     {
         var grant = Grant();
