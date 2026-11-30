@@ -37,11 +37,34 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         Assert.False(await Check("classification.classify"));
         await using (var db = factory.CreateDbContext())
         {
+            var capability = await db.Capabilities.SingleAsync(x => x.Id == "inference.chat");
+            capability.PlatformAvailability = "available";
+            capability.Dependencies = "[]";
+            db.TenantEntitlements.Add(new CloudTenantEntitlement { TenantId = tenant.Id, CapabilityId = "inference.chat", PlanGranted = true, Revision = 1 });
+            db.TenantCapabilitySelections.Add(new CloudTenantCapabilitySelection { TenantId = tenant.Id, CapabilityId = "inference.chat", Enabled = true, Revision = 1 });
+            db.ApplicationCapabilitySelections.Add(new CloudApplicationCapabilitySelection { TenantId = tenant.Id, ApplicationId = app.Id, CapabilityId = "inference.chat", Enabled = true, Revision = 1 });
+            await db.SaveChangesAsync();
+        }
+        var authority = new CloudApplicationGrantAuthority(factory, TimeProvider.System);
+        var delegatedAuthority = new CloudDelegatedCredentialAuthority(factory, authority, TimeProvider.System);
+        var delegatedIssuer = new CloudDelegatedCredentialIssuer(factory, authority, delegatedAuthority, TimeProvider.System);
+        var check = new CloudApplicationGrantCheck(tenant.Id, app.Id, grant.PrincipalId, grant.TokenId, grant.Scope, null, grant.ExpiresAtUnix);
+        var request = new CloudDelegatedCredentialRequest(check, credential.DelegatedTaskId!);
+        var issued = await delegatedIssuer.IssueAsync(request, default);
+        Assert.Equal("succeeded", issued.Status);
+        await using (var audit = factory.CreateDbContext())
+            Assert.Single(await audit.AuditEvents.Where(x => x.TenantId == tenant.Id && x.Action == "credential.delegated").ToListAsync());
+        var credentialService = new CloudCredentialService(new EfCloudCredentialStore(factory), TimeProvider.System, delegatedAuthority);
+        Assert.NotNull(await credentialService.ValidateAsync(issued.Secret, default));
+        await Assert.ThrowsAsync<DbUpdateException>(() => delegatedIssuer.IssueAsync(request, default));
+        await using (var db = factory.CreateDbContext())
+        {
             var membership = await db.Memberships.SingleAsync(x => x.TenantId == tenant.Id);
             membership.Revision++;
             await db.SaveChangesAsync();
         }
         Assert.False(await Check("inference.chat"));
+        Assert.Null(await credentialService.ValidateAsync(issued.Secret, default));
     }
 
     private sealed class Factory(DbContextOptions<CloudControlPlaneDbContext> options) : IDbContextFactory<CloudControlPlaneDbContext>

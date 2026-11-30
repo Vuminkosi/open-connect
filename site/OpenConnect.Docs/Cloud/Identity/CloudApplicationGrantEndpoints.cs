@@ -19,6 +19,56 @@ public static class CloudApplicationGrantEndpoints
             HandleAsync(context, trust, databaseConfigured, cancellationToken));
         app.MapGet("/cloud/internal/v1/application-grants/ready", (HttpContext context, CancellationToken cancellationToken) =>
             HandleReadinessAsync(context, trust, databaseConfigured, cancellationToken));
+        app.MapPost("/cloud/internal/v1/application-grants/delegated-credentials", (HttpContext context, CancellationToken cancellationToken) =>
+            HandleDelegationAsync(context, trust, databaseConfigured, cancellationToken));
+    }
+
+    internal static async Task<IResult> HandleDelegationAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.IsHttps || !trust.IsTrusted(context.Connection.ClientCertificate, DateTimeOffset.UtcNow)) return Results.Unauthorized();
+        if (!databaseConfigured) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (!context.Request.HasJsonContentType() || context.Request.Headers.ContainsKey("Content-Encoding")) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        const int maximum = 4096;
+        if (context.Request.ContentLength > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        var buffer = new byte[maximum + 1];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            var length = 0;
+            while (length < buffer.Length)
+            {
+                var read = await context.Request.Body.ReadAsync(buffer.AsMemory(length), timeout.Token);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length > maximum) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            using var document = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 4 });
+            if (!UniqueProperties(document.RootElement)) return Results.BadRequest();
+            var request = document.RootElement.Deserialize<CloudDelegatedCredentialRequest>(Options);
+            if (request is null) return Results.BadRequest();
+            var result = await context.RequestServices.GetRequiredService<CloudDelegatedCredentialIssuer>().IssueAsync(request, timeout.Token);
+            return result.Status == "succeeded" ? Results.Ok(new { secret = result.Secret, expiresAt = result.ExpiresAt }) :
+                result.Status == "forbidden" ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
+    }
+
+    private static bool UniqueProperties(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return false;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!names.Add(property.Name)) return false;
+            if (property.Value.ValueKind == JsonValueKind.Object && !UniqueProperties(property.Value)) return false;
+        }
+        return true;
     }
 
     internal static async Task<IResult> HandleReadinessAsync(HttpContext context, CloudGatewayClientTrust trust, bool databaseConfigured, CancellationToken cancellationToken)

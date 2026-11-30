@@ -240,6 +240,7 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<ICloudHostPrivacyEvidenceStore, CloudHostPrivacyEvidenceStore>();
     builder.Services.AddScoped<CloudApplicationGrantAuthority>();
     builder.Services.AddScoped<CloudDelegatedCredentialAuthority>();
+    builder.Services.AddScoped<CloudDelegatedCredentialIssuer>();
     builder.Services.AddScoped<ICloudPrivacyObservationReader, EfCloudPrivacyObservationReader>();
     builder.Services.AddScoped<ICloudPrivacyCaseReader, EfCloudPrivacyCaseReader>();
     builder.Services.AddScoped<ICloudHostPrivacyObservationReader, CloudHostPrivacyObservationReader>();

@@ -89,10 +89,13 @@ public sealed class CloudApplicationGrantAuthorityTests
             untrusted.Connection.ClientCertificate = null;
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(untrusted, trust, true, default)).StatusCode);
             Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(untrusted, trust, true, default)).StatusCode);
+            Assert.Equal(401, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleDelegationAsync(untrusted, trust, true, default)).StatusCode);
             Assert.Equal(503, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(Context(json), trust, false, default)).StatusCode);
             Assert.Equal(503, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleReadinessAsync(Context(json), trust, true, default)).StatusCode);
             var duplicate = Context("{\"tenantId\":\"" + tenant + "\",\"TENANTID\":\"" + tenant + "\"}");
             Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(duplicate, trust, true, default)).StatusCode);
+            var nestedDuplicate = Context("{\"grant\":{\"tenantId\":\"" + tenant + "\",\"TENANTID\":\"" + tenant + "\"},\"taskId\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\"}");
+            Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleDelegationAsync(nestedDuplicate, trust, true, default)).StatusCode);
             var wrong = Context(JsonSerializer.Serialize(check with { ApplicationId = Guid.NewGuid() }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(await CloudApplicationGrantEndpoints.HandleAsync(wrong, trust, true, default)).StatusCode);
         }
