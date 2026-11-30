@@ -103,6 +103,25 @@ public sealed class CloudGatewayChatClientTests
     }
 
     [Fact]
+    public async Task StreamingDoesNotReleaseBufferedEventsAfterCallerCancellation()
+    {
+        var client = CreateClient(request =>
+        {
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var requestId = body.RootElement.GetProperty("requestId").GetString();
+            string Frame(string kind, int sequence, string? delta = null) => "data: " + JsonSerializer.Serialize(new
+            { schemaVersion = "openconnect.cloud.inference.stream/v1", requestId, claimId = "claim", modelId = "model-1", kind, sequence, delta }) + "\n\n";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                Frame("started", 0) + Frame("delta", 1, "must not escape") + Frame("completed", 2), Encoding.UTF8, "text/event-stream") };
+        });
+        using var cancellation = new CancellationTokenSource();
+        await using var stream = client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], cancellationToken: cancellation.Token).GetAsyncEnumerator();
+        Assert.True(await stream.MoveNextAsync());
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await stream.MoveNextAsync());
+    }
+
+    [Fact]
     public async Task StreamingCancellationReachesTheGateway()
     {
         using var http = new HttpClient(new WaitingHandler()) { BaseAddress = new Uri("https://cloud.example.test/") };

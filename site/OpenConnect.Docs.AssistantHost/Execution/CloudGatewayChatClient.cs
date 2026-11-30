@@ -69,6 +69,7 @@ internal sealed class CloudGatewayChatClient(
         await foreach (var item in cloud.StreamChatAsync(new CloudChatRequest(modelId, input, ExpiresAtUtc: expiresAt), deadlineCancellation.Token)
             .WithCancellation(deadlineCancellation.Token).ConfigureAwait(false))
         {
+            deadlineCancellation.Token.ThrowIfCancellationRequested();
             switch (item.Kind)
             {
                 case CloudChatStreamEventKind.Started:
