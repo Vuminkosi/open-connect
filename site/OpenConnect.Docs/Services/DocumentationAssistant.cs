@@ -13,6 +13,8 @@ using OpenConnect.Docs.Components.AssistantShowcase;
 using OpenConnect.Docs.Services.DocumentDemo;
 using OpenConnect.Docs.Services.KnowledgeDemo;
 using OpenConnect.Docs.Services.AnalyticsDemo;
+using Microsoft.AspNetCore.Components.Authorization;
+using OpenConnect.Docs.Cloud;
 
 namespace OpenConnect.Docs.Services;
 
@@ -82,6 +84,27 @@ public static class DocumentationAssistant
                     client.Timeout = Timeout.InfiniteTimeSpan;
                     return new GatewayWorkerLiveUIInferenceProvider(client);
                 });
+                services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
+            }
+            else if (!environment.IsDevelopment() && string.IsNullOrEmpty(credential))
+            {
+                services.AddHttpClient(nameof(IOpenConnectClient)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false
+                });
+                services.AddScoped(provider => new DocumentationAssistantGrantSession(
+                    provider.GetRequiredService<AuthenticationStateProvider>(),
+                    configuration["OpenConnect:Cloud:Identity:Authority"], provider.GetRequiredService<TimeProvider>(),
+                    (subject, tenant, application, cancellation) =>
+                        provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(subject, tenant, application, cancellation)));
+                services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
+                    provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<DocumentationAssistantGrantSession>(), gateway!));
+                services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
+                    provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
+                    Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
+                services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
+                    provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
                 services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
             }
         }

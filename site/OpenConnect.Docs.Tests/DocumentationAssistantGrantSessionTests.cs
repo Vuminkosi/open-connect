@@ -1,6 +1,10 @@
 using System.Security.Claims;
 using System.Net;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using OpenConnect.Client;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Docs.Services;
 using Xunit;
@@ -109,6 +113,34 @@ public sealed class DocumentationAssistantGrantSessionTests
         Assert.Equal(1, transport.Calls);
     }
 
+    [Fact]
+    public async Task ProductionClientUsesTheSelectingCircuitsGrant()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/"
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        var transport = new CaptureHandler();
+        builder.Services.AddHttpClient(nameof(IOpenConnectClient)).ConfigurePrimaryHttpMessageHandler(() => transport);
+        builder.Services.AddScoped(_ => new DocumentationAssistantGrantSession(new TestAuthentication("user"), "https://issuer.example/", TimeProvider.System,
+            (subject, tenant, app, cancellation) => Task.FromResult(new CloudApplicationGrantIssueResult("succeeded", app.ToString("N"), DateTimeOffset.UtcNow.AddMinutes(2)))));
+        using var provider = builder.Services.BuildServiceProvider();
+        using var first = provider.CreateScope();
+        using var second = provider.CreateScope();
+        var firstApp = Guid.NewGuid();
+        var secondApp = Guid.NewGuid();
+        await first.ServiceProvider.GetRequiredService<DocumentationAssistantGrantSession>().SelectAsync(Guid.NewGuid(), firstApp);
+        await second.ServiceProvider.GetRequiredService<DocumentationAssistantGrantSession>().SelectAsync(Guid.NewGuid(), secondApp);
+        await first.ServiceProvider.GetRequiredService<IOpenConnectClient>().GetCapabilitiesAsync();
+        Assert.Equal(firstApp.ToString("N"), transport.Bearer);
+        await second.ServiceProvider.GetRequiredService<IOpenConnectClient>().GetCapabilitiesAsync();
+        Assert.Equal(secondApp.ToString("N"), transport.Bearer);
+        Assert.Equal(2, transport.Calls);
+    }
+
     private sealed class CaptureHandler : HttpMessageHandler
     {
         internal int Calls { get; private set; }
@@ -117,7 +149,7 @@ public sealed class DocumentationAssistantGrantSessionTests
         {
             Calls++;
             Bearer = request.Headers.Authorization?.Parameter;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") });
         }
     }
 
