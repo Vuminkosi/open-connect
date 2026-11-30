@@ -26,8 +26,19 @@ class MinioRootBootstrapTests(unittest.TestCase):
             self.assertNotEqual((root_output / "access-key").read_bytes(), (app_output / "access-key").read_bytes())
             self.assertNotEqual((root_output / "secret-key").read_bytes(), (app_output / "secret-key").read_bytes())
             app_secret = (app_output / "secret-key").read_bytes()
+            self.assertEqual(40, len(app_secret))
             bootstrap.publish(state, app_output, data, role="app")
             self.assertEqual(app_secret, (app_output / "secret-key").read_bytes())
+
+    def test_application_rejects_oversized_import_without_writing_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, output, data = (root / name for name in ("state", "output", "data"))
+            data.mkdir()
+            with self.assertRaisesRegex(ValueError, "minio_app_secret_length_invalid"):
+                bootstrap.publish(state, output, data, "app-user", "x" * 64, role="app")
+            self.assertFalse((state / "minio-app-identity.json").exists())
+            self.assertFalse((output / "secret-key").exists())
 
     def test_fresh_root_identity_is_unique_stable_and_restricted(self):
         with tempfile.TemporaryDirectory() as directory:

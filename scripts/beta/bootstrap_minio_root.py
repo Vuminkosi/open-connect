@@ -68,6 +68,8 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
                 raise ValueError("minio_identity_conflict")
             if forbidden_user and identity["user"] == forbidden_user:
                 raise ValueError("minio_app_root_identity_forbidden")
+            if role == "app" and len(identity["password"]) > 40:
+                raise ValueError("minio_app_secret_length_invalid")
         else:
             if any(t.exists() for t in targets):
                 raise ValueError("minio_state_missing")
@@ -77,6 +79,12 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
             user = legacy_user or ("oc" if role == "root" else "oa") + deployment[:18]
             secret_name = "minio-root-password" if role == "root" else "minio-app-secret"
             password = legacy_password or (state_root / "state/secrets" / secret_name).read_text(encoding="ascii")
+            # MinIO's service-account API rejects secrets longer than 40 characters.
+            # The generated URL-safe secret retains 240 bits in its first 40 characters.
+            if role == "app" and not legacy_password:
+                password = password[:40]
+            if role == "app" and len(password) > 40:
+                raise ValueError("minio_app_secret_length_invalid")
             if not TOKEN.fullmatch(user) or "=" in user or not TOKEN.fullmatch(password) or len(password) < 8 or user == password:
                 raise ValueError("minio_credential_invalid")
             if forbidden_user and user == forbidden_user:
