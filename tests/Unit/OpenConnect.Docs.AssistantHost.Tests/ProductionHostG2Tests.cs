@@ -150,6 +150,7 @@ public sealed class ProductionHostG2Tests
         services.Configure<MessagingHostingOptions>(options => options.Enabled = true);
         using var enabled = services.BuildServiceProvider();
         Assert.True(ProductionReadiness.IsMessagingEnabled(enabled));
+        Assert.False(ProductionReadiness.HasMessagingServices(enabled));
     }
 
     [Fact]
@@ -355,6 +356,7 @@ public sealed class ProductionHostG2Tests
             Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
                 scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
+            Assert.False(ProductionReadiness.HasMessagingServices(scope.ServiceProvider));
             var forwarded = scope.ServiceProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
             Assert.Contains(IPAddress.Parse("172.30.41.10"), forwarded.KnownProxies);
             Assert.Contains("beta.example.test", forwarded.AllowedHosts);

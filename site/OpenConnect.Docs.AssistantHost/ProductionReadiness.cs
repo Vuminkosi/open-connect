@@ -28,6 +28,8 @@ internal static class ProductionReadiness
                 return "grant_authority_unavailable";
             if (!HasEnrollmentServices(provider))
                 return "device_enrollment_unavailable";
+            if (!HasMessagingServices(provider))
+                return "messaging_services_unavailable";
             if (!await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "reasoning_unavailable";
             if (provider.GetService<INativeAgentSessionStore>() is null or LocalNativeSessionStore)
@@ -73,4 +75,23 @@ internal static class ProductionReadiness
 
     internal static bool IsMessagingEnabled(IServiceProvider provider) =>
         provider.GetService<IOptions<MessagingHostingOptions>>()?.Value.Enabled == true;
+
+    internal static bool HasMessagingServices(IServiceProvider provider)
+    {
+        var options = provider.GetService<IOptions<MessagingHostingOptions>>()?.Value;
+        return options is { Enabled: true, UseAuthenticatedApplicationId: true, RequireRealtimeCredentialValidation: true, CursorSigningKey.Length: >= 32 } &&
+            provider.GetService<IMessagingConversationStore>() is IAtomicMessagingCommitStore &&
+            provider.GetService<IMessagingAuthorizer>() is ProductionMessagingAuthorizer &&
+            provider.GetService<IMessagingRecipientResolver>() is ProductionMessagingRecipientResolver &&
+            provider.GetService<IMessagingCoordinator>() is not null &&
+            provider.GetService<IMessagingRealtimeCredentialValidator>() is ProductionMessagingRealtimeCredentialValidator &&
+            provider.GetService<IMessagingWebSocketTicketService>() is IMessagingAuthenticatedWebSocketTicketService &&
+            provider.GetService<IMessagingRealtimeHub>() is not null &&
+            provider.GetService<IMessagingWorkerClient>() is not null &&
+            provider.GetService<IMessagingEventReplayStore>() is not null &&
+            provider.GetService<IMessagingCompositeEventReplayStore>() is not null &&
+            provider.GetService<IMessagingKeyPackageStore>() is ProductionMessagingKeyPackageStore &&
+            provider.GetService<IMessagingPushRegistrationStore>() is ProductionMessagingPushRegistrationStore &&
+            provider.GetService<IMessagingAttachmentStore>() is not null;
+    }
 }
