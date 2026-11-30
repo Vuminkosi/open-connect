@@ -20,6 +20,44 @@ def test_policy_limits_objects_to_the_two_document_prefixes():
         init.policy_for(["valid-bucket", "invalid/*"])
 
 
+def test_attachment_policy_is_separate_and_limited_to_attachment_paths():
+    policy = init.attachment_policy_for(["messaging-attachments"])
+    assert policy["Statement"][0]["Resource"] == ["arn:aws:s3:::messaging-attachments"]
+    assert policy["Statement"][1]["Resource"] == [
+        "arn:aws:s3:::messaging-attachments/v1/tenants/*/applications/*/attachments/*"]
+    assert all(not action.startswith("admin:") for statement in policy["Statement"] for action in statement["Action"])
+    for invalid in ([], ["one-bucket", "other-bucket"], ["invalid/*"]):
+        with pytest.raises(ValueError):
+            init.attachment_policy_for(invalid)
+
+
+def test_attachment_identity_requires_exact_policy_without_modifying_document_policy(monkeypatch):
+    buckets = ["messaging-attachments"]
+    expected = init.attachment_policy_for(buckets)
+    calls = []
+
+    class Client:
+        def __init__(self, endpoint, *, access_key, secret_key, secure, http_client):
+            self.access_key = access_key
+
+        def get_bucket_versioning(self, bucket):
+            calls.append((self.access_key, bucket))
+            return SimpleNamespace(status="Enabled")
+
+    monkeypatch.setattr(init, "Minio", Client)
+    monkeypatch.setattr(init, "storage_pool", lambda **kwargs: object())
+    monkeypatch.setattr(init, "ensure_bucket", lambda client, bucket: None)
+    monkeypatch.setattr(init, "_mc", lambda args, env: ([{"status": "success", "accessKey": "attachment-user"}]
+        if "ls" in args else [{"status": "success", "accessKey": "attachment-user", "parentUser": "root-user",
+                               "accountStatus": "on", "policy": expected}]))
+    init.initialize("worker-tls:9443", "/ca.pem", "root-user", "root-secret", "attachment-user", "attachment-secret", buckets,
+                    profile="attachments")
+    assert calls == [("attachment-user", "messaging-attachments")]
+    with pytest.raises(ValueError, match="storage_identity_invalid"):
+        init.initialize("worker-tls:9443", "/ca.pem", "root-user", "root-secret", "attachment-user", "attachment-secret", buckets,
+                        profile="unknown")
+
+
 def test_existing_service_account_must_have_exact_scoped_policy(monkeypatch):
     buckets = ["quarantine-documents", "result-documents"]
     expected = init.policy_for(buckets)
