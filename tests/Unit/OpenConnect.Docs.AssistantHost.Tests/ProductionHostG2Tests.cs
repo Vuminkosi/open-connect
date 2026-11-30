@@ -24,6 +24,7 @@ using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Messaging;
 using OpenConnect.Privacy;
 using Xunit;
 
@@ -32,6 +33,37 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 public sealed class ProductionHostG2Tests
 {
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
+
+    [Fact]
+    public void EnrollmentReadinessRequiresApplicationBindingAuthorizerAndCrypto()
+    {
+        using var db = new OpenConnectDbContext(new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite("Data Source=:memory:").Options);
+        var values = new Dictionary<Type, object>
+        {
+            [typeof(IOptions<MessagingHostingOptions>)] = Options.Create(new MessagingHostingOptions { Enabled = true }),
+            [typeof(IDeviceEnrollmentStore)] = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db),
+            [typeof(IMobileTokenIssuer)] = System.Reflection.DispatchProxy.Create<IMobileTokenIssuer, ReadinessProxy>(),
+            [typeof(IDeviceEnrollmentCoordinator)] = System.Reflection.DispatchProxy.Create<IDeviceEnrollmentCoordinator, ReadinessProxy>(),
+        };
+        var provider = new ReadinessServices(values);
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        ((IOptions<MessagingHostingOptions>)values[typeof(IOptions<MessagingHostingOptions>)]).Value.UseAuthenticatedApplicationId = true;
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        values[typeof(IDeviceEnrollmentAuthorizer)] = System.Reflection.DispatchProxy.Create<IDeviceEnrollmentAuthorizer, ReadinessProxy>();
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        values[typeof(IMessagingCryptoProvider)] = System.Reflection.DispatchProxy.Create<IMessagingCryptoProvider, ReadinessProxy>();
+        Assert.True(ProductionReadiness.HasEnrollmentServices(provider));
+    }
+
+    public class ReadinessProxy : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
+    }
+
+    private sealed class ReadinessServices(Dictionary<Type, object> values) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => values.GetValueOrDefault(serviceType);
+    }
 
     [Fact]
     public async Task ProductionReadiness_ReportsMissingIdentityPrerequisitesWithoutAuthorizing()
