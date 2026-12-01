@@ -57,7 +57,7 @@ public sealed class ApplicationMigrationPostgresTests
             await using (var db = new OpenConnectDbContext(options))
             {
                 await db.Database.MigrateAsync();
-                Assert.Equal(4, (await db.Database.GetAppliedMigrationsAsync()).Count());
+                Assert.Equal(5, (await db.Database.GetAppliedMigrationsAsync()).Count());
                 await using var connection = new NpgsqlConnection(databaseBuilder.ConnectionString);
                 await connection.OpenAsync();
                 await using var query = new NpgsqlCommand("SELECT \"TenantScope\" FROM openconnect.\"Sessions\" WHERE \"SessionId\" = @id", connection);
@@ -77,6 +77,10 @@ public sealed class ApplicationMigrationPostgresTests
                 Assert.Equal("version", attachment.GetString(1));
                 Assert.True(attachment.IsDBNull(2));
                 Assert.True(attachment.IsDBNull(3));
+                await attachment.DisposeAsync();
+                await using var sequenceQuery = new NpgsqlCommand("SELECT \"NextEventSequence\" FROM openconnect.\"MessagingConversations\" WHERE \"ConversationId\" = 'conversation'", connection);
+                Assert.Equal(1L, await sequenceQuery.ExecuteScalarAsync());
+                await Assert.ThrowsAsync<NotSupportedException>(() => db.GetService<IMigrator>().MigrateAsync("20261128131852_InitialApplication"));
             }
         }
         finally
