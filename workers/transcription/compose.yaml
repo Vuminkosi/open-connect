@@ -22,8 +22,8 @@ services:
 
   serve:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: workers/transcription/Dockerfile
     image: vuminkosimatibe/openconnect-worker-transcription:${OC_IMAGE_TAG:-e2e-local}
     ports:
       - "8080:8080"

@@ -1,6 +1,9 @@
 """API tests for the inference worker (health, auth, execute, tasks)."""
 
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
@@ -185,18 +188,97 @@ def test_execute_rejects_oversized_input() -> None:
 
 def test_execute_idempotent() -> None:
     key = str(uuid.uuid4())
+    first_body = {**_execute(), "idempotencyKey": key}
+    replay_body = {
+        **_execute(),
+        "requestId": str(uuid.uuid4()),
+        "idempotencyKey": key,
+    }
     first = client.post(
         "/internal/v1/execute",
-        json={**_execute(), "idempotencyKey": key},
+        json=first_body,
         headers=_auth(),
     )
     second = client.post(
         "/internal/v1/execute",
-        json={**_execute(), "idempotencyKey": key},
+        json=replay_body,
         headers=_auth(),
     )
     assert first.status_code == 200
     assert first.json() == second.json()
+
+
+def test_execute_idempotency_conflict_does_not_return_cached_output() -> None:
+    key = str(uuid.uuid4())
+    first = {**_execute(), "idempotencyKey": key}
+    changed = {
+        **_execute({"messages": [{"role": "user", "content": "different"}]}),
+        "requestId": str(uuid.uuid4()),
+        "idempotencyKey": key,
+    }
+
+    assert client.post("/internal/v1/execute", json=first, headers=_auth()).status_code == 200
+    response = client.post("/internal/v1/execute", json=changed, headers=_auth())
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "idempotency_conflict"}
+    assert "output" not in response.json()
+
+
+def test_real_execute_idempotency_conflict(monkeypatch) -> None:
+    key = str(uuid.uuid4())
+    cfg = replace(app_module.settings, fake_engine=False, model_id="example/model")
+    first = ExecuteRequest.model_validate({**_execute(), "idempotencyKey": key})
+    changed_body = _execute({"messages": [{"role": "user", "content": "different"}]})
+    changed = ExecuteRequest.model_validate(
+        {**changed_body, "requestId": str(uuid.uuid4()), "idempotencyKey": key}
+    )
+    monkeypatch.setattr(app_module, "_execute_real_routed", lambda *args: "result")
+
+    assert app_module._execute_real_request(cfg, first).output == "result"
+    with pytest.raises(HTTPException) as error:
+        app_module._execute_real_request(cfg, changed)
+
+    assert error.value.status_code == 409
+    assert error.value.detail == "idempotency_conflict"
+
+
+def test_execute_concurrent_idempotent_duplicates_run_once(monkeypatch) -> None:
+    key = str(uuid.uuid4())
+    body = {**_execute(), "idempotencyKey": key}
+    started = threading.Barrier(2)
+    executing = threading.Event()
+    release = threading.Event()
+    count = 0
+    count_lock = threading.Lock()
+    original = app_module.engine.complete
+
+    def slow_complete(*args):
+        nonlocal count
+        with count_lock:
+            count += 1
+        executing.set()
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(app_module.engine, "complete", slow_complete)
+
+    def submit():
+        started.wait(timeout=5)
+        return client.post("/internal/v1/execute", json=body, headers=_auth())
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(submit)
+        second = executor.submit(submit)
+        assert executing.wait(5)
+        time.sleep(0.05)
+        release.set()
+        first_response = first.result(timeout=5)
+        second_response = second.result(timeout=5)
+
+    assert first_response.status_code == second_response.status_code == 200
+    assert first_response.json() == second_response.json()
+    assert count == 1
 
 
 def test_task_lifecycle_claim_heartbeat_complete() -> None:

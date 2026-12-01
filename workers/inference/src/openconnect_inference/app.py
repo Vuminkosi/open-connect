@@ -8,9 +8,15 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from openconnect_worker_common.idempotency import (
+    IDEMPOTENCY_CONFLICT,
+    IdempotencyCache,
+    IdempotencyConflict,
+    request_fingerprint,
+)
 
 from openconnect_inference.config import (
     CONTRIBUTOR_CODE,
@@ -71,7 +77,7 @@ WORKER_VERSION = "0.1.0"
 # In-memory broker state. Bounded; entries hold metadata only.
 _MAX_TERMINAL_TASKS = 512
 _tasks: dict[str, dict[str, Any]] = {}
-_idempotency: dict[str, dict[str, Any]] = {}
+_idempotency: IdempotencyCache[ExecuteResponse] = IdempotencyCache()
 
 
 def _now_ms() -> int:
@@ -95,6 +101,23 @@ def _reap_tasks(now_ms: int) -> None:
 
 def _settings() -> Settings:
     return settings
+
+
+def _execute_idempotently(
+    request: ExecuteRequest, operation: Callable[[], ExecuteResponse]
+) -> ExecuteResponse:
+    key = str(request.idempotencyKey) if request.idempotencyKey else None
+    if key is None:
+        return operation()
+    fingerprint = request_fingerprint(
+        request.model_dump(mode="json", exclude={"requestId", "idempotencyKey"})
+    )
+    try:
+        return _idempotency.execute(key, fingerprint, operation)
+    except IdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=IDEMPOTENCY_CONFLICT
+        ) from exc
 
 
 def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -382,46 +405,39 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
     if total_input_chars > cfg.max_input_chars:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request")
 
-    idem_key = str(request.idempotencyKey) if request.idempotencyKey else None
-    if idem_key and idem_key in _idempotency:
-        cached = _idempotency[idem_key]
-        return ExecuteResponse(**cached)
+    def run_execution() -> ExecuteResponse:
+        output, input_chars = engine.complete(request.input.messages, request.input.maxTokens)
+        chunks: list[StreamChunk] | None = None
+        capabilities_used = ["chat"]
+        if request.input.stream:
+            if "stream" not in advertised:  # pragma: no cover - defensive
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="capability_unavailable",
+                )
+            chunks = engine.stream(request.input.messages, request.input.maxTokens)
+            capabilities_used.append("stream")
+        # Log metadata only: never message content.
+        logger.info(
+            "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
+            request.requestId,
+            cfg.backend,
+            len(request.input.messages),
+            input_chars,
+            request.input.stream,
+        )
+        return ExecuteResponse(
+            schemaVersion="openconnect.v1",
+            requestId=request.requestId,
+            backend=cfg.backend,
+            modelId=cfg.model_id,
+            output=output,
+            usage=Usage(inputChars=input_chars, outputChars=len(output)),
+            capabilitiesUsed=capabilities_used,
+            chunks=chunks,
+        )
 
-    output, input_chars = engine.complete(request.input.messages, request.input.maxTokens)
-    chunks: list[StreamChunk] | None = None
-    capabilities_used = ["chat"]
-    if request.input.stream:
-        if "stream" not in advertised:  # pragma: no cover - defensive
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="capability_unavailable",
-            )
-        chunks = engine.stream(request.input.messages, request.input.maxTokens)
-        capabilities_used.append("stream")
-    # Log metadata only: never message content.
-    logger.info(
-        "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
-        request.requestId,
-        cfg.backend,
-        len(request.input.messages),
-        input_chars,
-        request.input.stream,
-    )
-    response = ExecuteResponse(
-        schemaVersion="openconnect.v1",
-        requestId=request.requestId,
-        backend=cfg.backend,
-        modelId=cfg.model_id,
-        output=output,
-        usage=Usage(inputChars=input_chars, outputChars=len(output)),
-        capabilitiesUsed=capabilities_used,
-        chunks=chunks,
-    )
-    if idem_key:
-        if len(_idempotency) >= 500:
-            _idempotency.pop(next(iter(_idempotency)))
-        _idempotency[idem_key] = response.model_dump(mode="json")
-    return response
+    return _execute_idempotently(request, run_execution)
 
 
 def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResponse:
@@ -437,38 +453,31 @@ def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResp
     if total_input_chars > cfg.max_input_chars:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request")
 
-    idem_key = str(request.idempotencyKey) if request.idempotencyKey else None
-    if idem_key and idem_key in _idempotency:
-        cached = _idempotency[idem_key]
-        return ExecuteResponse(**cached)
+    def run_execution() -> ExecuteResponse:
+        output = _execute_real_routed(
+            cfg, request.input.messages, request.input.maxTokens, request.input.stream
+        )
+        # Log metadata only: never message content, never cloud secrets.
+        logger.info(
+            "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
+            request.requestId,
+            cfg.backend,
+            len(request.input.messages),
+            total_input_chars,
+            request.input.stream,
+        )
+        return ExecuteResponse(
+            schemaVersion="openconnect.v1",
+            requestId=request.requestId,
+            backend=cfg.backend,
+            modelId=cfg.model_id,
+            output=output,
+            usage=Usage(inputChars=total_input_chars, outputChars=len(output)),
+            capabilitiesUsed=["chat"],
+            chunks=None,
+        )
 
-    output = _execute_real_routed(
-        cfg, request.input.messages, request.input.maxTokens, request.input.stream
-    )
-    # Log metadata only: never message content, never cloud secrets.
-    logger.info(
-        "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
-        request.requestId,
-        cfg.backend,
-        len(request.input.messages),
-        total_input_chars,
-        request.input.stream,
-    )
-    response = ExecuteResponse(
-        schemaVersion="openconnect.v1",
-        requestId=request.requestId,
-        backend=cfg.backend,
-        modelId=cfg.model_id,
-        output=output,
-        usage=Usage(inputChars=total_input_chars, outputChars=len(output)),
-        capabilitiesUsed=["chat"],
-        chunks=None,
-    )
-    if idem_key:
-        if len(_idempotency) >= 500:
-            _idempotency.pop(next(iter(_idempotency)))
-        _idempotency[idem_key] = response.model_dump(mode="json")
-    return response
+    return _execute_idempotently(request, run_execution)
 
 
 @app.post(

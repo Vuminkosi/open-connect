@@ -1,5 +1,12 @@
 # Transcription worker
 
+`POST /internal/v1/execute` supports an optional `idempotencyKey`. Reusing a key
+with the same normalized input replays the original response for 15 minutes;
+`requestId` may change between retries and is not part of the input fingerprint.
+Reusing a key with different input returns HTTP 409 with
+`{"detail":"idempotency_conflict"}`. Concurrent identical requests share one
+execution, and failed executions are not cached.
+
 The worker supports final transcription with an explicitly provisioned local CTranslate2 Whisper model. It does not download models. Obtain a compatible model through an approved process and supply its license and integrity metadata before enabling local execution. The synthetic engine is for explicit non-production testing only.
 
 The authenticated `/internal/v1/realtime/local` WebSocket accepts mono 24 kHz PCM16 audio and emits a final transcript after `endStream`. It requires a verified local model and never falls back to cloud transcription. The host remains responsible for session authorization and privacy policy before forwarding audio or using the transcript. This endpoint does not provide interim transcripts.
