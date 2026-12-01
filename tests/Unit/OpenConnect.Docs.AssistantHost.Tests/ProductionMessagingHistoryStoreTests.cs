@@ -27,6 +27,14 @@ public sealed class ProductionMessagingHistoryStoreTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var device = new DeviceId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
+        db.MessagingDevices.Add(new MessagingDeviceEntity
+        {
+            TenantId = tenant.Value.ToString(), ApplicationId = app, PrincipalId = principal.Value.ToString(),
+            DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
+            PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
+            CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+        });
+        await db.SaveChangesAsync();
         var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
         async Task<ConversationId> CreateAsync(TenantId ownerTenant, string application)
         {
@@ -52,6 +60,22 @@ public sealed class ProductionMessagingHistoryStoreTests
         Assert.Empty(await history.ListMessagesAsync(tenant, otherApp, 0, 20));
         Assert.Empty(await history.ListMessagesAsync(tenant, otherTenant, 0, 20));
         Assert.Empty(await history.ListConversationsAsync(tenant, new PrincipalId(Ulid.NewUlid()), 20));
+        await db.MessagingDevices.Where(item => item.DeviceId == device.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(DeviceStatus.Revoked)));
+        Assert.Empty(await history.ListConversationsAsync(tenant, principal, 20));
+        Assert.Empty(await history.ListMessagesAsync(tenant, visible, 0, 20));
+        await db.MessagingDevices.Where(item => item.DeviceId == device.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(DeviceStatus.Verified)));
+        await db.MessagingDevices.Where(item => item.DeviceId == device.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.RevokedAtUtc, now.UtcDateTime));
+        Assert.Empty(await history.ListConversationsAsync(tenant, principal, 20));
+        Assert.Empty(await history.ListMessagesAsync(tenant, visible, 0, 20));
+        await db.MessagingDevices.Where(item => item.DeviceId == device.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.RevokedAtUtc, (DateTime?)null)
+                .SetProperty(item => item.PrincipalId, new PrincipalId(Ulid.NewUlid()).Value.ToString()));
+        Assert.Empty(await history.ListMessagesAsync(tenant, visible, 0, 20));
+        await db.MessagingDevices.Where(item => item.DeviceId == device.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.PrincipalId, principal.Value.ToString()));
         await db.MessagingParticipants.Where(item => item.TenantId == tenant.Value.ToString() && item.ConversationId == visible.Value.ToString())
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(ParticipantStatus.Removed)));
         Assert.Empty(await history.ListConversationsAsync(tenant, principal, 20));
