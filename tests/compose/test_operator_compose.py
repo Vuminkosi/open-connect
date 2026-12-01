@@ -62,6 +62,38 @@ class OperatorComposeTests(unittest.TestCase):
         initializer = json.loads(direct_key_result.stdout)["services"]["meta-key-init"]
         self.assertEqual("fixture-meta-key", initializer["environment"]["OPENCONNECT_META_API_KEY"])
         self.assertEqual("", initializer["environment"]["OPENCONNECT_META_KEY_FILE_SELECTED"])
+        file_initializer = json.loads(result.stdout)["services"]["meta-key-init"]
+        self.assertEqual("true", file_initializer["environment"]["OPENCONNECT_META_KEY_FILE_SELECTED"])
+
+    @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
+    def test_production_template_resolves_with_external_values_only(self):
+        environment = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "APPDATA",
+            "LOCALAPPDATA", "PROGRAMFILES", "DOCKER_CONFIG") if key in os.environ}
+        values = {
+            "OC_BETA_PUBLIC_HOST": "example.test",
+            "OpenConnect__ApiKey": "fixture-meta-key",
+            "CLOUD_OIDC_AUTHORITY": "https://accounts.google.com",
+            "CLOUD_OIDC_CLIENT_ID": "fixture-client",
+            "CLOUD_OIDC_CLIENT_SECRET": "fixture-secret",
+            "CLOUD_OPERATOR_SUBJECT": "fixture-subject",
+            "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED": "true",
+            "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED": "true",
+        }
+        lines = (ROOT / ".env.beta-prod.example").read_text(encoding="utf-8").splitlines()
+        configured = "\n".join(f"{name}={values.get(name, value)}" for name, value in
+                               (line.split("=", 1) for line in lines)) + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text(configured, encoding="utf-8")
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+                 "config", "--format", "json"], cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(0, result.returncode, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("fixture-meta-key", services["meta-key-init"]["environment"]["OPENCONNECT_META_API_KEY"])
+        self.assertEqual("", services["meta-key-init"]["environment"]["OPENCONNECT_META_KEY_FILE_SELECTED"])
+        self.assertEqual("fixture-subject", services["documentation-site"]["environment"]["OpenConnect__Cloud__Operators__0__Subject"])
 
 
 if __name__ == "__main__":
