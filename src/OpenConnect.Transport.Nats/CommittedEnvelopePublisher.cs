@@ -63,7 +63,8 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
             !root.TryGetProperty("occurredAt", out var occurred) || occurred.ValueKind != JsonValueKind.String || !occurred.TryGetDateTimeOffset(out _) ||
             !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
             type.GetString() is not (MessagingEventTypes.MessageCommitted or MessagingEventTypes.MembershipChanged or
-                MessagingEventTypes.MessageDelivered or MessagingEventTypes.MessageRead))
+                MessagingEventTypes.MessageDelivered or MessagingEventTypes.MessageRead or MessagingEventTypes.CallInvited or
+                MessagingEventTypes.CallAccepted or MessagingEventTypes.CallDeclined or MessagingEventTypes.CallMissed or MessagingEventTypes.CallEnded))
             throw new InvalidDataException("Invalid messaging outbox envelope.");
         if (type.GetString() == MessagingEventTypes.MessageCommitted)
         {
@@ -86,6 +87,17 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
                 eventId != $"receipt-{root.GetProperty("messageId").GetString()}-{root.GetProperty("deviceId").GetString()}-{(type.GetString() == MessagingEventTypes.MessageRead ? "read" : "delivered")}")
                 throw new InvalidDataException("Invalid receipt envelope.");
         }
+        else if (type.GetString() is MessagingEventTypes.CallInvited or MessagingEventTypes.CallAccepted or
+            MessagingEventTypes.CallDeclined or MessagingEventTypes.CallMissed or MessagingEventTypes.CallEnded)
+        {
+            if (!HasFields(root, "schemaVersion", "eventId", "type", "conversationId", "callId", "state", "occurredAt", "expiresAt", "mediaSecurityMode") ||
+                !IsCanonicalUlid(root, "callId") || !IsNonEmptyString(root, "state") ||
+                !root.TryGetProperty("expiresAt", out var expiry) || expiry.ValueKind != JsonValueKind.String || !expiry.TryGetDateTimeOffset(out _) ||
+                !root.TryGetProperty("mediaSecurityMode", out var mode) || mode.ValueKind != JsonValueKind.String || mode.GetString() is not ("TransportOnly" or "EndpointE2EE") ||
+                !ValidCallState(type.GetString()!, root.GetProperty("state").GetString()) ||
+                !ValidCallEventId(eventId, root.GetProperty("callId").GetString()!))
+                throw new InvalidDataException("Invalid call envelope.");
+        }
         else if (!HasFields(root, "schemaVersion", "eventId", "type", "conversationId", "membershipVersion", "cryptoEpoch", "state", "occurredAt") ||
             !root.TryGetProperty("membershipVersion", out var membership) || membership.ValueKind != JsonValueKind.Number || !membership.TryGetInt64(out var membershipValue) || membershipValue < 0 ||
             !root.TryGetProperty("cryptoEpoch", out var crypto) || crypto.ValueKind != JsonValueKind.Number || !crypto.TryGetInt64(out var cryptoValue) || cryptoValue < 0 ||
@@ -106,6 +118,25 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
         var text = property.GetString();
         try { return text is not null && OpenConnect.Abstractions.Ulid.Parse(text).ToString() == text && text != "00000000000000000000000000"; }
         catch (Exception exception) when (exception is FormatException or ArgumentException) { return false; }
+    }
+
+    private static bool ValidCallState(string type, string? state) => type switch
+    {
+        MessagingEventTypes.CallInvited => state == "Invited",
+        MessagingEventTypes.CallAccepted => state == "Accepted",
+        MessagingEventTypes.CallDeclined => state == "Declined",
+        MessagingEventTypes.CallMissed => state == "Missed",
+        MessagingEventTypes.CallEnded => state is "Ended" or "Cancelled" or "Failed",
+        _ => false
+    };
+
+    private static bool ValidCallEventId(string eventId, string callId)
+    {
+        var prefix = $"call-{callId}-v";
+        if (!eventId.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var version = eventId[prefix.Length..];
+        return long.TryParse(version, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) &&
+            value > 0 && value.ToString(System.Globalization.CultureInfo.InvariantCulture) == version;
     }
 
     private static bool IsBase64(JsonElement value, string name)

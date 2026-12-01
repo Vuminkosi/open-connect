@@ -90,6 +90,33 @@ public sealed class OutboxRelayTests
     }
 
     [Fact]
+    public async Task CommittedPublisher_ValidatesCallEventsWithoutSecrets()
+    {
+        var broker = new FakeBroker();
+        var publisher = new CommittedEnvelopePublisher(broker);
+        var callId = Ulid.NewUlid().ToString();
+        const string subject = "oc.v1.messaging.durable.tenant-1.conv-1";
+        foreach (var (kind, state) in new[] { ("invited", "Invited"), ("accepted", "Accepted"), ("declined", "Declined"),
+            ("missed", "Missed"), ("ended", "Ended"), ("ended", "Cancelled"), ("ended", "Failed") })
+        {
+            var eventId = $"call-{callId}-v1";
+            var payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1, eventId, type = $"messaging.call.{kind}", conversationId = "conv-1", callId, state,
+                occurredAt = "2026-01-01T00:00:00Z", expiresAt = "2026-01-01T00:01:00Z", mediaSecurityMode = "EndpointE2EE"
+            });
+            await publisher.PublishAsync(subject, eventId, payload);
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace($"\"state\":\"{state}\"", "\"state\":\"Ringing\"")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace("EndpointE2EE", "Unknown")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace("\"callId\":", "\"secret\":\"sensitive\",\"callId\":")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace("2026-01-01T00:01:00Z", "invalid")));
+            var invalidEventId = $"call-{callId}-v01";
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, invalidEventId, payload.Replace(eventId, invalidEventId)));
+        }
+        Assert.Equal(7, broker.PublishCount);
+    }
+
+    [Fact]
     public async Task CommittedPublisher_distinguishes_invalid_envelopes_from_broker_failures()
     {
         var publisher = new CommittedEnvelopePublisher(new FakeBroker { Fail = true });
