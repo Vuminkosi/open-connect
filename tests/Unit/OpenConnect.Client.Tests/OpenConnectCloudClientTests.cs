@@ -321,7 +321,7 @@ public sealed class OpenConnectCloudClientTests
             {
                 "/cloud/v1/capabilities" => JsonResponse(
                     HttpStatusCode.OK,
-                    """{"capabilities":[{"capability":"inference.chat","status":"available","streamingSupported":false},{"capability":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""",
+                    """{"traceId":"11111111111111111111111111111111","capabilities":[{"id":"inference.chat","status":"available","streamingSupported":false},{"id":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""",
                     "11111111111111111111111111111111"),
                 "/cloud/v1/classification" => JsonResponse(
                     HttpStatusCode.OK,
@@ -434,6 +434,95 @@ public sealed class OpenConnectCloudClientTests
         var ex = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<OpenConnectCloudOptions>>().Value);
 
         Assert.DoesNotContain(secretKey, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_ContractShapedPayload_ReturnsAllEntries()
+    {
+        // Arrange: gateway emits { id, status, streamingSupported } per CapabilityStatus contract
+        const string traceId = "aabbccddeeff00112233445566778899";
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                $$"""{"traceId":"{{traceId}}","capabilities":[{"id":"inference.chat","status":"available","streamingSupported":true},{"id":"voice.synthesize","status":"unavailable","streamingSupported":false},{"id":"classification.classify","status":"available","streamingSupported":false}]}""",
+                traceId);
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        // Act
+        var result = await client.GetCapabilitiesAsync();
+
+        // Assert: all three entries parsed, none dropped
+        Assert.Equal(3, result.Capabilities.Count);
+        var chat = result.Capabilities.Single(c => c.Capability == "inference.chat");
+        Assert.Equal("available", chat.Status);
+        Assert.True(chat.StreamingSupported);
+        var voice = result.Capabilities.Single(c => c.Capability == "voice.synthesize");
+        Assert.Equal("unavailable", voice.Status);
+        Assert.False(voice.StreamingSupported);
+        var classify = result.Capabilities.Single(c => c.Capability == "classification.classify");
+        Assert.Equal("available", classify.Status);
+        Assert.Equal(traceId, result.TraceId);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_LegacyAliasPayload_StillParses()
+    {
+        // Backward-compat: "capability" and "name" keys still accepted
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                """{"traceId":"00000000000000000000000000000001","capabilities":[{"capability":"inference.chat","status":"available","streamingSupported":false},{"name":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""");
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        var result = await client.GetCapabilitiesAsync();
+
+        Assert.Equal(2, result.Capabilities.Count);
+        Assert.Equal("inference.chat", result.Capabilities[0].Capability);
+        Assert.Equal("voice.synthesize", result.Capabilities[1].Capability);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_MalformedEntryWithNoIdentifier_IsSkipped()
+    {
+        // Entries with no id/capability/name are silently skipped; valid entries still returned
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                """{"traceId":"00000000000000000000000000000002","capabilities":[{"status":"available","streamingSupported":false},{"id":"inference.chat","status":"available","streamingSupported":false}]}""");
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        var result = await client.GetCapabilitiesAsync();
+
+        // The entry without an identifier key is skipped; the valid entry is returned
+        var single = Assert.Single(result.Capabilities);
+        Assert.Equal("inference.chat", single.Capability);
     }
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json, string? traceId = null)
