@@ -16,6 +16,7 @@ from openconnect_worker_common.idempotency import (
     IDEMPOTENCY_CONFLICT,
     IdempotencyCache,
     IdempotencyConflict,
+    IdempotencyPendingTimeout,
     request_fingerprint,
 )
 
@@ -98,6 +99,10 @@ def _execute_idempotently(
     except IdempotencyConflict as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=IDEMPOTENCY_CONFLICT
+        ) from exc
+    except IdempotencyPendingTimeout as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="idempotency_in_progress"
         ) from exc
 
 

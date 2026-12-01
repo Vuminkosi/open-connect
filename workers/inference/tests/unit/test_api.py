@@ -17,6 +17,20 @@ from openconnect_inference.schemas import ExecuteRequest
 
 client = TestClient(app)
 
+
+def test_pending_duplicate_returns_conflict_without_starting_execution(monkeypatch) -> None:
+    def pending(*_args):
+        raise app_module.IdempotencyPendingTimeout()
+
+    monkeypatch.setattr(app_module._idempotency, "execute", pending)
+    response = client.post(
+        "/internal/v1/execute",
+        json={**_execute(), "idempotencyKey": str(uuid.uuid4())},
+        headers=_auth(),
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": "idempotency_in_progress"}
+
 REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000"
 
 

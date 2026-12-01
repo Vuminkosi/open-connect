@@ -9,8 +9,35 @@ import pytest
 from openconnect_worker_common.idempotency import (
     IdempotencyCache,
     IdempotencyConflict,
+    IdempotencyPendingTimeout,
     request_fingerprint,
 )
+
+
+def test_duplicate_wait_timeout_keeps_owner_and_replays_result() -> None:
+    cache: IdempotencyCache[str] = IdempotencyCache(wait_seconds=0.01)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def operation() -> str:
+        calls.append(1)
+        started.set()
+        assert release.wait(5)
+        return "done"
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        owner = executor.submit(cache.execute, "key", "fingerprint", operation)
+        assert started.wait(5)
+        try:
+            with pytest.raises(IdempotencyPendingTimeout):
+                cache.execute("key", "fingerprint", operation)
+            assert len(calls) == 1
+        finally:
+            release.set()
+        assert owner.result(timeout=5) == "done"
+    assert cache.execute("key", "fingerprint", operation) == "done"
+    assert len(calls) == 1
 
 
 def test_fingerprint_uses_canonical_mapping_order() -> None:

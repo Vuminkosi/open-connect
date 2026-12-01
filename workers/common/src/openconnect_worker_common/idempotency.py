@@ -17,11 +17,16 @@ T = TypeVar("T")
 
 DEFAULT_MAX_ENTRIES = 500
 DEFAULT_TTL_SECONDS = 15 * 60
+DEFAULT_WAIT_SECONDS = 30.0
 IDEMPOTENCY_CONFLICT = "idempotency_conflict"
 
 
 class IdempotencyConflict(Exception):
     """An idempotency key was already used with different request input."""
+
+
+class IdempotencyPendingTimeout(Exception):
+    """An identical execution is still in progress after the wait limit."""
 
 
 def request_fingerprint(payload: Mapping[str, Any]) -> str:
@@ -53,14 +58,18 @@ class IdempotencyCache(Generic[T]):
         *,
         max_entries: int = DEFAULT_MAX_ENTRIES,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
+        wait_seconds: float = DEFAULT_WAIT_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be positive")
         if not math.isfinite(ttl_seconds) or ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive and finite")
+        if not math.isfinite(wait_seconds) or wait_seconds <= 0:
+            raise ValueError("wait_seconds must be positive and finite")
         self._max_entries = max_entries
         self._ttl_seconds = ttl_seconds
+        self._wait_seconds = wait_seconds
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, _CacheEntry[T]] = OrderedDict()
@@ -96,7 +105,8 @@ class IdempotencyCache(Generic[T]):
                 owner = True
 
         if not owner:
-            pending.completed.wait()
+            if not pending.completed.wait(self._wait_seconds):
+                raise IdempotencyPendingTimeout()
             if pending.error is not None:
                 raise pending.error
             return copy.deepcopy(cast(T, pending.response))
