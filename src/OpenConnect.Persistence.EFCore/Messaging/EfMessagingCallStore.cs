@@ -20,6 +20,7 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
         if (call.AllowedHumanRecipients.Count == 0)
             throw new MessagingDomainException("invalid_request", "A call must include at least one allowed human recipient.", 400);
 
+        await using var tx = await MessagingPersistenceHelpers.BeginIfNeededAsync(context, cancellationToken).ConfigureAwait(false);
         var conversation = await context.Set<MessagingConversationEntity>()
             .AsNoTracking()
             .Include(c => c.Participants)
@@ -39,6 +40,14 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
             && string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal));
         if (!hasActiveHuman)
             throw new MessagingDomainException("conflict", "Cannot start a call without an active human participant.", 409);
+
+        var locked = await context.Set<MessagingConversationEntity>()
+            .Where(c => c.TenantId == tenant && c.ApplicationId == applicationId && c.ConversationId == conv &&
+                c.State == nameof(ConversationState.Active) && c.MembershipVersion == conversation.MembershipVersion)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+            .ConfigureAwait(false);
+        if (locked != 1)
+            throw new MessagingDomainException("conflict", "Conversation membership changed during call creation.", 409);
 
         var entity = new MessagingCallEntity
         {
@@ -74,6 +83,8 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
             throw new MessagingDomainException("conflict", "Call already exists.", 409, ex);
         }
 
+        if (tx is not null)
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         context.ChangeTracker.Clear();
         return ToRecord(entity);
     }

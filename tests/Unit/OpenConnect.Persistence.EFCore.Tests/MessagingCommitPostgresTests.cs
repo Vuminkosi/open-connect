@@ -13,6 +13,100 @@ namespace OpenConnect.Persistence.EFCore.Tests;
 public sealed class MessagingCommitPostgresTests
 {
     [DeviceRevocationPostgresFact]
+    public async Task LastHumanRemovalPreventsStaleCallCreation()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var human = new PrincipalId(Ulid.NewUlid());
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var participant = new ConversationParticipant(conversation, ParticipantKind.Human, human, null,
+            ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", conversation, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [participant]);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(initial);
+        }
+        var call = new MessagingCallRecord(tenant, "app", new CallId(Ulid.NewUlid()), conversation,
+            ParticipantKind.Human, human, null, [human], CallState.Invited, CallMediaSecurityMode.EndpointE2EE,
+            now, now.AddMinutes(1));
+        var gate = new CommitGate();
+        var gated = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(gate).Options;
+        await using var creator = new OpenConnectDbContext(gated);
+        var pending = new EfMessagingCallStore<OpenConnectDbContext>(creator).CreateCallAsync(call).AsTask();
+        try
+        {
+            await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            await using var remover = new OpenConnectDbContext(options);
+            var updated = initial with { MembershipVersion = 2,
+                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }] };
+            await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
+        }
+        finally { gate.Resume.TrySetResult(); }
+        var conflict = await Assert.ThrowsAsync<MessagingDomainException>(() => pending);
+        Assert.Equal("conflict", conflict.ErrorCode);
+        await using var verify = new OpenConnectDbContext(options);
+        Assert.Empty(await verify.Set<MessagingCallEntity>().AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
+        Assert.Equal(nameof(ConversationState.Closed), (await verify.MessagingConversations.AsNoTracking()
+            .SingleAsync(item => item.TenantId == tenant.Value.ToString())).State);
+    }
+
+    [DeviceRevocationPostgresFact]
+    public async Task LastHumanRemovalEndsCallCommittedWhileRemovalWaits()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var human = new PrincipalId(Ulid.NewUlid());
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var participant = new ConversationParticipant(conversation, ParticipantKind.Human, human, null,
+            ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", conversation, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [participant]);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(initial);
+        }
+        var call = new MessagingCallRecord(tenant, "app", new CallId(Ulid.NewUlid()), conversation,
+            ParticipantKind.Human, human, null, [human], CallState.Invited, CallMediaSecurityMode.EndpointE2EE,
+            now, now.AddMinutes(1));
+        var creatorGate = new AfterConversationLockGate();
+        var removerGate = new CommitGate();
+        var creatorOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(creatorGate).Options;
+        var removerOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(removerGate).Options;
+        await using var creator = new OpenConnectDbContext(creatorOptions);
+        await using var remover = new OpenConnectDbContext(removerOptions);
+        var creating = new EfMessagingCallStore<OpenConnectDbContext>(creator).CreateCallAsync(call).AsTask();
+        Task<ConversationRecord>? removing = null;
+        try
+        {
+            await creatorGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            var updated = initial with { MembershipVersion = 2,
+                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }] };
+            removing = new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1).AsTask();
+            await removerGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally
+        {
+            removerGate.Resume.TrySetResult();
+            creatorGate.Resume.TrySetResult();
+        }
+        await creating;
+        Assert.NotNull(removing);
+        Assert.Equal(ConversationState.Closed, (await removing).State);
+        await using var verify = new OpenConnectDbContext(options);
+        var storedCall = await new EfMessagingCallStore<OpenConnectDbContext>(verify).GetCallAsync(tenant, call.CallId);
+        Assert.NotNull(storedCall);
+        Assert.Equal(CallState.Ended, storedCall.State);
+        Assert.Equal("last_human_removed", storedCall.EndReason);
+    }
+
+    [DeviceRevocationPostgresFact]
     public async Task ConcurrentRemovalPreventsStaleReceiptAndReplayEvent()
     {
         var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
@@ -210,6 +304,25 @@ public sealed class MessagingCommitPostgresTests
             "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"EventId\" = {1}",
             tenant.Value.ToString(), $"msg-{message.MessageId.Value}").SingleAsync();
         Assert.Equal(0, journalCount);
+    }
+
+    private sealed class AfterConversationLockGate : DbCommandInterceptor
+    {
+        internal TaskCompletionSource Arrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            int result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) &&
+                command.CommandText.Contains("MessagingConversations", StringComparison.Ordinal) &&
+                command.CommandText.Contains("NextSequence", StringComparison.Ordinal))
+            {
+                Arrived.TrySetResult();
+                await Resume.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+            }
+            return result;
+        }
     }
 
     private sealed class ConcurrentCommitGate : DbCommandInterceptor

@@ -197,6 +197,16 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         if (!hasActiveHuman)
         {
+            var locked = await context.Set<MessagingConversationEntity>()
+                .Where(c => c.TenantId == existing.TenantId && c.ApplicationId == existing.ApplicationId &&
+                    c.ConversationId == existing.ConversationId && c.MembershipVersion == expectedMembershipVersion)
+                .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+                .ConfigureAwait(false);
+            if (locked != 1)
+            {
+                context.ChangeTracker.Clear();
+                throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
+            }
             await context.Set<MessagingCallEntity>()
                 .Where(c => c.TenantId == existing.TenantId
                     && c.ApplicationId == existing.ApplicationId
