@@ -316,6 +316,33 @@ public sealed class MessagingPersistenceTests
 
         var downgradeFailed = await store.UpsertReceiptAsync(new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId, humanId, deviceId, MessageReceiptKind.Failed, 1, now.AddSeconds(6), "late_failure"));
         Assert.Equal(MessageReceiptKind.Read, downgradeFailed.Kind);
+
+        await using var journal = conn.CreateCommand();
+        journal.CommandText = "SELECT Sequence, Type FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await journal.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageRead, reader.GetString(1));
+        Assert.False(await reader.ReadAsync());
+        await reader.DisposeAsync();
+        Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await store.UpsertReceiptAsync(new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId,
+                humanId, new DeviceId(Ulid.NewUlid()), MessageReceiptKind.Delivered, 1, now));
+            await tx.RollbackAsync();
+        }
+        Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+        Assert.Equal(1, await db.MessagingReceipts.AsNoTracking().CountAsync());
+        var denied = await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertReceiptAsync(
+            new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId, new PrincipalId(Ulid.NewUlid()),
+                new DeviceId(Ulid.NewUlid()), MessageReceiptKind.Read, 1, now)).AsTask());
+        Assert.Equal("unauthorized", denied.ErrorCode);
+        Assert.Equal(1, await db.MessagingReceipts.AsNoTracking().CountAsync());
     }
 
     [Fact]

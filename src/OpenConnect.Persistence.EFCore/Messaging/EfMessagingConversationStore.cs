@@ -558,6 +558,9 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 cancellationToken)
             .ConfigureAwait(false);
 
+        if (existing is not null && !string.Equals(existing.PrincipalId, principal, StringComparison.Ordinal))
+            throw new MessagingDomainException("unauthorized", "Receipt device belongs to a different principal.", 403);
+
         if (existing is null)
         {
             var created = new MessagingReceiptEntity
@@ -577,7 +580,8 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 FailureReason = receipt.Kind == MessageReceiptKind.Failed ? receipt.FailureReason : null
             };
             context.Add(created);
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await AppendReceiptEventAsync(messageEntity, created, cancellationToken).ConfigureAwait(false);
+            await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
             if (tx is not null)
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             context.ChangeTracker.Clear();
@@ -592,7 +596,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 existing.Rank = 0;
                 existing.RecordedAtUtc = recordedAtUtc;
                 existing.FailureReason = receipt.FailureReason;
-                await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         else if (incomingRank > existing.Rank)
@@ -606,7 +610,8 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 existing.DeliveredAtUtc ??= recordedAtUtc;
             if (receipt.Kind == MessageReceiptKind.Read)
                 existing.ReadAtUtc ??= recordedAtUtc;
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await AppendReceiptEventAsync(messageEntity, existing, cancellationToken).ConfigureAwait(false);
+            await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (tx is not null)
@@ -615,6 +620,61 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         var result = MessagingPersistenceHelpers.ToRecord(existing);
         context.ChangeTracker.Clear();
         return result;
+    }
+
+    private async ValueTask AppendReceiptEventAsync(MessagingMessageEntity message, MessagingReceiptEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        var eventType = receipt.Kind switch
+        {
+            nameof(MessageReceiptKind.Delivered) => MessagingEventTypes.MessageDelivered,
+            nameof(MessageReceiptKind.Read) => MessagingEventTypes.MessageRead,
+            _ => null
+        };
+        if (eventType is null) return;
+        var conversation = await context.Set<MessagingConversationEntity>()
+            .Include(item => item.Participants)
+            .SingleOrDefaultAsync(item => item.TenantId == message.TenantId && item.ApplicationId == message.ApplicationId &&
+                item.ConversationId == message.ConversationId, cancellationToken).ConfigureAwait(false);
+        if (conversation is null || conversation.State != nameof(ConversationState.Active) ||
+            !conversation.Participants.Any(item => item.Kind == nameof(ParticipantKind.Human) &&
+                item.PrincipalId == receipt.PrincipalId && item.Status == nameof(ParticipantStatus.Active)))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("unauthorized", "Receipt principal is not an active participant.", 403);
+        }
+
+        var eventId = $"receipt-{receipt.MessageId}-{receipt.DeviceId}-{receipt.Kind.ToLowerInvariant()}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            eventId,
+            type = eventType,
+            conversationId = message.ConversationId,
+            messageId = message.MessageId,
+            sequence = message.Sequence,
+            principalId = receipt.PrincipalId,
+            deviceId = receipt.DeviceId,
+            occurredAt = receipt.RecordedAtUtc
+        });
+        AppendReplayEvent(conversation, eventId, eventType, payload, receipt.RecordedAtUtc, null);
+        context.Add(new OutboxEntity
+        {
+            Id = Guid.NewGuid(), TenantScope = message.TenantId, EventId = eventId,
+            Subject = MessagingPersistenceHelpers.BuildDurableSubject(message.TenantId, message.ConversationId),
+            SanitizedPayload = payload, Status = "pending", FencingVersion = 0,
+            CreatedUtc = receipt.RecordedAtUtc, NextAttemptUtc = receipt.RecordedAtUtc, Attempts = 0
+        });
+    }
+
+    private async Task SaveReceiptAsync(CancellationToken cancellationToken)
+    {
+        try { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
+        catch (DbUpdateException ex)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Receipt changed concurrently; retry the request.", 409, ex);
+        }
     }
 
     /// <summary>

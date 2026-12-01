@@ -13,6 +13,56 @@ namespace OpenConnect.Persistence.EFCore.Tests;
 public sealed class MessagingCommitPostgresTests
 {
     [DeviceRevocationPostgresFact]
+    public async Task ConcurrentRemovalPreventsStaleReceiptAndReplayEvent()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var sender = new PrincipalId(Ulid.NewUlid());
+        var other = new PrincipalId(Ulid.NewUlid());
+        var id = new ConversationId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        ConversationParticipant Participant(PrincipalId principal) => new(id, ParticipantKind.Human, principal, null,
+            ParticipantRole.Member, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", id, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [Participant(sender), Participant(other)]);
+        var message = new MessageRecord(tenant, id, new MessageId(Ulid.NewUlid()), 0, ParticipantKind.Human,
+            sender, null, device, new EncryptedMessageEnvelope("test", 1, "YQ==", "Yg==", "Yw=="),
+            "operation", "digest", now);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            var store = new EfMessagingConversationStore<OpenConnectDbContext>(setup);
+            await store.CreateConversationAsync(initial);
+            await store.CommitMessageAsync(message);
+        }
+        var gate = new CommitGate();
+        var gatedOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(gate).Options;
+        await using var writer = new OpenConnectDbContext(gatedOptions);
+        var receipt = new MessageReceiptRecord(tenant, id, message.MessageId, sender, device, MessageReceiptKind.Read, 1, now);
+        var pending = new EfMessagingConversationStore<OpenConnectDbContext>(writer).UpsertReceiptAsync(receipt).AsTask();
+        try
+        {
+            await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            await using var remover = new OpenConnectDbContext(options);
+            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+                Participants = initial.Participants.Select(item => item.PrincipalId == sender
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+            await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
+        }
+        finally { gate.Resume.TrySetResult(); }
+        var conflict = await Assert.ThrowsAsync<MessagingDomainException>(() => pending);
+        Assert.Equal("conflict", conflict.ErrorCode);
+        await using var verify = new OpenConnectDbContext(options);
+        Assert.Empty(await verify.MessagingReceipts.AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
+        var journalCount = await verify.Database.SqlQueryRaw<long>(
+            "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"Type\" = {1}",
+            tenant.Value.ToString(), MessagingEventTypes.MessageRead).SingleAsync();
+        Assert.Equal(0, journalCount);
+    }
+
+    [DeviceRevocationPostgresFact]
     public async Task ConcurrentMessagesPreserveUniqueOrderedReplayEventsAfterRetry()
     {
         var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
