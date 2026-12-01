@@ -921,7 +921,29 @@ internal static class MessagingEndpoints
         if (coordinator is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Follow-up scheduler is not configured.");
 
-        var actor = new MessagingActor(tenantId, options!.ApplicationId, ParticipantKind.Agent, principalId, request.AgentId, deviceId);
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
+        var authorizer = context.RequestServices.GetService<IMessagingAuthorizer>();
+        if (authorizer is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging authorizer is not configured.");
+
+        var conversation = await conversationStore.GetConversationAsync(tenantId, request.ConversationId, cancellationToken).ConfigureAwait(false);
+        if (conversation is null || conversation.TenantId != tenantId ||
+            !string.Equals(conversation.ApplicationId, options!.ApplicationId, StringComparison.Ordinal) ||
+            !conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active))
+        {
+            // Non-disclosable 404 prevents cross-tenant / non-member enumeration.
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
+        }
+
+        var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Agent, principalId, request.AgentId, deviceId);
+        var caller = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
+        var decision = await authorizer.AuthorizeAsync(caller, MessagingPermission.FollowUp, request.ConversationId, actor, cancellationToken).ConfigureAwait(false);
+        if (!decision.Allowed)
+            return Forbidden(context, decision.ErrorCode ?? ErrorCodes.Unauthorized, decision.Reason ?? "Follow-up scheduling denied.");
+
         return await ExecuteDomainAsync(context, async () =>
         {
             var created = await coordinator.ScheduleFollowUpAsync(
