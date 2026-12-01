@@ -224,6 +224,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             occurredAt = nowUtc
         });
 
+        AppendReplayEvent(existing, membershipEventId, MessagingEventTypes.MembershipChanged, membershipPayload, nowUtc, null);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -423,6 +424,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         });
 
         context.Add(messageEntity);
+        AppendReplayEvent(conversation, eventId, MessagingEventTypes.MessageCommitted, outboxPayload, nowUtc, message.CorrelationId);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -457,6 +459,28 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         context.ChangeTracker.Clear();
         return MessagingPersistenceHelpers.ToRecord(messageEntity);
+    }
+
+    private void AppendReplayEvent(MessagingConversationEntity conversation, string eventId, string type,
+        string payload, DateTime occurredAtUtc, string? correlationId)
+    {
+        var sequence = context.Entry(conversation).Property<long>("NextEventSequence");
+        var current = sequence.CurrentValue;
+        if (current < 1 || current == long.MaxValue)
+            throw new MessagingDomainException("conflict", "Conversation event sequence is unavailable.", 409);
+        sequence.CurrentValue = current + 1;
+        context.Add(new MessagingReplayEventEntity
+        {
+            TenantId = conversation.TenantId,
+            ApplicationId = conversation.ApplicationId,
+            ConversationId = conversation.ConversationId,
+            Sequence = current,
+            EventId = eventId,
+            Type = type,
+            PayloadJson = payload,
+            OccurredAtUtc = occurredAtUtc,
+            CorrelationId = correlationId
+        });
     }
 
     public async ValueTask<MessageRecord?> GetMessageAsync(

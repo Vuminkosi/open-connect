@@ -225,6 +225,22 @@ public sealed class MessagingPersistenceTests
 
         Assert.Null(await store.GetMessageByClientOperationIdAsync(TenantA, conv.ConversationId, "op-rollback"));
         Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+
+        await store.UpdateConversationAsync(conv with { MembershipVersion = 2 }, 1);
+        await using var journal = conn.CreateCommand();
+        journal.CommandText = "SELECT Sequence, Type, PayloadJson FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await journal.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.Contains("Y3Qx", reader.GetString(2), StringComparison.Ordinal);
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(3, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MembershipChanged, reader.GetString(1));
+        Assert.False(await reader.ReadAsync());
     }
 
     [Fact]

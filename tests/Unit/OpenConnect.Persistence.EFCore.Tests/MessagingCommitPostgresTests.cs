@@ -56,6 +56,10 @@ public sealed class MessagingCommitPostgresTests
         Assert.Single(await verify.MessagingMessages.AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
         Assert.Single(await verify.Set<OutboxEntity>().AsNoTracking().Where(item => item.TenantScope == tenant.Value.ToString()).ToListAsync(),
             item => item.EventId == $"msg-{message.MessageId.Value}");
+        var journalCount = await verify.Database.SqlQueryRaw<long>(
+            "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"EventId\" = {1}",
+            tenant.Value.ToString(), $"msg-{message.MessageId.Value}").SingleAsync();
+        Assert.Equal(1, journalCount);
     }
 
     [DeviceRevocationPostgresFact]
@@ -100,6 +104,10 @@ public sealed class MessagingCommitPostgresTests
         Assert.Empty(await verify.MessagingMessages.AsNoTracking().Where(item => item.TenantId == tenant.Value.ToString()).ToListAsync());
         Assert.DoesNotContain(await verify.Set<OutboxEntity>().AsNoTracking().Where(item => item.TenantScope == tenant.Value.ToString()).ToListAsync(),
             item => item.EventId == $"msg-{message.MessageId.Value}");
+        var journalCount = await verify.Database.SqlQueryRaw<long>(
+            "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"EventId\" = {1}",
+            tenant.Value.ToString(), $"msg-{message.MessageId.Value}").SingleAsync();
+        Assert.Equal(0, journalCount);
     }
 
     private sealed class CommitGate : DbCommandInterceptor
