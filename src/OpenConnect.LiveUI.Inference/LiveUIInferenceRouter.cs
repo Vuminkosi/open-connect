@@ -44,7 +44,7 @@ public sealed class LiveUIInferenceRouter(
         try
         {
             var result = await GeneratePlanCoreAsync(request, cancellationToken,
-                provider => metricProvider = LiveUIInferenceMetrics.Provider(provider)).ConfigureAwait(false);
+                provider => metricProvider = LiveUIInferenceMetrics.Provider(provider), RecordFailure).ConfigureAwait(false);
             outcome = result.Plan is not null
                 ? "completed"
                 : result.Outcome is "invalid_plan" or "rate_limited" or "cancelled" ? result.Outcome : "inference_unavailable";
@@ -95,7 +95,8 @@ public sealed class LiveUIInferenceRouter(
     private async Task<LiveUIInferenceResult> GeneratePlanCoreAsync(
         LiveUIInferenceRequest request,
         CancellationToken cancellationToken,
-        Action<LiveUIInferenceProviderKind> providerSelected)
+        Action<LiveUIInferenceProviderKind> providerSelected,
+        Action<string> recordFailure)
     {
         var settings = options.Value;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -178,6 +179,14 @@ public sealed class LiveUIInferenceRouter(
                     lastErrorType = "inference_unavailable";
                     continue;
                 }
+                if (result.Plan is null && IsProviderFailureOutcome(result.Outcome))
+                {
+                    lastFailure = new InvalidOperationException("provider_failure");
+                    lastErrorType = "provider_failure";
+                    if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure)
+                        continue;
+                    break;
+                }
                 if (result.Outcome != "completed" || result.Plan is null ||
                     !validator.Validate(request, result.Plan, settings.Planning.MaxActions, out _))
                 {
@@ -207,9 +216,17 @@ public sealed class LiveUIInferenceRouter(
         cancellationToken.ThrowIfCancellationRequested();
         if (timeout.IsCancellationRequested)
             throw new TimeoutException("LiveUI inference timed out.");
+        if (lastFailure is not null)
+            recordFailure(lastErrorType);
         return new LiveUIInferenceResult(LiveUIInferenceProviderKind.Browser, null,
             lastFailure?.Message == "invalid_plan" ? "invalid_plan" : "inference_unavailable");
     }
+
+    private static bool IsProviderFailureOutcome(string outcome) => outcome is
+        "worker_inference_failed" or
+        "gateway_worker_inference_failed" or
+        "gateway_planner_inference_failed" or
+        "gateway_inference_failed";
 
     private static void ThrowIfDenied(string? outcome)
     {
