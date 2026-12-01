@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using OpenConnect.Client;
+using OpenConnect.Components.Blazor.Voice;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Docs.Services;
 using Xunit;
@@ -128,6 +130,10 @@ public sealed class DocumentationAssistantGrantSessionTests
         builder.Services.AddScoped(_ => new DocumentationAssistantGrantSession(new TestAuthentication("user"), "https://issuer.example/", TimeProvider.System,
             (subject, tenant, app, cancellation) => Task.FromResult(new CloudApplicationGrantIssueResult("succeeded", app.ToString("N"), DateTimeOffset.UtcNow.AddMinutes(2)))));
         using var provider = builder.Services.BuildServiceProvider();
+        var voice = provider.GetRequiredService<IOptions<OpenConnectVoiceBridgeOptions>>().Value;
+        Assert.True(voice.ApplyForwardedHeaders);
+        Assert.False(voice.AllowLoopbackHttp);
+        Assert.Equal(new Uri("https://gateway.example/openconnect/v1/"), voice.GatewayBaseAddress);
         using var first = provider.CreateScope();
         using var second = provider.CreateScope();
         var firstApp = Guid.NewGuid();

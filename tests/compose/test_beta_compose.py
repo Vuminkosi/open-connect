@@ -824,6 +824,14 @@ class BetaComposeTopologyTests(unittest.TestCase):
             cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
         )
         services = json.loads(result.stdout)["services"]
+        for configuration in (self.default_config["services"], services):
+            self.assertEqual("true", str(configuration["documentation-site"]["environment"]["OpenConnect__Assistant__EnableContinuousVoice"]).lower())
+        waf = (ROOT / "infra/beta/waf.conf").read_text(encoding="utf-8")
+        voice_route = waf.split("location ^~ /openconnect/v1/voice/realtime/", 1)[1].split("location @documentation_voice_bridge", 1)[0]
+        bridge_route = waf.split("location @documentation_voice_bridge", 1)[1].split("# Application Gateway", 1)[0]
+        self.assertIn("oc-ticket", voice_route)
+        self.assertIn("proxy_pass http://application-gateway:8098", voice_route)
+        self.assertIn("proxy_pass http://documentation-site:8080", bridge_route)
         edge, proxy = services["edge"], services["worker-tls"]
         self.assertEqual("https://worker-tls:8447", services["application-gateway"]["environment"]["OpenConnect__Cloud__GatewayOrigin"])
         self.assertNotIn("application-gateway", services["cloud-gateway"]["depends_on"])

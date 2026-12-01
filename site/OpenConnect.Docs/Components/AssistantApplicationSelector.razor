@@ -1,0 +1,175 @@
+@using OpenConnect.Docs.Cloud
+@implements IDisposable
+@inject AuthenticationStateProvider Authentication
+@inject IConfiguration Configuration
+@inject IServiceProvider Services
+@inject DocumentationAssistantGrantSession GrantSession
+
+<details class="assistant-connection" open="@(!_connected)">
+    <summary>@(_connected ? $"Assistant application: {_selectedName}" : "Connect the assistant")</summary>
+    <div class="assistant-connection-body">
+        @if (_signedOut)
+        {
+            <p>Sign in to select an application for the assistant.</p>
+            <a href="/cloud/sign-in">Sign in</a>
+        }
+        else if (_loading)
+        {
+            <p role="status">Checking available applications…</p>
+        }
+        else if (_tenants.Count == 0 && string.IsNullOrEmpty(_status))
+        {
+            <p role="status">No applications are available for your account. An owner or administrator can manage applications in Cloud.</p>
+            <a href="/cloud">Open Cloud</a>
+        }
+        else if (_tenants.Count > 0)
+        {
+            <label for="assistant-tenant">Tenant</label>
+            <select id="assistant-tenant" @bind="_tenantId" @bind:after="LoadApplicationsAsync" disabled="@_busy">
+                <option value="@Guid.Empty">Select a tenant</option>
+                @foreach (var tenant in _tenants)
+                {
+                    <option value="@tenant.Id">@tenant.Name</option>
+                }
+            </select>
+            <label for="assistant-application">Application</label>
+            <select id="assistant-application" @bind="_applicationId" disabled="@(_busy || _tenantId == Guid.Empty)">
+                <option value="@Guid.Empty">Select an application</option>
+                @foreach (var application in _applications)
+                {
+                    <option value="@application.Id">@application.Name (@application.Environment)</option>
+                }
+            </select>
+            <button type="button" @onclick="ConnectAsync" disabled="@(_busy || _applicationId == Guid.Empty)">
+                @(_busy ? "Connecting…" : "Use application")
+            </button>
+        }
+        @if (!string.IsNullOrEmpty(_status))
+        {
+            <p role="status">@_status</p>
+        }
+    </div>
+</details>
+
+@code {
+    [Parameter] public EventCallback<bool> ConnectionChanged { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<CloudTenantSummary> _tenants = [];
+    private IReadOnlyList<CloudApplicationSummary> _applications = [];
+    private Guid _tenantId;
+    private Guid _applicationId;
+    private string? _selectedName;
+    private string? _status;
+    private bool _signedOut;
+    private bool _loading = true;
+    private bool _busy;
+    private bool _connected;
+    private int _generation;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Authentication.AuthenticationStateChanged += AuthenticationChanged;
+        await LoadTenantsAsync();
+    }
+
+    private async Task<CloudSubject?> SubjectAsync()
+    {
+        var principal = (await Authentication.GetAuthenticationStateAsync()).User;
+        return principal.Identity?.IsAuthenticated == true
+            ? CloudSubjectResolver.FromPrincipal(principal, Configuration["OpenConnect:Cloud:Identity:Authority"])
+            : null;
+    }
+
+    private async Task LoadTenantsAsync()
+    {
+        var generation = ++_generation;
+        _loading = true;
+        _busy = false;
+        _status = null;
+        _tenantId = Guid.Empty;
+        _applicationId = Guid.Empty;
+        _tenants = [];
+        _applications = [];
+        try
+        {
+            var subject = await SubjectAsync();
+            if (generation != _generation) return;
+            _signedOut = subject is null;
+            if (subject is null) return;
+            var cloud = Services.GetService<CloudControlPlaneService>();
+            if (cloud is null) { _status = "Application selection is temporarily unavailable."; return; }
+            var tenants = await cloud.GetTenantsAsync(subject, _lifetime.Token);
+            if (generation == _generation)
+                _tenants = tenants.Where(item => item.Role is "Owner" or "Administrator").ToArray();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch { if (generation == _generation) _status = "Application selection is temporarily unavailable."; }
+        finally { if (generation == _generation) _loading = false; }
+    }
+
+    private async Task LoadApplicationsAsync()
+    {
+        var generation = ++_generation;
+        var tenant = _tenantId;
+        _applicationId = Guid.Empty;
+        _applications = [];
+        _status = null;
+        if (!_tenants.Any(item => item.Id == tenant)) return;
+        _busy = true;
+        try
+        {
+            var subject = await SubjectAsync();
+            var cloud = Services.GetService<CloudControlPlaneService>();
+            if (subject is null || cloud is null) throw new UnauthorizedAccessException();
+            var applications = await cloud.GetApplicationsAsync(subject, tenant, _lifetime.Token);
+            if (generation == _generation && tenant == _tenantId)
+            {
+                _applications = applications?.Where(item => item.TenantId == tenant).ToArray() ?? [];
+                if (_applications.Count == 0) _status = "No applications are available for this tenant.";
+            }
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch { if (generation == _generation) _status = "Applications could not be loaded. Please try again."; }
+        finally { if (generation == _generation) _busy = false; }
+    }
+
+    private async Task ConnectAsync()
+    {
+        var application = _applications.FirstOrDefault(item => item.Id == _applicationId && item.TenantId == _tenantId);
+        if (_busy || application is null) return;
+        var generation = ++_generation;
+        _busy = true;
+        _status = null;
+        _connected = false;
+        await ConnectionChanged.InvokeAsync(false);
+        try
+        {
+            await GrantSession.SelectAsync(_tenantId, application.Id);
+            await GrantSession.GetTokenAsync(_lifetime.Token);
+            if (generation != _generation) return;
+            _selectedName = application.Name;
+            _connected = true;
+            await ConnectionChanged.InvokeAsync(true);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch { if (generation == _generation) _status = "The assistant could not be connected. Check access and try again."; }
+        finally { if (generation == _generation) _busy = false; }
+    }
+
+    private void AuthenticationChanged(Task<AuthenticationState> state) => _ = InvokeAsync(async () =>
+    {
+        _connected = false;
+        await ConnectionChanged.InvokeAsync(false);
+        await LoadTenantsAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        _generation++;
+        Authentication.AuthenticationStateChanged -= AuthenticationChanged;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

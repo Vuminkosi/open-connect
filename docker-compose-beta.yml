@@ -659,6 +659,7 @@ services:
       OpenConnect__Cloud__QuotaRecovery__UnconsumedClaimsEnabled: "true"
       # Interactive docs assistant points to the production application-gateway via edge.
       OpenConnect__Assistant__Enabled: "true"
+      OpenConnect__Assistant__EnableContinuousVoice: "true"
       OpenConnect__Assistant__GatewayUrl: https://${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}/openconnect/v1/
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
       OpenConnect__SecurityWorker__BearerToken: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}

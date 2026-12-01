@@ -88,6 +88,12 @@ public static class DocumentationAssistant
             }
             else if (!environment.IsDevelopment() && string.IsNullOrEmpty(credential))
             {
+                services.AddOpenConnectVoiceBridge(options =>
+                {
+                    options.GatewayBaseAddress = gateway!;
+                    options.AllowLoopbackHttp = false;
+                    options.ApplyForwardedHeaders = true;
+                });
                 services.AddHttpClient(nameof(IOpenConnectClient)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
                 {
                     AllowAutoRedirect = false,
