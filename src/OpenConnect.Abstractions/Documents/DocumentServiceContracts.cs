@@ -7,6 +7,8 @@ public static class DocumentServiceLimits
     public const int MaxUploadBytes = 10 * 1024 * 1024;
     /// <summary>Maximum pages accepted for extraction jobs (30 pages, matching document worker ceiling).</summary>
     public const int MaxPages = 30;
+    /// <summary>Maximum UTF-8 byte size accepted for a document job schema.</summary>
+    public const int MaxSchemaJsonBytes = 64 * 1024;
 }
 
 /// <summary>Durable lifecycle state of an uploaded document.</summary>
@@ -84,7 +86,11 @@ public sealed record DocumentJobRecord(
     string? ResultId,
     string? ReasonCode,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc)
+{
+    public int MaxPages { get; init; } = DocumentServiceLimits.MaxPages;
+    public string? SchemaJson { get; init; }
+}
 
 /// <summary>Durable extraction result with source citations and privacy visibility policy.</summary>
 public sealed record DocumentResultRecord(

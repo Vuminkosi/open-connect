@@ -9,6 +9,12 @@ order: 74
 
 The optional `OpenConnect.Documents` and `OpenConnect.Knowledge` libraries connect a trusted .NET host to separate worker services. Their workers and model files must be deployed and configured independently. Authenticate the user in your host, authorize the specific tenant and resource, apply privacy policy, and protect the connection to each worker. Worker tokens and signing keys belong in the host's secret store.
 
+## Persisted document jobs
+
+`POST /openconnect/v1/documents/{documentId}/jobs` stores the normalized page limit and optional JSON schema with each `Accepted` job. `SchemaJson` must contain valid JSON and must not exceed 64 KiB when encoded as UTF-8. A `202 Accepted` response means the job was recorded; this package does not include a background processor or job-claim operation. The integrating host owns durable scheduling and claiming, worker authorization, privacy policy, retries, cancellation and result persistence, and must apply the stored page limit and schema when processing a job.
+
+When using `ConfigureOpenConnectDocuments`, generate and apply a provider-specific migration before deploying a version that reads these fields. The `document_jobs` table needs a non-null `max_pages` column with a default of 30 for existing rows and a nullable `schema_json` column. This provider-neutral package does not ship a document-service migration or application `DbContext`.
+
 ## Process a document
 
 `DocumentWorkerClient` uses a protected Unix socket and accepts `documents.ocr`, `documents.fields`, `documents.layout`, `documents.tables` and opt-in `documents.analyze` operations. Construct it with the socket path, bearer token, signing key, host firewall, privacy options and an authorization callback. The callback must check the authenticated principal, tenant, document and requested operation; a callback that always returns true is not a production policy.

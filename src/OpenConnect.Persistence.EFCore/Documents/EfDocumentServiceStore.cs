@@ -115,6 +115,8 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
             OperationKind = job.OperationKind,
             IdempotencyKey = job.IdempotencyKey,
             RequestFingerprint = job.RequestFingerprint,
+            MaxPages = job.MaxPages,
+            SchemaJson = job.SchemaJson,
             State = (int)job.State,
             TransitionVersion = job.TransitionVersion,
             AttemptCount = job.AttemptCount,
@@ -269,7 +271,11 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
         ResultId: row.ResultId,
         ReasonCode: row.ReasonCode,
         CreatedAtUtc: new DateTimeOffset(DateTime.SpecifyKind(row.CreatedAtUtc, DateTimeKind.Utc)),
-        UpdatedAtUtc: new DateTimeOffset(DateTime.SpecifyKind(row.UpdatedAtUtc, DateTimeKind.Utc)));
+        UpdatedAtUtc: new DateTimeOffset(DateTime.SpecifyKind(row.UpdatedAtUtc, DateTimeKind.Utc)))
+    {
+        MaxPages = row.MaxPages,
+        SchemaJson = row.SchemaJson
+    };
 
     private static DocumentResultRecord MapResult(DocumentResultEntity row)
     {

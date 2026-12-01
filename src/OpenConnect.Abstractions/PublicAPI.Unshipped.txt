@@ -365,6 +365,8 @@ OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.get -> Sy
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.get -> string?
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.MaxPages.get -> int
+OpenConnect.Abstractions.Documents.DocumentJobRecord.MaxPages.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.get -> string!
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OwnerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId
@@ -375,6 +377,8 @@ OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.get -> s
 OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.get -> string?
 OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.SchemaJson.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.SchemaJson.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.State.get -> OpenConnect.Abstractions.Documents.DocumentJobState
 OpenConnect.Abstractions.Documents.DocumentJobRecord.State.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.TenantId.get -> OpenConnect.Abstractions.TenantId
@@ -3008,6 +3012,7 @@ const OpenConnect.Abstractions.ClientInteractionEventTypes.Cancellation = "liveu
 const OpenConnect.Abstractions.ClientInteractionEventTypes.Request = "liveui.request" -> string!
 const OpenConnect.Abstractions.ClientInteractionEventTypes.Response = "liveui.response" -> string!
 const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxPages = 30 -> int
+const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxSchemaJsonBytes = 65536 -> int
 const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxUploadBytes = 10485760 -> int
 const OpenConnect.Abstractions.ErrorCodes.ApprovalRequired = "approval_required" -> string!
 const OpenConnect.Abstractions.ErrorCodes.CallInvalidState = "call_invalid_state" -> string!
