@@ -317,9 +317,11 @@ public sealed class ProductionHostG2Tests
             .Options;
         using var db = new OpenConnectDbContext(options);
         var migrations = db.Database.GetMigrations().ToArray();
-        Assert.Equal(5, migrations.Length);
+        Assert.Equal(7, migrations.Length);
         Assert.Contains("20261130222044_BindMessagingAttachmentReservation", migrations);
         Assert.Contains("20261130235535_AddMessagingReplayJournal", migrations);
+        Assert.Contains("20261201013444_AddMessagingReplayAudience", migrations);
+        Assert.Contains("20261201024831_MarkReplayJournalCoverage", migrations);
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
@@ -422,6 +424,8 @@ public sealed class ProductionHostG2Tests
             Assert.IsType<ProductionMessagingKeyPackageStore>(scope.ServiceProvider.GetRequiredService<IMessagingKeyPackageStore>());
             Assert.IsType<ProductionMessagingPushRegistrationStore>(scope.ServiceProvider.GetRequiredService<IMessagingPushRegistrationStore>());
             Assert.IsType<ProductionMessagingHistoryStore>(scope.ServiceProvider.GetRequiredService<IMessagingEventReplayStore>());
+            Assert.IsType<MessagingRealtimeHub>(scope.ServiceProvider.GetRequiredService<IMessagingRealtimeHub>());
+            Assert.False(ProductionReadiness.IsMessagingDeliveryReady(scope.ServiceProvider));
             Assert.IsType<ProductionAttachmentReservationStore>(scope.ServiceProvider.GetRequiredService<IMessagingAttachmentReservationStore>());
             Assert.True(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.RequireRealtimeCredentialValidation);
             Assert.Equal(System.Text.Encoding.ASCII.GetBytes(new string('B', 43)),

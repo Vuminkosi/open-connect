@@ -2,10 +2,12 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.Messaging;
 using OpenConnect.Privacy;
@@ -15,6 +17,92 @@ namespace OpenConnect.Docs.AssistantHost.Tests;
 
 public sealed class ProductionMessagingAuthorizerTests
 {
+    [Fact]
+    public async Task VerifiedTicketIdentitySupportsProductionEventAuthorization()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new OpenConnectDbContext(new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var cloud = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloud);
+        var app = Guid.NewGuid().ToString("D");
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(now.AddMinutes(5).ToUnixTimeSeconds());
+        db.MessagingDevices.Add(new MessagingDeviceEntity { TenantId = tenant.Value.ToString(), ApplicationId = app,
+            PrincipalId = principal.Value.ToString(), DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test",
+            PublicKeyBase64 = "YQ==", KeyFingerprint = "fingerprint", Status = nameof(DeviceStatus.Verified),
+            CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime });
+        await db.SaveChangesAsync();
+        var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
+        var member = new ConversationParticipant(conversation, ParticipantKind.Human, principal, null,
+            ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+        await store.CreateConversationAsync(new ConversationRecord(tenant, app, conversation,
+            ConversationSecurityProfile.PrivateE2EE, ConversationState.Active, 1, 1, 1, now, [member]));
+        var context = new DefaultHttpContext();
+        context.Request.Method = "GET";
+        context.Request.Path = "/openconnect/v1/messaging/realtime";
+        var revocations = new Revocations();
+        var authorizer = new ProductionMessagingAuthorizer(new HttpContextAccessor { HttpContext = context }, new Authority(), revocations,
+            new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations), store, TimeProvider.System);
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(options => { options.Enabled = true; options.UseAuthenticatedApplicationId = true;
+            options.RequireRealtimeCredentialValidation = true; });
+        services.AddSingleton<IMessagingAuthorizer>(authorizer);
+        services.AddSingleton<IDeviceEnrollmentStore>(new EfDeviceEnrollmentStore<OpenConnectDbContext>(db));
+        services.AddSingleton<IMessagingRealtimeCredentialValidator>(new AllowRealtime());
+        using var provider = services.BuildServiceProvider();
+        context.RequestServices = provider;
+        var actor = new MessagingActor(tenant, app, ParticipantKind.Human, principal, null, device);
+        var envelope = new MessagingEventEnvelope(1, "event", MessagingEventTypes.MessageCommitted, tenant, conversation, 1, "", now, "{}");
+        var feature = new EventAuthorizationFeature(context, actor, envelope);
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(feature);
+        var identity = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
+            new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device"),
+            new Claim("token_id", "token"), new Claim("exp", expiry.ToUnixTimeSeconds().ToString())], ProductionAuthenticationHandler.SchemeName));
+        var tickets = (IMessagingAuthenticatedWebSocketTicketService)provider.GetRequiredService<IMessagingWebSocketTicketService>();
+        var ticket = await tickets.IssueAuthenticatedAsync(tenant, app, principal, device, null, expiry, identity);
+        context.Request.QueryString = new QueryString("?ticket=" + ticket.Ticket);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MessagingRealtimeWebSocketHandler.HandleAsync(context, default));
+        Assert.True(feature.Reached);
+        Assert.True(feature.Authorized);
+        await db.MessagingParticipants.Where(item => item.PrincipalId == principal.Value.ToString())
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(ParticipantStatus.Removed)));
+        context.User = new ClaimsPrincipal(new ClaimsIdentity());
+        var deniedFeature = new EventAuthorizationFeature(context, actor, envelope);
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(deniedFeature);
+        var secondTicket = await tickets.IssueAuthenticatedAsync(tenant, app, principal, device, null, expiry, identity);
+        context.Request.QueryString = new QueryString("?ticket=" + secondTicket.Ticket);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MessagingRealtimeWebSocketHandler.HandleAsync(context, default));
+        Assert.True(deniedFeature.Reached);
+        Assert.False(deniedFeature.Authorized);
+    }
+
+    private sealed class AllowRealtime : IMessagingRealtimeCredentialValidator
+    {
+        public ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default) => ValueTask.FromResult(true);
+    }
+
+    private sealed class EventAuthorizationFeature(HttpContext context, MessagingActor actor, MessagingEventEnvelope envelope)
+        : Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature
+    {
+        internal bool Authorized { get; private set; }
+        internal bool Reached { get; private set; }
+        public bool IsWebSocketRequest => true;
+        public async Task<System.Net.WebSockets.WebSocket> AcceptAsync(WebSocketAcceptContext acceptContext)
+        {
+            Reached = true;
+            Authorized = await MessagingRealtimeEventAuthorization.IsAllowedAsync(
+                context.RequestServices.GetRequiredService<IServiceScopeFactory>(), actor, envelope, default);
+            throw new InvalidOperationException("Test completed the event authorization check.");
+        }
+    }
+
     [Fact]
     public async Task RequiresCurrentDeviceGrantAndActiveScopedConversationMembership()
     {

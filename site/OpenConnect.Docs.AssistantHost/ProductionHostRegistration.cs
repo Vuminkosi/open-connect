@@ -122,6 +122,15 @@ internal static class ProductionHostRegistration
             sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<CloudAuthorityTransport>();
         builder.Services.AddHttpContextAccessor();
+        builder.Services.AddSingleton(services =>
+        {
+            var hub = new MessagingRealtimeHub(services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MessagingHostingOptions>>());
+            hub.SetDeliveryAvailable(false);
+            return hub;
+        });
+        builder.Services.AddOpenConnectMessagingHosting();
+        builder.Services.AddSingleton<ProductionMessagingNatsBridge>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<ProductionMessagingNatsBridge>());
         builder.Services.AddScoped<OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer, ProductionDeviceEnrollmentAuthorizer>();
         builder.Services.AddScoped<IMessagingAuthorizer, ProductionMessagingAuthorizer>();
         builder.Services.AddScoped<IMessagingRecipientResolver, ProductionMessagingRecipientResolver>();

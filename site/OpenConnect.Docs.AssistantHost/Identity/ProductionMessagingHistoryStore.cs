@@ -36,8 +36,12 @@ internal sealed class ProductionMessagingHistoryStore(OpenConnectDbContext db, I
                 conversation.Participants.Any(member => member.Kind == ParticipantKind.Human && member.PrincipalId == principal && member.Status == ParticipantStatus.Active))
                 result.Add(conversation);
         }
+        var visible = new List<ConversationRecord>(result.Count);
+        foreach (var conversation in result)
+            if (await IsMembershipActiveAsync(tenantText, app, principalText, conversation.ConversationId.Value.ToString(), cancellationToken).ConfigureAwait(false))
+                visible.Add(conversation);
         return await IsDeviceActiveAsync(tenantText, app, principalText, deviceText, cancellationToken).ConfigureAwait(false)
-            ? result : [];
+            ? visible : [];
     }
 
     public async ValueTask<IReadOnlyList<MessageRecord>> ListMessagesAsync(TenantId tenantId, ConversationId conversationId,
@@ -57,9 +61,15 @@ internal sealed class ProductionMessagingHistoryStore(OpenConnectDbContext db, I
                 member.TenantId == tenantText && member.ApplicationId == app && member.ConversationId == conversationText &&
                 member.Kind == nameof(ParticipantKind.Human) && member.PrincipalId == principalText && member.Status == nameof(ParticipantStatus.Active)))
             .OrderBy(message => message.Sequence).Take(Math.Clamp(limit, 1, 100)).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return await IsDeviceActiveAsync(tenantText, app, principalText, deviceText, cancellationToken).ConfigureAwait(false)
+        return await IsDeviceActiveAsync(tenantText, app, principalText, deviceText, cancellationToken).ConfigureAwait(false) &&
+            await IsMembershipActiveAsync(tenantText, app, principalText, conversationText, cancellationToken).ConfigureAwait(false)
             ? rows.Select(ToRecord).ToArray() : [];
     }
+
+    private Task<bool> IsMembershipActiveAsync(string tenant, string application, string principal, string conversation,
+        CancellationToken cancellationToken) => db.MessagingParticipants.AsNoTracking().AnyAsync(item => item.TenantId == tenant &&
+            item.ApplicationId == application && item.ConversationId == conversation && item.Kind == nameof(ParticipantKind.Human) &&
+            item.PrincipalId == principal && item.Status == nameof(ParticipantStatus.Active), cancellationToken);
 
     private Task<bool> IsDeviceActiveAsync(string tenant, string application, string principal, string device,
         CancellationToken cancellationToken) => db.MessagingDevices.AsNoTracking().AnyAsync(item => item.TenantId == tenant &&

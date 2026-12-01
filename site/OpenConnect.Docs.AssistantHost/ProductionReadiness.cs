@@ -30,6 +30,8 @@ internal static class ProductionReadiness
                 return "device_enrollment_unavailable";
             if (!HasMessagingServices(provider))
                 return "messaging_services_unavailable";
+            if (!IsMessagingDeliveryReady(provider))
+                return "messaging_delivery_unavailable";
             if (!await IsMessagingWorkerReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "messaging_worker_unavailable";
             if (!await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false))
@@ -77,6 +79,9 @@ internal static class ProductionReadiness
 
     internal static bool IsMessagingEnabled(IServiceProvider provider) =>
         provider.GetService<IOptions<MessagingHostingOptions>>()?.Value.Enabled == true;
+
+    internal static bool IsMessagingDeliveryReady(IServiceProvider provider) =>
+        provider.GetService<ProductionMessagingNatsBridge>() is { IsReady: true };
 
     internal static async ValueTask<bool> IsMessagingWorkerReadyAsync(IServiceProvider provider, CancellationToken cancellationToken)
     {
