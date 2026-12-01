@@ -232,6 +232,59 @@ public sealed class OpenConnectCloudStreamingTests
     }
 
     [Theory]
+    [InlineData("missingUsage")]
+    [InlineData("negativeInput")]
+    [InlineData("negativeOutput")]
+    [InlineData("excessOutput")]
+    [InlineData("missingOutput")]
+    public async Task ChatAsync_RejectsInvalidOutputOrUsage(string invalid)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1", requestId, modelId = "model-1", traceId = "trace",
+            output = invalid == "missingOutput" ? null : "answer",
+            usage = invalid == "missingUsage" ? null : new
+            {
+                inputTokens = invalid == "negativeInput" ? -1 : 2,
+                outputTokens = invalid == "negativeOutput" ? -1 : invalid == "excessOutput" ? 11 : 1
+            }
+        });
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ChatAsync(new CloudChatRequest("model-1",
+            new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId)));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"inputTokens\":-1,\"outputTokens\":1}")]
+    [InlineData("{\"inputTokens\":1,\"outputTokens\":11}")]
+    [InlineData("{\"inputTokens\":\"1\",\"outputTokens\":1}")]
+    [InlineData("42")]
+    public async Task StreamChatAsync_RejectsMalformedUsage(string usageJson)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                $$"""
+                data: {"schemaVersion":"openconnect.cloud.inference.stream/v1","requestId":"{{requestId}}","claimId":"claim","modelId":"model-1","kind":"started","sequence":0}
+
+                data: {"schemaVersion":"openconnect.cloud.inference.stream/v1","requestId":"{{requestId}}","claimId":"claim","modelId":"model-1","kind":"completed","sequence":1,"usage":{{usageJson}}}
+
+                """, Encoding.UTF8, "text/event-stream")
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await foreach (var _ in client.StreamChatAsync(new CloudChatRequest("model-1",
+                new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId))) { }
+        });
+    }
+
+    [Theory]
     [InlineData("other", "{}", "tool_calls")]
     [InlineData("lookup", "{\"x\":1,\"x\":2}", "tool_calls")]
     [InlineData("lookup", "{}", "stop")]

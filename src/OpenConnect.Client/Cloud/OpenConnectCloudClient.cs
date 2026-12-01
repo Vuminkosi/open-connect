@@ -223,6 +223,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             }
 
             var parsed = ParseStreamEvent(dataPayload, headerTraceId);
+            if (parsed.Usage is { } usage && usage.OutputTokens > request.Input.MaxTokens)
+                throw new InvalidDataException("Stream token usage exceeds the requested output limit.");
             if (parsed.SchemaVersion != "openconnect.cloud.inference.stream/v1" ||
                 !string.Equals(parsed.RequestId, resolvedRequestId, StringComparison.Ordinal) ||
                 !string.Equals(parsed.ModelId, request.ModelId, StringComparison.Ordinal))
@@ -405,10 +407,12 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         var errorReason = TryGetString(root, "errorReason") ?? TryGetString(root, "reason");
 
         CloudTokenUsage? usage = null;
-        if (root.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind != JsonValueKind.Null)
         {
-            var inTok = usageEl.TryGetProperty("inputTokens", out var inEl) && inEl.TryGetInt32(out var i) ? i : 0;
-            var outTok = usageEl.TryGetProperty("outputTokens", out var outEl) && outEl.TryGetInt32(out var o) ? o : 0;
+            if (usageEl.ValueKind != JsonValueKind.Object ||
+                !usageEl.TryGetProperty("inputTokens", out var inEl) || inEl.ValueKind != JsonValueKind.Number || !inEl.TryGetInt32(out var inTok) || inTok < 0 ||
+                !usageEl.TryGetProperty("outputTokens", out var outEl) || outEl.ValueKind != JsonValueKind.Number || !outEl.TryGetInt32(out var outTok) || outTok < 0)
+                throw new InvalidDataException("Stream token usage is invalid.");
             usage = new CloudTokenUsage(inTok, outTok);
         }
 
@@ -549,6 +553,9 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             !string.Equals(response.RequestId, requestId, StringComparison.Ordinal) ||
             !string.Equals(response.ModelId, request.ModelId, StringComparison.Ordinal))
             throw new InvalidDataException("Inference response does not match the active request.");
+        if (response.Output is null || response.Usage is null || response.Usage.InputTokens < 0 ||
+            response.Usage.OutputTokens < 0 || response.Usage.OutputTokens > request.Input.MaxTokens)
+            throw new InvalidDataException("Inference response contains invalid output or token usage.");
         if (response.ToolCalls is null)
         {
             if (finishReason == "tool_calls") throw new InvalidDataException("Inference response has no tool calls.");
