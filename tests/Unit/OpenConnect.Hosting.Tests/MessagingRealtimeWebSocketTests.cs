@@ -14,6 +14,51 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 public sealed class MessagingRealtimeWebSocketTests
 {
     [Fact]
+    public async Task DeliveryOutageClosesConnectionsAndBlocksNewSocketsUntilRecovery()
+    {
+        var options = new MessagingHostingOptions();
+        var hub = new MessagingRealtimeHub(Options.Create(options));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        using var connection = hub.RegisterConnection(tenant, principal, null, default);
+        hub.SetDeliveryAvailable(false);
+        Assert.True(connection.Token.IsCancellationRequested);
+        Assert.Equal("delivery_unavailable_replay_required", connection.CloseReason);
+        Assert.Null(hub.TryRegisterConnection(tenant, principal, null, default));
+        var socket = new RecordingWebSocket();
+        await MessagingRealtimeWebSocketHandler.PumpConnectionAsync(socket, hub, tenant, principal, null, options,
+            TimeProvider.System, CancellationToken.None);
+        Assert.Equal("delivery_unavailable_replay_required", socket.CloseStatusDescription);
+        hub.SetDeliveryAvailable(true);
+        using var recovered = hub.TryRegisterConnection(tenant, principal, null, default);
+        Assert.NotNull(recovered);
+        Assert.False(recovered.Token.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task DeliveryOutageFencesConcurrentRegistrations()
+    {
+        var hub = new MessagingRealtimeHub(Options.Create(new MessagingHostingOptions()));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        using var start = new ManualResetEventSlim(false);
+        var registrations = Enumerable.Range(0, 32).Select(_ => Task.Run(() =>
+        {
+            start.Wait();
+            return hub.TryRegisterConnection(tenant, principal, null, default);
+        })).ToArray();
+        start.Set();
+        hub.SetDeliveryAvailable(false);
+        foreach (var connection in await Task.WhenAll(registrations))
+        {
+            if (connection is null) continue;
+            Assert.True(connection.Token.IsCancellationRequested);
+            hub.UnregisterConnection(connection.ConnectionId);
+        }
+        Assert.Null(hub.TryRegisterConnection(tenant, principal, null, default));
+    }
+
+    [Fact]
     public async Task AuthenticatedTicketRetainsSnapshotWithoutSerializingIdentity()
     {
         var service = new InMemoryMessagingWebSocketTicketService(Options.Create(new MessagingHostingOptions()));

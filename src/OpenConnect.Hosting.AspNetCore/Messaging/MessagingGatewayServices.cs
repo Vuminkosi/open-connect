@@ -217,6 +217,8 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
 {
     private readonly ConcurrentDictionary<Guid, RealtimeConnection> _connections = new();
     private readonly IOptions<MessagingHostingOptions> _options;
+    private readonly object _deliveryLock = new();
+    private bool _deliveryAvailable = true;
 
     public MessagingRealtimeHub(IOptions<MessagingHostingOptions> options)
     {
@@ -231,11 +233,31 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         DeviceId? deviceId,
         CancellationToken connectionToken,
         string? applicationId = null)
+        => TryRegisterConnection(tenantId, principalId, deviceId, connectionToken, applicationId)
+            ?? throw new InvalidOperationException("Realtime delivery is unavailable.");
+
+    internal RealtimeConnection? TryRegisterConnection(TenantId tenantId, PrincipalId principalId, DeviceId? deviceId,
+        CancellationToken connectionToken, string? applicationId = null)
     {
-        var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
-        var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken, applicationId ?? _options.Value.ApplicationId);
-        _connections[conn.ConnectionId] = conn;
-        return conn;
+        lock (_deliveryLock)
+        {
+            if (!_deliveryAvailable) return null;
+            var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
+            var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken, applicationId ?? _options.Value.ApplicationId);
+            _connections[conn.ConnectionId] = conn;
+            return conn;
+        }
+    }
+
+    internal void SetDeliveryAvailable(bool available)
+    {
+        lock (_deliveryLock)
+        {
+            _deliveryAvailable = available;
+            if (!available)
+                foreach (var conn in _connections.Values)
+                    conn.RequestClose("delivery_unavailable_replay_required");
+        }
     }
 
     internal void UnregisterConnection(Guid connectionId)

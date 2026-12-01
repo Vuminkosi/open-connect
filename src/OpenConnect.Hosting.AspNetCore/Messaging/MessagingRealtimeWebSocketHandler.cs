@@ -197,7 +197,12 @@ public static class MessagingRealtimeWebSocketHandler
             await SafeCloseAsync(socket, WebSocketCloseStatus.PolicyViolation, "authorization_unavailable").ConfigureAwait(false);
             return;
         }
-        var registration = hub.RegisterConnection(tenantId, principalId, deviceId, cancellationToken, options.ApplicationId);
+        var registration = hub.TryRegisterConnection(tenantId, principalId, deviceId, cancellationToken, options.ApplicationId);
+        if (registration is null)
+        {
+            await SafeCloseAsync(socket, WebSocketCloseStatus.EndpointUnavailable, "delivery_unavailable_replay_required").ConfigureAwait(false);
+            return;
+        }
         var connToken = registration.Token;
 
         try
