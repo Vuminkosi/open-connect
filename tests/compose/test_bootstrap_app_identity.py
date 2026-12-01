@@ -19,56 +19,57 @@ class AppIdentityTests(unittest.TestCase):
         if existing:
             (data / "PG_VERSION").write_text("16", encoding="ascii")
         postgres.publish(state, root / "postgres", "openconnect", "existing-password" if existing else "", data_root=data)
-        return state, output, legacy
+        return state, output, legacy, root / "replay-output"
 
     def test_fresh_identity_is_persistent_and_restricted(self):
         with tempfile.TemporaryDirectory() as directory:
-            state, output, legacy = self._paths(directory)
-            app.publish(state, output, legacy)
+            state, output, legacy, replay_output = self._paths(directory)
+            app.publish(state, output, legacy, replay_output)
             key = (output / "identity-signing-key").read_bytes()
-            replay = (output / "replay-cursor-key").read_bytes()
+            replay = (replay_output / "value").read_bytes()
             self.assertEqual(key, (state / "state/secrets/identity-signing-key").read_bytes())
             self.assertEqual(0o440, (output / "identity-signing-key").stat().st_mode & 0o777)
             self.assertNotEqual(key, replay)
             self.assertEqual(43, len(replay))
-            self.assertEqual(0o440, (output / "replay-cursor-key").stat().st_mode & 0o777)
-            app.publish(state, output, legacy)
+            self.assertEqual(0o440, (replay_output / "value").stat().st_mode & 0o777)
+            self.assertFalse((output / "replay-cursor-key").exists())
+            app.publish(state, output, legacy, replay_output)
             self.assertEqual(key, (output / "identity-signing-key").read_bytes())
-            self.assertEqual(replay, (output / "replay-cursor-key").read_bytes())
+            self.assertEqual(replay, (replay_output / "value").read_bytes())
             shutil.rmtree(state)
             with self.assertRaisesRegex(ValueError, "app_identity_state_missing"):
-                app.publish(state, output, legacy)
+                app.publish(state, output, legacy, replay_output)
 
     def test_replay_key_recovers_export_but_never_regenerates_lost_state(self):
         with tempfile.TemporaryDirectory() as directory:
-            state, output, legacy = self._paths(directory)
-            app.publish(state, output, legacy)
-            key = (output / "replay-cursor-key").read_bytes()
+            state, output, legacy, replay_output = self._paths(directory)
+            app.publish(state, output, legacy, replay_output)
+            key = (replay_output / "value").read_bytes()
             (state / ".app-replay-cursor-initialized").unlink()
-            app.publish(state, output, legacy)
-            self.assertEqual(key, (output / "replay-cursor-key").read_bytes())
-            (output / "replay-cursor-key").unlink()
-            app.publish(state, output, legacy)
-            self.assertEqual(key, (output / "replay-cursor-key").read_bytes())
+            app.publish(state, output, legacy, replay_output)
+            self.assertEqual(key, (replay_output / "value").read_bytes())
+            (replay_output / "value").unlink()
+            app.publish(state, output, legacy, replay_output)
+            self.assertEqual(key, (replay_output / "value").read_bytes())
             (state / "app-replay-cursor-key").unlink()
-            (output / "replay-cursor-key").unlink()
+            (replay_output / "value").unlink()
             with self.assertRaisesRegex(ValueError, "app_identity_replay_state_missing"):
-                app.publish(state, output, legacy)
+                app.publish(state, output, legacy, replay_output)
 
     def test_existing_database_requires_legacy_key_and_adopts_it(self):
         with tempfile.TemporaryDirectory() as directory:
-            state, output, legacy = self._paths(directory, existing=True)
+            state, output, legacy, replay_output = self._paths(directory, existing=True)
             with self.assertRaisesRegex(ValueError, "app_identity_legacy_required"):
-                app.publish(state, output, legacy)
+                app.publish(state, output, legacy, replay_output)
             self.assertFalse((state / "app-identity-signing-key").exists())
             legacy.mkdir()
             value = b"existing-identity-key-0123456789abcdef"
             (legacy / "identity-signing-key").write_bytes(value + b"\n")
-            app.publish(state, output, legacy)
+            app.publish(state, output, legacy, replay_output)
             self.assertEqual(value, (output / "identity-signing-key").read_bytes())
             (output / "identity-signing-key").write_bytes(b"altered")
             with self.assertRaisesRegex(ValueError, "app_identity_conflict"):
-                app.publish(state, output, legacy)
+                app.publish(state, output, legacy, replay_output)
 
 
 if __name__ == "__main__":
