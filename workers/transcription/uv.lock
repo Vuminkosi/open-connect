@@ -640,6 +640,7 @@ dependencies = [
     { name = "faster-whisper" },
     { name = "huggingface-hub" },
     { name = "numpy" },
+    { name = "openconnect-worker-common" },
     { name = "pydantic" },
     { name = "requests" },
     { name = "uvicorn", extra = ["standard"] },
@@ -661,6 +662,7 @@ requires-dist = [
     { name = "faster-whisper", specifier = "==1.2.1" },
     { name = "huggingface-hub", specifier = ">=0.21,<1" },
     { name = "numpy", specifier = ">=2,<3" },
+    { name = "openconnect-worker-common", directory = "../common" },
     { name = "pydantic", specifier = "==2.11.3" },
     { name = "requests", specifier = ">=2.32,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.54.0" },
@@ -670,6 +672,24 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = "==0.28.1" },
+    { name = "jsonschema", specifier = "==4.23.0" },
+    { name = "pytest", specifier = "==8.3.5" },
+    { name = "ruff", specifier = "==0.11.8" },
+]
+
+[[package]]
+name = "openconnect-worker-common"
+version = "0.1.0"
+source = { directory = "../common" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = "==2.11.3" }]
+
+[package.metadata.requires-dev]
+dev = [
     { name = "jsonschema", specifier = "==4.23.0" },
     { name = "pytest", specifier = "==8.3.5" },
     { name = "ruff", specifier = "==0.11.8" },
