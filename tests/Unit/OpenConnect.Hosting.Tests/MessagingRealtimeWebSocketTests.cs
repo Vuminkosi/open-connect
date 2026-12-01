@@ -14,6 +14,34 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 public sealed class MessagingRealtimeWebSocketTests
 {
     [Fact]
+    public async Task VerifiedTicketBindsItsIdentityToTheWebSocketRequest()
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectMessagingHosting(options =>
+        {
+            options.Enabled = true;
+            options.UseAuthenticatedApplicationId = true;
+            options.RequireRealtimeCredentialValidation = true;
+        });
+        services.AddSingleton<IMessagingRealtimeCredentialValidator>(new MutableRealtimeValidator());
+        using var provider = services.BuildServiceProvider();
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var expiry = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeSeconds());
+        var identity = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tenant_id", tenant.Value.ToString()), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
+            new Claim("application_id", "app"), new Claim("exp", expiry.ToUnixTimeSeconds().ToString())], "test"));
+        var tickets = (IMessagingAuthenticatedWebSocketTicketService)provider.GetRequiredService<IMessagingWebSocketTicketService>();
+        var ticket = await tickets.IssueAuthenticatedAsync(tenant, "app", principal, null, null, expiry, identity);
+        var context = new DefaultHttpContext { RequestServices = provider };
+        var feature = new InspectIdentityFeature(context, principal);
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature>(feature);
+        context.Request.QueryString = new QueryString("?ticket=" + ticket.Ticket);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => MessagingRealtimeWebSocketHandler.HandleAsync(context, CancellationToken.None));
+        Assert.True(feature.Reached);
+    }
+
+    [Fact]
     public async Task DeliveryOutageClosesConnectionsAndBlocksNewSocketsUntilRecovery()
     {
         var options = new MessagingHostingOptions();
@@ -421,6 +449,20 @@ public sealed class MessagingRealtimeWebSocketTests
         public bool IsWebSocketRequest => true;
         public Task<System.Net.WebSockets.WebSocket> AcceptAsync(Microsoft.AspNetCore.Http.WebSocketAcceptContext context) =>
             throw new InvalidOperationException("WebSocket must not be accepted when fail-closed precondition fails.");
+    }
+
+    private sealed class InspectIdentityFeature(HttpContext context, PrincipalId expected) : Microsoft.AspNetCore.Http.Features.IHttpWebSocketFeature
+    {
+        public bool IsWebSocketRequest => true;
+        public bool Reached { get; private set; }
+        public Task<WebSocket> AcceptAsync(Microsoft.AspNetCore.Http.WebSocketAcceptContext acceptContext)
+        {
+            Reached = true;
+            Assert.True(context.User.Identity?.IsAuthenticated);
+            Assert.Equal(expected.Value.ToString(), context.User.FindFirstValue(ClaimTypes.NameIdentifier));
+            Assert.Equal("app", context.User.FindFirstValue("application_id"));
+            throw new InvalidOperationException("Test observed the identity before the upgrade.");
+        }
     }
 
     private sealed class FakeTimeProvider(DateTimeOffset start) : TimeProvider

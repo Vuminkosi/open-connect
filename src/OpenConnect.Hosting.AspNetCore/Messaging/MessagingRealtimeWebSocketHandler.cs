@@ -158,6 +158,11 @@ public static class MessagingRealtimeWebSocketHandler
             }
         }
 
+        // Ticket-authenticated upgrades have no bearer header. Make the verified ticket
+        // identity available to request-scoped authorization checks during the socket lifetime.
+        if (!string.IsNullOrWhiteSpace(ticketParam) && options.RequireRealtimeCredentialValidation && authorizationPrincipal is not null)
+            context.User = authorizationPrincipal;
+
         // Fail closed if the realtime hub is missing rather than admitting a heartbeat-only session.
         var hub = context.RequestServices.GetService<IMessagingRealtimeHub>() as MessagingRealtimeHub;
         if (hub is null)
