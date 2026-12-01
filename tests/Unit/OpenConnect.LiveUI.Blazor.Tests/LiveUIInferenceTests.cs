@@ -314,15 +314,12 @@ public sealed class LiveUIInferenceTests
         Assert.Equal(fallsBack ? "completed" : "inference_unavailable", result.Outcome);
         Assert.Equal(fallsBack ? 1 : 0, gateway.GenerateCalls);
         Assert.DoesNotContain(measurements, measurement => measurement.Name == "openconnect.liveui.inference.invalid_plans");
+        Assert.Contains(measurements, measurement => measurement.Name == "openconnect.liveui.inference.failures" &&
+            measurement.Tags.Any(tag => tag.Key == "error.type" && Equals(tag.Value, "provider_failure")));
         if (fallsBack)
         {
             Assert.Contains(measurements, measurement => measurement.Name == "openconnect.liveui.inference.fallbacks" &&
                 measurement.Tags.Any(tag => tag.Key == "reason" && Equals(tag.Value, "provider_failure")));
-        }
-        else
-        {
-            Assert.Contains(measurements, measurement => measurement.Name == "openconnect.liveui.inference.failures" &&
-                measurement.Tags.Any(tag => tag.Key == "error.type" && Equals(tag.Value, "provider_failure")));
         }
     }
 

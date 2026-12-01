@@ -183,6 +183,7 @@ public sealed class LiveUIInferenceRouter(
                 {
                     lastFailure = new InvalidOperationException("provider_failure");
                     lastErrorType = "provider_failure";
+                    recordFailure(lastErrorType);
                     if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure)
                         continue;
                     break;
