@@ -13,6 +13,58 @@ namespace OpenConnect.Persistence.EFCore.Tests;
 public sealed class MessagingCommitPostgresTests
 {
     [DeviceRevocationPostgresFact]
+    public async Task ConcurrentMessagesPreserveUniqueOrderedReplayEventsAfterRetry()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var sender = new PrincipalId(Ulid.NewUlid());
+        var id = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var participant = new ConversationParticipant(id, ParticipantKind.Human, sender, null,
+            ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", id, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [participant]);
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(initial);
+        }
+
+        MessageRecord Message(string operation) => new(tenant, id, new MessageId(Ulid.NewUlid()), 0,
+            ParticipantKind.Human, sender, null, new DeviceId(Ulid.NewUlid()),
+            new EncryptedMessageEnvelope("test", 1, "YQ==", "Yg==", "Yw=="), operation, operation, now);
+        var messages = new[] { Message("one"), Message("two") };
+        var gate = new ConcurrentCommitGate();
+        var gatedOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(gate).Options;
+        async Task CommitWithRetryAsync(MessageRecord message)
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                await using var db = new OpenConnectDbContext(attempt == 0 ? gatedOptions : options);
+                try
+                {
+                    await new EfMessagingConversationStore<OpenConnectDbContext>(db).CommitMessageAsync(message);
+                    return;
+                }
+                catch (MessagingDomainException ex) when (ex.ErrorCode == "conflict" && attempt < 2) { }
+            }
+        }
+
+        var pending = Task.WhenAll(messages.Select(CommitWithRetryAsync));
+        try { await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45)); }
+        finally { gate.Resume.TrySetResult(); }
+        await pending;
+        await using var verify = new OpenConnectDbContext(options);
+        var sequences = await verify.Database.SqlQueryRaw<long>(
+            "SELECT \"Sequence\" AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} ORDER BY \"Sequence\"",
+            tenant.Value.ToString()).ToArrayAsync();
+        Assert.Equal(new long[] { 1, 2 }, sequences);
+        Assert.Equal(2, await verify.MessagingMessages.CountAsync(item => item.TenantId == tenant.Value.ToString()));
+        Assert.Equal(2, await verify.Set<OutboxEntity>().CountAsync(item => item.TenantScope == tenant.Value.ToString()));
+    }
+
+    [DeviceRevocationPostgresFact]
     public async Task ConcurrentRemovalPreventsDuplicateResultFromEscaping()
     {
         var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
@@ -108,6 +160,29 @@ public sealed class MessagingCommitPostgresTests
             "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"EventId\" = {1}",
             tenant.Value.ToString(), $"msg-{message.MessageId.Value}").SingleAsync();
         Assert.Equal(0, journalCount);
+    }
+
+    private sealed class ConcurrentCommitGate : DbCommandInterceptor
+    {
+        private int _arrivals;
+        internal TaskCompletionSource Arrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private async Task WaitAsync(DbCommand command, CancellationToken cancellationToken)
+        {
+            if (!command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) ||
+                !command.CommandText.Contains("MessagingConversations", StringComparison.Ordinal) ||
+                !command.CommandText.Contains("NextEventSequence", StringComparison.Ordinal)) return;
+            if (Interlocked.Increment(ref _arrivals) == 2) Arrived.TrySetResult();
+            await Resume.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+        }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            await WaitAsync(command, cancellationToken);
+            return result;
+        }
     }
 
     private sealed class CommitGate : DbCommandInterceptor
