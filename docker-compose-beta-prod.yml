@@ -315,9 +315,12 @@ services:
     read_only: true
     network_mode: none
     entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_key.py"]
+    environment:
+      OPENCONNECT_META_API_KEY: ${OpenConnect__ApiKey:-}
+      OPENCONNECT_META_KEY_FILE_SELECTED: ${OC_BETA_META_API_KEY_FILE:+true}
     volumes:
       - type: bind
-        source: ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}
+        source: ${OC_BETA_META_API_KEY_FILE:-/dev/null}
         target: /input/api-key
         read_only: true
         bind:

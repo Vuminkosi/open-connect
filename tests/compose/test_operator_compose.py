@@ -43,14 +43,25 @@ class OperatorComposeTests(unittest.TestCase):
                  "config", "--format", "json"],
                 cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
             )
+            environment.pop("OC_BETA_META_API_KEY_FILE")
+            environment["OpenConnect__ApiKey"] = "fixture-meta-key"
+            direct_key_result = subprocess.run(
+                ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+                 "config", "--format", "json"],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(0, default_result.returncode, default_result.stderr)
+        self.assertEqual(0, direct_key_result.returncode, direct_key_result.stderr)
         docs = json.loads(result.stdout)["services"]["documentation-site"]["environment"]
         self.assertEqual("https://accounts.google.com", docs["OpenConnect__Cloud__Operators__0__Issuer"])
         self.assertEqual("fixture-subject", docs["OpenConnect__Cloud__Operators__0__Subject"])
         default_docs = json.loads(default_result.stdout)["services"]["documentation-site"]["environment"]
         self.assertEqual("https://accounts.google.com", default_docs["OpenConnect__Cloud__Operators__0__Issuer"])
         self.assertEqual("", default_docs["OpenConnect__Cloud__Operators__0__Subject"])
+        initializer = json.loads(direct_key_result.stdout)["services"]["meta-key-init"]
+        self.assertEqual("fixture-meta-key", initializer["environment"]["OPENCONNECT_META_API_KEY"])
+        self.assertEqual("", initializer["environment"]["OPENCONNECT_META_KEY_FILE_SELECTED"])
 
 
 if __name__ == "__main__":
