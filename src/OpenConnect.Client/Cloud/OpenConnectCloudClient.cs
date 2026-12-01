@@ -545,6 +545,10 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private static void ValidateToolResponse(CloudChatResponse response, CloudChatRequest request, string requestId, string? finishReason)
     {
+        if (!string.Equals(response.SchemaVersion, "openconnect.cloud.inference.result/v1", StringComparison.Ordinal) ||
+            !string.Equals(response.RequestId, requestId, StringComparison.Ordinal) ||
+            !string.Equals(response.ModelId, request.ModelId, StringComparison.Ordinal))
+            throw new InvalidDataException("Inference response does not match the active request.");
         if (response.ToolCalls is null)
         {
             if (finishReason == "tool_calls") throw new InvalidDataException("Inference response has no tool calls.");
@@ -552,8 +556,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         }
         var offeredTools = request.Input.Tools;
         if (finishReason != "tool_calls" || offeredTools is null || request.Input.ToolChoice == "none" ||
-            response.SchemaVersion != "openconnect.cloud.inference.result/v1" || response.RequestId != requestId ||
-            response.ModelId != request.ModelId || response.ToolCalls.Count is < 1 or > 64)
+            response.ToolCalls.Count is < 1 or > 64)
             throw new InvalidDataException("Inference response contains unexpected tool calls.");
         var names = new HashSet<string>(offeredTools.Where(t => t?.Function?.Name is not null).Select(t => t.Function.Name), StringComparer.Ordinal);
         var ids = new HashSet<string>(StringComparer.Ordinal);
