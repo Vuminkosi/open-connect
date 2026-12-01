@@ -63,6 +63,33 @@ public sealed class OutboxRelayTests
     }
 
     [Fact]
+    public async Task CommittedPublisher_ValidatesAndPublishesDurableReceipts()
+    {
+        var broker = new FakeBroker();
+        var publisher = new CommittedEnvelopePublisher(broker);
+        var message = Ulid.NewUlid().ToString();
+        var principal = Ulid.NewUlid().ToString();
+        var device = Ulid.NewUlid().ToString();
+        const string subject = "oc.v1.messaging.durable.tenant-1.conv-1";
+        foreach (var kind in new[] { "delivered", "read" })
+        {
+            var eventId = $"receipt-{message}-{device}-{kind}";
+            var payload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1, eventId, type = $"messaging.message.{kind}", conversationId = "conv-1",
+                messageId = message, sequence = 1, principalId = principal, deviceId = device,
+                occurredAt = "2026-01-01T00:00:00Z"
+            });
+            await publisher.PublishAsync(subject, eventId, payload);
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace("\"sequence\":1", "\"sequence\":0")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace(principal, "invalid")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace("\"deviceId\":", "\"secret\":\"sensitive\",\"deviceId\":")));
+            await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace($"messaging.message.{kind}", $"messaging.message.{(kind == "read" ? "delivered" : "read")}")));
+        }
+        Assert.Equal(2, broker.PublishCount);
+    }
+
+    [Fact]
     public async Task CommittedPublisher_distinguishes_invalid_envelopes_from_broker_failures()
     {
         var publisher = new CommittedEnvelopePublisher(new FakeBroker { Fail = true });

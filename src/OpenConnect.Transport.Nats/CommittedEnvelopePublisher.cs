@@ -62,7 +62,8 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
             !root.TryGetProperty("conversationId", out var conversationId) || conversationId.ValueKind != JsonValueKind.String || conversationId.GetString() != conversation ||
             !root.TryGetProperty("occurredAt", out var occurred) || occurred.ValueKind != JsonValueKind.String || !occurred.TryGetDateTimeOffset(out _) ||
             !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String ||
-            type.GetString() is not (MessagingEventTypes.MessageCommitted or MessagingEventTypes.MembershipChanged))
+            type.GetString() is not (MessagingEventTypes.MessageCommitted or MessagingEventTypes.MembershipChanged or
+                MessagingEventTypes.MessageDelivered or MessagingEventTypes.MessageRead))
             throw new InvalidDataException("Invalid messaging outbox envelope.");
         if (type.GetString() == MessagingEventTypes.MessageCommitted)
         {
@@ -77,6 +78,14 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
                 digest.GetString() is not { Length: 64 } digestText || digestText.Any(c => !Uri.IsHexDigit(c)))
                 throw new InvalidDataException("Invalid committed message envelope.");
         }
+        else if (type.GetString() is MessagingEventTypes.MessageDelivered or MessagingEventTypes.MessageRead)
+        {
+            if (!HasFields(root, "schemaVersion", "eventId", "type", "conversationId", "messageId", "sequence", "principalId", "deviceId", "occurredAt") ||
+                !IsCanonicalUlid(root, "messageId") || !IsCanonicalUlid(root, "principalId") || !IsCanonicalUlid(root, "deviceId") ||
+                !root.TryGetProperty("sequence", out var sequence) || sequence.ValueKind != JsonValueKind.Number || !sequence.TryGetInt64(out var value) || value < 1 ||
+                eventId != $"receipt-{root.GetProperty("messageId").GetString()}-{root.GetProperty("deviceId").GetString()}-{(type.GetString() == MessagingEventTypes.MessageRead ? "read" : "delivered")}")
+                throw new InvalidDataException("Invalid receipt envelope.");
+        }
         else if (!HasFields(root, "schemaVersion", "eventId", "type", "conversationId", "membershipVersion", "cryptoEpoch", "state", "occurredAt") ||
             !root.TryGetProperty("membershipVersion", out var membership) || membership.ValueKind != JsonValueKind.Number || !membership.TryGetInt64(out var membershipValue) || membershipValue < 0 ||
             !root.TryGetProperty("cryptoEpoch", out var crypto) || crypto.ValueKind != JsonValueKind.Number || !crypto.TryGetInt64(out var cryptoValue) || cryptoValue < 0 ||
@@ -90,6 +99,14 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
 
     private static bool IsNonEmptyString(JsonElement value, string name) =>
         value.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(property.GetString());
+
+    private static bool IsCanonicalUlid(JsonElement value, string name)
+    {
+        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String) return false;
+        var text = property.GetString();
+        try { return text is not null && OpenConnect.Abstractions.Ulid.Parse(text).ToString() == text && text != "00000000000000000000000000"; }
+        catch (Exception exception) when (exception is FormatException or ArgumentException) { return false; }
+    }
 
     private static bool IsBase64(JsonElement value, string name)
     {
