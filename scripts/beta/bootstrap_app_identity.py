@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 
 from bootstrap_state import _lock, initialize
 from bootstrap_worker_secrets import _write
@@ -63,6 +64,42 @@ def publish(state_root: Path, output: Path, legacy_directory: Path) -> None:
                 raise ValueError("app_identity_conflict")
         else:
             _write(target, key, 0o440, 10001)
+        _publish_replay_key(state_root, output)
+
+
+def _publish_replay_key(state_root: Path, output: Path) -> None:
+    selection = state_root / "app-replay-cursor-key"
+    marker = state_root / ".app-replay-cursor-initialized"
+    target = output / "replay-cursor-key"
+    if any(path.is_symlink() for path in (selection, marker, target)):
+        raise ValueError("app_identity_path_invalid")
+    if marker.exists():
+        info = marker.stat()
+        if (not marker.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or
+                marker.read_bytes() != b"openconnect-replay-cursor-v1\n"):
+            raise ValueError("app_identity_replay_marker_invalid")
+        if not selection.exists():
+            raise ValueError("app_identity_replay_state_missing")
+    if not selection.exists():
+        if target.exists():
+            raise ValueError("app_identity_replay_state_missing")
+        _write(selection, secrets.token_urlsafe(32).encode("ascii"), 0o600, 0)
+    info = selection.stat()
+    if (not selection.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or
+            info.st_size != 43):
+        raise ValueError("app_identity_replay_state_invalid")
+    key = selection.read_bytes()
+    if not re.fullmatch(rb"[A-Za-z0-9_-]{43}", key):
+        raise ValueError("app_identity_replay_state_invalid")
+    if not marker.exists():
+        _write(marker, b"openconnect-replay-cursor-v1\n", 0o600, 0)
+    if target.exists():
+        info = target.stat()
+        if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
+                info.st_mode & 0o777 != 0o440 or info.st_size != 43 or target.read_bytes() != key):
+            raise ValueError("app_identity_replay_conflict")
+    else:
+        _write(target, key, 0o440, 10001)
 
 
 def _validate(value: bytes) -> None:

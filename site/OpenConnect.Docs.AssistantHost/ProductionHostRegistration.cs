@@ -70,6 +70,11 @@ internal static class ProductionHostRegistration
             System.Text.Encoding.UTF8.GetByteCount(signingKey) < 32 ||
             (!string.IsNullOrWhiteSpace(workerSigningKey) && string.Equals(signingKey, workerSigningKey, StringComparison.Ordinal)))
             throw new InvalidOperationException("Production application host requires a separate non-placeholder identity signing key of at least 32 bytes.");
+        var replayKeyPath = config["OpenConnect:Messaging:ReplayCursorKeyFile"];
+        var replayKeyRequired = !string.IsNullOrWhiteSpace(replayKeyPath);
+        if (string.IsNullOrWhiteSpace(replayKeyPath) && !string.IsNullOrWhiteSpace(signingKeyPath))
+            replayKeyPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(signingKeyPath))!, "replay-cursor-key");
+        var replayKey = LoadReplayCursorKey(replayKeyPath, replayKeyRequired);
 
         var reasoningConfig = ResolveReasoningModelConfig(config);
         var voicePipelineConfig = ResolveVoicePipelineConfig(config, reasoningConfig.ModelId);
@@ -157,6 +162,7 @@ internal static class ProductionHostRegistration
         {
             options.UseAuthenticatedApplicationId = true;
             options.RequireRealtimeCredentialValidation = true;
+            options.CursorSigningKey = replayKey;
         });
 
         builder.Services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
@@ -355,6 +361,34 @@ internal static class ProductionHostRegistration
         }
 
         return null;
+    }
+
+    internal static byte[]? LoadReplayCursorKey(string? path, bool required)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            if (required) throw new InvalidOperationException("Replay cursor key is unavailable.");
+            return null;
+        }
+        try
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists)
+            {
+                if (required || file.LinkTarget is not null) throw new InvalidOperationException("Replay cursor key is unavailable.");
+                return null;
+            }
+            if (file.LinkTarget is not null || file.Length != 43)
+                throw new InvalidOperationException("Replay cursor key is invalid.");
+            var value = File.ReadAllText(file.FullName, System.Text.Encoding.ASCII);
+            if (value.Length != 43 || value.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '-' and not '_'))
+                throw new InvalidOperationException("Replay cursor key is invalid.");
+            return System.Text.Encoding.ASCII.GetBytes(value);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new InvalidOperationException("Replay cursor key is unavailable.", error);
+        }
     }
 
     private static bool IsPlaceholder(string value)

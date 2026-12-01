@@ -26,12 +26,33 @@ class AppIdentityTests(unittest.TestCase):
             state, output, legacy = self._paths(directory)
             app.publish(state, output, legacy)
             key = (output / "identity-signing-key").read_bytes()
+            replay = (output / "replay-cursor-key").read_bytes()
             self.assertEqual(key, (state / "state/secrets/identity-signing-key").read_bytes())
             self.assertEqual(0o440, (output / "identity-signing-key").stat().st_mode & 0o777)
+            self.assertNotEqual(key, replay)
+            self.assertEqual(43, len(replay))
+            self.assertEqual(0o440, (output / "replay-cursor-key").stat().st_mode & 0o777)
             app.publish(state, output, legacy)
             self.assertEqual(key, (output / "identity-signing-key").read_bytes())
+            self.assertEqual(replay, (output / "replay-cursor-key").read_bytes())
             shutil.rmtree(state)
             with self.assertRaisesRegex(ValueError, "app_identity_state_missing"):
+                app.publish(state, output, legacy)
+
+    def test_replay_key_recovers_export_but_never_regenerates_lost_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, output, legacy = self._paths(directory)
+            app.publish(state, output, legacy)
+            key = (output / "replay-cursor-key").read_bytes()
+            (state / ".app-replay-cursor-initialized").unlink()
+            app.publish(state, output, legacy)
+            self.assertEqual(key, (output / "replay-cursor-key").read_bytes())
+            (output / "replay-cursor-key").unlink()
+            app.publish(state, output, legacy)
+            self.assertEqual(key, (output / "replay-cursor-key").read_bytes())
+            (state / "app-replay-cursor-key").unlink()
+            (output / "replay-cursor-key").unlink()
+            with self.assertRaisesRegex(ValueError, "app_identity_replay_state_missing"):
                 app.publish(state, output, legacy)
 
     def test_existing_database_requires_legacy_key_and_adopts_it(self):

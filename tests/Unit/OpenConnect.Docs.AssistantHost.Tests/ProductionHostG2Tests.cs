@@ -37,6 +37,23 @@ public sealed class ProductionHostG2Tests
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
 
     [Fact]
+    public void ReplayCursorKeyIsOptionalUntilProvisionedAndInvalidKeysFailClosed()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "openconnect-cursor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.Null(ProductionHostRegistration.LoadReplayCursorKey(path, required: false));
+            Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.LoadReplayCursorKey(path, required: true));
+            File.WriteAllText(path, new string('A', 43));
+            Assert.Equal(System.Text.Encoding.ASCII.GetBytes(new string('A', 43)),
+                ProductionHostRegistration.LoadReplayCursorKey(path, required: true));
+            File.WriteAllText(path, "invalid");
+            Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.LoadReplayCursorKey(path, required: false));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void AttachmentTransportRequiresTlsAndASeparateScopedIdentity()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"oc-attachment-transport-{Guid.NewGuid():N}");
@@ -300,8 +317,9 @@ public sealed class ProductionHostG2Tests
             .Options;
         using var db = new OpenConnectDbContext(options);
         var migrations = db.Database.GetMigrations().ToArray();
-        Assert.Equal(4, migrations.Length);
+        Assert.Equal(5, migrations.Length);
         Assert.Contains("20261130222044_BindMessagingAttachmentReservation", migrations);
+        Assert.Contains("20261130235535_AddMessagingReplayJournal", migrations);
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
@@ -342,6 +360,8 @@ public sealed class ProductionHostG2Tests
             var keysPath = Path.Combine(tempDir, "keys");
             var (certificatePath, passwordPath) = EnsureTestCertificate(tempDir);
             var authorityPath = Path.Combine(tempDir, "authority.pem");
+            var replayKeyPath = Path.Combine(tempDir, "replay-cursor-key");
+            File.WriteAllText(replayKeyPath, new string('B', 43));
             var certificatePassword = File.ReadAllText(passwordPath);
             using (var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, certificatePassword))
                 File.WriteAllText(authorityPath, certificate.ExportCertificatePem());
@@ -352,6 +372,7 @@ public sealed class ProductionHostG2Tests
                 ["OpenConnect:Assistant:DataProtectionCertificatePath"] = certificatePath,
                 ["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"] = passwordPath,
                 ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+                ["OpenConnect:Messaging:ReplayCursorKeyFile"] = replayKeyPath,
                 ["OpenConnect:Cloud:AuthorityOrigin"] = "https://cloud.example.test/",
                 ["OpenConnect:Cloud:AuthorityServerCaPath"] = authorityPath,
                 ["OpenConnect:CloudPrivacy:CertificatePath"] = certificatePath,
@@ -403,6 +424,8 @@ public sealed class ProductionHostG2Tests
             Assert.IsType<ProductionMessagingHistoryStore>(scope.ServiceProvider.GetRequiredService<IMessagingEventReplayStore>());
             Assert.IsType<ProductionAttachmentReservationStore>(scope.ServiceProvider.GetRequiredService<IMessagingAttachmentReservationStore>());
             Assert.True(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.RequireRealtimeCredentialValidation);
+            Assert.Equal(System.Text.Encoding.ASCII.GetBytes(new string('B', 43)),
+                scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.CursorSigningKey);
             Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
                 scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
             Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
