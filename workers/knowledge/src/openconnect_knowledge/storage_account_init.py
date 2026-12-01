@@ -38,7 +38,7 @@ def attachment_policy_for(buckets: list[str]) -> dict:
     bucket = buckets[0]
     check_bucket_name(bucket)
     return {"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": ["s3:GetBucketLocation", "s3:GetBucketVersioning"],
+        {"Effect": "Allow", "Action": ["s3:GetBucketLocation", "s3:GetBucketVersioning", "s3:ListBucket"],
          "Resource": [f"arn:aws:s3:::{bucket}"]},
         {"Effect": "Allow", "Action": ["s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
          "Resource": [f"arn:aws:s3:::{bucket}/v1/tenants/*/applications/*/attachments/*"]},
@@ -114,6 +114,19 @@ def initialize(endpoint: str, ca_file: str, root_user: str, root_secret: str,
             _mc(["admin", "user", "svcacct", "add", "openconnect/", root_user,
                  "--access-key", app_user, "--secret-key", app_secret, "--policy", str(path)], env)
         info = _mc(["admin", "user", "svcacct", "info", "openconnect/", app_user], env)
+        # Upgrade only the exact previously issued attachment policy. Any other
+        # policy drift remains an error rather than granting broader permissions.
+        if profile == "attachments" and len(info) == 1:
+            legacy = attachment_policy_for(buckets)
+            legacy["Statement"][0]["Action"].remove("s3:ListBucket")
+            existing = info[0]
+            if (existing.get("accessKey") == app_user and existing.get("parentUser") == root_user and
+                    existing.get("accountStatus") in {"on", "enabled"} and not existing.get("impliedPolicy", False) and
+                    _canonical_policy(existing.get("policy")) == _canonical_policy(legacy)):
+                path = Path(directory) / "policy.json"
+                path.write_text(json.dumps(policy, separators=(",", ":")), encoding="ascii")
+                _mc(["admin", "user", "svcacct", "edit", "openconnect/", app_user, "--policy", str(path)], env)
+                info = _mc(["admin", "user", "svcacct", "info", "openconnect/", app_user], env)
         if (len(info) != 1 or info[0].get("accessKey") != app_user or info[0].get("parentUser") != root_user or
                 info[0].get("accountStatus") not in {"on", "enabled"} or info[0].get("impliedPolicy", False) or
                 _canonical_policy(info[0].get("policy")) != _canonical_policy(policy)):
