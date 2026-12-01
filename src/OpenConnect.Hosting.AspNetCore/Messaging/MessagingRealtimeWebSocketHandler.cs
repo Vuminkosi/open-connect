@@ -203,7 +203,7 @@ public static class MessagingRealtimeWebSocketHandler
         try
         {
             var sendTask = SendLoopAsync(socket, registration, options.WebSocketHeartbeatInterval, timeProvider, connToken, scopeFactory, options.ApplicationId,
-                options.RequireRealtimeCredentialValidation ? authorizationPrincipal : null);
+                options.RequireRealtimeCredentialValidation ? authorizationPrincipal : null, options.UseAuthenticatedApplicationId);
             // Device revocation cancels the send/monitor loops but must not abort the socket's
             // pending receive before the close frame is sent.
             var receiveTask = ReceiveLoopAsync(socket, cancellationToken);
@@ -246,7 +246,8 @@ public static class MessagingRealtimeWebSocketHandler
         CancellationToken token,
         IServiceScopeFactory? scopeFactory,
         string applicationId,
-        ClaimsPrincipal? authorizationPrincipal)
+        ClaimsPrincipal? authorizationPrincipal,
+        bool enforceRecipientAuthorization)
     {
         var interval = heartbeatInterval <= TimeSpan.Zero ? TimeSpan.FromSeconds(30) : heartbeatInterval;
         while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
@@ -286,6 +287,12 @@ public static class MessagingRealtimeWebSocketHandler
                             connection.RequestClose(reason);
                             return;
                         }
+                    }
+                    if (enforceRecipientAuthorization && (authorizationPrincipal is null || scopeFactory is null ||
+                        !await CheckEventAuthorizationAsync(scopeFactory, connection, applicationId, envelope, token).ConfigureAwait(false)))
+                    {
+                        connection.RequestClose("authorization_unavailable");
+                        return;
                     }
                     var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
                     await socket.SendAsync(bytes, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
@@ -416,6 +423,28 @@ public static class MessagingRealtimeWebSocketHandler
     private static void ObserveFailure(Task task) =>
         _ = task.ContinueWith(static result => { _ = result.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    private static async ValueTask<bool> CheckEventAuthorizationAsync(IServiceScopeFactory scopes,
+        MessagingRealtimeHub.RealtimeConnection connection, string applicationId, MessagingEventEnvelope envelope, CancellationToken token)
+    {
+        var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
+        if (permit is null) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var actor = new MessagingActor(connection.TenantId, applicationId, ParticipantKind.Human,
+            connection.PrincipalId, null, connection.DeviceId);
+        var check = CheckEventWithPermitAsync(scopes, actor, envelope, timeout.Token, permit);
+        try { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { ObserveFailure(check); throw; }
+        catch { ObserveFailure(check); return false; }
+    }
+
+    private static async Task<bool> CheckEventWithPermitAsync(IServiceScopeFactory scopes, MessagingActor actor,
+        MessagingEventEnvelope envelope, CancellationToken token, IDisposable permit)
+    {
+        using var lease = permit;
+        return await MessagingRealtimeEventAuthorization.IsAllowedAsync(scopes, actor, envelope, token).ConfigureAwait(false);
+    }
 
     private static async Task<string?> ReadDeviceAsync(
         TenantId tenantId, DeviceId deviceId, PrincipalId principalId, string applicationId,

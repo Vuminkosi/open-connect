@@ -44,6 +44,27 @@ public sealed class MessagingRealtimeWebSocketTests
     }
 
     [Fact]
+    public async Task ApplicationScopedRealtimeRejectsEventsWithoutDeviceAuthorization()
+    {
+        var options = new MessagingHostingOptions { ApplicationId = "app", UseAuthenticatedApplicationId = true,
+            RequireRealtimeCredentialValidation = true };
+        using var provider = new ServiceCollection().AddSingleton<IMessagingRealtimeCredentialValidator>(new MutableRealtimeValidator()).BuildServiceProvider();
+        var hub = new MessagingRealtimeHub(Options.Create(options));
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var socket = new RecordingWebSocket();
+        var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim("token_id", "test")], "test"));
+        var pump = MessagingRealtimeWebSocketHandler.PumpConnectionAsync(socket, hub, tenant, principal, null, options,
+            TimeProvider.System, CancellationToken.None, provider.GetRequiredService<IServiceScopeFactory>(), DateTimeOffset.UtcNow.AddMinutes(1), claims);
+        var envelope = new MessagingEventEnvelope(1, "event", MessagingEventTypes.MessageCommitted, tenant,
+            new ConversationId(Ulid.NewUlid()), 1, "", DateTimeOffset.UtcNow, "{}");
+        await hub.PublishToApplicationPrincipalAsync(tenant, "app", principal, envelope);
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, socket.SendCount);
+        Assert.Equal("authorization_unavailable", socket.CloseStatusDescription);
+    }
+
+    [Fact]
     public async Task RealtimeAuthorizationStopsDeliveryWhenGrantIsRevoked()
     {
         var options = new MessagingHostingOptions { RequireRealtimeCredentialValidation = true, WebSocketDeviceValidationInterval = TimeSpan.FromSeconds(5) };
