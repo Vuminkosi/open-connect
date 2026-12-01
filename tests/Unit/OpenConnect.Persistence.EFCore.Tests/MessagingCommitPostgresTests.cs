@@ -13,6 +13,57 @@ namespace OpenConnect.Persistence.EFCore.Tests;
 public sealed class MessagingCommitPostgresTests
 {
     [DeviceRevocationPostgresFact]
+    public async Task ConcurrentCallAcceptanceCommitsOneStateAndOneAcceptanceEvent()
+    {
+        var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");
+        var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).Options;
+        var tenant = new TenantId(Ulid.NewUlid());
+        var human = new PrincipalId(Ulid.NewUlid());
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var now = DateTimeOffset.UtcNow;
+        var participant = new ConversationParticipant(conversation, ParticipantKind.Human, human, null,
+            ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
+        var initial = new ConversationRecord(tenant, "app", conversation, ConversationSecurityProfile.PrivateE2EE,
+            ConversationState.Active, 1, 1, 1, now, [participant]);
+        var call = new MessagingCallRecord(tenant, "app", new CallId(Ulid.NewUlid()), conversation,
+            ParticipantKind.Human, human, null, [human], CallState.Invited, CallMediaSecurityMode.EndpointE2EE,
+            now, now.AddMinutes(1));
+        await using (var setup = new OpenConnectDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+            await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(initial);
+            await new EfMessagingCallStore<OpenConnectDbContext>(setup).CreateCallAsync(call);
+        }
+        var firstGate = new AfterConversationLockGate();
+        var secondGate = new CommitGate();
+        var firstOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(firstGate).Options;
+        var secondOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(secondGate).Options;
+        await using var first = new OpenConnectDbContext(firstOptions);
+        await using var second = new OpenConnectDbContext(secondOptions);
+        var firstCall = call with { State = CallState.Accepted, AcceptedPrincipalId = human, AcceptedDeviceId = new DeviceId(Ulid.NewUlid()) };
+        var secondCall = call with { State = CallState.Accepted, AcceptedPrincipalId = human, AcceptedDeviceId = new DeviceId(Ulid.NewUlid()) };
+        var firstAttempt = new EfMessagingCallStore<OpenConnectDbContext>(first).TryTransitionCallAsync(firstCall, CallState.Invited).AsTask();
+        Task<bool>? secondAttempt = null;
+        try
+        {
+            await firstGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            secondAttempt = new EfMessagingCallStore<OpenConnectDbContext>(second).TryTransitionCallAsync(secondCall, CallState.Invited).AsTask();
+            await secondGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally { secondGate.Resume.TrySetResult(); firstGate.Resume.TrySetResult(); }
+        Assert.True(await firstAttempt);
+        Assert.NotNull(secondAttempt);
+        Assert.False(await secondAttempt);
+        await using var verify = new OpenConnectDbContext(options);
+        var count = await verify.Database.SqlQueryRaw<long>(
+            "SELECT count(*) AS \"Value\" FROM openconnect.\"MessagingReplayEvents\" WHERE \"TenantId\" = {0} AND \"Type\" = {1}",
+            tenant.Value.ToString(), MessagingEventTypes.CallAccepted).SingleAsync();
+        Assert.Equal(1, count);
+        var stored = await new EfMessagingCallStore<OpenConnectDbContext>(verify).GetCallAsync(tenant, call.CallId);
+        Assert.Equal(firstCall.AcceptedDeviceId, stored!.AcceptedDeviceId);
+    }
+
+    [DeviceRevocationPostgresFact]
     public async Task LastHumanRemovalPreventsStaleCallCreation()
     {
         var connection = Environment.GetEnvironmentVariable("OPENCONNECT_TEST_DEVICE_POSTGRES");

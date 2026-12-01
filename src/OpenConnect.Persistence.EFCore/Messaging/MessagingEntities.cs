@@ -24,6 +24,7 @@ internal sealed class MessagingReplayEventEntity
     public string EventId { get; set; } = null!;
     public string Type { get; set; } = null!;
     public string PayloadJson { get; set; } = null!;
+    public string? AudienceJson { get; set; }
     public DateTime OccurredAtUtc { get; set; }
     public string? CorrelationId { get; set; }
     public MessagingConversationEntity Conversation { get; set; } = null!;

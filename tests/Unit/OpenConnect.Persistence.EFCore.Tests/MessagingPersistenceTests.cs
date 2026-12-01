@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
@@ -58,6 +59,63 @@ public sealed class MessagingPersistenceTests
 
     private static EncryptedMessageEnvelope Envelope(string ciphertext = "Y2lwaGVydGV4dA==") =>
         new("mls-1.0", 1, ciphertext, "bm9uY2U=", "dGFn");
+
+    [Fact]
+    public async Task CallEventsAreAudienceRestrictedAndRollbackWithTheirStateChanges()
+    {
+        var (connection, db) = await CreateDbAsync();
+        await using var _ = connection;
+        await using var __ = db;
+        var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
+        var calls = new EfMessagingCallStore<OpenConnectDbContext>(db);
+        var caller = new PrincipalId(Ulid.NewUlid());
+        var recipient = new PrincipalId(Ulid.NewUlid());
+        var outsider = new PrincipalId(Ulid.NewUlid());
+        var conversation = await store.CreateConversationAsync(MakeConversation(TenantA, ConversationSecurityProfile.PrivateE2EE,
+            Human(caller), Human(recipient), Human(outsider)));
+        var now = DateTimeOffset.UtcNow;
+        var call = await calls.CreateCallAsync(new MessagingCallRecord(TenantA, AppId, new CallId(Ulid.NewUlid()),
+            conversation.ConversationId, ParticipantKind.Human, caller, null, [recipient], CallState.Invited,
+            CallMediaSecurityMode.EndpointE2EE, now, now.AddMinutes(1)));
+        var accepted = call with { State = CallState.Accepted, AcceptedPrincipalId = recipient,
+            AcceptedDeviceId = new DeviceId(Ulid.NewUlid()), AdmissionTokenHash = "private-token-hash" };
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            Assert.True(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+            await transaction.RollbackAsync();
+        }
+        Assert.Equal(CallState.Invited, (await calls.GetCallAsync(TenantA, call.CallId))!.State);
+        Assert.True(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+        Assert.False(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+        var endedParticipants = conversation.Participants.Select(item => item with
+        {
+            Status = ParticipantStatus.Left, LeaveVersion = 2
+        }).ToArray();
+        await store.UpdateConversationAsync(conversation with { Participants = endedParticipants, MembershipVersion = 2 }, 1);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Sequence, Type, AudienceJson, PayloadJson FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await command.ExecuteReaderAsync();
+        var expectedTypes = new[] { MessagingEventTypes.CallInvited, MessagingEventTypes.CallAccepted,
+            MessagingEventTypes.CallEnded, MessagingEventTypes.MembershipChanged };
+        for (var index = 0; index < expectedTypes.Length; index++)
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(index + 1, reader.GetInt64(0));
+            Assert.Equal(expectedTypes[index], reader.GetString(1));
+            if (index < 3)
+            {
+                var audience = JsonSerializer.Deserialize<string[]>(reader.GetString(2));
+                Assert.Equal(new[] { caller.Value.ToString(), recipient.Value.ToString() }.Order(StringComparer.Ordinal), audience);
+                Assert.DoesNotContain("private-token-hash", reader.GetString(3), StringComparison.Ordinal);
+                Assert.DoesNotContain(outsider.Value.ToString(), reader.GetString(2), StringComparison.Ordinal);
+            }
+            else Assert.True(reader.IsDBNull(2));
+        }
+        Assert.False(await reader.ReadAsync());
+        await reader.DisposeAsync();
+        Assert.Equal(4, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+    }
 
     [Fact]
     public async Task CreateConversation_rejects_agent_only_and_private_e2ee_with_agent()

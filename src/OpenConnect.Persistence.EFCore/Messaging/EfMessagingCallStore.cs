@@ -48,6 +48,9 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
             .ConfigureAwait(false);
         if (locked != 1)
             throw new MessagingDomainException("conflict", "Conversation membership changed during call creation.", 409);
+        var journalConversation = await context.Set<MessagingConversationEntity>()
+            .SingleAsync(c => c.TenantId == tenant && c.ApplicationId == applicationId && c.ConversationId == conv, cancellationToken)
+            .ConfigureAwait(false);
 
         var entity = new MessagingCallEntity
         {
@@ -73,6 +76,7 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
         };
 
         context.Add(entity);
+        MessagingCallReplayJournal.Append(context, journalConversation, entity, call.State, entity.CreatedAtUtc, entity.Version);
         try
         {
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -140,21 +144,49 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
         var voiceSessionId = updated.VoiceSessionId.HasValue ? MessagingPersistenceHelpers.Scope(updated.VoiceSessionId.Value) : null;
         var endedAtUtc = MessagingPersistenceHelpers.Utc(updated.EndedAt);
 
-        var affected = await context.Set<MessagingCallEntity>()
-            .Where(c => c.TenantId == tenant && c.CallId == id && c.State == expected)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(c => c.State, nextState)
-                .SetProperty(c => c.AcceptedDeviceId, acceptedDeviceId)
-                .SetProperty(c => c.AcceptedPrincipalId, acceptedPrincipalId)
-                .SetProperty(c => c.VoiceSessionId, voiceSessionId)
-                .SetProperty(c => c.AdmissionTokenHash, updated.AdmissionTokenHash)
-                .SetProperty(c => c.EndedAtUtc, endedAtUtc)
-                .SetProperty(c => c.EndReason, updated.EndReason)
-                .SetProperty(c => c.Version, c => c.Version + 1),
-                cancellationToken)
+        await using var tx = await MessagingPersistenceHelpers.BeginIfNeededAsync(context, cancellationToken).ConfigureAwait(false);
+        var application = MessagingPersistenceHelpers.RequireApplicationId(updated.ApplicationId);
+        var conv = MessagingPersistenceHelpers.Scope(updated.ConversationId);
+        var current = await context.Set<MessagingCallEntity>()
+            .SingleOrDefaultAsync(c => c.TenantId == tenant && c.ApplicationId == application && c.CallId == id &&
+                c.ConversationId == conv && c.State == expected, cancellationToken).ConfigureAwait(false);
+        if (current is null) return false;
+        if (current.Version == long.MaxValue)
+            throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
+        var conversation = await context.Set<MessagingConversationEntity>()
+            .SingleOrDefaultAsync(c => c.TenantId == tenant && c.ApplicationId == application && c.ConversationId == conv,
+                cancellationToken).ConfigureAwait(false);
+        if (conversation is null) return false;
+        var locked = await context.Set<MessagingConversationEntity>()
+            .Where(c => c.TenantId == tenant && c.ApplicationId == application && c.ConversationId == conv &&
+                c.MembershipVersion == conversation.MembershipVersion)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
             .ConfigureAwait(false);
+        if (locked != 1) return false;
 
-        return affected == 1;
+        // Another transition may have committed while this transaction waited for the lock.
+        await context.Entry(current).ReloadAsync(cancellationToken).ConfigureAwait(false);
+        await context.Entry(conversation).ReloadAsync(cancellationToken).ConfigureAwait(false);
+        if (context.Entry(current).State == EntityState.Detached || current.State != expected) return false;
+        if (context.Entry(conversation).State == EntityState.Detached) return false;
+        if (current.Version == long.MaxValue)
+            throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
+
+        current.State = nextState;
+        current.AcceptedDeviceId = acceptedDeviceId;
+        current.AcceptedPrincipalId = acceptedPrincipalId;
+        current.VoiceSessionId = voiceSessionId;
+        current.AdmissionTokenHash = updated.AdmissionTokenHash;
+        current.EndedAtUtc = endedAtUtc;
+        current.EndReason = updated.EndReason;
+        current.Version++;
+        MessagingCallReplayJournal.Append(context, conversation, current, updated.State,
+            endedAtUtc ?? DateTime.UtcNow, current.Version);
+        try { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
+        catch (DbUpdateConcurrencyException) { context.ChangeTracker.Clear(); return false; }
+        if (tx is not null) await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        context.ChangeTracker.Clear();
+        return true;
     }
 
     private static MessagingCallRecord ToRecord(MessagingCallEntity c) =>

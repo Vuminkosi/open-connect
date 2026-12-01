@@ -29,6 +29,7 @@ internal sealed class MessagingConversationEntityConfiguration(OpenConnectModelO
         b.Property(x => x.MembershipVersion).IsConcurrencyToken();
         b.Property(x => x.NextSequence).IsConcurrencyToken();
         b.Property<long>("NextEventSequence").HasDefaultValue(1L).IsConcurrencyToken();
+        b.Property<bool>("ReplayJournalStartedAtCreation").HasDefaultValue(false);
         b.HasIndex(x => new { x.TenantId, x.ConversationId }).IsUnique();
         b.HasIndex(x => new { x.TenantId, x.ApplicationId, x.State });
     }

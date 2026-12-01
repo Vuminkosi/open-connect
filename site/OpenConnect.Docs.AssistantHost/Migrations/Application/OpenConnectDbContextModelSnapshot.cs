@@ -925,6 +925,11 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("ReplayJournalStartedAtCreation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("SecurityProfile")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1656,6 +1661,9 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
 
                     b.Property<long>("Sequence")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("AudienceJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("CorrelationId")
                         .HasMaxLength(256)

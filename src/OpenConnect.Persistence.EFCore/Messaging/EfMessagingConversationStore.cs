@@ -73,6 +73,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         }
 
         context.Add(entity);
+        context.Entry(entity).Property<bool>("ReplayJournalStartedAtCreation").CurrentValue = true;
         try
         {
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -128,6 +129,18 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         if (existing.MembershipVersion != expectedMembershipVersion)
             throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
+
+        var locked = await context.Set<MessagingConversationEntity>()
+            .Where(c => c.TenantId == existing.TenantId && c.ApplicationId == existing.ApplicationId &&
+                c.ConversationId == existing.ConversationId && c.MembershipVersion == expectedMembershipVersion)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+            .ConfigureAwait(false);
+        if (locked != 1)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
+        }
+        await context.Entry(existing).ReloadAsync(cancellationToken).ConfigureAwait(false);
 
         var existingProfile = Enum.Parse<ConversationSecurityProfile>(existing.SecurityProfile);
         if (existingProfile != conversation.SecurityProfile)
@@ -197,28 +210,23 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         if (!hasActiveHuman)
         {
-            var locked = await context.Set<MessagingConversationEntity>()
-                .Where(c => c.TenantId == existing.TenantId && c.ApplicationId == existing.ApplicationId &&
-                    c.ConversationId == existing.ConversationId && c.MembershipVersion == expectedMembershipVersion)
-                .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
-                .ConfigureAwait(false);
-            if (locked != 1)
-            {
-                context.ChangeTracker.Clear();
-                throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
-            }
-            await context.Set<MessagingCallEntity>()
+            var calls = await context.Set<MessagingCallEntity>()
                 .Where(c => c.TenantId == existing.TenantId
                     && c.ApplicationId == existing.ApplicationId
                     && c.ConversationId == existing.ConversationId
                     && MessagingPersistenceHelpers.ActiveCallStates.Contains(c.State))
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(c => c.State, nameof(CallState.Ended))
-                    .SetProperty(c => c.EndedAtUtc, nowUtc)
-                    .SetProperty(c => c.EndReason, "last_human_removed")
-                    .SetProperty(c => c.Version, c => c.Version + 1),
-                    cancellationToken)
+                .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+            foreach (var call in calls)
+            {
+                if (call.Version == long.MaxValue)
+                    throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
+                call.State = nameof(CallState.Ended);
+                call.EndedAtUtc = nowUtc;
+                call.EndReason = "last_human_removed";
+                call.Version++;
+                MessagingCallReplayJournal.Append(context, existing, call, CallState.Ended, nowUtc, call.Version);
+            }
         }
 
         var membershipEventId = $"membership-{existing.ConversationId}-v{existing.MembershipVersion}";
@@ -234,7 +242,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             occurredAt = nowUtc
         });
 
-        AppendReplayEvent(existing, membershipEventId, MessagingEventTypes.MembershipChanged, membershipPayload, nowUtc, null);
+        MessagingReplayJournal.Append(context, existing, membershipEventId, MessagingEventTypes.MembershipChanged, membershipPayload, nowUtc, null);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -434,7 +442,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         });
 
         context.Add(messageEntity);
-        AppendReplayEvent(conversation, eventId, MessagingEventTypes.MessageCommitted, outboxPayload, nowUtc, message.CorrelationId);
+        MessagingReplayJournal.Append(context, conversation, eventId, MessagingEventTypes.MessageCommitted, outboxPayload, nowUtc, message.CorrelationId);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -469,28 +477,6 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         context.ChangeTracker.Clear();
         return MessagingPersistenceHelpers.ToRecord(messageEntity);
-    }
-
-    private void AppendReplayEvent(MessagingConversationEntity conversation, string eventId, string type,
-        string payload, DateTime occurredAtUtc, string? correlationId)
-    {
-        var sequence = context.Entry(conversation).Property<long>("NextEventSequence");
-        var current = sequence.CurrentValue;
-        if (current < 1 || current == long.MaxValue)
-            throw new MessagingDomainException("conflict", "Conversation event sequence is unavailable.", 409);
-        sequence.CurrentValue = current + 1;
-        context.Add(new MessagingReplayEventEntity
-        {
-            TenantId = conversation.TenantId,
-            ApplicationId = conversation.ApplicationId,
-            ConversationId = conversation.ConversationId,
-            Sequence = current,
-            EventId = eventId,
-            Type = type,
-            PayloadJson = payload,
-            OccurredAtUtc = occurredAtUtc,
-            CorrelationId = correlationId
-        });
     }
 
     public async ValueTask<MessageRecord?> GetMessageAsync(
@@ -667,7 +653,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             deviceId = receipt.DeviceId,
             occurredAt = receipt.RecordedAtUtc
         });
-        AppendReplayEvent(conversation, eventId, eventType, payload, receipt.RecordedAtUtc, null);
+        MessagingReplayJournal.Append(context, conversation, eventId, eventType, payload, receipt.RecordedAtUtc, null);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(), TenantScope = message.TenantId, EventId = eventId,

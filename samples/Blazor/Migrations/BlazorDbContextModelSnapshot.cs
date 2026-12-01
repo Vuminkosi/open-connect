@@ -898,6 +898,11 @@ namespace OpenConnect.Samples.Blazor.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("ReplayJournalStartedAtCreation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("SecurityProfile")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1629,6 +1634,9 @@ namespace OpenConnect.Samples.Blazor.Migrations
 
                     b.Property<long>("Sequence")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("AudienceJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("CorrelationId")
                         .HasMaxLength(256)

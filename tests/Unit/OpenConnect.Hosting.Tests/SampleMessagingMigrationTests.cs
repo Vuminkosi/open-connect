@@ -37,6 +37,7 @@ public sealed class SampleMessagingMigrationTests
         Assert.Null(attachment.ReservationDeviceId);
         var conversation = await db.Set<MessagingConversationEntity>().SingleAsync();
         Assert.Equal(1L, db.Entry(conversation).Property<long>("NextEventSequence").CurrentValue);
+        Assert.False(db.Entry(conversation).Property<bool>("ReplayJournalStartedAtCreation").CurrentValue);
         await Assert.ThrowsAsync<NotSupportedException>(() => db.GetService<IMigrator>().MigrateAsync("20261125164035_MessagingAndOperationalTasks"));
     }
 }
