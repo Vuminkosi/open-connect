@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -45,11 +46,62 @@ internal sealed class SessionWebSocketOptions
 }
 
 /// <summary>
+/// Host-configurable settings for re-checking authorization while a session event WebSocket is open.
+/// Configure with <c>services.Configure&lt;SessionStreamAuthorizationOptions&gt;(...)</c>.
+/// </summary>
+public sealed class SessionStreamAuthorizationOptions
+{
+    /// <summary>The smallest accepted <see cref="RecheckInterval"/>.</summary>
+    public static readonly TimeSpan MinimumRecheckInterval = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>The default <see cref="RecheckInterval"/>.</summary>
+    public static readonly TimeSpan DefaultRecheckInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>The default <see cref="ValidatorTimeout"/>.</summary>
+    public static readonly TimeSpan DefaultValidatorTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Gets or sets how often session ownership and the optional validator are re-verified while streaming
+    /// (default: 5 seconds). Values below <see cref="MinimumRecheckInterval"/> (100 ms) are raised to it.
+    /// Authentication expiry is enforced on every poll iteration regardless of this interval.
+    /// </summary>
+    public TimeSpan RecheckInterval { get; set; } = DefaultRecheckInterval;
+
+    /// <summary>
+    /// Gets or sets the maximum time one <see cref="ISessionStreamAuthorizationValidator"/> call may take
+    /// (default: 5 seconds). A call that exceeds it closes the stream with status 1011 (fail closed).
+    /// Values that are zero or negative use the default.
+    /// </summary>
+    public TimeSpan ValidatorTimeout { get; set; } = DefaultValidatorTimeout;
+}
+
+/// <summary>
+/// Optional host hook that re-authorizes an already established session event WebSocket.
+/// Register an implementation in dependency injection to support revocation. The stream is closed with
+/// WebSocket status 1008 (policy violation, reason "authorization revoked") when the hook returns
+/// <see langword="false"/>, and with status 1011 (reason "authorization check failed") when it throws.
+/// </summary>
+public interface ISessionStreamAuthorizationValidator
+{
+    /// <summary>
+    /// Returns whether the principal that opened the stream may still read the session.
+    /// </summary>
+    /// <param name="principal">The principal authenticated when the WebSocket was opened.</param>
+    /// <param name="sessionId">The session being streamed.</param>
+    /// <param name="cancellationToken">Cancelled when the connection ends.</param>
+    ValueTask<bool> IsAuthorizedAsync(System.Security.Claims.ClaimsPrincipal principal, SessionId sessionId, CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// Handles authenticated full-duplex WebSocket session event streaming with origin verification,
 /// monotonic cursor replay, live event delivery, backpressure, and revocation checking.
 /// </summary>
 internal static class SessionWebSocketHandler
 {
+    internal const string AuthenticationExpiredDescription = "authentication expired";
+    internal const string AuthorizationRevokedDescription = "authorization revoked";
+    internal const string AuthorizationCheckFailedDescription = "authorization check failed";
+
     /// <summary>
     /// Handles an incoming WebSocket request for session events streaming.
     /// </summary>
@@ -189,6 +241,18 @@ internal static class SessionWebSocketHandler
             agreedSubProtocol = options.SubProtocol;
         }
 
+        var authenticationDeadline = await ResolveAuthenticationDeadlineAsync(context).ConfigureAwait(false);
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        var authorizationOptions = context.RequestServices.GetService<IOptions<SessionStreamAuthorizationOptions>>()?.Value
+                                   ?? new SessionStreamAuthorizationOptions();
+        var recheckInterval = authorizationOptions.RecheckInterval < SessionStreamAuthorizationOptions.MinimumRecheckInterval
+            ? SessionStreamAuthorizationOptions.MinimumRecheckInterval
+            : authorizationOptions.RecheckInterval;
+        var validatorTimeout = authorizationOptions.ValidatorTimeout > TimeSpan.Zero
+            ? authorizationOptions.ValidatorTimeout
+            : SessionStreamAuthorizationOptions.DefaultValidatorTimeout;
+        var validator = context.RequestServices.GetService<ISessionStreamAuthorizationValidator>();
+
         using var webSocket = await context.WebSockets.AcceptWebSocketAsync(agreedSubProtocol).ConfigureAwait(false);
         var authenticatedSession = sessionStore.Get(sessionUlid)!;
         using var connection = sessionStore.RegisterBoundConnection(authenticatedSession);
@@ -208,9 +272,76 @@ internal static class SessionWebSocketHandler
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(SessionWebSocketHandler));
         using var combinedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.RequestAborted);
         var token = combinedCts.Token;
+        var nextRecheck = timeProvider.GetUtcNow() + recheckInterval;
+
+        async ValueTask<bool> RevokedAsync()
+        {
+            var now = timeProvider.GetUtcNow();
+            string? reason = null;
+            var status = WebSocketCloseStatus.PolicyViolation;
+            if (authenticationDeadline is { } deadline && now >= deadline)
+            {
+                reason = AuthenticationExpiredDescription;
+            }
+            else if (now >= nextRecheck)
+            {
+                nextRecheck = now + recheckInterval;
+                var current = sessionStore.Get(sessionUlid);
+                if (current is null || current.TenantId.Value != tenantUlid || current.PrincipalId.Value != principalUlid)
+                {
+                    reason = AuthorizationRevokedDescription;
+                }
+                else if (validator is not null)
+                {
+                    try
+                    {
+                        // Bound the call so a slow or hung validator cannot stall delivery or expiry enforcement.
+                        // A timeout surfaces as TimeoutException (or a cancellation while the connection is
+                        // still live) and takes the fail-closed path below.
+                        using var validatorCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        validatorCts.CancelAfter(validatorTimeout);
+                        var authorized = await validator.IsAuthorizedAsync(context.User, current.Id, validatorCts.Token)
+                            .AsTask().WaitAsync(validatorTimeout, token).ConfigureAwait(false);
+                        if (!authorized)
+                            reason = AuthorizationRevokedDescription;
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Fail closed; log only the exception type so no credential material can leak.
+                        logger?.LogWarning("Session stream authorization validator failed ({ExceptionType}); closing stream.", ex.GetType().Name);
+                        reason = AuthorizationCheckFailedDescription;
+                        status = WebSocketCloseStatus.InternalServerError;
+                    }
+                }
+            }
+
+            if (reason is null)
+                return false;
+
+            if (webSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            {
+                try
+                {
+                    using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await webSocket.CloseOutputAsync(status, reason, closeTimeout.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+                {
+                    // Peer already gone; the stream is closed either way.
+                }
+            }
+            return true;
+        }
 
         try
         {
+            if (await RevokedAsync().ConfigureAwait(false))
+                return;
+
             // Initial cursor replay: send all committed events > cursor
             var initialRecords = sessionStore.GetEvents(sessionUlid, cursor);
             var lastSentSequence = cursor;
@@ -223,6 +354,8 @@ internal static class SessionWebSocketHandler
                     lastSentSequence = Math.Max(lastSentSequence, record.Sequence);
                     continue;
                 }
+                if (await RevokedAsync().ConfigureAwait(false))
+                    return;
                 var sent = await SendRecordAsync(webSocket, record, isUuid, sessionUuid, token).ConfigureAwait(false);
                 if (!sent)
                     return;
@@ -239,6 +372,9 @@ internal static class SessionWebSocketHandler
 
             while (webSocket.State == WebSocketState.Open && !token.IsCancellationRequested)
             {
+                if (await RevokedAsync().ConfigureAwait(false))
+                    return;
+
                 pendingReceive ??= webSocket.ReceiveAsync(new ArraySegment<byte>(incomingBuffer), token);
                 var delayTask = Task.Delay(pollDelay, token);
 
@@ -272,6 +408,8 @@ internal static class SessionWebSocketHandler
                         lastSentSequence = Math.Max(lastSentSequence, record.Sequence);
                         continue;
                     }
+                    if (await RevokedAsync().ConfigureAwait(false))
+                        return;
                     var sent = await SendRecordAsync(webSocket, record, isUuid, sessionUuid, token).ConfigureAwait(false);
                     if (!sent)
                         return;
@@ -304,6 +442,28 @@ internal static class SessionWebSocketHandler
                 }
             }
         }
+    }
+
+    private static async Task<DateTimeOffset?> ResolveAuthenticationDeadlineAsync(HttpContext context)
+    {
+        try
+        {
+            var result = await context.AuthenticateAsync().ConfigureAwait(false);
+            if (result.Succeeded && result.Properties?.ExpiresUtc is { } expires)
+                return expires;
+        }
+        catch (InvalidOperationException)
+        {
+            // No default authenticate scheme; fall back to the exp claim.
+        }
+
+        var exp = context.User.FindFirst("exp")?.Value;
+        if (long.TryParse(exp, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            && seconds >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        return null;
     }
 
     private static readonly JsonSerializerOptions CanonicalJsonOptions = CreateCanonicalJsonOptions();
