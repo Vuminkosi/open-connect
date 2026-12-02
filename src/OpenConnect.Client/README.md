@@ -30,6 +30,36 @@ absolute HTTPS base address; `CreateTaskAsync` (`IOpenConnectClient.cs:5`) accep
 `CreateTaskRequest` (`IOpenConnectClient.cs:39`). Server side: `MapOpenConnect` in
 `OpenConnect.Hosting.AspNetCore`.
 
+## OpenConnect Cloud client
+
+`AddOpenConnectCloud` registers `IOpenConnectCloudClient` for the OpenConnect Cloud endpoint
+(separate from the gateway client above). Options on `OpenConnectCloudOptions`:
+
+| Option | Behavior |
+| --- | --- |
+| `Endpoint` | Required absolute HTTPS URI without user info, query or fragment. |
+| `Authentication` | `ApiKey` (default) sends `ApiKey` as a bearer token. `WorkloadCredential` sends a token from `IOpenConnectCloudCredentialProvider`. |
+| `ApiKey` | Required for `ApiKey`; at most 512 characters, no whitespace or control characters. |
+| `RequirePrivacyEgressApproval` | Default `true`. Classification, chat, streaming chat, LiveUI planning and speech synthesis throw `OpenConnectCloudException` (`egress_approval_required`, `egress_approval_denied` or `egress_approval_failed`) before any HTTP request unless the registered `IOpenConnectCloudEgressApproval` approves. Set `false` to opt out explicitly. Health and capabilities calls are not gated. |
+| `AllowInsecureLoopbackHttp` | Permits `http://` only for loopback endpoints. |
+| `RequestTimeout` | Greater than zero, at most 5 minutes. |
+| `Routing` | Reserved and `[Obsolete]`. Values are validated but never applied; the Cloud client always calls the configured endpoint. |
+
+```csharp
+services.AddOpenConnectCloud(o =>
+{
+    o.Endpoint = new Uri("https://cloud.example/");
+    o.Authentication = CloudAuthenticationMode.WorkloadCredential;
+});
+services.AddOpenConnectCloudWorkloadCredential(ct => tokenSource.GetTokenAsync(ct)); // or register IOpenConnectCloudCredentialProvider
+services.AddOpenConnectCloudEgressApproval((request, ct) => policy.AllowAsync(request.Capability, ct)); // or register IOpenConnectCloudEgressApproval
+```
+
+`WorkloadCredential` fails options validation at startup (and the `OpenConnectCloudClient` constructor throws)
+when no credential provider is registered. The provider runs once per request, so cache tokens in the provider.
+Invalid or unavailable tokens raise `credential_invalid` or `credential_unavailable` without echoing the token.
+When constructing the client directly, pass the approval and provider to the four-argument constructor.
+
 ## License
 
 Same terms as the OpenConnect repository.
