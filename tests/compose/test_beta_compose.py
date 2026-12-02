@@ -56,9 +56,7 @@ REQUIRED_DEFAULT_SERVICES = {
     "clamav-database-init",
     "document-volume-init",
     "worker-document",
-    "inference-model-init",
     "liveui-model-init",
-    "transcription-model-init",
     "kokoro-model-init",
     "security-model-init",
     "document-model-init",
@@ -155,7 +153,6 @@ def build_valid_sanitized_env(base_dir: Path) -> dict[str, str]:
     (base_dir / "app-key" / "certificate.pfx").write_bytes(b"fixture")
     (base_dir / "app-key" / "password").write_text("fixture-password", encoding="utf-8")
     (base_dir / "app-key" / "identity-signing-key").write_text("H7s2zP8cQ4vN9mW5bT6yR1kF3xL0jD8e", encoding="utf-8")
-    (base_dir / "app-key" / "reasoning-api-key").write_text("R9m4kP7vN2xQ8tL3bW6zY5cV", encoding="utf-8")
     (base_dir / "cloud-gateway" / "fingerprint-keys.json").write_text(
         "fp-key-2026-11:" + base64.b64encode(bytes(range(32))).decode("ascii") + "\n", encoding="ascii")
     for name in ("kokoro-worker-token", "transcription-worker-token"):
@@ -435,6 +432,702 @@ def build_clean_subprocess_env() -> dict[str, str]:
 
 @unittest.skipUnless(shutil.which("docker"), "Docker Compose is required")
 class BetaComposeTopologyTests(unittest.TestCase):
+    def test_application_gateway_waits_for_cloud_gateway(self) -> None:
+        for filename in ("docker-compose-beta.yml", "docker-compose-beta-prod.yml"):
+            with self.subTest(compose=filename):
+                result = subprocess.run(
+                    ["docker", "compose", "--env-file", str(self._env_file), "-f",
+                     str(ROOT / filename), "config", "--format", "json"],
+                    cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+                )
+                services = json.loads(result.stdout)["services"]
+                self.assertEqual("service_healthy", services["application-gateway"]["depends_on"]["cloud-gateway"]["condition"])
+                self.assertNotIn("application-gateway", services["cloud-gateway"]["depends_on"])
+
+    def test_beta_grant_authority_shares_only_required_identity_files(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        docs, app = services["documentation-site"], services["application-gateway"]
+        self.assertEqual("/run/openconnect-app-identity/identity-signing-key", docs["environment"]["OpenConnect__Cloud__ApplicationGrantKeyFile"])
+        self.assertEqual("/run/openconnect-authority/authority-ca.crt", app["environment"]["OpenConnect__Cloud__AuthorityServerCaPath"])
+        self.assertEqual("https://worker-tls:8447", app["environment"]["OpenConnect__Cloud__GatewayOrigin"])
+        for service, target in ((docs, "/run/openconnect-app-identity/identity-signing-key"),
+                                (app, "/run/openconnect-authority/authority-ca.crt")):
+            mount = next(item for item in service["volumes"] if item["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+
+    def test_production_application_identity_uses_persistent_secret_volume(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_APP_KEY_CERT_DIR", None)
+        env_file = self._tmp_path / "generated-app-identity.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["app-identity-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        legacy = next(m for m in initializer["volumes"] if m["target"] == "/legacy/app")
+        self.assertEqual("bind", legacy["type"])
+        self.assertTrue(legacy["read_only"])
+        self.assertFalse(legacy.get("bind", {}).get("create_host_path", False))
+        application = services["application-gateway"]
+        self.assertEqual("service_completed_successfully", application["depends_on"]["app-identity-init"]["condition"])
+        self.assertEqual("/run/openconnect-app-identity/identity-signing-key",
+                         application["environment"]["OpenConnect__Assistant__Identity__SigningKeyFile"])
+        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-app-identity")["read_only"])
+        self.assertNotIn("OpenConnect__Assistant__Model__ApiKeyFile", application["environment"])
+        self.assertNotIn("OPENCONNECT_META_PROXY_TOKEN_FILE", application["environment"])
+        self.assertEqual({"beta-private"}, set(application["networks"]))
+        self.assertFalse(any(m["target"] in {"/run/openconnect-meta-api", "/run/openconnect-meta-token"} for m in application["volumes"]))
+
+    def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
+        values = dict(self._env_values)
+        for key in ("CLOUD_GATEWAY_SECRETS_DIR", "CLOUD_INFERENCE_WORKER_SECRETS_DIR",
+                    "CLOUD_LIVEUI_WORKER_SECRETS_DIR", "CLOUD_FINGERPRINT_ACTIVE_KEY_ID"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "generated-cloud-secrets.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["cloud-secrets-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("v1", initializer["environment"]["CLOUD_FINGERPRINT_ACTIVE_KEY_ID"])
+        for target in ("/legacy/cloud", "/legacy/inference", "/legacy/liveui"):
+            mount = next(m for m in initializer["volumes"] if m["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        for name in ("cloud-gateway", "worker-inference", "worker-liveui"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["cloud-secrets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-cloud")
+            self.assertEqual("volume", mount["type"])
+            self.assertTrue(mount["read_only"])
+        self.assertEqual("v1", services["cloud-gateway"]["environment"]["CLOUD_FINGERPRINT_ACTIVE_KEY_ID"])
+
+    def test_production_worker_auth_uses_separate_generated_files(self) -> None:
+        values = dict(self._env_values)
+        for key in ("OPENCONNECT_WORKER_TOKEN", "OPENCONNECT_SCAN_TOKEN", "OPENCONNECT_WORKER_SIGNING_KEY"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "generated-worker-secrets.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["worker-secrets-init"]["network_mode"])
+        workers = ("worker-transcription", "worker-realtime-voice", "worker-kokoro", "worker-kokoro-cloud",
+                   "worker-security", "worker-imessaging", "worker-document")
+        for name in workers:
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["worker-secrets-init"]["condition"])
+            self.assertIn("/bootstrap-assets/current/scripts/worker_secrets_exec.py", service["entrypoint"])
+            for key in ("OPENCONNECT_WORKER_TOKEN", "OPENCONNECT_SCAN_TOKEN", "OPENCONNECT_WORKER_SIGNING_KEY"):
+                self.assertNotIn(key, service["environment"], name)
+        security = services["worker-security"]
+        self.assertEqual("/run/openconnect-scan-token/value", security["environment"]["OPENCONNECT_SCAN_TOKEN_FILE"])
+        self.assertFalse(any(m["target"] == "/run/openconnect-worker-token" for m in security["volumes"]))
+        app = services["application-gateway"]
+        for target in ("/run/openconnect-worker-token", "/run/openconnect-scan-token", "/run/openconnect-signing-key"):
+            self.assertTrue(next(m for m in app["volumes"] if m["target"] == target)["read_only"])
+
+    def test_production_minio_root_uses_persistent_file_credentials(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_MINIO_ROOT_USER", None)
+        values.pop("OC_MINIO_ROOT_PASSWORD", None)
+        values.pop("OC_STORAGE_BOOTSTRAP_ACCESS_KEY", None)
+        values.pop("OC_STORAGE_BOOTSTRAP_SECRET_KEY", None)
+        env_file = self._tmp_path / "generated-minio.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["minio-root-credential-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("service_completed_successfully", services["minio"]["depends_on"]["minio-root-credential-init"]["condition"])
+        server = services["minio"]
+        self.assertNotIn("MINIO_ROOT_USER", server["environment"])
+        self.assertNotIn("MINIO_ROOT_PASSWORD", server["environment"])
+        self.assertEqual("/run/openconnect-minio-root/access-key", server["environment"]["MINIO_ROOT_USER_FILE"])
+        self.assertEqual("/run/openconnect-minio-root/secret-key", server["environment"]["MINIO_ROOT_PASSWORD_FILE"])
+        mount = next(m for m in server["volumes"] if m["target"] == "/run/openconnect-minio-root")
+        self.assertTrue(mount["read_only"])
+        for name in ("application-gateway", "worker-document"):
+            self.assertFalse(any(m["target"] == "/run/openconnect-minio-root" for m in services[name].get("volumes", [])))
+        storage = services["storage-init"]
+        self.assertEqual("service_completed_successfully", storage["depends_on"]["minio-app-credential-init"]["condition"])
+        for target in ("/run/openconnect-minio-root", "/run/openconnect-minio-app"):
+            self.assertTrue(next(m for m in storage["volumes"] if m["target"] == target)["read_only"])
+        application = services["application-gateway"]
+        self.assertNotIn("OpenConnect__Storage__Minio__SecretKey", application["environment"])
+        self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-minio-app")["read_only"])
+
+    def test_production_nats_uses_separate_persistent_credentials(self) -> None:
+        values = dict(self._env_values)
+        for key in ("NATS_APP_USER", "NATS_BOOTSTRAP_USER", "NATS_APP_PASSWORD", "NATS_BOOTSTRAP_PASSWORD"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "generated-nats.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        initializer = services["nats-credential-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        self.assertEqual("service_completed_successfully", services["nats"]["depends_on"]["nats-credential-init"]["condition"])
+        for name, target in (("nats", "/run/openconnect-nats-app"), ("nats", "/run/openconnect-nats-admin"),
+                             ("broker-init", "/run/openconnect-nats-admin"), ("application-gateway", "/run/openconnect-nats-app"),
+                             ("outbox-dispatcher", "/run/openconnect-nats-app"), ("worker-imessaging", "/run/openconnect-nats-app")):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == target)
+            self.assertTrue(mount["read_only"], name)
+            self.assertNotIn("NATS_APP_PASSWORD", service["environment"], name)
+            self.assertNotIn("NATS_BOOTSTRAP_PASSWORD", service["environment"], name)
+        for name in ("application-gateway", "outbox-dispatcher", "worker-imessaging"):
+            self.assertFalse(any(m["target"] == "/run/openconnect-nats-admin" for m in services[name]["volumes"]))
+
+    def test_production_database_uses_persistent_file_credentials(self) -> None:
+        values = dict(self._env_values)
+        values.pop("POSTGRES_PASSWORD", None)
+        env_file = self._tmp_path / "generated-postgres.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["postgres-credential-init"]["network_mode"])
+        self.assertEqual("service_completed_successfully", services["postgres"]["depends_on"]["postgres-credential-init"]["condition"])
+        for name in ("postgres", "database-init", "cloud-migrate", "catalog-init", "application-migrate",
+                     "documentation-site", "application-gateway", "outbox-dispatcher"):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-postgres")
+            self.assertTrue(mount["read_only"], name)
+            self.assertIn("10001", service["group_add"], name)
+            self.assertNotIn("POSTGRES_PASSWORD", service["environment"], name)
+            key = "POSTGRES_PASSWORD_FILE" if name in ("postgres", "database-init") else "OPENCONNECT_POSTGRES_PASSWORD_FILE"
+            self.assertEqual("/run/openconnect-postgres/password", service["environment"][key])
+            self.assertNotIn("Password=", " ".join(str(value) for value in service["environment"].values()))
+
+    def test_production_uses_pinned_model_metadata_without_operator_values(self) -> None:
+        values = dict(self._env_values)
+        for key in ("CLOUD_LIVEUI_MODEL_ID", "CLOUD_LIVEUI_MODEL_REVISION", "CLOUD_LIVEUI_MODEL_FILENAME",
+                    "CLOUD_LIVEUI_MODEL_SHA256", "OC_KOKORO_MODEL_REVISION", "OC_KOKORO_MODEL_DIGEST"):
+            values.pop(key, None)
+        env_file = self._tmp_path / "model-defaults.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose-beta-prod.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        liveui = services["worker-liveui"]["environment"]
+        self.assertEqual("bartowski/Qwen_Qwen3-0.6B-GGUF", liveui["MODEL_ID"])
+        self.assertEqual("60b85c0e3d8fe0f6474f406922a26d12aca4550d", liveui["MODEL_REVISION"])
+        self.assertEqual("9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14", liveui["MODEL_SHA256"])
+        catalog = services["catalog-manifest-init"]["environment"]
+        self.assertEqual(liveui["MODEL_ID"], catalog["CLOUD_LIVEUI_MODEL_ID"])
+        self.assertEqual(liveui["MODEL_REVISION"], catalog["CLOUD_LIVEUI_MODEL_REVISION"])
+        self.assertEqual(liveui["MODEL_SHA256"], catalog["CLOUD_LIVEUI_MODEL_SHA256"])
+        self.assertEqual("f3ff3571791e39611d31c381e3a41a3af07b4987", catalog["OC_KOKORO_MODEL_REVISION"])
+        self.assertEqual("sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4",
+                         catalog["OC_KOKORO_MODEL_DIGEST"])
+
+    def test_disabled_security_models_need_no_host_asset_mount(self) -> None:
+        for filename in ("docker-compose-beta.yml", "docker-compose-beta-prod.yml"):
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", str(self._env_file), "-f", str(ROOT / filename), "config", "--format", "json"],
+                cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+            )
+            services = json.loads(result.stdout)["services"]
+            for name in ("security-model-init", "worker-security"):
+                self.assertFalse(any(mount["target"] == "/input/security" for mount in services[name].get("volumes", [])))
+
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", str(self._env_file), "-f", str(ROOT / filename), "-f",
+                 str(ROOT / "docker-compose-beta-operator-import.yml"), "config", "--format", "json"],
+                cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+            )
+            services = json.loads(result.stdout)["services"]
+            for name in ("security-model-init", "worker-security"):
+                mount = next(m for m in services[name]["volumes"] if m["target"] == "/input/security")
+                self.assertEqual("bind", mount["type"])
+                self.assertTrue(mount["read_only"])
+                self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+
+    def test_production_meta_defaults_use_release_verified_contract(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        path = "/bootstrap-assets/current/infra/meta-provider-contract.json"
+        for name in ("catalog-init", "cloud-gateway", "worker-inference"):
+            service = services[name]
+            self.assertEqual(path, service["environment"]["OPENCONNECT_META_RELEASE_CONTRACT_FILE"])
+            self.assertIn("/app/bootstrap/meta_defaults.py", service["entrypoint"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"])
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+        self.assertEqual(path, services["cloud-gateway"]["environment"]["CLOUD_INFERENCE_META_CONTRACT_FILE"])
+        self.assertEqual(path, services["worker-inference"]["environment"]["OPENCONNECT_CLOUD_META_CONTRACT_FILE"])
+
+    def test_release_renderer_produces_valid_digest_pinned_compose(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("render_release_bundle", ROOT / "scripts/beta/render_release_bundle.py")
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+        source = (ROOT / "docker-compose-beta-prod.yml").read_text(encoding="utf-8")
+        names = {match.group(2) for match in renderer.IMAGE.finditer(source)}
+        revision = "a" * 40
+        records = [{"name": name, "digest": "sha256:" + hashlib.sha256(name.encode()).hexdigest(),
+                    "revision": revision, "version": "1.2.9"} for name in names]
+        rendered, metadata = renderer.render(source, records, revision)
+        compose_file = self._tmp_path / "pinned-release.yml"
+        compose_file.write_text(rendered, encoding="utf-8")
+        result = subprocess.run(["docker", "compose", "--env-file", str(self._env_file), "-f", str(compose_file),
+                                 "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+                                capture_output=True, text=True, check=True)
+        services = json.loads(result.stdout)["services"]
+        for name, service in services.items():
+            image = service.get("image", "")
+            if "vuminkosimatibe/openconnect-" in image:
+                self.assertRegex(image, r"^docker\.io/vuminkosimatibe/openconnect-[a-z0-9-]+:1\.2\.9@sha256:[0-9a-f]{64}$", name)
+        self.assertEqual(names, set(metadata["images"]))
+        initializer = services["catalog-manifest-init"]
+        self.assertEqual("none", initializer["network_mode"])
+        for variable, image in renderer.CATALOG_DIGESTS.items():
+            key = variable[2:-3]
+            self.assertEqual(metadata["images"][image], initializer["environment"][key])
+        catalog = services["catalog-init"]
+        self.assertEqual("service_completed_successfully", catalog["depends_on"]["catalog-manifest-init"]["condition"])
+        self.assertEqual("/run/openconnect-catalog/catalog.json", catalog["environment"]["OC_BETA_CATALOG_MANIFEST_PATH"])
+        mount = next(m for m in catalog["volumes"] if m["target"] == "/run/openconnect-catalog")
+        self.assertTrue(mount["read_only"])
+
+    def test_production_pki_is_scoped_to_each_service(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        init = services["pki-init"]
+        self.assertEqual("none", init["network_mode"])
+        self.assertEqual("service_completed_successfully", init["depends_on"]["meta-token-init"]["condition"])
+        targets = {mount["target"] for mount in init["volumes"]}
+        self.assertIn("/bootstrap-pki", targets)
+        roles = {"cloud-gateway", "inference", "liveui", "voice", "worker-tls", "worker-server-trust", "docs-worker",
+                 "app-worker", "docs-server", "host-privacy", "app-data-protection", "deployment-bindings"}
+        self.assertTrue({"/exports/" + role for role in roles} <= targets)
+        for name in ("cloud-gateway", "worker-inference", "worker-liveui", "worker-kokoro-cloud",
+                     "worker-tls", "storage-init", "documentation-site", "application-gateway"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["pki-init"]["condition"])
+            self.assertFalse(any(mount["target"] == "/bootstrap-pki" for mount in service.get("volumes", [])))
+            pki_volumes = [mount for mount in service["volumes"] if "pki_" in mount["source"]]
+            self.assertTrue(pki_volumes, name)
+            self.assertTrue(all(mount["read_only"] for mount in pki_volumes), name)
+        cloud = services["cloud-gateway"]["environment"]
+        self.assertNotEqual(cloud["CLOUD_INFERENCE_CERT_FILE"], cloud["CLOUD_LIVEUI_CERT_FILE"])
+        self.assertNotEqual(cloud["CLOUD_INFERENCE_CERT_FILE"], cloud["CLOUD_AUTHORITY_CERT_FILE"])
+        for name in ("worker-inference", "worker-liveui", "worker-kokoro-cloud"):
+            env = services[name]["environment"]
+            self.assertEqual("/run/openconnect-pki/current/authority-ca.crt", env["OPENCONNECT_CLOUD_AUTHORITY_CA_FILE"])
+            self.assertEqual("/run/openconnect-pki/current/authority-client.crt", env["OPENCONNECT_CLOUD_WORKER_CERT_FILE"])
+            self.assertEqual("/run/openconnect-pki/current/authority-client.key", env["OPENCONNECT_CLOUD_WORKER_KEY_FILE"])
+        storage = services["storage-init"]
+        trust = next(mount for mount in storage["volumes"] if mount["target"] == "/run/worker-tls")
+        self.assertTrue(trust["source"].endswith("oc_beta_pki_worker_trust"))
+        self.assertEqual("/run/openconnect-pki-docs/current/settings.json",
+                         services["documentation-site"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+        self.assertEqual("/run/openconnect-pki-app/current/settings.json",
+                         services["application-gateway"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+        for name in ("cloud-gateway", "worker-kokoro-cloud", "catalog-init"):
+            service = services[name]
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-bindings")
+            self.assertTrue(mount["read_only"], name)
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["cloud-gateway"]["environment"]["OPENCONNECT_DEPLOYMENT_BINDINGS_FILE"])
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["worker-kokoro-cloud"]["environment"]["OPENCONNECT_DEPLOYMENT_BINDINGS_FILE"])
+        self.assertEqual("/run/openconnect-bindings/current/settings.json",
+                         services["catalog-init"]["environment"]["OPENCONNECT_GENERATED_CONFIG"])
+
+    def test_production_meta_key_is_delivered_only_to_provider_workers(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        init = services["meta-key-init"]
+        self.assertEqual("none", init["network_mode"])
+        source = next(m for m in init["volumes"] if m["target"] == "/input/api-key")
+        self.assertEqual("bind", source["type"])
+        self.assertTrue(source["read_only"])
+        self.assertFalse(source.get("bind", {}).get("create_host_path", False))
+        for name in ("worker-inference", "worker-transcription"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["meta-key-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/run/openconnect-meta-api")
+            self.assertEqual("volume", mount["type"])
+            self.assertTrue(mount["read_only"])
+        self.assertFalse(any(m["target"] == "/run/openconnect-meta-api"
+                             for m in services["meta-egress"].get("volumes", [])))
+
+    def test_production_waf_is_published_with_rules_and_no_host_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        waf = json.loads(result.stdout)["services"]["waf"]
+        self.assertEqual("vuminkosimatibe/openconnect-waf:latest", waf["image"])
+        self.assertEqual("On", waf["environment"]["MODSEC_RULE_ENGINE"])
+        self.assertFalse(any(mount["type"] == "bind" for mount in waf.get("volumes", [])))
+        dockerfile = (ROOT / "infra/beta/Dockerfile.waf").read_text(encoding="utf-8")
+        self.assertIn("owasp/modsecurity-crs:", dockerfile)
+        self.assertIn("infra/beta/waf-crs-exclusions.conf", dockerfile)
+        self.assertIn("infra/beta/waf.conf", dockerfile)
+        workflow = (ROOT / ".github/workflows/docker_release.yml").read_text(encoding="utf-8")
+        self.assertIn("name: openconnect-waf, context: '.', dockerfile: infra/beta/Dockerfile.waf", workflow)
+
+    def test_production_edge_and_worker_tls_use_packaged_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        for configuration in (self.default_config["services"], services):
+            self.assertEqual("true", str(configuration["documentation-site"]["environment"]["OpenConnect__Assistant__EnableContinuousVoice"]).lower())
+        waf = (ROOT / "infra/beta/waf.conf").read_text(encoding="utf-8")
+        voice_route = waf.split("location ^~ /openconnect/v1/voice/realtime/", 1)[1].split("location @documentation_voice_bridge", 1)[0]
+        bridge_route = waf.split("location @documentation_voice_bridge", 1)[1].split("# Application Gateway", 1)[0]
+        self.assertIn("oc-ticket", voice_route)
+        self.assertIn("proxy_pass http://application-gateway:8098", voice_route)
+        self.assertIn("proxy_pass http://documentation-site:8080", bridge_route)
+        edge, proxy = services["edge"], services["worker-tls"]
+        self.assertEqual("https://worker-tls:8447", services["application-gateway"]["environment"]["OpenConnect__Cloud__GatewayOrigin"])
+        self.assertNotIn("application-gateway", services["cloud-gateway"]["depends_on"])
+        self.assertEqual("/bootstrap-assets/current/infra/edge-production.conf", edge["environment"]["OC_BETA_EDGE_CONFIG"])
+        self.assertIn("/bootstrap-assets/current/scripts/edge-acme-entrypoint.sh", edge["entrypoint"])
+        self.assertIn("/bootstrap-assets/current/infra/worker-tls-production.conf", proxy["command"])
+        standard = (ROOT / "infra/beta/worker-tls.conf").read_text(encoding="utf-8")
+        production = (ROOT / "infra/beta/worker-tls-production.conf").read_text(encoding="utf-8")
+        self.assertEqual(standard, production.replace("/run/worker-tls/current/", "/run/worker-tls/"))
+        self.assertIn("ssl_verify_client on;", production)
+        cloud_listener = production.split("listen 8447 ssl;", 1)[1].split("# MinIO object storage", 1)[0]
+        self.assertIn("ssl_verify_client on;", cloud_listener)
+        self.assertIn("resolver 127.0.0.11", cloud_listener)
+        self.assertIn("location = /cloud/v1/inference/chat", cloud_listener)
+        self.assertIn("limit_except POST { deny all; }", cloud_listener)
+        self.assertIn("location = /cloud/v1/health/ready", cloud_listener)
+        self.assertIn("limit_except GET { deny all; }", cloud_listener)
+        self.assertIn("location / { return 404; }", cloud_listener)
+        for name, service in (("edge", edge), ("worker-tls", proxy)):
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"], name)
+
+    def test_production_broker_initializer_has_accessible_working_directory(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        broker = json.loads(result.stdout)["services"]["broker-init"]
+        self.assertEqual("65532:65532", broker["user"])
+        self.assertTrue(broker["read_only"])
+        self.assertEqual("/tmp", broker["working_dir"])
+        self.assertTrue(any(value.startswith("/tmp:") for value in broker["tmpfs"]))
+
+    def test_production_google_identity_can_reuse_oidc_credentials(self) -> None:
+        values = dict(self._env_values)
+        values["CLOUD_OIDC_GOOGLE_ENABLED"] = "true"
+        values.pop("CLOUD_OIDC_GOOGLE_CLIENT_ID", None)
+        values.pop("CLOUD_OIDC_GOOGLE_CLIENT_SECRET", None)
+        env_file = self._tmp_path / "google-identity.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        identity = json.loads(result.stdout)["services"]["documentation-site"]["environment"]
+        self.assertEqual("true", identity["OpenConnect__Cloud__Identity__Google__Enabled"])
+        self.assertEqual(values["CLOUD_OIDC_CLIENT_ID"], identity["OpenConnect__Cloud__Identity__Google__ClientId"])
+        self.assertEqual(values["CLOUD_OIDC_CLIENT_SECRET"], identity["OpenConnect__Cloud__Identity__Google__ClientSecret"])
+
+    def test_production_meta_relay_has_dedicated_dual_stack_egress(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        config = json.loads(result.stdout)
+        relay = config["services"]["meta-egress"]
+        self.assertEqual({"beta-meta-private", "beta-meta-egress"}, set(relay["networks"]))
+        self.assertTrue(config["networks"]["beta-meta-egress"]["enable_ipv6"])
+        self.assertNotIn("ports", relay)
+        self.assertNotIn("beta-meta-egress", config["services"]["worker-inference"]["networks"])
+
+    def test_production_nats_uses_packaged_configuration(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        nats = json.loads(result.stdout)["services"]["nats"]
+        self.assertEqual("/bootstrap-assets/current/infra/nats.conf", nats["environment"]["NATS_TEMPLATE_PATH"])
+        self.assertIn("/bootstrap-assets/current/infra/nats-entrypoint.sh", nats["entrypoint"])
+        self.assertEqual("service_completed_successfully", nats["depends_on"]["bootstrap-assets-init"]["condition"])
+        mount = next(m for m in nats["volumes"] if m["target"] == "/bootstrap-assets")
+        self.assertTrue(mount["read_only"])
+
+    def test_production_bootstrap_assets_supply_telemetry_and_initializers(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual("none", services["bootstrap-assets-init"]["network_mode"])
+        for name in ("telemetry", "database-init", "broker-init"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mounts = [mount for mount in service["volumes"] if mount["target"] == "/bootstrap-assets"]
+            self.assertEqual(1, len(mounts), name)
+            self.assertTrue(mounts[0]["read_only"])
+        self.assertIn("--config=/bootstrap-assets/current/infra/otel-collector.yaml", services["telemetry"]["command"])
+        for name in ("database-init", "broker-init"):
+            self.assertIn("/bootstrap-assets/current/scripts/bootstrap.sh", services[name]["entrypoint"])
+        storage = services["storage-init"]
+        self.assertEqual(["python", "-m", "openconnect_knowledge.storage_account_init"], storage["entrypoint"])
+        self.assertEqual("worker-tls:9443", storage["environment"]["OC_STORAGE_BOOTSTRAP_ENDPOINT"])
+        self.assertEqual("/run/worker-tls/current/ca.crt", storage["environment"]["OC_STORAGE_BOOTSTRAP_CA_FILE"])
+        self.assertEqual("service_healthy", storage["depends_on"]["worker-tls"]["condition"])
+        self.assertEqual("service_completed_successfully", storage["depends_on"]["minio-app-credential-init"]["condition"])
+        for target in ("/run/worker-tls", "/run/openconnect-minio-root", "/run/openconnect-minio-app"):
+            mount = next(m for m in storage["volumes"] if m["target"] == target)
+            self.assertTrue(mount["read_only"])
+
+    def test_meta_only_compose_does_not_require_local_inference_digest(self) -> None:
+        values = dict(self._env_values)
+        values.pop("CLOUD_INFERENCE_MODEL_DIGEST", None)
+        env_file = self._tmp_path / "meta-only.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("inference-model-init", json.loads(result.stdout)["services"])
+        fallback = subprocess.run(
+            ["docker", "compose", "--profile", "local-fallback", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        command = json.loads(fallback.stdout)["services"]["inference-model-init"]["command"]
+        self.assertEqual("", command[command.index("--digest") + 1])
+
+    def test_production_edge_certificate_mount_cannot_create_missing_host_path(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        edge = services["edge"]
+        mount = next(m for m in edge["volumes"] if m["target"] == "/run/edge-tls")
+        self.assertEqual("volume", mount["type"])
+        self.assertTrue(mount["read_only"])
+        legacy = next(m for m in services["public-cert-init"]["volumes"] if m["target"] == "/legacy")
+        self.assertEqual("bind", legacy["type"])
+        self.assertTrue(legacy["read_only"])
+        self.assertFalse(legacy.get("bind", {}).get("create_host_path", False))
+        self.assertEqual("service_completed_successfully", edge["depends_on"]["public-cert-init"]["condition"])
+        self.assertEqual("service_healthy", services["public-cert-init"]["depends_on"]["acme-http"]["condition"])
+        self.assertEqual("service_completed_successfully", services["public-cert-renew"]["depends_on"]["public-cert-init"]["condition"])
+        standard = (ROOT / "infra/beta/edge.conf").read_text(encoding="utf-8")
+        production = (ROOT / "infra/beta/edge-production.conf").read_text(encoding="utf-8")
+        self.assertEqual(standard, production.replace("/run/edge-tls/current/", "/run/edge-tls/"))
+
+    def test_production_acme_does_not_require_a_host_certificate(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_EDGE_TLS_DIR", None)
+        env_file = self._tmp_path / "automatic-acme.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        legacy = next(m for m in services["public-cert-init"]["volumes"] if m["target"] == "/legacy")
+        self.assertEqual("/dev/null", legacy["source"])
+        self.assertEqual("80", str(services["acme-http"]["ports"][0]["published"]))
+        self.assertEqual("443", str(services["edge"]["ports"][0]["published"]))
+
+    def test_production_firebase_credentials_are_optional_and_do_not_create_host_paths(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_IMESSAGING_SECRETS_DIR", None)
+        env_file = self._tmp_path / "optional-firebase.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        worker = json.loads(result.stdout)["services"]["worker-imessaging"]
+        mount = next(m for m in worker["volumes"] if m["target"] == "/run/imessaging-secrets")
+        self.assertEqual("bind", mount["type"])
+        self.assertEqual("/dev/null", mount["source"])
+        self.assertTrue(mount["read_only"])
+        self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        self.assertEqual("/run/imessaging-secrets/fcm-service-account.json", worker["environment"]["OC_IMESSAGING_FCM_CREDENTIALS_PATH"])
+        configured = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        configured_worker = json.loads(configured.stdout)["services"]["worker-imessaging"]
+        configured_mount = next(m for m in configured_worker["volumes"] if m["target"] == "/run/imessaging-secrets")
+        self.assertTrue(os.path.samefile(self._env_values["OC_BETA_IMESSAGING_SECRETS_DIR"], configured_mount["source"]))
+        self.assertFalse(configured_mount.get("bind", {}).get("create_host_path", False))
+
+    def test_production_private_network_defaults_reserve_waf_and_keep_metering_enabled(self) -> None:
+        import ipaddress
+
+        values = dict(self._env_values)
+        for name in ("OC_BETA_PRIVATE_SUBNET", "OC_BETA_PRIVATE_DYNAMIC_RANGE", "OC_BETA_WAF_PRIVATE_IP", "OC_KOKORO_CLOUD_CONSUMPTION_ENABLED"):
+            values.pop(name, None)
+        env_file = self._tmp_path / "generated-network.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        config = json.loads(result.stdout)
+        ipam = config["networks"]["beta-private"]["ipam"]["config"][0]
+        subnet = ipaddress.ip_network(ipam["subnet"])
+        dynamic = ipaddress.ip_network(ipam["ip_range"])
+        waf = ipaddress.ip_address(config["services"]["waf"]["networks"]["beta-private"]["ipv4_address"])
+        self.assertTrue(dynamic.subnet_of(subnet))
+        self.assertIn(waf, subnet)
+        self.assertNotIn(waf, dynamic)
+        for name in ("documentation-site", "application-gateway"):
+            setting = "OpenConnect__Cloud__Forwarding__TrustedProxyAddress" if name == "documentation-site" else "OpenConnect__Assistant__Forwarding__TrustedProxyAddress"
+            self.assertEqual(str(waf), config["services"][name]["environment"][setting])
+        self.assertEqual("true", config["services"]["worker-kokoro-cloud"]["environment"]["OPENCONNECT_CLOUD_CONSUMPTION_ENABLED"])
+
+    def test_production_outbox_identity_does_not_require_operator_value(self) -> None:
+        values = dict(self._env_values)
+        values.pop("OC_BETA_OUTBOX_SUPERVISOR_TENANT", None)
+        env_file = self._tmp_path / "generated-outbox.env"
+        write_env_file(env_file, values)
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        identity = services["outbox-identity-init"]
+        worker = services["outbox-dispatcher"]
+        self.assertEqual("none", identity["network_mode"])
+        self.assertEqual("", identity["environment"]["OC_BETA_OUTBOX_SUPERVISOR_TENANT"])
+        self.assertEqual("service_completed_successfully", worker["depends_on"]["outbox-identity-init"]["condition"])
+        self.assertEqual("/run/openconnect-outbox/tenant-ulid", worker["environment"]["OPENCONNECT_OUTBOX_TENANT_FILE"])
+        self.assertTrue(next(m for m in worker["volumes"] if m["target"] == "/run/openconnect-outbox")["read_only"])
+
+    def test_production_telemetry_uses_packaged_runtime_health_probe(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        telemetry = json.loads(result.stdout)["services"]["telemetry"]
+        probe = telemetry["healthcheck"]["test"]
+        self.assertEqual(["CMD", "/bootstrap-assets/current/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"], probe)
+        self.assertTrue(next(m for m in telemetry["volumes"] if m["target"] == "/bootstrap-assets")["read_only"])
+        self.assertEqual("service_completed_successfully", telemetry["depends_on"]["bootstrap-assets-init"]["condition"])
+        config = (ROOT / "infra/beta/otel-collector.yaml").read_text(encoding="utf-8")
+        self.assertIn("limit_mib: 128", config)
+        self.assertIn("spike_limit_mib: 32", config)
+
+    def test_production_clamav_uses_packaged_bootstrap_assets(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        for name in ("clamav-database-init", "clamav"):
+            service = services[name]
+            self.assertEqual("service_completed_successfully", service["depends_on"]["bootstrap-assets-init"]["condition"])
+            mount = next(m for m in service["volumes"] if m["target"] == "/bootstrap-assets")
+            self.assertTrue(mount["read_only"])
+        self.assertIn("/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", services["clamav-database-init"]["entrypoint"])
+        self.assertEqual({"beta-clamav-private"}, set(services["clamav-database-init"]["networks"]))
+        self.assertEqual({"beta-clamav-private", "beta-egress"}, set(services["clamav-egress"]["networks"]))
+        self.assertEqual("clamav", services["clamav-egress"]["environment"]["OC_EGRESS_TARGET"])
+        self.assertTrue(all(mount["type"] != "bind" for mount in services["clamav-database-init"]["volumes"]))
+        self.assertEqual("none", services["clamav"]["network_mode"])
+        self.assertEqual("service_healthy", services["clamav-refresh"]["depends_on"]["clamav"]["condition"])
+        refresh = services["clamav-refresh"]
+        self.assertTrue(next(m for m in refresh["volumes"] if m["target"] == "/run/clamav")["read_only"])
+        self.assertIn("/proc/1/comm", refresh["healthcheck"]["test"][1])
+        self.assertIn("clamdscan", refresh["healthcheck"]["test"][1])
+        self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["entrypoint"])
+        self.assertIn("--config-file=/bootstrap-assets/current/document/clamd.conf", services["clamav"]["healthcheck"]["test"])
+
+    def test_production_clamav_offline_override_requires_existing_read_only_files(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "-f", str(ROOT / "docker-compose-beta-offline-clamav.yml"),
+             "config", "--format", "json"], cwd=ROOT, env=build_clean_subprocess_env(),
+            capture_output=True, text=True, check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        importer = services["clamav-database-init"]
+        self.assertEqual("none", importer["network_mode"])
+        self.assertNotIn("clamav-egress", importer["depends_on"])
+        self.assertIn("/bootstrap-assets/current/scripts/provision_clamav.py", importer["entrypoint"])
+        for target in ("/source", "/config/signatures.json"):
+            mount = next(m for m in importer["volumes"] if m["target"] == target)
+            self.assertEqual("bind", mount["type"])
+            self.assertTrue(mount["read_only"])
+            self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+        self.assertNotIn("clamav-refresh", services)
+        self.assertNotIn("clamav-egress", services)
+
     def test_meta_proxy_token_binds_never_create_host_paths(self) -> None:
         for compose in (COMPOSE_FILE,):
             result = subprocess.run(
@@ -565,7 +1258,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual("meta-contract-v1", worker["environment"]["OPENCONNECT_CLOUD_CONTRACT_VERSION"])
         self.assertEqual("meta-model-api", gateway["environment"]["CLOUD_INFERENCE_PROVIDER"])
         self.assertEqual({"beta-private", "beta-meta-private"}, set(worker["networks"]))
-        self.assertEqual({"beta-meta-private", "beta-egress"}, set(services["meta-egress"]["networks"]))
+        self.assertEqual({"beta-meta-private", "beta-meta-egress"}, set(services["meta-egress"]["networks"]))
+        self.assertTrue(config["networks"]["beta-meta-egress"]["enable_ipv6"])
         self.assertNotIn("ports", services["meta-egress"])
         self.assertEqual({"meta-egress"}, set(worker["depends_on"]))
         self.assertTrue(config["networks"]["beta-meta-private"]["internal"])
@@ -594,6 +1288,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
         command = [sh, "scripts/beta/preflight.sh", "--env-file", env_file.as_posix(), "--skip-file-checks"]
         result = subprocess.run(command + ["--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        values["CLOUD_INFERENCE_MODEL_ID"] = "muse-spark-1.3-contributor"
+        write_env_file(env_file, values)
+        contributor = subprocess.run(command + ["--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, contributor.returncode, contributor.stdout + contributor.stderr)
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(0, result.returncode)
         local_values = dict(self._env_values, CLOUD_INFERENCE_MODEL_CONTEXT_TOKENS="1048576")
@@ -631,7 +1329,10 @@ class BetaComposeTopologyTests(unittest.TestCase):
             svc = self.default_config["services"][name]
             self.assertFalse(svc.get("profiles"), f"Required service '{name}' must not be hidden behind profiles")
 
-        # Only beta-acceptance uses the test profile.
+        for name in ("inference-model-init", "transcription-model-init"):
+            self.assertNotIn(name, default_services)
+            self.assertEqual(["local-fallback"], self.all_config["services"][name].get("profiles"))
+
         self.assertNotIn("beta-acceptance", default_services)
         self.assertIn("beta-acceptance", self.all_config["services"])
         self.assertEqual(["test"], self.all_config["services"]["beta-acceptance"].get("profiles"))
@@ -640,12 +1341,22 @@ class BetaComposeTopologyTests(unittest.TestCase):
         service = self.default_config["services"]["application-gateway"]
         env = service["environment"]
         self.assertEqual("/run/openconnect-app-key/identity-signing-key", env["OpenConnect__Assistant__Identity__SigningKeyFile"])
-        self.assertEqual("/run/openconnect-app-key/reasoning-api-key", env["OpenConnect__Assistant__Model__ApiKeyFile"])
+        self.assertNotIn("OpenConnect__Assistant__Model__ApiKeyFile", env)
         self.assertNotIn("OpenConnect__Assistant__Model__ApiKey", env)
         self.assertEqual("/run/openconnect-app-key/certificate.pfx", env["OpenConnect__Assistant__DataProtectionCertificatePath"])
         self.assertEqual("/run/openconnect-app-key/password", env["OpenConnect__Assistant__DataProtectionCertificatePasswordFile"])
         mount = next(v for v in service["volumes"] if v["target"] == "/run/openconnect-app-key")
         self.assertTrue(mount["read_only"])
+
+    def test_beta_dotnet_runtime_images_use_reachable_signed_package_mirror(self) -> None:
+        for directory in ("site/OpenConnect.Docs", "site/OpenConnect.Docs.AssistantHost"):
+            dockerfile = (ROOT / directory / "Dockerfile").read_text(encoding="utf-8")
+            runtime = dockerfile.split("FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@", 1)[1]
+            self.assertIn("https://azure.archive.ubuntu.com/ubuntu/", runtime, directory)
+            self.assertIn("/etc/apt/sources.list.d/ubuntu.sources", runtime, directory)
+            self.assertIn("apt-get update --error-on=any", runtime, directory)
+            self.assertIn("Acquire::Retries=3", runtime, directory)
+            self.assertNotIn("--allow-unauthenticated", runtime, directory)
 
     def test_application_image_includes_persistence_and_assistant_content(self) -> None:
         directory = ROOT / "site/OpenConnect.Docs.AssistantHost"
@@ -1365,7 +2076,9 @@ assert opener.open(base, timeout=5).status == 200
         self.assertEqual(waf_address, app_env["OpenConnect__Assistant__Forwarding__TrustedProxyAddress"])
         self.assertEqual(self._env_values["OC_BETA_PUBLIC_HOST"], app_env["OpenConnect__Assistant__Forwarding__PublicHost"])
         self.assertEqual("true", str(app_env["Workers__MutualTls__Enabled"]).lower())
-        self.assertEqual("true", str(app_env["Workers__Transcription__RealtimeLocalOnly"]).lower())
+        self.assertEqual("false", str(app_env["Workers__Transcription__RealtimeLocalOnly"]).lower())
+        self.assertEqual("strict-local", app_env["OpenConnect__Privacy__Mode"])
+        self.assertEqual("muse-voice-transcribe-1.0", app_env["OpenConnect__ASR_MODEL"])
         self.assertEqual("/run/openconnect-app-worker/client.crt", app_env["Workers__MutualTls__ClientCertificatePath"])
         self.assertEqual("/run/openconnect-app-worker/client.key", app_env["Workers__MutualTls__ClientKeyPath"])
         self.assertEqual("/run/openconnect-app-worker/ca.crt", app_env["Workers__MutualTls__ServerCaPath"])
@@ -1414,7 +2127,8 @@ assert opener.open(base, timeout=5).status == 200
         transcribe_env = self.default_config["services"]["worker-transcription"]["environment"]
         self.assertEqual("https://worker-tls:8443", gateway_env["CLOUD_VOICE_SCREEN_ORIGIN"])
         self.assertEqual("local-model", transcribe_env["TRANSCRIPTION_BACKEND"])
-        self.assertEqual("", transcribe_env["OC_TRANSCRIPTION_FILE_URL"])
+        self.assertEqual("https://api.meta.ai/v1/asr/transcribe", transcribe_env["OC_TRANSCRIPTION_FILE_URL"])
+        self.assertEqual("wss://api.meta.ai/v1/asr/realtime", transcribe_env["OC_TRANSCRIPTION_REALTIME_URL"])
         self.assertEqual(transcribe_env["OC_TRANSCRIPTION_MODEL"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_ID"])
         self.assertEqual(transcribe_env["TRANSCRIPTION_MODEL_REVISION"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_REVISION"])
         self.assertEqual(self._env_values["OC_TRANSCRIPTION_MODEL_FINGERPRINT"], gateway_env["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"])
@@ -1422,7 +2136,15 @@ assert opener.open(base, timeout=5).status == 200
         self.assertEqual(["python", "-m", "app.provision_local"], liveui_init["entrypoint"])
         self.assertFalse(any(mount.get("target") == "/input/liveui.gguf" for mount in liveui_init["volumes"]))
         self.assertIn("beta-init-egress", liveui_init.get("networks") or {})
-        inference_init = self.default_config["services"]["inference-model-init"]
+        self.assertNotIn("inference-model-init", self.default_config["services"])
+        self.assertNotIn("transcription-model-init", self.default_config["services"])
+        fallback_config = subprocess.run(
+            ["docker", "compose", "--profile", "local-fallback", "--env-file", str(self._env_file),
+             "-f", str(COMPOSE_FILE), "config", "--format", "json"], cwd=ROOT,
+            env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        fallback_services = json.loads(fallback_config.stdout)["services"]
+        inference_init = fallback_services["inference-model-init"]
         self.assertEqual(["python", "-m", "openconnect_inference.provision_cloud_model"], inference_init["entrypoint"])
         self.assertTrue(any(mount.get("target") == "/input/inference.gguf" and mount.get("read_only") for mount in inference_init["volumes"]))
         inference_dockerfile = (ROOT / "cloud/inference-worker/Dockerfile").read_text(encoding="utf-8")
@@ -1432,14 +2154,18 @@ assert opener.open(base, timeout=5).status == 200
         security_init = self.default_config["services"]["security-model-init"]
         security_worker = self.default_config["services"]["worker-security"]
         self.assertEqual(["python", "-m", "openconnect_security.provision_local"], security_init["entrypoint"])
-        self.assertTrue(any(mount.get("target") == "/input/security" and mount.get("read_only") for mount in security_init["volumes"]))
-        self.assertTrue(any(mount.get("target") == "/input/security" and mount.get("read_only") for mount in security_worker["volumes"]))
+        for service in (security_init, security_worker):
+            self.assertFalse(any(mount.get("target") == "/input/security" for mount in service["volumes"]))
+            for detector in ("GLINER", "DEBERTA", "QWEN3GUARD", "PADDLEOCR", "YUNET"):
+                self.assertEqual("false", str(service["environment"][f"OC_SECURITY_{detector}_ENABLED"]).lower())
+        self.assertEqual("true", str(security_worker["environment"]["OC_SECURITY_RULES_ENABLED"]).lower())
+        self.assertEqual("true", str(security_worker["environment"]["OC_SECURITY_MALWARE_ENABLED"]).lower())
         self.assertNotIn("beta-init-egress", security_init.get("networks") or {})
         document_init = self.default_config["services"]["document-model-init"]
         self.assertEqual(["python", "-m", "openconnect_document_intelligence.provision_local"], document_init["entrypoint"])
         self.assertFalse(any(mount.get("target") == "/input/assets" for mount in document_init["volumes"]))
         self.assertIn("beta-init-egress", document_init.get("networks") or {})
-        initializer = self.default_config["services"]["transcription-model-init"]
+        initializer = fallback_services["transcription-model-init"]
         self.assertEqual(["python", "-m", "openconnect_transcription.provision_local"], initializer["entrypoint"])
         self.assertIn("--expected-fingerprint", initializer["command"])
         self.assertIn("--expected-model-sha256", initializer["command"])
@@ -1482,6 +2208,18 @@ assert opener.open(base, timeout=5).status == 200
         self.assertIsNotNone(match, f"Unexpected Compose duration: {timeout}")
         seconds = int(match.group(1) or 0) * 60 + int(match.group(2))
         self.assertGreater(seconds, 60)
+
+    def test_application_healthcheck_allows_cloud_readiness_probe(self) -> None:
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", str(self._env_file), "-f",
+             str(ROOT / "docker-compose-beta-prod.yml"), "config", "--format", "json"],
+            cwd=ROOT, env=build_clean_subprocess_env(), capture_output=True, text=True, check=True,
+        )
+        for config in (self.default_config, json.loads(result.stdout)):
+            timeout = config["services"]["application-gateway"]["healthcheck"]["timeout"]
+            match = re.fullmatch(r"(?:(\d+)m)?(\d+)s", timeout)
+            self.assertIsNotNone(match, f"Unexpected Compose duration: {timeout}")
+            self.assertGreater(int(match.group(1) or 0) * 60 + int(match.group(2)), 75)
 
     def test_health_identity_performs_mutual_tls_with_worker_hostname(self) -> None:
         if not shutil.which("openssl"):
@@ -1719,7 +2457,7 @@ assert opener.open(base, timeout=5).status == 200
             f"dotnet:{docs.as_posix()}:--bootstrap-beta-catalog",
         ], events)
 
-    def test_preflight_rejects_invalid_reasoning_key_file_without_printing_it(self) -> None:
+    def test_preflight_accepts_application_identity_without_provider_key(self) -> None:
         sh = shutil.which("sh")
         git = shutil.which("git")
         if not sh and os.name == "nt" and git:
@@ -1729,17 +2467,10 @@ assert opener.open(base, timeout=5).status == 200
         if not sh or "system32" in sh.lower() or not shutil.which("openssl"):
             self.skipTest("A POSIX shell with mounted-file and OpenSSL support is required")
         secret_file = Path(self._env_values["OC_BETA_APP_KEY_CERT_DIR"]) / "reasoning-api-key"
-        original = secret_file.read_text(encoding="utf-8")
-        invalid = "placeholder-reasoning-secret-unique"
-        try:
-            secret_file.write_text(invalid, encoding="utf-8")
-            result = subprocess.run([sh, "scripts/beta/preflight.sh", "--env-file", self._env_file.resolve().as_posix()],
-                                    cwd=ROOT, capture_output=True, text=True)
-            self.assertNotEqual(0, result.returncode)
-            self.assertIn("reasoning API key", result.stderr)
-            self.assertNotIn(invalid, result.stdout + result.stderr)
-        finally:
-            secret_file.write_text(original, encoding="utf-8")
+        self.assertFalse(secret_file.exists())
+        result = subprocess.run([sh, "scripts/beta/preflight.sh", "--env-file", self._env_file.resolve().as_posix()],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_preflight_script_accepts_valid_and_rejects_invalid_without_leaking_secrets(self) -> None:
         sh = shutil.which("sh")

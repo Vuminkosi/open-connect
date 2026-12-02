@@ -14,6 +14,13 @@ using OpenConnect.Privacy.Rules;
 using OpenConnect.Privacy.Worker;
 
 var builder = WebApplication.CreateBuilder(args);
+GeneratedBootstrapConfiguration.Add(builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
+OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "ConnectionStrings:CloudControlPlane");
+OpenConnect.Bootstrap.WorkerSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_SCAN_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_SIGNING_KEY_FILE"));
 
 var validateBetaAll = args.Contains("--validate-beta-all", StringComparer.OrdinalIgnoreCase);
 var validateBetaCatalog = validateBetaAll || args.Contains("--validate-beta-catalog", StringComparer.OrdinalIgnoreCase);
@@ -179,6 +186,11 @@ var cloudDatabaseConnection = builder.Configuration.GetConnectionString("CloudCo
 if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
 {
     builder.Services.AddDbContextFactory<CloudControlPlaneDbContext>(options => options.UseNpgsql(cloudDatabaseConnection));
+    var applicationGrantKeyPath = builder.Configuration["OpenConnect:Cloud:ApplicationGrantKeyFile"];
+    if (!string.IsNullOrWhiteSpace(applicationGrantKeyPath))
+        builder.Services.AddSingleton(services => CloudApplicationGrantIssuer.FromFile(
+            services.GetRequiredService<IDbContextFactory<CloudControlPlaneDbContext>>(),
+            services.GetRequiredService<TimeProvider>(), applicationGrantKeyPath));
     builder.Services.AddPersistentCloudSecurityEvidence<CloudControlPlaneDbContext>();
     builder.Services.AddScoped<ICloudTenantStore, EfCloudTenantStore>();
     builder.Services.AddScoped<ICloudInvitationStore, EfCloudInvitationStore>();
@@ -226,6 +238,9 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
     builder.Services.AddScoped<ICloudLiveUIAccessStore, EfCloudLiveUIAccessStore>();
     builder.Services.AddScoped<ICloudPrivacyEvidenceStore, EfCloudPrivacyEvidenceStore>();
     builder.Services.AddScoped<ICloudHostPrivacyEvidenceStore, CloudHostPrivacyEvidenceStore>();
+    builder.Services.AddScoped<CloudApplicationGrantAuthority>();
+    builder.Services.AddScoped<CloudDelegatedCredentialAuthority>();
+    builder.Services.AddScoped<CloudDelegatedCredentialIssuer>();
     builder.Services.AddScoped<ICloudPrivacyObservationReader, EfCloudPrivacyObservationReader>();
     builder.Services.AddScoped<ICloudPrivacyCaseReader, EfCloudPrivacyCaseReader>();
     builder.Services.AddScoped<ICloudHostPrivacyObservationReader, CloudHostPrivacyObservationReader>();
@@ -408,6 +423,7 @@ if (gatewayTrust is not null)
 if (hostPrivacyTrust is not null)
 {
     app.MapCloudHostPrivacyEvidence(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
+    app.MapCloudApplicationGrantAuthority(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
     app.MapCloudSecurityEvidenceIngestion(hostPrivacyTrust, !string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 }
 app.MapSecurityPlaygroundDemoEndpoints();

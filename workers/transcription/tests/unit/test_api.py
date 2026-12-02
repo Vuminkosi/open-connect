@@ -2,7 +2,11 @@
 
 import base64
 import struct
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,8 +14,23 @@ from fastapi.testclient import TestClient
 from openconnect_transcription import app as app_module
 from openconnect_transcription.app import app
 from openconnect_transcription.config import Settings
+from openconnect_transcription.engine import TranscriptResult
 
 client = TestClient(app)
+
+
+def test_pending_duplicate_returns_conflict_without_starting_execution(monkeypatch) -> None:
+    def pending(*_args):
+        raise app_module.IdempotencyPendingTimeout()
+
+    monkeypatch.setattr(app_module._idempotency, "execute", pending)
+    response = client.post(
+        "/internal/v1/execute",
+        json={**_execute(), "idempotencyKey": str(uuid.uuid4())},
+        headers=_auth(),
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": "idempotency_in_progress"}
 
 REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000"
 
@@ -138,6 +157,113 @@ def test_execute_final_transcript_with_revision() -> None:
     # Deterministic for identical audio.
     again = client.post("/internal/v1/execute", json=_execute(), headers=_auth())
     assert again.json()["transcript"] == body["transcript"]
+
+
+def test_execute_idempotent_replay_ignores_request_id() -> None:
+    key = str(uuid.uuid4())
+    first = {**_execute(), "idempotencyKey": key}
+    replay = {
+        **_execute(),
+        "requestId": str(uuid.uuid4()),
+        "idempotencyKey": key,
+    }
+
+    first_response = client.post("/internal/v1/execute", json=first, headers=_auth())
+    replay_response = client.post("/internal/v1/execute", json=replay, headers=_auth())
+
+    assert first_response.status_code == replay_response.status_code == 200
+    assert first_response.json() == replay_response.json()
+
+
+def test_execute_idempotency_conflict_does_not_return_cached_transcript() -> None:
+    key = str(uuid.uuid4())
+    first = {**_execute(), "idempotencyKey": key}
+    changed = {**_execute(locale="fr"), "requestId": str(uuid.uuid4()), "idempotencyKey": key}
+
+    assert client.post("/internal/v1/execute", json=first, headers=_auth()).status_code == 200
+    response = client.post("/internal/v1/execute", json=changed, headers=_auth())
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "idempotency_conflict"}
+    assert "transcript" not in response.json()
+
+
+def test_real_execute_idempotency_conflict_does_not_return_cached_transcript(monkeypatch) -> None:
+    key = str(uuid.uuid4())
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        replace(
+            app_module.settings,
+            fake_engine=False,
+            backend="remote-endpoint",
+            cloud_url="https://example.test",
+            cloud_api_key="local-test-key",
+            privacy_mode="policy-controlled",
+            model_device="cpu",
+        ),
+    )
+    result = TranscriptResult(
+        transcript="real transcript",
+        revision=1,
+        is_final=True,
+        locale="en",
+        duration_ms=100,
+        segments=[(0, 100, "real transcript")],
+    )
+    monkeypatch.setattr(app_module, "_execute_real_routed", lambda *args: (result, "cloud", False))
+    first = {**_execute(), "idempotencyKey": key}
+    changed = {
+        **_execute(locale="fr"),
+        "requestId": str(uuid.uuid4()),
+        "idempotencyKey": key,
+    }
+
+    first_response = client.post("/internal/v1/execute", json=first, headers=_auth())
+    response = client.post("/internal/v1/execute", json=changed, headers=_auth())
+
+    assert first_response.status_code == 200
+    assert first_response.json()["transcript"] == "real transcript"
+    assert response.status_code == 409
+    assert response.json() == {"detail": "idempotency_conflict"}
+
+
+def test_execute_concurrent_idempotent_duplicates_run_once(monkeypatch) -> None:
+    key = str(uuid.uuid4())
+    body = {**_execute(), "idempotencyKey": key}
+    started = threading.Barrier(2)
+    executing = threading.Event()
+    release = threading.Event()
+    count = 0
+    count_lock = threading.Lock()
+    original = app_module.engine.transcribe
+
+    def slow_transcribe(*args):
+        nonlocal count
+        with count_lock:
+            count += 1
+        executing.set()
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(app_module.engine, "transcribe", slow_transcribe)
+
+    def submit():
+        started.wait(timeout=5)
+        return client.post("/internal/v1/execute", json=body, headers=_auth())
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(submit)
+        second = executor.submit(submit)
+        assert executing.wait(5)
+        time.sleep(0.05)
+        release.set()
+        first_response = first.result(timeout=5)
+        second_response = second.result(timeout=5)
+
+    assert first_response.status_code == second_response.status_code == 200
+    assert first_response.json() == second_response.json()
+    assert count == 1
 
 
 def test_execute_rejects_bad_wav() -> None:

@@ -26,6 +26,22 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _nats_password() -> str | None:
+    path = os.environ.get("OC_IMESSAGING_NATS_PASSWORD_FILE")
+    if path is None:
+        return os.environ.get("OC_IMESSAGING_NATS_PASSWORD") or None
+    if not Path(path).is_absolute():
+        raise ValueError("nats_secret_path_invalid")
+    with open(path, "rb") as stream:
+        secret = stream.read(129)
+    if not 1 <= len(secret) <= 128 or any(
+        not (65 <= value <= 90 or 97 <= value <= 122 or 48 <= value <= 57 or value in b"-._~!@#%+=:")
+        for value in secret
+    ):
+        raise ValueError("nats_secret_invalid")
+    return secret.decode("ascii")
+
+
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -110,7 +126,7 @@ class Settings:
             rotation_keys=rotation_keys,
             nats_url=os.environ.get("OPENCONNECT_NATS_URL", DEFAULT_NATS_URL),
             nats_user=os.environ.get("OC_IMESSAGING_NATS_USER") or None,
-            nats_password=os.environ.get("OC_IMESSAGING_NATS_PASSWORD") or None,
+            nats_password=_nats_password(),
             nats_required=_env_bool("OC_IMESSAGING_NATS_REQUIRED", False),
             push_mode=push_mode,
             relay_enabled=relay_enabled,

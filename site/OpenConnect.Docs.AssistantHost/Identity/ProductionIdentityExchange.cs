@@ -7,6 +7,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
+using OpenConnect.Docs.Cloud;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
 
 namespace OpenConnect.Docs.AssistantHost.Identity;
@@ -23,9 +25,9 @@ internal sealed record ScopedIdentityGrant(
 
 internal interface IIdentityRevocationStore
 {
-    void RevokeToken(string tokenId);
-    void RevokeDevice(string deviceId);
-    bool IsRevoked(string tokenId, string? deviceId);
+    void RevokeToken(Guid tenantId, string applicationId, string tokenId);
+    void RevokeDevice(Guid tenantId, string applicationId, string deviceId);
+    bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId);
 }
 
 // A production implementation must consult a shared, authoritative revocation source.
@@ -35,29 +37,31 @@ internal interface ISharedIdentityRevocationStore : IIdentityRevocationStore;
 // tenant, application, principal, device, session, and route-specific scope binding.
 internal interface IProductionGrantAuthority
 {
+    ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken);
     ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken);
+    ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken);
 }
 
 internal sealed class InMemoryIdentityRevocationStore : IIdentityRevocationStore
 {
-    private readonly ConcurrentDictionary<string, byte> _revokedTokens = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _revokedDevices = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(Guid TenantId, string ApplicationId, string Id), byte> _revokedTokens = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, string ApplicationId, string Id), byte> _revokedDevices = new();
 
-    public void RevokeToken(string tokenId)
+    public void RevokeToken(Guid tenantId, string applicationId, string tokenId)
     {
-        if (!string.IsNullOrWhiteSpace(tokenId))
-            _revokedTokens[tokenId] = 0;
+        if (tenantId != Guid.Empty && !string.IsNullOrWhiteSpace(applicationId) && !string.IsNullOrWhiteSpace(tokenId))
+            _revokedTokens[(tenantId, applicationId, tokenId)] = 0;
     }
 
-    public void RevokeDevice(string deviceId)
+    public void RevokeDevice(Guid tenantId, string applicationId, string deviceId)
     {
-        if (!string.IsNullOrWhiteSpace(deviceId))
-            _revokedDevices[deviceId] = 0;
+        if (tenantId != Guid.Empty && !string.IsNullOrWhiteSpace(applicationId) && !string.IsNullOrWhiteSpace(deviceId))
+            _revokedDevices[(tenantId, applicationId, deviceId)] = 0;
     }
 
-    public bool IsRevoked(string tokenId, string? deviceId) =>
-        _revokedTokens.ContainsKey(tokenId) ||
-        (!string.IsNullOrWhiteSpace(deviceId) && _revokedDevices.ContainsKey(deviceId));
+    public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) =>
+        _revokedTokens.ContainsKey((tenantId, applicationId, tokenId)) ||
+        (!string.IsNullOrWhiteSpace(deviceId) && _revokedDevices.ContainsKey((tenantId, applicationId, deviceId)));
 }
 
 /// <summary>
@@ -101,7 +105,7 @@ internal sealed class ProductionIdentityExchange
             throw new ArgumentException("Scope is required.", nameof(scope));
 
         var hostTenantId = CloudTenantIdentity.ToHostTenantId(cloudTenantId);
-        var payload = new WireGrant(
+        var payload = new ApplicationGrantWire(
             tokenId ?? Ulid.NewUlid().ToString(),
             cloudTenantId.ToString("D"),
             hostTenantId.Value.ToString(),
@@ -111,10 +115,7 @@ internal sealed class ProductionIdentityExchange
             scope.Trim(),
             expiresAtUtc.ToUnixTimeSeconds());
 
-        var payloadBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
-        var payloadB64 = Base64UrlEncode(payloadBytes);
-        var sigBytes = ComputeSignature(payloadB64);
-        return $"{payloadB64}.{Base64UrlEncode(sigBytes)}";
+        return ApplicationGrantToken.Sign(_signingKey, payload);
     }
 
     internal bool UsesRevocationStore(IIdentityRevocationStore store) => ReferenceEquals(_revocations, store);
@@ -141,10 +142,10 @@ internal sealed class ProductionIdentityExchange
         if (!TryBase64UrlDecode(payloadB64, out var payloadBytes))
             return false;
 
-        WireGrant? wire;
+        ApplicationGrantWire? wire;
         try
         {
-            wire = JsonSerializer.Deserialize<WireGrant>(payloadBytes);
+            wire = JsonSerializer.Deserialize<ApplicationGrantWire>(payloadBytes);
         }
         catch (JsonException)
         {
@@ -173,7 +174,7 @@ internal sealed class ProductionIdentityExchange
         if (expiresAt <= _timeProvider.GetUtcNow())
             return false;
 
-        if (_revocations.IsRevoked(wire.Tid, wire.DeviceId))
+        if (_revocations.IsRevoked(cloudTenantId, wire.ApplicationId, wire.Tid, wire.DeviceId))
             return false;
 
         grant = new ScopedIdentityGrant(
@@ -207,9 +208,6 @@ internal sealed class ProductionIdentityExchange
     private byte[] ComputeSignature(string payloadB64) =>
         HMACSHA256.HashData(_signingKey, Encoding.ASCII.GetBytes(payloadB64));
 
-    private static string Base64UrlEncode(byte[] data) =>
-        Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
     private static bool TryBase64UrlDecode(string input, out byte[] bytes)
     {
         bytes = [];
@@ -229,15 +227,6 @@ internal sealed class ProductionIdentityExchange
         }
     }
 
-    private sealed record WireGrant(
-        string Tid,
-        string CloudTenantId,
-        string HostTenantId,
-        string ApplicationId,
-        string PrincipalId,
-        string? DeviceId,
-        string Scope,
-        long Exp);
 }
 
 internal sealed class ProductionAuthenticationHandler(
@@ -267,8 +256,14 @@ internal sealed class ProductionAuthenticationHandler(
             return AuthenticateResult.Fail("Identity authority is unavailable.");
         }
 
-        var revocationAuthority = Context.RequestServices.GetService<IIdentityRevocationStore>();
-        var authority = Context.RequestServices.GetService<IProductionGrantAuthority>();
+        IIdentityRevocationStore? revocationAuthority;
+        IProductionGrantAuthority? authority;
+        try
+        {
+            revocationAuthority = Context.RequestServices.GetService<IIdentityRevocationStore>();
+            authority = Context.RequestServices.GetService<IProductionGrantAuthority>();
+        }
+        catch (Exception) { return AuthenticateResult.Fail("Identity authority is unavailable."); }
         if (revocationAuthority is not ISharedIdentityRevocationStore ||
             !exchange.UsesRevocationStore(revocationAuthority) || authority is null)
             return AuthenticateResult.Fail("Identity authority is unavailable.");
@@ -276,6 +271,10 @@ internal sealed class ProductionAuthenticationHandler(
         {
             if (!await authority.IsAuthorizedAsync(grant, Context, Context.RequestAborted).ConfigureAwait(false))
                 return AuthenticateResult.Fail("Credential is not authorized.");
+            // Authorization can involve I/O. Do not accept a credential that expired or
+            // was revoked while the authority was evaluating the request.
+            if (!exchange.TryValidate(token, out var currentGrant) || currentGrant != grant)
+                return AuthenticateResult.Fail("Invalid, expired, or revoked credential.");
         }
         catch (OperationCanceledException) when (Context.RequestAborted.IsCancellationRequested) { throw; }
         catch (Exception) { return AuthenticateResult.Fail("Identity authority is unavailable."); }

@@ -6,17 +6,15 @@ import asyncio
 import hmac
 import json
 import logging
-import os
 import threading
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from openconnect_kokoro.cloud_execution import configured_client, execute_cloud
+from openconnect_kokoro.cloud_execution import configured_client, deployment_from_environment, execute_cloud
 from openconnect_kokoro.config import Settings
 from openconnect_kokoro.engine import (
     IdempotencyConflict,
@@ -128,7 +126,7 @@ async def _deny_websocket(
 @app.get("/internal/cloud/v1/voice-synthesis/ready", dependencies=[Depends(authenticate)])
 def cloud_ready() -> dict[str, str]:
     try:
-        deployment = UUID(os.environ.get("OPENCONNECT_CLOUD_DEPLOYMENT_ID", ""))
+        deployment = deployment_from_environment()
         cloud_client = configured_client()
         if deployment.int == 0 or cloud_client is None or cloud_client.ready_deployment() != str(deployment):
             raise ValueError("cloud execution unavailable")

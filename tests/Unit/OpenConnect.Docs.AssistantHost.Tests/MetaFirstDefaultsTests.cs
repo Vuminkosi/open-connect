@@ -19,26 +19,10 @@ public sealed class MetaFirstDefaultsTests
     [Fact]
     public void ResolveReasoningModelConfig_DefaultsToMetaMuseSparkContributorAndHttpsEndpoint()
     {
-        var keyFile = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(keyFile, "meta-secret-key-9876543210\n");
-            var config = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["OpenConnect:Assistant:Model:ApiKeyFile"] = keyFile
-                })
-                .Build();
-
-            var resolved = ProductionHostRegistration.ResolveReasoningModelConfig(config);
-            Assert.Equal("muse-spark-1.3-contributor", resolved.ModelId);
-            Assert.Equal(new Uri("https://api.meta.ai/v1"), resolved.Endpoint);
-            Assert.Equal("meta-secret-key-9876543210", resolved.ApiKey);
-        }
-        finally
-        {
-            File.Delete(keyFile);
-        }
+        var config = new ConfigurationBuilder().Build();
+        var resolved = ProductionHostRegistration.ResolveReasoningModelConfig(config);
+        Assert.Equal("muse-spark-1.3-contributor", resolved.ModelId);
+        Assert.Equal(new Uri("https://api.meta.ai/v1"), resolved.Endpoint);
     }
 
     [Fact]
@@ -56,7 +40,6 @@ public sealed class MetaFirstDefaultsTests
         var resolved = ProductionHostRegistration.ResolveReasoningModelConfig(config);
         Assert.Equal("muse-spark-1.3-contributor", resolved.ModelId);
         Assert.Equal(new Uri("https://api.meta.ai/v1"), resolved.Endpoint);
-        Assert.Equal("meta-alias-key-1234567890", resolved.ApiKey);
     }
 
     [Fact]

@@ -29,6 +29,7 @@ public sealed class EfCloudExecutionConsumptionStore(IDbContextFactory<CloudCont
         var application = await db.Applications.FromSqlInterpolated($"SELECT * FROM cloud.applications WHERE \"Id\" = {claim.ApplicationId} AND \"TenantId\" = {claim.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (application is null || application.Environment != credential.Environment) return "unavailable";
+        if (!await EfCloudDelegatedGrantLock.IsAllowedAsync(db, credential, capabilityId, timeProvider, cancellationToken)) return "unavailable";
         var capabilities = await EfCloudClaimCapabilitySnapshot.LockAsync(db, claim.TenantId, claim.ApplicationId, cancellationToken);
         var policy = await db.RegionPolicies.FromSqlInterpolated($"SELECT * FROM cloud.region_policies WHERE \"TenantId\" = {claim.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);

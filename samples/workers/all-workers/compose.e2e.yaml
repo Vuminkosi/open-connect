@@ -89,8 +89,8 @@ services:
 
   transcription:
     build:
-      context: ../../../workers/transcription
-      dockerfile: Dockerfile
+      context: ../../..
+      dockerfile: workers/transcription/Dockerfile
     image: vuminkosimatibe/openconnect-worker-transcription:${OC_IMAGE_TAG:-e2e-local}
     profiles: ["transcription", "all", "model-workers"]
     ports:

@@ -28,6 +28,23 @@ using OpenConnect.LiveUI.Inference;
 using OpenConnect.Persistence.EFCore.Context;
 
 var builder = WebApplication.CreateBuilder(args);
+OpenConnect.Docs.Cloud.GeneratedBootstrapConfiguration.Add(
+    builder.Configuration, Environment.GetEnvironmentVariable("OPENCONNECT_GENERATED_CONFIG"));
+OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "ConnectionStrings:Default");
+OpenConnect.Bootstrap.NatsSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_NATS_PASSWORD_FILE"), "Nats:Url",
+    builder.Configuration["OPENCONNECT_NATS_USER"] ?? "openconnect_app");
+OpenConnect.Bootstrap.MinioSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_ACCESS_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_MINIO_SECRET_FILE"));
+OpenConnect.Bootstrap.MinioSecretConfiguration.AddMessaging(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_MESSAGING_MINIO_ACCESS_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_MESSAGING_MINIO_SECRET_FILE"));
+OpenConnect.Bootstrap.WorkerSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_SCAN_TOKEN_FILE"),
+    Environment.GetEnvironmentVariable("OPENCONNECT_WORKER_SIGNING_KEY_FILE"));
 
 if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
 {
@@ -83,6 +100,7 @@ if (isDevelopment)
     builder.Services.AddSingleton<INativeAgentSessionStore, LocalNativeSessionStore>();
     builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
     builder.Services.AddSingleton<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
+    builder.Services.AddSingleton<IDocumentationTaskChatProvider, DevelopmentTaskChatProvider>();
     builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(model, new ApiKeyCredential(apiKey),
         new OpenAIClientOptions { Endpoint = modelEndpoint }).AsIChatClient());
     builder.Services.AddOpenConnectLiveUIHostExecution();
@@ -138,9 +156,11 @@ app.MapGet("/health/ready", async (IServiceProvider services, CancellationToken 
 {
     if (isDevelopment)
         return Results.Ok(new { status = "ready", mode = "development" });
-    return await ProductionReadiness.IsReadyAsync(services, cancellationToken)
-        ? Results.Ok(new { status = "ready", mode = "production" })
-        : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    var failure = await ProductionReadiness.GetFailureReasonAsync(services, cancellationToken);
+    if (failure is null)
+        return Results.Ok(new { status = "ready", mode = "production" });
+    app.Logger.LogWarning("Application gateway readiness unavailable: {Reason}", failure);
+    return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
 app.MapGet("/internal/docs/voice/model-ready", async (HttpContext context, DocumentationVoiceReadiness readiness, CancellationToken cancellationToken) =>

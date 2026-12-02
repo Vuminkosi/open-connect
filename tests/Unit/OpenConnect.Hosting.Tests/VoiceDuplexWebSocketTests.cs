@@ -108,7 +108,11 @@ public sealed class VoiceDuplexWebSocketTests
     [Fact]
     public async Task V1SubprotocolRemainsIntactWhenContinuousConversationDisabled()
     {
-        var (tenant, principal, sessions, session) = CreateSession();
+        var cloudId = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloudId);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var sessions = new InMemorySessionStore();
+        var session = sessions.Create(tenant, principal);
         var options = new OpenConnectVoiceOptions { EnableContinuousConversation = false };
         var stt = new MultiTurnFakeSttClient(["legacy v1 turn"]);
         var dispatcher = new FakeDispatcher(sessions);
@@ -132,6 +136,7 @@ public sealed class VoiceDuplexWebSocketTests
         ]);
         var wsFeature = new FakeWebSocketFeature(["openconnect.voice.v2", "openconnect.voice.v1"], socket);
         var httpContext = CreateAuthenticatedContext(services, tenant, principal, wsFeature);
+        AddCloudGrant(httpContext, cloudId);
 
         await VoiceRealtimeWebSocketHandler.HandleAsync(httpContext, session.Id.Value.ToString(), CancellationToken.None);
 
@@ -139,12 +144,18 @@ public sealed class VoiceDuplexWebSocketTests
         var admission = Assert.Single(dispatcher.Admissions);
         Assert.Equal("legacy v1 turn", admission.Request.Message);
         Assert.Equal($"voice:{captureId}:1", admission.Key);
+        Assert.Equal("app-voice", admission.Request.BoundAuthorization!.ApplicationId);
+        Assert.Equal("token-voice", admission.Request.BoundAuthorization.TokenId);
     }
 
     [Fact]
     public async Task MultiTurnPersistentSessionCompletesFiveTurnsWithoutReconnect()
     {
-        var (tenant, principal, sessions, session) = CreateSession();
+        var cloudId = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloudId);
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var sessions = new InMemorySessionStore();
+        var session = sessions.Create(tenant, principal);
         var options = new OpenConnectVoiceOptions
         {
             EnableContinuousConversation = true,
@@ -185,6 +196,7 @@ public sealed class VoiceDuplexWebSocketTests
         // Allow response streaming tasks to flush before closing.
         var socket = new ScriptedDuplexSocket(frames, delayBeforeCloseMs: 250);
         var httpContext = CreateAuthenticatedContext(services, tenant, principal, new FakeWebSocketFeature(["openconnect.voice.v2"], socket));
+        AddCloudGrant(httpContext, cloudId);
 
         await VoiceDuplexSessionHandler.HandleSocketAsync(socket, httpContext, session.Id.Value.ToString(), tenant.Value, principal.Value, CancellationToken.None);
 
@@ -192,6 +204,8 @@ public sealed class VoiceDuplexWebSocketTests
         for (var i = 0; i < 5; i++)
         {
             Assert.Equal($"voice:cap-{i + 1}:1", dispatcher.Admissions[i].Key);
+            Assert.Equal("app-voice", dispatcher.Admissions[i].Request.BoundAuthorization!.ApplicationId);
+            Assert.Equal("token-voice", dispatcher.Admissions[i].Request.BoundAuthorization!.TokenId);
         }
 
         Assert.True(socket.SentText.Count(t => t.Contains("\"type\":\"transcript.partial\"", StringComparison.Ordinal)) >= 5);
@@ -1126,6 +1140,16 @@ public sealed class VoiceDuplexWebSocketTests
             ctx.Request.Headers.SecWebSocketProtocol = string.Join(", ", wsFeature.RequestedProtocols);
         }
         return ctx;
+    }
+
+    private static void AddCloudGrant(HttpContext context, Guid cloudId)
+    {
+        var identity = (ClaimsIdentity)context.User.Identity!;
+        identity.AddClaim(new Claim("cloud_tenant_id", cloudId.ToString("D")));
+        identity.AddClaim(new Claim("application_id", "app-voice"));
+        identity.AddClaim(new Claim("token_id", "token-voice"));
+        identity.AddClaim(new Claim("scope", "voice"));
+        identity.AddClaim(new Claim("exp", DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     private static void AssertValidTtsFrame(byte[] frame)

@@ -19,6 +19,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=dependencies /app/workers/inference/.venv /app/workers/inference/.venv
 COPY --chown=gateway:gateway workers/inference/src/openconnect_inference/__init__.py workers/inference/src/openconnect_inference/cloud_consumption.py workers/inference/src/openconnect_inference/cloud_execution.py workers/inference/src/openconnect_inference/cloud_llama_runtime.py workers/inference/src/openconnect_inference/cloud_quote.py /app/workers/inference/src/openconnect_inference/
 WORKDIR /app/gateway
+COPY scripts/beta/meta_defaults.py /app/bootstrap/meta_defaults.py
 COPY --chown=gateway:gateway cloud/gateway/*.mjs ./
 ENV NODE_ENV=production PORT=8091 PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 USER gateway

@@ -46,12 +46,18 @@ public sealed class ApplicationMigrationPostgresTests
                 await db.GetService<IMigrator>().MigrateAsync("20261128131852_InitialApplication");
                 await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO openconnect.\"Sessions\" (\"SessionId\", \"TenantScope\", \"PrincipalScope\", \"Version\", \"CreatedUtc\", \"UpdatedUtc\") VALUES ({sessionId}, {"tenant"}, {"principal"}, {1L}, {DateTime.UtcNow}, {DateTime.UtcNow})");
                 await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO openconnect.\"Events\" (\"EventId\", \"TenantScope\", \"SessionId\", \"Sequence\", \"EventType\", \"SanitizedPayload\", \"OccurredUtc\") VALUES ({Guid.NewGuid()}, {"tenant"}, {sessionId}, {1L}, {"legacy"}, {"safe"}, {DateTime.UtcNow})");
+                await db.Database.ExecuteSqlRawAsync("""
+                    INSERT INTO openconnect."MessagingConversations" ("TenantId", "ApplicationId", "ConversationId", "SecurityProfile", "State", "MembershipVersion", "CryptoEpoch", "NextSequence", "CreatedAtUtc")
+                    VALUES ('tenant', 'app', 'conversation', 'PrivateE2EE', 'Active', 1, 1, 1, now());
+                    INSERT INTO openconnect."MessagingAttachments" ("TenantId", "ApplicationId", "AttachmentId", "ConversationId", "ObjectKey", "ObjectVersion", "EncryptedSizeBytes", "EncryptedDigestSha256", "State", "CreatedAtUtc", "ExpiresAtUtc")
+                    VALUES ('tenant', 'app', 'attachment', 'conversation', 'object', 'version', 5, 'digest', 'Committed', now(), now() + interval '1 day');
+                    """);
                 await db.Database.MigrateAsync();
             }
             await using (var db = new OpenConnectDbContext(options))
             {
                 await db.Database.MigrateAsync();
-                Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
+                Assert.Equal(7, (await db.Database.GetAppliedMigrationsAsync()).Count());
                 await using var connection = new NpgsqlConnection(databaseBuilder.ConnectionString);
                 await connection.OpenAsync();
                 await using var query = new NpgsqlCommand("SELECT \"TenantScope\" FROM openconnect.\"Sessions\" WHERE \"SessionId\" = @id", connection);
@@ -63,6 +69,20 @@ public sealed class ApplicationMigrationPostgresTests
                 Assert.True(await reader.ReadAsync());
                 Assert.Equal("safe", reader.GetString(0));
                 Assert.True(reader.IsDBNull(1));
+                await reader.DisposeAsync();
+                await using var attachmentQuery = new NpgsqlCommand("SELECT \"ObjectKey\", \"ObjectVersion\", \"ReservationPrincipalId\", \"ReservationDeviceId\" FROM openconnect.\"MessagingAttachments\" WHERE \"AttachmentId\" = 'attachment'", connection);
+                await using var attachment = await attachmentQuery.ExecuteReaderAsync();
+                Assert.True(await attachment.ReadAsync());
+                Assert.Equal("object", attachment.GetString(0));
+                Assert.Equal("version", attachment.GetString(1));
+                Assert.True(attachment.IsDBNull(2));
+                Assert.True(attachment.IsDBNull(3));
+                await attachment.DisposeAsync();
+                await using var sequenceQuery = new NpgsqlCommand("SELECT \"NextEventSequence\" FROM openconnect.\"MessagingConversations\" WHERE \"ConversationId\" = 'conversation'", connection);
+                Assert.Equal(1L, await sequenceQuery.ExecuteScalarAsync());
+                await using var coverageQuery = new NpgsqlCommand("SELECT \"ReplayJournalStartedAtCreation\" FROM openconnect.\"MessagingConversations\" WHERE \"ConversationId\" = 'conversation'", connection);
+                Assert.Equal(false, await coverageQuery.ExecuteScalarAsync());
+                await Assert.ThrowsAsync<NotSupportedException>(() => db.GetService<IMigrator>().MigrateAsync("20261128131852_InitialApplication"));
             }
         }
         finally

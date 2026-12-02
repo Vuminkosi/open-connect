@@ -28,6 +28,13 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     public Task<AdmissionResult> AcceptAsync(TaskRequest request, string key, string fingerprint, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken, HostTaskOrigin origin = HostTaskOrigin.NonInteractive)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.BoundAuthorization is { } authorization)
+        {
+            // Keep idempotency scoped to the accepted application even if two
+            // applications have the same tenant and principal identifiers.
+            fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                $"{fingerprint}\n{authorization.CloudTenantId:D}\n{authorization.ApplicationId.Length}:{authorization.ApplicationId}")));
+        }
         var scopedKey = $"{tenant.Value}:{principal.Value}:{key}";
         lock (_queue.AdmissionGate)
         {
@@ -79,7 +86,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                 var input = new HostTaskExecution(record.Id, tenant, principal, session, request.Message ?? string.Empty, key)
                 {
                     Origin = origin,
-                    ClientConnectionId = request.BoundConnectionId
+                    ClientConnectionId = request.BoundConnectionId,
+                    Authorization = request.BoundAuthorization
                 };
                 work = new ExecutionWork(input, record, new CancellationTokenSource());
                 PersistAcceptedWorkSync(createdSession, record, session, key, admissionCancellation.Token);

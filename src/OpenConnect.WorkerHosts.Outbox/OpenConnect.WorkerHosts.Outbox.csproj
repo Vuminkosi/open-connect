@@ -13,6 +13,10 @@
     <ProjectReference Include="../OpenConnect.Transport.Nats/OpenConnect.Transport.Nats.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Bootstrap/PostgresSecretConfiguration.cs" />
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Bootstrap/NatsSecretConfiguration.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Microsoft.Data.SqlClient" Condition="'$(TargetFramework)' == 'net10.0'" />

@@ -2,7 +2,9 @@ from openconnect_inference import cloud_runtime
 from openconnect_inference.cloud_meta_runtime import MetaRuntime
 from openconnect_inference.provider_failover import FailoverRuntime
 import hashlib
+import importlib.util
 import json
+from pathlib import Path
 
 
 def test_disabled_or_unconfigured_runtime_never_loads_model(monkeypatch):
@@ -13,6 +15,33 @@ def test_disabled_or_unconfigured_runtime_never_loads_model(monkeypatch):
     monkeypatch.setenv("OPENCONNECT_CLOUD_INFERENCE_ENABLED", "true")
     assert cloud_runtime.load_cloud_runtime() is None
     assert calls == []
+
+
+def test_release_meta_contract_loads_without_local_model(monkeypatch, tmp_path):
+    root = Path(__file__).resolve().parents[4]
+    spec = importlib.util.spec_from_file_location("meta_defaults", root / "scripts/beta/meta_defaults.py")
+    defaults = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(defaults)
+    contract = root / "infra/beta/meta-provider-contract.json"
+    key, proxy = tmp_path / "key", tmp_path / "proxy"
+    key.write_text("synthetic-api-key", encoding="ascii")
+    proxy.write_text("x" * 43, encoding="ascii")
+    values = defaults.apply({
+        "OPENCONNECT_CLOUD_INFERENCE_PROVIDER": "meta-model-api",
+        "OPENCONNECT_CLOUD_MODEL_ID": "muse-spark-1.3-contributor",
+        "OPENCONNECT_META_RELEASE_CONTRACT_FILE": str(contract),
+    })
+    values.update(OPENCONNECT_CLOUD_INFERENCE_ENABLED="true", OPENCONNECT_CLOUD_CONTRACT_VERSION="meta-contract-v1",
+                  OC_WORKER_ENGINE="real", OPENCONNECT_FAKE_ENGINE="0", OPENCONNECT_CLOUD_META_ORIGIN="https://api.meta.ai/v1",
+                  OPENCONNECT_CLOUD_META_CONTRACT_FILE=str(contract), OPENCONNECT_CLOUD_META_API_KEY_FILE=str(key),
+                  OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE=str(proxy))
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cloud_runtime, "configured_client", lambda: object())
+    monkeypatch.setattr(cloud_runtime, "load_verified_runtime", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("local model loaded")))
+    runtime = cloud_runtime.load_cloud_runtime()
+    assert isinstance(runtime, MetaRuntime)
+    runtime.close()
 
 
 def test_runtime_requires_approval_and_passes_pinned_configuration(monkeypatch, tmp_path):

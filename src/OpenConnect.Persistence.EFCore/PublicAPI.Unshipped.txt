@@ -349,6 +349,10 @@ OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectKey.get
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectKey.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectVersion.get -> string!
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectVersion.set -> void
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationDeviceId.get -> string?
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationDeviceId.set -> void
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationPrincipalId.get -> string?
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationPrincipalId.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.State.get -> string!
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.State.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.TenantId.get -> string!

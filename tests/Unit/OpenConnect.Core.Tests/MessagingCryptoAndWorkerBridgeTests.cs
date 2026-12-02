@@ -212,6 +212,24 @@ public sealed class MessagingCryptoAndWorkerBridgeTests
     }
 
     [Fact]
+    public async Task WorkerReadinessPropagatesCallerCancellation()
+    {
+        var options = new MessagingWorkerOptions
+        {
+            Enabled = true, WorkerEndpoint = "https://imessaging.internal:8443/",
+            BearerToken = "token", SigningKey = new byte[32]
+        };
+        using var http = new HttpClient(new StubHttpMessageHandler(async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        using var client = new MessagingWorkerClient(http, new Uri(options.WorkerEndpoint), options);
+        using var canceled = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await client.CheckReadinessAsync(canceled.Token));
+    }
+
+    [Fact]
     public async Task A02_WorkerClient_FailsClosedOn503_401_MalformedJson_AndCorrelationMismatch()
     {
         var options = new MessagingWorkerOptions

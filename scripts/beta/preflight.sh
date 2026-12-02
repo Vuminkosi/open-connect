@@ -305,7 +305,10 @@ inference_provider="$(get_var CLOUD_INFERENCE_PROVIDER)"
 inference_provider="${inference_provider:-local-gguf}"
 require_nonempty "CLOUD_INFERENCE_MODEL_REVISION"
 if [ "$inference_provider" = "meta-model-api" ] && [ "$META_OVERLAY" -eq 1 ]; then
-    [ "$(get_var CLOUD_INFERENCE_MODEL_ID)" = "muse-spark-1.3" ] || fail "Meta model ID must be muse-spark-1.3"
+    case "$(get_var CLOUD_INFERENCE_MODEL_ID)" in
+        muse-spark-1.3|muse-spark-1.3-contributor) ;;
+        *) fail "Meta model ID must be an approved Muse Spark 1.3 model" ;;
+    esac
     [ "$(get_var CLOUD_INFERENCE_CONTRACT_VERSION)" = "meta-contract-v1" ] || fail "Meta contract version must be meta-contract-v1"
     for key in OC_BETA_META_CONTRACT_FILE OC_BETA_META_API_KEY_FILE OC_BETA_META_PROXY_TOKEN_FILE; do
         require_nonempty "$key"
@@ -455,7 +458,7 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     elif [ "$inference_provider" = "meta-model-api" ] && [ "$META_OVERLAY" -eq 1 ]; then
         if ! command -v python3 >/dev/null 2>&1; then
             fail "python3 is required to validate Meta provider inputs"
-        elif ! python3 "$(dirname "$0")/validate_meta_inputs.py" "$(get_var OC_BETA_META_CONTRACT_FILE)" "$(get_var OC_BETA_META_API_KEY_FILE)" "$(get_var OC_BETA_META_PROXY_TOKEN_FILE)" "$(get_var CLOUD_INFERENCE_MODEL_REVISION)" "$(get_var CLOUD_INFERENCE_MODEL_DIGEST)"; then
+        elif ! python3 "$(dirname "$0")/validate_meta_inputs.py" "$(get_var OC_BETA_META_CONTRACT_FILE)" "$(get_var OC_BETA_META_API_KEY_FILE)" "$(get_var OC_BETA_META_PROXY_TOKEN_FILE)" "$(get_var CLOUD_INFERENCE_MODEL_REVISION)" "$(get_var CLOUD_INFERENCE_MODEL_DIGEST)" "$(get_var CLOUD_INFERENCE_MODEL_ID)"; then
             fail "Meta provider contract or secret files are invalid"
         fi
     fi
@@ -496,10 +499,13 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
         valid_ipv4="$(printf '%s\n' "$edge_host" | awk -F. 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit; print "yes" }')"
         if [ "$valid_ipv4" = "yes" ]; then
             edge_host_check="-checkip"
+            edge_expected="IP $edge_host does match certificate"
         else
             edge_host_check="-checkhost"
+            edge_expected="Hostname $edge_host does match certificate"
         fi
-        if ! openssl x509 -in "$edge_dir/server.crt" -noout "$edge_host_check" "$edge_host" >/dev/null 2>&1; then
+        edge_host_result="$(openssl x509 -in "$edge_dir/server.crt" -noout "$edge_host_check" "$edge_host" 2>/dev/null || :)"
+        if [ "$edge_host_result" != "$edge_expected" ]; then
             fail "OC_BETA_EDGE_TLS_DIR server certificate does not match OC_BETA_PUBLIC_HOST"
         fi
         for binding in \
@@ -707,17 +713,11 @@ if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
     done
     app_key_dir="$(get_var "OC_BETA_APP_KEY_CERT_DIR")"
     if [ -n "$app_key_dir" ] && [ -d "$app_key_dir" ]; then
-        for name in certificate.pfx password identity-signing-key reasoning-api-key; do
+        for name in certificate.pfx password identity-signing-key; do
             if [ ! -r "$app_key_dir/$name" ] || [ ! -s "$app_key_dir/$name" ]; then
                 fail "OC_BETA_APP_KEY_CERT_DIR must contain readable, non-empty $name"
             fi
         done
-        if [ -r "$app_key_dir/reasoning-api-key" ] && [ -s "$app_key_dir/reasoning-api-key" ]; then
-            reasoning_key="$(cat "$app_key_dir/reasoning-api-key")"
-            if [ "${#reasoning_key}" -lt 12 ] || is_placeholder "$reasoning_key" || printf '%s' "$reasoning_key" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
-                fail "reasoning API key must be non-placeholder, at least 12 characters, and contain no whitespace"
-            fi
-        fi
         if [ -r "$app_key_dir/identity-signing-key" ] && [ -s "$app_key_dir/identity-signing-key" ]; then
             identity_key="$(cat "$app_key_dir/identity-signing-key")"
             identity_key_bytes="$(printf '%s' "$identity_key" | LC_ALL=C wc -c | tr -d ' ')"

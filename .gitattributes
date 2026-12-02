@@ -3,3 +3,4 @@
 
 # C# source uses the same LF policy as .editorconfig on every checkout.
 *.cs text eol=lf
+infra/beta/meta-provider-contract.json text eol=lf

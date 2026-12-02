@@ -332,6 +332,17 @@ public sealed class ComposerSession
         Notify();
     }
 
+    internal void CancelLiveListening()
+    {
+        lock (_gate)
+        {
+            SpeechEpoch++;
+            _livePartialTranscript = string.Empty;
+            MicrophoneState = ComposerMicrophoneState.Off;
+        }
+        Notify();
+    }
+
     /// <summary>
     /// Updates the disposable live STT partial hypothesis for display only.
     /// Never commits a user turn or triggers tools. Rejects stale speech epochs.

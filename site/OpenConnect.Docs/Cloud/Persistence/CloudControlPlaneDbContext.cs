@@ -10,6 +10,8 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
     public DbSet<CloudMembershipRevision> MembershipRevisions => Set<CloudMembershipRevision>();
     public DbSet<CloudInvitation> Invitations => Set<CloudInvitation>();
     public DbSet<CloudApplication> Applications => Set<CloudApplication>();
+    public DbSet<CloudApplicationPrincipal> ApplicationPrincipals => Set<CloudApplicationPrincipal>();
+    public DbSet<CloudApplicationGrant> ApplicationGrants => Set<CloudApplicationGrant>();
     public DbSet<CloudAuditEvent> AuditEvents => Set<CloudAuditEvent>();
     public DbSet<CloudCapabilityDefinition> Capabilities => Set<CloudCapabilityDefinition>();
     public DbSet<CloudCatalogRegionRevision> CatalogRegionRevisions => Set<CloudCatalogRegionRevision>();
@@ -94,6 +96,36 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
             entity.Property(x => x.CreatedAt).IsRequired();
             entity.HasOne<CloudTenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.TenantId, x.Name });
+        });
+
+        modelBuilder.Entity<CloudApplicationPrincipal>(entity =>
+        {
+            entity.ToTable("application_principals");
+            entity.HasKey(x => new { x.TenantId, x.PrincipalId });
+            entity.HasAlternateKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId });
+            entity.Property(x => x.PrincipalId).HasMaxLength(26).IsRequired();
+            entity.Property(x => x.SubjectIssuer).HasMaxLength(2048).IsRequired();
+            entity.Property(x => x.SubjectId).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.SubjectHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.ApplicationId, x.SubjectHash }).IsUnique();
+            entity.HasOne<CloudApplication>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CloudApplicationGrant>(entity =>
+        {
+            entity.ToTable("application_grants");
+            entity.HasKey(x => new { x.TenantId, x.ApplicationId, x.TokenId });
+            entity.Property(x => x.TokenId).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.PrincipalId).HasMaxLength(26).IsRequired();
+            entity.Property(x => x.SubjectIssuer).HasMaxLength(2048).IsRequired();
+            entity.Property(x => x.SubjectId).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.Scope).HasMaxLength(512).IsRequired();
+            entity.Property(x => x.DeviceId).HasMaxLength(256);
+            entity.HasOne<CloudApplication>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CloudApplicationPrincipal>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId })
+                .HasPrincipalKey(x => new { x.TenantId, x.ApplicationId, x.PrincipalId }).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CloudAuditEvent>(entity =>
@@ -274,17 +306,24 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
 
         modelBuilder.Entity<CloudCredential>(entity =>
         {
-            entity.ToTable("credentials");
+            entity.ToTable("credentials", table => table.HasCheckConstraint("CK_credentials_delegation_pair",
+                "(\"DelegatedGrantTokenId\" IS NULL AND \"DelegatedTaskId\" IS NULL) OR (\"DelegatedGrantTokenId\" IS NOT NULL AND \"DelegatedTaskId\" IS NOT NULL)"));
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Environment).HasMaxLength(16).IsRequired();
             entity.Property(x => x.KeyHash).HasColumnType("bytea").IsRequired();
             entity.Property(x => x.Fingerprint).HasMaxLength(16).IsRequired();
             entity.Property(x => x.Scopes).HasColumnType("jsonb").IsRequired();
             entity.Property(x => x.IssuedAt).IsRequired();
+            entity.Property(x => x.DelegatedGrantTokenId).HasMaxLength(256);
+            entity.Property(x => x.DelegatedTaskId).HasMaxLength(26);
             entity.HasOne<CloudApplication>().WithMany()
                 .HasPrincipalKey(x => new { x.TenantId, x.Id })
                 .HasForeignKey(x => new { x.TenantId, x.ApplicationId }).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.TenantId, x.ApplicationId });
+            entity.HasOne<CloudApplicationGrant>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.DelegatedGrantTokenId })
+                .HasPrincipalKey(x => new { x.TenantId, x.ApplicationId, x.TokenId }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.TenantId, x.ApplicationId, x.DelegatedGrantTokenId, x.DelegatedTaskId }).IsUnique();
         });
 
         modelBuilder.ConfigureCloudSecurityEvidence();
@@ -336,6 +375,32 @@ public sealed class CloudApplication
     public required string Name { get; set; }
     public required string Environment { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class CloudApplicationGrant
+{
+    public Guid TenantId { get; set; }
+    public Guid ApplicationId { get; set; }
+    public required string TokenId { get; set; }
+    public required string PrincipalId { get; set; }
+    public required string SubjectIssuer { get; set; }
+    public required string SubjectId { get; set; }
+    public int MembershipRevision { get; set; }
+    public required string Scope { get; set; }
+    public string? DeviceId { get; set; }
+    public long ExpiresAtUnix { get; set; }
+    public long? StrongAuthenticatedAtUnix { get; set; }
+    public bool Revoked { get; set; }
+}
+
+public sealed class CloudApplicationPrincipal
+{
+    public Guid TenantId { get; set; }
+    public Guid ApplicationId { get; set; }
+    public required string PrincipalId { get; set; }
+    public required string SubjectIssuer { get; set; }
+    public required string SubjectId { get; set; }
+    public required string SubjectHash { get; set; }
 }
 
 public sealed class CloudAuditEvent

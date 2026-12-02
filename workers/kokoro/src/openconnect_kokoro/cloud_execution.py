@@ -25,6 +25,32 @@ class CloudEnvelope(BaseModel):
     key: str = Field(min_length=44, max_length=44)
 
 
+def deployment_from_environment() -> UUID:
+    path = os.environ.get("OPENCONNECT_DEPLOYMENT_BINDINGS_FILE")
+    configured = os.environ.get("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "")
+    if path is not None:
+        if not Path(path).is_absolute():
+            raise ValueError("deployment bindings unavailable")
+        try:
+            with open(path, "rb") as stream:
+                raw = stream.read(4097)
+            values = _parse(raw)
+            names = ("CLOUD_INFERENCE_DEPLOYMENT_ID", "CLOUD_LIVEUI_DEPLOYMENT_ID", "CLOUD_VOICE_DEPLOYMENT_ID")
+            if (len(raw) > 4096 or not isinstance(values, dict) or set(values) != set(names) or
+                    any(not isinstance(values[name], str) or str(UUID(values[name])) != values[name] or
+                        UUID(values[name]).int == 0 for name in names) or len({values[name] for name in names}) != 3):
+                raise ValueError
+            if configured and configured != values["CLOUD_VOICE_DEPLOYMENT_ID"]:
+                raise ValueError
+            configured = values["CLOUD_VOICE_DEPLOYMENT_ID"]
+        except (ValueError, OSError, UnicodeError, json.JSONDecodeError, TypeError):
+            raise ValueError("deployment bindings unavailable") from None
+    deployment = UUID(configured)
+    if deployment.int == 0:
+        raise ValueError("deployment bindings unavailable")
+    return deployment
+
+
 @lru_cache(maxsize=1)
 def configured_client() -> CloudConsumptionClient | None:
     enabled = os.environ.get("OPENCONNECT_CLOUD_CONSUMPTION_ENABLED", "false").lower()

@@ -36,6 +36,20 @@ TEST_KEY_V1 = bytes.fromhex("11" * 32)
 TEST_KEY_V2 = bytes.fromhex("22" * 32)
 
 
+def test_nats_password_file_takes_precedence_and_fails_closed(tmp_path, monkeypatch):
+    path = tmp_path / "nats-password"
+    path.write_text("safe@token:123", encoding="ascii")
+    monkeypatch.setenv("OC_IMESSAGING_NATS_PASSWORD", "unused")
+    monkeypatch.setenv("OC_IMESSAGING_NATS_PASSWORD_FILE", str(path))
+    assert Settings.from_environment().nats_password == "safe@token:123"
+    path.write_text('unsafe"value', encoding="ascii")
+    with pytest.raises(ValueError, match="nats_secret_invalid"):
+        Settings.from_environment()
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        Settings.from_environment()
+
+
 def test_nats_environment_and_connection_pass_credentials_without_url_interpolation(monkeypatch) -> None:
     monkeypatch.setenv("OPENCONNECT_NATS_URL", "nats://broker:4222")
     monkeypatch.setenv("OC_IMESSAGING_NATS_USER", "worker")

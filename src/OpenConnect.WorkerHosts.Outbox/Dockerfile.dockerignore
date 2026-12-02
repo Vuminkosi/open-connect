@@ -15,6 +15,11 @@
 !src/OpenConnect.Transport.Nats/**
 !src/OpenConnect.WorkerHosts.Outbox/
 !src/OpenConnect.WorkerHosts.Outbox/**
+!site/
+!site/OpenConnect.Docs/
+!site/OpenConnect.Docs/Cloud/
+!site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs
+!site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs
 **/bin/
 **/obj/
 **/secrets/

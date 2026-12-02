@@ -1,23 +1,22 @@
-using System.ClientModel;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.AI;
-using OpenAI;
-using OpenAI.Chat;
+using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
 using OpenConnect.Core.Configuration;
+using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Protection;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Configuration;
@@ -31,8 +30,7 @@ namespace OpenConnect.Docs.AssistantHost;
 /// <summary>Resolved Meta-first reasoning model configuration for the production host.</summary>
 internal sealed record MetaReasoningModelConfig(
     Uri Endpoint,
-    string ModelId,
-    string ApiKey);
+    string ModelId);
 
 /// <summary>Resolved Meta-first realtime &amp; batch voice pipeline configuration.</summary>
 internal sealed record MetaVoicePipelineConfig(
@@ -72,6 +70,11 @@ internal static class ProductionHostRegistration
             System.Text.Encoding.UTF8.GetByteCount(signingKey) < 32 ||
             (!string.IsNullOrWhiteSpace(workerSigningKey) && string.Equals(signingKey, workerSigningKey, StringComparison.Ordinal)))
             throw new InvalidOperationException("Production application host requires a separate non-placeholder identity signing key of at least 32 bytes.");
+        var replayKeyPath = config["OpenConnect:Messaging:ReplayCursorKeyFile"];
+        var replayKeyRequired = !string.IsNullOrWhiteSpace(replayKeyPath);
+        if (string.IsNullOrWhiteSpace(replayKeyPath) && !string.IsNullOrWhiteSpace(signingKeyPath))
+            replayKeyPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(signingKeyPath))!, "replay-cursor-key");
+        var replayKey = LoadReplayCursorKey(replayKeyPath, replayKeyRequired);
 
         var reasoningConfig = ResolveReasoningModelConfig(config);
         var voicePipelineConfig = ResolveVoicePipelineConfig(config, reasoningConfig.ModelId);
@@ -112,11 +115,64 @@ internal static class ProductionHostRegistration
         });
 
         builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
-        builder.Services.AddSingleton<IIdentityRevocationStore, InMemoryIdentityRevocationStore>();
+        builder.Services.AddSingleton<IIdentityRevocationStore, EfIdentityRevocationStore>();
         builder.Services.AddSingleton(sp => new ProductionIdentityExchange(
             signingKey,
             sp.GetRequiredService<IIdentityRevocationStore>(),
             sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<CloudAuthorityTransport>();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddSingleton(services =>
+        {
+            var hub = new MessagingRealtimeHub(services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MessagingHostingOptions>>());
+            hub.SetDeliveryAvailable(false);
+            return hub;
+        });
+        builder.Services.AddOpenConnectMessagingHosting();
+        builder.Services.AddSingleton<ProductionMessagingNatsBridge>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<ProductionMessagingNatsBridge>());
+        builder.Services.AddScoped<OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer, ProductionDeviceEnrollmentAuthorizer>();
+        builder.Services.AddScoped<IMessagingAuthorizer, ProductionMessagingAuthorizer>();
+        builder.Services.AddScoped<IMessagingRecipientResolver, ProductionMessagingRecipientResolver>();
+        builder.Services.AddScoped<IMessagingCoordinator, ConversationCoordinator>();
+        builder.Services.AddScoped<IMessagingRealtimeCredentialValidator, ProductionMessagingRealtimeCredentialValidator>();
+        builder.Services.AddScoped<IMessagingKeyPackageStore, ProductionMessagingKeyPackageStore>();
+        builder.Services.AddScoped<IMessagingPushRegistrationStore, ProductionMessagingPushRegistrationStore>();
+        builder.Services.AddScoped<IMessagingEventReplayStore, ProductionMessagingHistoryStore>();
+        builder.Services.AddScoped<IMessagingAttachmentReservationStore, ProductionAttachmentReservationStore>();
+        builder.Services.AddSingleton(services => new ProductionAttachmentTransport(config, services.GetRequiredService<SecurityWorkerMtlsTransport>()));
+        builder.Services.AddScoped<IMessagingAttachmentStore>(services =>
+        {
+            var storage = services.GetRequiredService<ProductionAttachmentTransport>();
+            return new ProductionAttachmentStore(services.GetRequiredService<OpenConnectDbContext>(),
+                services.GetRequiredService<IHttpContextAccessor>(), storage.Store, storage.Writer, services.GetRequiredService<TimeProvider>());
+        });
+        builder.Services.AddSingleton<IMessagingWorkerClient>(services => ProductionMessagingWorkerTransport.Create(
+            config, services.GetRequiredService<SecurityWorkerMtlsTransport>(), services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddScoped<IProductionDeviceStateReader, ProductionDeviceStateReader>();
+        builder.Services.AddScoped(services => new CloudDelegatedCredentialClient(
+            services.GetRequiredService<CloudAuthorityTransport>().Client,
+            services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddScoped(services => new CloudProductionGrantAuthority(
+            services.GetRequiredService<CloudAuthorityTransport>().Client,
+            services.GetRequiredService<OpenConnect.Abstractions.Persistence.ISessionStore>(),
+            services.GetRequiredService<TimeProvider>(), services.GetRequiredService<IProductionDeviceStateReader>()));
+        builder.Services.AddScoped<IProductionGrantAuthority>(services => services.GetRequiredService<CloudProductionGrantAuthority>());
+        builder.Services.AddScoped(services => new CloudDeviceGrantClient(
+            services.GetRequiredService<CloudAuthorityTransport>().Client,
+            services.GetRequiredService<ProductionIdentityExchange>(),
+            services.GetRequiredService<CloudProductionGrantAuthority>(),
+            services.GetRequiredService<TimeProvider>()));
+        builder.Services.AddScoped<IMobileTokenIssuer, ProductionMobileTokenIssuer>();
+        builder.Services.AddSingleton<IMessagingCryptoProvider, MessagingCryptoEnvelopeService>();
+        builder.Services.AddScoped<DeviceEnrollmentCoordinator>();
+        builder.Services.AddScoped<IDeviceEnrollmentCoordinator, ProductionAtomicEnrollmentCoordinator>();
+        builder.Services.Configure<MessagingHostingOptions>(options =>
+        {
+            options.UseAuthenticatedApplicationId = true;
+            options.RequireRealtimeCredentialValidation = true;
+            options.CursorSigningKey = replayKey;
+        });
 
         builder.Services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ProductionAuthenticationHandler>(
@@ -182,16 +238,16 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton(voicePipelineConfig);
         builder.Services.AddOpenConnectAgent("documentation-assistant");
         builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 64; options.MaxRetainedTasks = 4096; });
-        builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, DocumentationTaskAuthorizer>();
+        builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, ProductionTaskAuthorizer>();
         builder.Services.AddOpenConnectNativeAgentSessionProtection();
         // Single-replica turn gate; EF Core EfNativeAgentSessionStore handles durable CAS persistence.
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-        builder.Services.AddSingleton<IChatClient>(_ => new ChatClient(
-            reasoningConfig.ModelId,
-            new ApiKeyCredential(reasoningConfig.ApiKey),
-            new OpenAIClientOptions { Endpoint = reasoningConfig.Endpoint }).AsIChatClient());
+        builder.Services.AddSingleton<CloudGatewayTransport>();
+        builder.Services.AddScoped<IDocumentationTaskChatProvider>(services => new CloudTaskChatProvider(
+            () => services.GetRequiredService<CloudDelegatedCredentialClient>(), () => services.GetRequiredService<CloudGatewayTransport>().Client,
+            services.GetRequiredService<MetaReasoningModelConfig>(), services.GetRequiredService<TimeProvider>()));
         builder.Services.AddOpenConnectLiveUIHostExecution();
     }
 
@@ -209,37 +265,17 @@ internal static class ProductionHostRegistration
             config["OpenConnect:ReasoningModel"],
             DefaultReasoningModelId);
 
-        // Server-side secret files take precedence and never fall back to inline config when set.
-        var assistantApiKeyPath = config["OpenConnect:Assistant:Model:ApiKeyFile"];
-        var sharedApiKeyPath = config["OpenConnect:ApiKeyFile"];
-        string? apiKey;
-        if (!string.IsNullOrWhiteSpace(assistantApiKeyPath))
-        {
-            apiKey = File.ReadAllText(assistantApiKeyPath).TrimEnd('\r', '\n');
-        }
-        else if (!string.IsNullOrWhiteSpace(sharedApiKeyPath))
-        {
-            apiKey = File.ReadAllText(sharedApiKeyPath).TrimEnd('\r', '\n');
-        }
-        else
-        {
-            apiKey = FirstNonEmpty(
-                config["OpenConnect:Assistant:Model:ApiKey"],
-                config["OpenConnect:ApiKey"]);
-        }
-
-        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(apiKey) || IsPlaceholder(apiKey) ||
-            apiKey.Any(char.IsWhiteSpace) || apiKey.Any(char.IsControl) ||
+        if (string.IsNullOrWhiteSpace(model) || model.Any(char.IsControl) ||
             !Uri.TryCreate(endpointRaw, UriKind.Absolute, out var modelEndpoint) ||
             modelEndpoint.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(modelEndpoint.UserInfo) ||
             !string.IsNullOrEmpty(modelEndpoint.Query) ||
             !string.IsNullOrEmpty(modelEndpoint.Fragment))
         {
-            throw new InvalidOperationException("Production application host requires an HTTPS tool-capable reasoning model endpoint, model ID, and API key.");
+            throw new InvalidOperationException("Production application host requires an HTTPS reasoning model endpoint and model ID.");
         }
 
-        return new MetaReasoningModelConfig(modelEndpoint, model, apiKey);
+        return new MetaReasoningModelConfig(modelEndpoint, model);
     }
 
     internal static MetaVoicePipelineConfig ResolveVoicePipelineConfig(IConfiguration config, string? reasoningModelId = null)
@@ -334,6 +370,34 @@ internal static class ProductionHostRegistration
         }
 
         return null;
+    }
+
+    internal static byte[]? LoadReplayCursorKey(string? path, bool required)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            if (required) throw new InvalidOperationException("Replay cursor key is unavailable.");
+            return null;
+        }
+        try
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists)
+            {
+                if (required || file.LinkTarget is not null) throw new InvalidOperationException("Replay cursor key is unavailable.");
+                return null;
+            }
+            if (file.LinkTarget is not null || file.Length != 43)
+                throw new InvalidOperationException("Replay cursor key is invalid.");
+            var value = File.ReadAllText(file.FullName, System.Text.Encoding.ASCII);
+            if (value.Length != 43 || value.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '-' and not '_'))
+                throw new InvalidOperationException("Replay cursor key is invalid.");
+            return System.Text.Encoding.ASCII.GetBytes(value);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new InvalidOperationException("Replay cursor key is unavailable.", error);
+        }
     }
 
     private static bool IsPlaceholder(string value)

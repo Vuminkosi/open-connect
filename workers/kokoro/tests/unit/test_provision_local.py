@@ -1,9 +1,19 @@
 import hashlib
 import io
+import sys
 
 import pytest
 
 import openconnect_kokoro.provision_local as importer
+
+
+def test_legacy_placeholder_resolves_only_for_pinned_model(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(importer, "download", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["provision", "--mode", "first-start-if-missing", "--cache", str(tmp_path),
+                                    "--model-id", importer.MODEL_ID, "--model-digest", "REQUIRED_KOKORO_ASSET_SHA256"])
+    importer.main()
+    assert calls == [(tmp_path, importer.MODEL_ID, "sha256:" + importer.MODEL_SHA256)]
 
 
 def test_download_recovers_corrupt_cache_and_reuses_verified_files(tmp_path, monkeypatch):

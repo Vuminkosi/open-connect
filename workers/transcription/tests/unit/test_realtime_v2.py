@@ -144,6 +144,68 @@ def test_cancelled_old_final_is_never_relabelled_to_new_capture_or_epoch() -> No
     asyncio.run(scenario())
 
 
+def test_end_utterance_half_closes_provider_and_new_turn_opens_new_session() -> None:
+    async def scenario() -> None:
+        client = _FakeClientWebSocket([])
+        first, second = _FakeUpstreamSocket(), _FakeUpstreamSocket()
+        second_cm = _FakeUpstreamCM(second)
+        opened = 0
+
+        async def open_next() -> tuple[Any, Any]:
+            nonlocal opened
+            opened += 1
+            return second_cm, second
+
+        task = asyncio.create_task(_bridge_muse_session(client, first, _test_settings(), open_upstream=open_next))
+        await asyncio.sleep(0.02)
+        client.push({"type": "websocket.receive", "text": json.dumps({
+            "type": "startUtterance", "captureId": "cap-first", "speechEpoch": 1})})
+        pcm = b"\x01\x00" * 160
+        client.push({"type": "websocket.receive", "bytes": pcm})
+        end = {"type": "websocket.receive", "text": json.dumps({
+            "type": "endUtterance", "captureId": "cap-first", "speechEpoch": 1})}
+        client.push(end)
+        client.push(end)
+        client.push({"type": "websocket.receive", "bytes": pcm})
+        await asyncio.sleep(0.02)
+        assert first.sent == [pcm, json.dumps({"type": "endStream"})]
+        first.emit({"type": "speechComplete", "transcript": "first turn"})
+        await asyncio.sleep(0.02)
+        client.push({"type": "websocket.receive", "text": json.dumps({
+            "type": "startUtterance", "captureId": "cap-second", "speechEpoch": 2})})
+        client.push({"type": "websocket.receive", "bytes": pcm})
+        await asyncio.sleep(0.02)
+        assert opened == 1
+        assert first.closed
+        assert second.sent == [pcm]
+        second.emit({"type": "speechComplete", "transcript": "second turn"})
+        await asyncio.sleep(0.02)
+        client.push({"type": "websocket.receive", "text": json.dumps({"type": "closeSession"})})
+        await asyncio.wait_for(task, timeout=2.0)
+        finals = [item for item in client.sent_json if item.get("type") == "transcript.final"]
+        assert [(item["captureId"], item["speechEpoch"], item["text"]) for item in finals] == [
+            ("cap-first", 1, "first turn"), ("cap-second", 2, "second turn")]
+
+    asyncio.run(scenario())
+
+
+def test_provider_close_before_final_fails_closed() -> None:
+    async def scenario() -> None:
+        client = _FakeClientWebSocket([])
+        upstream = _FakeUpstreamSocket()
+        task = asyncio.create_task(_bridge_muse_session(client, upstream, _test_settings()))
+        await asyncio.sleep(0.02)
+        client.push({"type": "websocket.receive", "text": json.dumps({
+            "type": "startUtterance", "captureId": "cap-first", "speechEpoch": 1})})
+        await asyncio.sleep(0.02)
+        await upstream.close()
+        await asyncio.wait_for(task, timeout=2.0)
+        assert not any(item.get("type") == "transcript.final" for item in client.sent_json)
+        assert client.closed == (1013, "provider_unavailable")
+
+    asyncio.run(scenario())
+
+
 def test_mismatched_end_utterance_does_not_overwrite_active_generation() -> None:
     """endUtterance with a stale captureId/epoch must not relabel the active generation."""
 
@@ -170,7 +232,7 @@ def test_mismatched_end_utterance_does_not_overwrite_active_generation() -> None
         )
         await asyncio.sleep(0.02)
 
-        assert not any(isinstance(m, str) and "endUtterance" in m for m in upstream1.sent)
+        assert not any(isinstance(m, str) and "endStream" in m for m in upstream1.sent)
 
         upstream1.emit({"type": "speechComplete", "text": "hello world", "isFinal": True})
         await asyncio.sleep(0.02)

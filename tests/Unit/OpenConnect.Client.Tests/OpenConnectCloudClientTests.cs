@@ -365,7 +365,8 @@ public sealed class OpenConnectCloudClientTests
 
         var chat = await client.ChatAsync(new CloudChatRequest(
             "qwen3-4b",
-            new CloudChatInput([new CloudChatMessage("user", "Hi")], MaxTokens: 128, Stream: false)));
+            new CloudChatInput([new CloudChatMessage("user", "Hi")], MaxTokens: 128, Stream: false),
+            RequestId: "11111111-1111-1111-1111-111111111111"));
         Assert.Equal("Hello from cloud", chat.Output);
         Assert.Equal(12, chat.Usage.InputTokens);
 
@@ -437,7 +438,8 @@ public sealed class OpenConnectCloudClientTests
         Assert.DoesNotContain(secretKey, ex.Message, StringComparison.Ordinal);
     }
 
-    private static readonly CloudChatRequest SampleChat = new("qwen3-4b", new CloudChatInput([new CloudChatMessage("user", "secret prompt")]));
+    private static readonly CloudChatRequest SampleChat = new("qwen3-4b", new CloudChatInput([new CloudChatMessage("user", "secret prompt")]),
+        RequestId: "11111111-1111-1111-1111-111111111111");
     private const string ChatOk = """{"schemaVersion":"openconnect.cloud.inference.result/v1","requestId":"11111111-1111-1111-1111-111111111111","modelId":"qwen3-4b","traceId":"33333333333333333333333333333333","output":"ok","usage":{"inputTokens":1,"outputTokens":1}}""";
 
     private static (OpenConnectCloudClient Client, Func<int> Count, Func<HttpRequestMessage?> Last) CreateTracked(

@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
@@ -58,6 +59,63 @@ public sealed class MessagingPersistenceTests
 
     private static EncryptedMessageEnvelope Envelope(string ciphertext = "Y2lwaGVydGV4dA==") =>
         new("mls-1.0", 1, ciphertext, "bm9uY2U=", "dGFn");
+
+    [Fact]
+    public async Task CallEventsAreAudienceRestrictedAndRollbackWithTheirStateChanges()
+    {
+        var (connection, db) = await CreateDbAsync();
+        await using var _ = connection;
+        await using var __ = db;
+        var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
+        var calls = new EfMessagingCallStore<OpenConnectDbContext>(db);
+        var caller = new PrincipalId(Ulid.NewUlid());
+        var recipient = new PrincipalId(Ulid.NewUlid());
+        var outsider = new PrincipalId(Ulid.NewUlid());
+        var conversation = await store.CreateConversationAsync(MakeConversation(TenantA, ConversationSecurityProfile.PrivateE2EE,
+            Human(caller), Human(recipient), Human(outsider)));
+        var now = DateTimeOffset.UtcNow;
+        var call = await calls.CreateCallAsync(new MessagingCallRecord(TenantA, AppId, new CallId(Ulid.NewUlid()),
+            conversation.ConversationId, ParticipantKind.Human, caller, null, [recipient], CallState.Invited,
+            CallMediaSecurityMode.EndpointE2EE, now, now.AddMinutes(1)));
+        var accepted = call with { State = CallState.Accepted, AcceptedPrincipalId = recipient,
+            AcceptedDeviceId = new DeviceId(Ulid.NewUlid()), AdmissionTokenHash = "private-token-hash" };
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            Assert.True(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+            await transaction.RollbackAsync();
+        }
+        Assert.Equal(CallState.Invited, (await calls.GetCallAsync(TenantA, call.CallId))!.State);
+        Assert.True(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+        Assert.False(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
+        var endedParticipants = conversation.Participants.Select(item => item with
+        {
+            Status = ParticipantStatus.Left, LeaveVersion = 2
+        }).ToArray();
+        await store.UpdateConversationAsync(conversation with { Participants = endedParticipants, MembershipVersion = 2 }, 1);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Sequence, Type, AudienceJson, PayloadJson FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await command.ExecuteReaderAsync();
+        var expectedTypes = new[] { MessagingEventTypes.CallInvited, MessagingEventTypes.CallAccepted,
+            MessagingEventTypes.CallEnded, MessagingEventTypes.MembershipChanged };
+        for (var index = 0; index < expectedTypes.Length; index++)
+        {
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(index + 1, reader.GetInt64(0));
+            Assert.Equal(expectedTypes[index], reader.GetString(1));
+            if (index < 3)
+            {
+                var audience = JsonSerializer.Deserialize<string[]>(reader.GetString(2));
+                Assert.Equal(new[] { caller.Value.ToString(), recipient.Value.ToString() }.Order(StringComparer.Ordinal), audience);
+                Assert.DoesNotContain("private-token-hash", reader.GetString(3), StringComparison.Ordinal);
+                Assert.DoesNotContain(outsider.Value.ToString(), reader.GetString(2), StringComparison.Ordinal);
+            }
+            else Assert.True(reader.IsDBNull(2));
+        }
+        Assert.False(await reader.ReadAsync());
+        await reader.DisposeAsync();
+        Assert.Equal(4, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+    }
 
     [Fact]
     public async Task CreateConversation_rejects_agent_only_and_private_e2ee_with_agent()
@@ -225,6 +283,61 @@ public sealed class MessagingPersistenceTests
 
         Assert.Null(await store.GetMessageByClientOperationIdAsync(TenantA, conv.ConversationId, "op-rollback"));
         Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+
+        await store.UpdateConversationAsync(conv with { MembershipVersion = 2 }, 1);
+        await using var journal = conn.CreateCommand();
+        journal.CommandText = "SELECT Sequence, Type, PayloadJson FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await journal.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.Contains("Y3Qx", reader.GetString(2), StringComparison.Ordinal);
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(3, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MembershipChanged, reader.GetString(1));
+        Assert.False(await reader.ReadAsync());
+    }
+
+    [Fact]
+    public async Task CommitMessage_rechecks_sender_membership_and_encryption_epoch_before_writing()
+    {
+        var (connection, db) = await CreateDbAsync();
+        await using var _ = connection;
+        await using var __ = db;
+        var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
+        var removed = new PrincipalId(Ulid.NewUlid());
+        var remaining = new PrincipalId(Ulid.NewUlid());
+        var conversation = await store.CreateConversationAsync(
+            MakeConversation(TenantA, ConversationSecurityProfile.PrivateE2EE, Human(removed), Human(remaining)));
+        var prior = new MessageRecord(TenantA, conversation.ConversationId, new MessageId(Ulid.NewUlid()), 0,
+            ParticipantKind.Human, removed, null, new DeviceId(Ulid.NewUlid()), Envelope(), "prior", "digest", DateTimeOffset.UtcNow);
+        await store.CommitMessageAsync(prior);
+        var updated = conversation with
+        {
+            MembershipVersion = 2,
+            CryptoEpoch = 2,
+            Participants = conversation.Participants.Select(participant => participant.PrincipalId == removed
+                ? participant with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : participant).ToArray()
+        };
+        await store.UpdateConversationAsync(updated, 1);
+        var initialOutboxCount = await db.Set<OutboxEntity>().AsNoTracking().CountAsync();
+        MessageRecord Message(PrincipalId sender, long epoch) => new(TenantA, conversation.ConversationId,
+            new MessageId(Ulid.NewUlid()), 0, ParticipantKind.Human, sender, null, new DeviceId(Ulid.NewUlid()),
+            Envelope() with { CryptoEpoch = epoch }, "operation-" + Ulid.NewUlid(), "digest", DateTimeOffset.UtcNow);
+        var denied = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(Message(removed, 2)).AsTask());
+        Assert.Equal(ErrorCodes.Unauthorized, denied.ErrorCode);
+        var deniedRetry = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(prior).AsTask());
+        Assert.Equal(ErrorCodes.Unauthorized, deniedRetry.ErrorCode);
+        var stale = await Assert.ThrowsAsync<MessagingDomainException>(() => store.CommitMessageAsync(Message(remaining, 1)).AsTask());
+        Assert.Equal(ErrorCodes.CryptoEpochMismatch, stale.ErrorCode);
+        Assert.Single(await db.MessagingMessages.AsNoTracking().ToListAsync());
+        Assert.Equal(initialOutboxCount, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+        var accepted = await store.CommitMessageAsync(Message(remaining, 2));
+        Assert.Equal(2, accepted.Sequence);
+        Assert.Equal(initialOutboxCount + 1, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
     }
 
     [Fact]
@@ -261,6 +374,33 @@ public sealed class MessagingPersistenceTests
 
         var downgradeFailed = await store.UpsertReceiptAsync(new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId, humanId, deviceId, MessageReceiptKind.Failed, 1, now.AddSeconds(6), "late_failure"));
         Assert.Equal(MessageReceiptKind.Read, downgradeFailed.Kind);
+
+        await using var journal = conn.CreateCommand();
+        journal.CommandText = "SELECT Sequence, Type FROM MessagingReplayEvents ORDER BY Sequence";
+        await using var reader = await journal.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageCommitted, reader.GetString(1));
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt64(0));
+        Assert.Equal(MessagingEventTypes.MessageRead, reader.GetString(1));
+        Assert.False(await reader.ReadAsync());
+        await reader.DisposeAsync();
+        Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await store.UpsertReceiptAsync(new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId,
+                humanId, new DeviceId(Ulid.NewUlid()), MessageReceiptKind.Delivered, 1, now));
+            await tx.RollbackAsync();
+        }
+        Assert.Equal(2, await db.Set<OutboxEntity>().AsNoTracking().CountAsync());
+        Assert.Equal(1, await db.MessagingReceipts.AsNoTracking().CountAsync());
+        var denied = await Assert.ThrowsAsync<MessagingDomainException>(() => store.UpsertReceiptAsync(
+            new MessageReceiptRecord(TenantA, conv.ConversationId, msg.MessageId, new PrincipalId(Ulid.NewUlid()),
+                new DeviceId(Ulid.NewUlid()), MessageReceiptKind.Read, 1, now)).AsTask());
+        Assert.Equal("unauthorized", denied.ErrorCode);
+        Assert.Equal(1, await db.MessagingReceipts.AsNoTracking().CountAsync());
     }
 
     [Fact]

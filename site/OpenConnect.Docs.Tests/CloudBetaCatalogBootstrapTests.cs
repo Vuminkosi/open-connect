@@ -159,13 +159,39 @@ public sealed class CloudBetaCatalogBootstrapTests
             await CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None);
         records[0].ImageDigest = "sha256:" + new string('e', 64);
         await using (var db = new CloudControlPlaneDbContext(options))
+            await CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None);
+        await using (var db = new CloudControlPlaneDbContext(options))
+            await CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None);
+        await using (var db = new CloudControlPlaneDbContext(options))
+        {
+            var upgraded = await db.WorkerDeployments.SingleAsync(item => item.Id == records[0].Id);
+            Assert.Equal("sha256:" + new string('e', 64), upgraded.ImageDigest);
+            Assert.Equal(2, upgraded.Revision);
+            Assert.Single(await db.AuditEvents.Where(item => item.ResourceId == records[0].Id.ToString("D") &&
+                item.Action == "deployment.bootstrap.image-update").ToListAsync());
+        }
+        records[0].ImageDigest = "sha256:" + new string('d', 64);
+        await using (var db = new CloudControlPlaneDbContext(options))
+            await CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None);
+        await using (var db = new CloudControlPlaneDbContext(options))
+        {
+            var rolledBack = await db.WorkerDeployments.SingleAsync(item => item.Id == records[0].Id);
+            Assert.Equal("sha256:" + new string('d', 64), rolledBack.ImageDigest);
+            Assert.Equal(3, rolledBack.Revision);
+        }
+        records[0].ImageDigest = "sha256:" + new string('e', 64);
+        await using (var db = new CloudControlPlaneDbContext(options))
+            await CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None);
+        records[0].ModelRevision = "different-model-revision";
+        await using (var db = new CloudControlPlaneDbContext(options))
             await Assert.ThrowsAsync<InvalidOperationException>(() => CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None));
         await using (var db = new CloudControlPlaneDbContext(options))
         {
             var ids = expected.Values.Select(item => item.Id).ToArray();
             var persisted = await db.WorkerDeployments.Where(item => ids.Contains(item.Id)).ToListAsync();
             Assert.Equal(3, persisted.Count);
-            Assert.All(persisted, item => Assert.Equal("sha256:" + new string('d', 64), item.ImageDigest));
+            Assert.Equal("sha256:" + new string('e', 64), persisted.Single(item => item.Id == records[0].Id).ImageDigest);
+            Assert.All(persisted.Where(item => item.Id != records[0].Id), item => Assert.Equal("sha256:" + new string('d', 64), item.ImageDigest));
             if (meta)
             {
                 var inference = Assert.Single(persisted, item => item.CapabilityId == "inference.chat");
@@ -174,8 +200,26 @@ public sealed class CloudBetaCatalogBootstrapTests
                 Assert.Equal(expected["inference.chat"].Digest, inference.ModelDigest);
             }
             var resources = ids.Select(id => id.ToString("D")).ToArray();
-            Assert.Equal(3, await db.AuditEvents.CountAsync(item => item.SubjectIssuer == "urn:openconnect:bootstrap" && resources.Contains(item.ResourceId!)));
+            Assert.Equal(6, await db.AuditEvents.CountAsync(item => item.SubjectIssuer == "urn:openconnect:bootstrap" && resources.Contains(item.ResourceId!)));
         }
+        records[0].ModelRevision = expected[records[0].CapabilityId].Revision;
+        await using (var db = new CloudControlPlaneDbContext(options))
+        {
+            var modified = await db.WorkerDeployments.SingleAsync(item => item.Id == records[0].Id);
+            modified.Revision++;
+            db.AuditEvents.Add(new CloudAuditEvent
+            {
+                Id = Guid.NewGuid(), SubjectIssuer = "operator", SubjectId = "operator", ActorRole = "PlatformOperator",
+                Action = "deployment.write", ResourceId = records[0].Id.ToString("D"), Outcome = "succeeded",
+                TraceId = Guid.NewGuid().ToString("N"), OccurredAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        records[0].ImageDigest = "sha256:" + new string('f', 64);
+        await using (var db = new CloudControlPlaneDbContext(options))
+            await Assert.ThrowsAsync<InvalidOperationException>(() => CloudBetaCatalogBootstrap.ApplyAsync(db, records, CancellationToken.None));
+        await using (var db = new CloudControlPlaneDbContext(options))
+            Assert.Equal("sha256:" + new string('e', 64), (await db.WorkerDeployments.SingleAsync(item => item.Id == records[0].Id)).ImageDigest);
     }
 
     [Fact]

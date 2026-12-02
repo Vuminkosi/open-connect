@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -108,7 +109,7 @@ public sealed class MessagingCursorCodec
 }
 
 /// <summary>In-memory single-use short-lived WebSocket ticket store with atomic consumption and expiry.</summary>
-public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWebSocketTicketService
+public sealed class InMemoryMessagingWebSocketTicketService : IMessagingAuthenticatedWebSocketTicketService
 {
     private readonly ConcurrentDictionary<string, MessagingWebSocketTicket> _tickets = new(StringComparer.Ordinal);
     private readonly IOptions<MessagingHostingOptions> _options;
@@ -135,6 +136,23 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWeb
     public ValueTask<MessagingWebSocketTicket> IssueBoundAsync(
         TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
         string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default)
+        => IssueCoreAsync(tenantId, applicationId, principalId, deviceId, allowedOrigin, credentialExpiresAtUtc, null, cancellationToken);
+
+    /// <inheritdoc />
+    public ValueTask<MessagingWebSocketTicket> IssueAuthenticatedAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal principal, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (principal.Identity?.IsAuthenticated != true)
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Credential is invalid.", 401);
+        return IssueCoreAsync(tenantId, applicationId, principalId, deviceId, allowedOrigin, credentialExpiresAtUtc,
+            new ClaimsPrincipal(principal.Identities.Select(identity => new ClaimsIdentity(identity))), cancellationToken);
+    }
+
+    private ValueTask<MessagingWebSocketTicket> IssueCoreAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal? principal, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var now = _timeProvider.GetUtcNow();
@@ -155,7 +173,7 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingBoundWeb
             principalId,
             deviceId,
             string.IsNullOrWhiteSpace(allowedOrigin) ? null : allowedOrigin.Trim(),
-            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc };
+            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc, AuthorizationPrincipal = principal };
 
         _tickets[token] = ticket;
         return ValueTask.FromResult(ticket);
@@ -199,6 +217,8 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
 {
     private readonly ConcurrentDictionary<Guid, RealtimeConnection> _connections = new();
     private readonly IOptions<MessagingHostingOptions> _options;
+    private readonly object _deliveryLock = new();
+    private bool _deliveryAvailable = true;
 
     public MessagingRealtimeHub(IOptions<MessagingHostingOptions> options)
     {
@@ -211,12 +231,33 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         TenantId tenantId,
         PrincipalId principalId,
         DeviceId? deviceId,
-        CancellationToken connectionToken)
+        CancellationToken connectionToken,
+        string? applicationId = null)
+        => TryRegisterConnection(tenantId, principalId, deviceId, connectionToken, applicationId)
+            ?? throw new InvalidOperationException("Realtime delivery is unavailable.");
+
+    internal RealtimeConnection? TryRegisterConnection(TenantId tenantId, PrincipalId principalId, DeviceId? deviceId,
+        CancellationToken connectionToken, string? applicationId = null)
     {
-        var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
-        var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken);
-        _connections[conn.ConnectionId] = conn;
-        return conn;
+        lock (_deliveryLock)
+        {
+            if (!_deliveryAvailable) return null;
+            var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
+            var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken, applicationId ?? _options.Value.ApplicationId);
+            _connections[conn.ConnectionId] = conn;
+            return conn;
+        }
+    }
+
+    internal void SetDeliveryAvailable(bool available)
+    {
+        lock (_deliveryLock)
+        {
+            _deliveryAvailable = available;
+            if (!available)
+                foreach (var conn in _connections.Values)
+                    conn.RequestClose("delivery_unavailable_replay_required");
+        }
     }
 
     internal void UnregisterConnection(Guid connectionId)
@@ -237,12 +278,26 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         ArgumentNullException.ThrowIfNull(envelope);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (_options.Value.UseAuthenticatedApplicationId)
+            throw new InvalidOperationException("Application-scoped event delivery is required.");
+
+        return PublishToApplicationPrincipalAsync(tenantId, _options.Value.ApplicationId, principalId, envelope, cancellationToken);
+    }
+
+    /// <summary>Publishes an event only to connections bound to the same application and principal.</summary>
+    public ValueTask PublishToApplicationPrincipalAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        MessagingEventEnvelope envelope, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!MessagingIdentityBinding.ValidApplication(applicationId)) throw new ArgumentException("Application identity is invalid.", nameof(applicationId));
+
         if (envelope.TenantId != tenantId)
             throw new MessagingDomainException(ErrorCodes.Unauthorized, "Cross-tenant event delivery is forbidden.", 403);
 
         foreach (var conn in _connections.Values)
         {
-            if (conn.TenantId == tenantId && conn.PrincipalId == principalId)
+            if (conn.TenantId == tenantId && conn.PrincipalId == principalId && conn.ApplicationId == applicationId)
             {
                 if (!conn.TryEnqueue(envelope))
                 {
@@ -287,12 +342,14 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
             PrincipalId principalId,
             DeviceId? deviceId,
             int maxQueueDepth,
-            CancellationToken linkedToken)
+            CancellationToken linkedToken,
+            string applicationId)
         {
             ConnectionId = connectionId;
             TenantId = tenantId;
             PrincipalId = principalId;
             DeviceId = deviceId;
+            ApplicationId = applicationId;
             _channel = Channel.CreateBounded<MessagingEventEnvelope>(new BoundedChannelOptions(maxQueueDepth)
             {
                 SingleReader = true,
@@ -306,6 +363,7 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         public TenantId TenantId { get; }
         public PrincipalId PrincipalId { get; }
         public DeviceId? DeviceId { get; }
+        public string ApplicationId { get; }
         public ChannelReader<MessagingEventEnvelope> Reader => _channel.Reader;
         public CancellationToken Token => _cts.Token;
         public string? CloseReason => Volatile.Read(ref _closeReason);

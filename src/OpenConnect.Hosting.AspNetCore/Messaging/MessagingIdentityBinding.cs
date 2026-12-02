@@ -4,6 +4,18 @@ namespace OpenConnect.Hosting.AspNetCore.Messaging;
 
 internal static class MessagingIdentityBinding
 {
+    internal static bool TryGetApplication(ClaimsPrincipal principal, out string application)
+    {
+        application = string.Empty;
+        if (principal.Identity?.IsAuthenticated != true) return false;
+        var claims = principal.Claims.Where(claim => claim.Type is "application_id" or "app_id" or "azp").ToArray();
+        if (claims.Length == 0 || !ValidApplication(claims[0].Value) || claims.Any(claim => claim.Value != claims[0].Value)) return false;
+        application = claims[0].Value;
+        return true;
+    }
+
+    internal static bool ValidApplication(string? value) => value is { Length: > 0 and <= 128 } &&
+        !string.IsNullOrWhiteSpace(value) && value.All(character => !char.IsControl(character) && !char.IsWhiteSpace(character));
     internal static bool HasApplication(ClaimsPrincipal principal, string expectedApplication)
     {
         if (principal.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(expectedApplication))
