@@ -2791,5 +2791,56 @@ assert opener.open(base, timeout=5).status == 200
             self.assertNotIn(self._env_values["POSTGRES_PASSWORD"], result.stdout + result.stderr)
 
 
+@unittest.skipUnless(shutil.which("sh") and shutil.which("openssl"),
+                     "Beta preflight requires a POSIX shell and OpenSSL")
+class BetaMetaPreflightTests(unittest.TestCase):
+    def test_example_meta_model_passes_full_preflight_with_pinned_contract(self) -> None:
+        fixture = tempfile.TemporaryDirectory(prefix="oc-meta-preflight-test-")
+        self.addCleanup(fixture.cleanup)
+        tmp_path = Path(fixture.name)
+        example = dict(
+            line.split("=", 1)
+            for line in ENV_EXAMPLE_FILE.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#") and "=" in line
+        )
+        values = build_valid_sanitized_env(tmp_path)
+        contract = tmp_path / "meta-contract.json"
+        key = tmp_path / "meta-api-key"
+        token = tmp_path / "meta-proxy-token"
+        contract.write_text(json.dumps({
+            "schemaVersion": "openconnect.cloud.meta-contract/v1",
+            "provider": "meta-model-api",
+            "origin": "https://api.meta.ai/v1",
+            "modelId": "muse-spark-1.3",
+            "modelRevision": "fixture-revision",
+            "contextWindow": 1048576,
+        }), encoding="utf-8")
+        key.write_bytes(b"synthetic-distinct-api-key")
+        token.write_bytes(b"x" * 32)
+        for name in ("CLOUD_INFERENCE_PROVIDER", "CLOUD_INFERENCE_CONTRACT_VERSION", "CLOUD_INFERENCE_MODEL_ID"):
+            values[name] = example[name]
+        values.update(
+            CLOUD_INFERENCE_MODEL_REVISION="fixture-revision",
+            CLOUD_INFERENCE_MODEL_DIGEST="sha256:" + hashlib.sha256(contract.read_bytes()).hexdigest(),
+            OC_BETA_META_CONTRACT_FILE=str(contract),
+            OC_BETA_META_API_KEY_FILE=str(key),
+            OC_BETA_META_PROXY_TOKEN_FILE=str(token),
+        )
+        env_file = tmp_path / "beta.env"
+        write_env_file(env_file, values)
+        command = ["sh", "scripts/beta/preflight.sh", "--env-file", str(env_file)]
+        result = subprocess.run([*command, "--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("CLOUD_INFERENCE_PROVIDER and --meta-overlay", result.stderr)
+
+        token.unlink()
+        result = subprocess.run([*command, "--meta-overlay"], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Meta provider contract or secret files are invalid", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
