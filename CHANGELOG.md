@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `POST /openconnect/v1/messaging/followups` (#165) now requires the caller to be an active human participant of the conversation (otherwise 404, nothing stored) and requires `IMessagingAuthorizer` approval of `MessagingPermission.FollowUp` for the agent id named in the request (otherwise 403). Hosts whose authorizer approved follow-ups without inspecting the target agent should validate it.
+
 - `GET /openconnect/v1/components` (#184) no longer returns raw `AgentDefinition` objects. It returns `{ id, name, version }` for each agent the caller is granted through the `openconnect_agent` claim (one value per agent id, or `*` for all). Callers without the claim receive an empty list and unauthenticated callers receive 401. Instructions paths, policies, budgets, model requirements and operational workload identity references are no longer exposed.
 
 - The TypeScript task client now sends the host's `message` and optional `sessionId` fields and returns the host's `id`, tenant, principal, and lifecycle state. Callers must replace the former `input`/`agentId` request and `taskId` response shape; the old request shape is rejected rather than silently dropping the prompt.
