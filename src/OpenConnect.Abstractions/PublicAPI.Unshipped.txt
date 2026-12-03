@@ -2017,6 +2017,8 @@ OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.get -> string?
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Deconstruct(out System.Guid Id, out OpenConnect.Abstractions.TenantId TenantId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.TaskId TaskId, out string! State, out string? Decision) -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Equals(OpenConnect.Abstractions.Persistence.ApprovalRecord? other) -> bool
+OpenConnect.Abstractions.Persistence.ApprovalRecord.ExpiresAt.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.Persistence.ApprovalRecord.ExpiresAt.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Id.get -> System.Guid
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Id.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.PrincipalId.get -> OpenConnect.Abstractions.PrincipalId
