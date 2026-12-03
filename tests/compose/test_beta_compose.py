@@ -1962,7 +1962,8 @@ class BetaComposeTopologyTests(unittest.TestCase):
         config = (ROOT / "infra/beta/worker-tls.conf").read_text(encoding="utf-8")
         kokoro = config.split("# Kokoro TTS worker mTLS", 1)[1].split("# Metered Cloud synthesis worker mTLS", 1)[0]
         self.assertIn("ssl_verify_client on;", kokoro)
-        self.assertIn("proxy_pass http://worker-kokoro:8080;", kokoro)
+        self.assertIn("set $worker_kokoro worker-kokoro:8080;", kokoro)
+        self.assertIn("proxy_pass http://$worker_kokoro;", kokoro)
         self.assertIn("proxy_set_header Upgrade $http_upgrade;", kokoro)
         self.assertIn("proxy_set_header Connection $connection_upgrade;", kokoro)
 

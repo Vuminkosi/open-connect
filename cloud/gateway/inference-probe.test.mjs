@@ -29,7 +29,8 @@ test('inference readiness allows a valid response after both sequential checks',
             callback(response);
             response.emit('data', Buffer.from(JSON.stringify({ status: 'ready', deploymentId: options.deploymentId,
                 modelId: options.modelId, modelRevision: options.modelRevision, modelDigest: options.modelDigest,
-                operations: ['chat'], activeExecutions: 0, maxConcurrency: 1 })));
+                operations: ['chat'], activeExecutions: 0, maxConcurrency: 1,
+                providers: { primaryProvider: 'meta-model-api', fallbackEnabled: false } })));
             response.emit('end');
         }, 5200);
         return request;
