@@ -98,18 +98,63 @@ public sealed class DocumentEndpointsTests
         Assert.Equal(DocumentLifecycleState.StoredAuthorized, doc.State);
 
         // 5. Submit job -> 202 Accepted; identical retry -> 200 OK; fingerprint conflict -> 409 Conflict
-        var jobReq = new CreateDocumentJobRequest("documents.analyze", MaxPages: 10, IdempotencyKey: "idem-1");
+        var schemaJson = "{\"type\":\"object\"}";
+        var jobReq = new CreateDocumentJobRequest("documents.analyze", MaxPages: 10, IdempotencyKey: "idem-1", SchemaJson: schemaJson);
         var submitCtx = CreateContext(services, TenantA, Principal1, "app-1");
         var submitRes = await DocumentEndpoints.SubmitJobAsync(doc.DocumentId, jobReq, submitCtx, CancellationToken.None);
         Assert.Equal(StatusCodes.Status202Accepted, GetStatusCode(submitRes));
         var job = Assert.IsType<DocumentJobRecord>(GetValue(submitRes));
+        Assert.Equal(10, job.MaxPages);
+        Assert.Equal(schemaJson, job.SchemaJson);
+
+        var storedJob = await store.GetJobAsync(TenantA, doc.DocumentId, job.JobId);
+        Assert.NotNull(storedJob);
+        Assert.Equal(10, storedJob.MaxPages);
+        Assert.Equal(schemaJson, storedJob.SchemaJson);
 
         var retryRes = await DocumentEndpoints.SubmitJobAsync(doc.DocumentId, jobReq, submitCtx, CancellationToken.None);
         Assert.Equal(StatusCodes.Status200OK, GetStatusCode(retryRes));
         Assert.Equal(job.JobId, Assert.IsType<DocumentJobRecord>(GetValue(retryRes)).JobId);
 
+        var pagesConflictRes = await DocumentEndpoints.SubmitJobAsync(doc.DocumentId, jobReq with { MaxPages = 11 }, submitCtx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status409Conflict, GetStatusCode(pagesConflictRes));
+
+        var schemaConflictRes = await DocumentEndpoints.SubmitJobAsync(doc.DocumentId, jobReq with { SchemaJson = "{\"type\":\"array\"}" }, submitCtx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status409Conflict, GetStatusCode(schemaConflictRes));
+
         var conflictRes = await DocumentEndpoints.SubmitJobAsync(doc.DocumentId, jobReq with { OperationKind = "documents.ocr" }, submitCtx, CancellationToken.None);
         Assert.Equal(StatusCodes.Status409Conflict, GetStatusCode(conflictRes));
+
+        var defaultResult = await DocumentEndpoints.SubmitJobAsync(
+            doc.DocumentId,
+            new CreateDocumentJobRequest("documents.analyze", IdempotencyKey: "idem-default"),
+            submitCtx,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status202Accepted, GetStatusCode(defaultResult));
+        var defaultJob = Assert.IsType<DocumentJobRecord>(GetValue(defaultResult));
+        Assert.Equal(DocumentServiceLimits.MaxPages, defaultJob.MaxPages);
+        Assert.Null(defaultJob.SchemaJson);
+
+        var storedJobCount = store.JobCount;
+        var invalidSchema = await DocumentEndpoints.SubmitJobAsync(
+            doc.DocumentId,
+            jobReq with { IdempotencyKey = "idem-invalid-schema", SchemaJson = "{" },
+            submitCtx,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status400BadRequest, GetStatusCode(invalidSchema));
+        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>(invalidSchema);
+        Assert.Equal(storedJobCount, store.JobCount);
+
+        var oversizedSchemaJson = $"{{\"value\":\"{new string('\u00E9', (DocumentServiceLimits.MaxSchemaJsonBytes / 2) + 1)}\"}}";
+        Assert.True(Encoding.UTF8.GetByteCount(oversizedSchemaJson) > DocumentServiceLimits.MaxSchemaJsonBytes);
+        var oversizedSchema = await DocumentEndpoints.SubmitJobAsync(
+            doc.DocumentId,
+            jobReq with { IdempotencyKey = "idem-oversized-schema", SchemaJson = oversizedSchemaJson },
+            submitCtx,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status400BadRequest, GetStatusCode(oversizedSchema));
+        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>(oversizedSchema);
+        Assert.Equal(storedJobCount, store.JobCount);
 
         // 6. Same-tenant other-principal -> 403 Forbidden; cross-tenant -> 404 NotFound
         var otherPrincipalCtx = CreateContext(services, TenantA, Principal2, "app-1");
@@ -211,6 +256,7 @@ public sealed class DocumentEndpointsTests
     private sealed class InMemoryDocumentServiceStore : IDocumentServiceStore
     {
         public bool FailDocumentTransition { get; set; }
+        public int JobCount => _jobs.Count;
         private readonly ConcurrentDictionary<(TenantId, string), DocumentRecord> _docs = new();
         private readonly ConcurrentDictionary<(TenantId, string, string), DocumentJobRecord> _jobs = new();
         private readonly ConcurrentDictionary<(TenantId, string, string), DocumentResultRecord> _results = new();

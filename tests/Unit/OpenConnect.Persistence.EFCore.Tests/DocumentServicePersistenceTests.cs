@@ -70,15 +70,26 @@ public sealed class DocumentServicePersistenceTests
         // Idempotent job submission + identical retry + conflicting fingerprint
         var job1 = new DocumentJobRecord(
             Ulid.NewUlid().ToString(), docId, tenantA, "app-1", principal1, "documents.analyze",
-            "idem-key-1", new string('b', 64), DocumentJobState.Accepted, 1, 0, null, null, null, "accepted", now, now);
+            "idem-key-1", new string('b', 64), DocumentJobState.Accepted, 1, 0, null, null, null, "accepted", now, now)
+        {
+            MaxPages = 7,
+            SchemaJson = "{\"type\":\"object\"}"
+        };
         var first = await store.SubmitJobAsync(job1);
         Assert.False(first.Deduplicated);
         Assert.False(first.FingerprintConflict);
+
+        var storedJob = await store.GetJobAsync(tenantA, docId, job1.JobId);
+        Assert.NotNull(storedJob);
+        Assert.Equal(7, storedJob.MaxPages);
+        Assert.Equal("{\"type\":\"object\"}", storedJob.SchemaJson);
 
         var retry = await store.SubmitJobAsync(job1 with { JobId = Ulid.NewUlid().ToString() });
         Assert.True(retry.Deduplicated);
         Assert.False(retry.FingerprintConflict);
         Assert.Equal(first.Job.JobId, retry.Job.JobId);
+        Assert.Equal(7, retry.Job.MaxPages);
+        Assert.Equal("{\"type\":\"object\"}", retry.Job.SchemaJson);
 
         var conflict = await store.SubmitJobAsync(job1 with { JobId = Ulid.NewUlid().ToString(), RequestFingerprint = new string('c', 64) });
         Assert.False(conflict.Deduplicated);

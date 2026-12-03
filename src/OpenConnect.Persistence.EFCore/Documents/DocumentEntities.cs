@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using OpenConnect.Abstractions.Documents;
 
 namespace OpenConnect.Persistence.EFCore.Documents;
 
@@ -33,6 +34,8 @@ public sealed class DocumentJobEntity
     public string OperationKind { get; set; } = string.Empty;
     public string IdempotencyKey { get; set; } = string.Empty;
     public string RequestFingerprint { get; set; } = string.Empty;
+    public int MaxPages { get; set; } = DocumentServiceLimits.MaxPages;
+    public string? SchemaJson { get; set; }
     public int State { get; set; }
     public long TransitionVersion { get; set; }
     public int AttemptCount { get; set; }
@@ -97,6 +100,7 @@ public static class DocumentModelBuilderExtensions
             entity.Property(x => x.OperationKind).HasMaxLength(64).IsRequired();
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
             entity.Property(x => x.RequestFingerprint).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.MaxPages).HasDefaultValue(DocumentServiceLimits.MaxPages).IsRequired();
             entity.Property(x => x.LeaseOwner).HasMaxLength(128);
             entity.Property(x => x.ResultId).HasMaxLength(64);
             entity.Property(x => x.ReasonCode).HasMaxLength(64);
