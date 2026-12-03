@@ -153,13 +153,17 @@ forbid_value_ci "OC_BETA_TRANSCRIPTION_BACKEND" "local-fake"
 forbid_value_ci "OC_BETA_TRANSCRIPTION_BACKEND" "fake"
 
 require_nonempty "OC_BETA_TRANSCRIPTION_BACKEND"
-if [ "$(get_var OC_BETA_TRANSCRIPTION_BACKEND)" != "local-model" ]; then
-    fail "OC_BETA_TRANSCRIPTION_BACKEND must be local-model for voice output inspection"
+transcription_backend="$(get_var OC_BETA_TRANSCRIPTION_BACKEND)"
+if [ "$transcription_backend" != "remote-endpoint" ] && [ "$transcription_backend" != "local-model" ]; then
+    fail "OC_BETA_TRANSCRIPTION_BACKEND must be remote-endpoint or local-model for voice output inspection"
 fi
 require_nonempty "OC_TRANSCRIPTION_MODEL"
-require_sha256 "OC_TRANSCRIPTION_MODEL_FINGERPRINT"
-if ! printf '%s' "$(get_var OC_TRANSCRIPTION_MODEL_FINGERPRINT)" | grep -Eq '^[0-9a-f]{64}$'; then
-    fail "OC_TRANSCRIPTION_MODEL_FINGERPRINT must be an unprefixed lowercase SHA-256 digest"
+transcription_fingerprint="$(get_var OC_TRANSCRIPTION_MODEL_FINGERPRINT)"
+if [ "$transcription_backend" = "local-model" ] || [ -n "$transcription_fingerprint" ]; then
+    require_sha256 "OC_TRANSCRIPTION_MODEL_FINGERPRINT"
+    if ! printf '%s' "$transcription_fingerprint" | grep -Eq '^[0-9a-f]{64}$'; then
+        fail "OC_TRANSCRIPTION_MODEL_FINGERPRINT must be an unprefixed lowercase SHA-256 digest"
+    fi
 fi
 for limit in TRANSCRIPTION_MAX_AUDIO_BYTES:5760044 TRANSCRIPTION_MAX_DURATION_MS:120000; do
     limit_key="${limit%%:*}"
