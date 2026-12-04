@@ -13,9 +13,15 @@ public sealed record CloudMemberChangeResult(string Status, int? Revision = null
 
 public static class CloudSubjectResolver
 {
-    public static CloudSubject? FromPrincipal(ClaimsPrincipal principal, string? issuer)
+    /// <summary>
+    /// Resolves the cloud subject only from a recognized issuer claim stamped by a trusted
+    /// authentication handler. The configured authority is intentionally not used as a fallback:
+    /// a principal that carries no recognized issuer claim fails closed.
+    /// </summary>
+    public static CloudSubject? FromPrincipal(ClaimsPrincipal principal, string? configuredIssuer)
     {
-        issuer = CloudIdentity.GetIssuer(principal) ?? issuer;
+        _ = configuredIssuer;
+        var issuer = CloudIdentity.GetIssuer(principal);
         var subjectId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? principal.FindFirstValue("sub");
         return string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(subjectId)
             ? null

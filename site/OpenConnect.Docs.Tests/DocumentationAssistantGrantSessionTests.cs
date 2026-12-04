@@ -165,6 +165,6 @@ public sealed class DocumentationAssistantGrantSessionTests
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(State());
         internal void Change(string? subject) { _subject = subject; NotifyAuthenticationStateChanged(Task.FromResult(State())); }
         private AuthenticationState State() => new(new ClaimsPrincipal(_subject is null
-            ? new ClaimsIdentity() : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, _subject)], "test")));
+            ? new ClaimsIdentity() : new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, _subject), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example/", ClaimValueTypes.String, "OpenConnect.Cloud")], "test")));
     }
 }

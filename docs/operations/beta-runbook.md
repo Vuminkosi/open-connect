@@ -11,7 +11,7 @@ This runbook covers deployment, preflight validation, readiness verification, ke
 
 ## 1. Prerequisites & Configuration
 
-1. Copy `.env.beta.example` to a private, gitignored `.env.beta` file on the target host and populate the required inputs: `OC_BETA_PUBLIC_HOST`, `OC_BETA_IMAGE_TAG`, `OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST`, `OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST`, `OC_BETA_RELEASE_VOICE_IMAGE_DIGEST`, `CLOUD_OIDC_AUTHORITY`, `CLOUD_OIDC_CLIENT_ID`, `CLOUD_OIDC_CLIENT_SECRET`, `CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED`, `CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED` (both exactly `true`), and the Meta API key supplied directly as `OpenConnect__Meta__ApiKey`. The three catalog image digests are a local-build input; a rendered production release bundle substitutes them.
+1. Copy `.env.beta.example` to a private, gitignored `.env.beta` file on the target host and populate the required inputs: `OC_BETA_PUBLIC_HOST`, `OC_BETA_IMAGE_TAG`, `OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST`, `OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST`, `OC_BETA_RELEASE_VOICE_IMAGE_DIGEST`, `CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED`, `CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED` (both exactly `true`), the Meta API key supplied directly as `OpenConnect__Meta__ApiKey`, and at least one identity provider: the OIDC inputs (`CLOUD_OIDC_AUTHORITY`, `CLOUD_OIDC_CLIENT_ID`, `CLOUD_OIDC_CLIENT_SECRET`) or the local identity inputs described in Section 1.1. The three catalog image digests are a local-build input; a rendered production release bundle substitutes them.
 2. PostgreSQL, NATS, MinIO, worker, cloud, application-identity, PKI and outbox credentials are generated at first boot into named volumes by one-shot initialization services. Do not provision them on the host.
 3. Public TLS is obtained through ACME over the public HTTP port by default, and ACME always validates against the system trust store. Set `OC_BETA_EDGE_TLS_DIR` only to import an operator certificate directory instead; it must contain `server.crt` (the leaf, optionally with its chain) and `server.key` (the matching private key). The directory may also contain `ca.crt`: when present, the leaf is validated against that anchor instead of the public system store for this import only. A certificate that is not publicly issued is only appropriate behind a TLS-terminating proxy or tunnel, or for clients that already trust that CA. The remaining host path settings in `.env.beta.example` (`OC_BETA_APP_KEY_CERT_DIR`, `OC_BETA_IMESSAGING_SECRETS_DIR`, `CLOUD_GATEWAY_SECRETS_DIR`, `CLOUD_INFERENCE_WORKER_SECRETS_DIR`, `CLOUD_LIVEUI_WORKER_SECRETS_DIR`, `OC_BETA_INFERENCE_SOURCE_FILE`, `OC_BETA_TRANSCRIPTION_SOURCE_DIR`, `OC_BETA_TRANSCRIPTION_MANIFEST_FILE`) are optional legacy import or local-fallback inputs; leave them empty for a generated deployment.
 4. Never place real secrets in `.env.beta.example`, source control, container images, or client applications.
@@ -29,6 +29,33 @@ docker compose --env-file .env.beta -f docker-compose-beta.yml config --quiet
 ```
 
 > **Local fallback prerequisites:** `OC_BETA_LOCAL_FALLBACK_ENABLED=true` does not by itself enable a fallback. It requires the `local-fallback` Compose profile and the `docker-compose-beta-local-fallback.yml` overlay (the only place that sets `OPENCONNECT_CLOUD_FALLBACK_PROVIDER`), the `OC_LOCAL_INFERENCE_*` and `OC_LOCAL_TRANSCRIPTION_*` model identity, revision, digest, licence-acceptance and artifact-review inputs, and a model source (`OC_BETA_INFERENCE_SOURCE_FILE`, `OC_BETA_TRANSCRIPTION_SOURCE_DIR`, `OC_BETA_TRANSCRIPTION_MANIFEST_FILE`). Enabling the flag without them closes the Meta runtime and inference stops answering.
+
+### 1.1 Choosing an identity provider
+
+`documentation-site` requires at least one enabled identity provider. The external OIDC provider (`CLOUD_OIDC_ENABLED`, default `true`) and the built-in local provider (`CLOUD_LOCAL_IDENTITY_ENABLED`, default `false`) can be enabled independently, together, or — for a local-only deployment — with OIDC disabled. The Compose files interpolate every `CLOUD_OIDC_*` value empty-safe on `documentation-site`, so a disabled OIDC provider renders empty strings and the stack still starts.
+
+Local identity is configured with these names only; preflight enforces the contract without printing values:
+
+| Setting | Compose variable | Rule |
+|---|---|---|
+| Enabled | `CLOUD_LOCAL_IDENTITY_ENABLED` | Exactly `true` or `false`. |
+| Issuer | `CLOUD_LOCAL_IDENTITY_ISSUER` | `local:` plus a lowercase host label (at most 254 characters after the scheme); must not equal `CLOUD_OIDC_AUTHORITY` or `https://accounts.google.com`. |
+| Bootstrap email | `CLOUD_LOCAL_ADMIN_EMAIL` | Sign-in identifier only: one address, a single `@`, no whitespace. Used as the lookup and display value; the persisted subject is the opaque account identifier, never the email. |
+| Bootstrap password | `CLOUD_LOCAL_ADMIN_PASSWORD` or `CLOUD_LOCAL_ADMIN_PASSWORD_FILE` | Exactly one source; prefer the `_FILE` form. At least 12 characters, not the account email or its local part, not the organization name, and not a common password (see Section 4.5). |
+| Organisation | `CLOUD_LOCAL_ORG_NAME` | Required when local identity is enabled. |
+| Credential sync | `CLOUD_LOCAL_SYNC_CREDENTIALS` | Defaults to `true`; keeps the stored credential aligned with the bootstrap administrator. |
+
+### 1.2 Local identity sign-in
+
+1. Set `CLOUD_LOCAL_IDENTITY_ENABLED=true`, `CLOUD_LOCAL_IDENTITY_ISSUER`, `CLOUD_LOCAL_ADMIN_EMAIL`, `CLOUD_LOCAL_ORG_NAME`, and exactly one password source. Prefer `CLOUD_LOCAL_ADMIN_PASSWORD_FILE`: the file path is validated on the host by preflight and must also be readable at the same path inside the `documentation-site` container, so add a read-only mount through an operator override when the path is not already present in the image.
+2. Run `./scripts/beta/preflight.sh --env-file .env.beta`, then recreate the service so the environment is re-read:
+
+```bash
+docker compose --env-file .env.beta -f docker-compose-beta.yml up -d documentation-site
+```
+
+3. Open the public host and sign in with `CLOUD_LOCAL_ADMIN_EMAIL` and the bootstrap password. The email address is only the sign-in identifier: the authenticated subject is an opaque account identifier (a generated account GUID in `N` format), so local subjects never alias an OIDC or Google subject and the email is never used as the subject. The person created from the bootstrap values is a member of the organization named by `CLOUD_LOCAL_ORG_NAME`.
+4. Local sessions are rejected once the provider is disabled or the credential changes; see Section 4.5.
 
 ---
 
@@ -106,6 +133,22 @@ Any missing prerequisite or failed required gate exits nonzero and writes a cont
 
 ### 4.4 Durable Privacy Token Vault Keys
 - `DurableTokenVault` supports multi-version key rings (`keyRing` + `activeKeyVersion`). Retain retired key versions in the key ring until all tokens encrypted under the previous version have expired and been purged via `PurgeExpiredAsync`.
+
+### 4.5 Local Identity Bootstrap Credential
+1. **No default credential.** No administrator name, password, or organization identity is shipped, and nothing is seeded while the provider is disabled. Enabling the provider with incomplete configuration stops startup; a missing value never falls back to a built-in one.
+2. **Prefer the file form.** Supply the password through `CLOUD_LOCAL_ADMIN_PASSWORD_FILE` rather than `CLOUD_LOCAL_ADMIN_PASSWORD`: an environment value is readable through `docker inspect` and `docker compose config`, while the file form keeps the credential in a mounted secret. The path is validated by preflight on the host and must also be readable inside `documentation-site`.
+3. **Password policy.** At least 12 characters, and not the account email or its local part, not the organization name, and not a common password. The application enforces this at startup and fails closed with a stable code; preflight applies the same minimum length, identity comparisons and common-password deny list so a weak value is rejected before deployment.
+4. **Rotation.** Replace the value behind `CLOUD_LOCAL_ADMIN_PASSWORD_FILE` (or `CLOUD_LOCAL_ADMIN_PASSWORD`), run `./scripts/beta/preflight.sh --env-file .env.beta`, then recreate the service:
+
+```bash
+docker compose --env-file .env.beta -f docker-compose-beta.yml up -d documentation-site
+```
+
+   With `CLOUD_LOCAL_SYNC_CREDENTIALS=true` (the default) the changed credential is re-hashed at startup and the security stamp rotates, so sessions issued under the previous password no longer validate and the administrator signs in again. A credential change that left an existing session valid with a stale stamp is forbidden.
+5. **Disable.** Set `CLOUD_LOCAL_IDENTITY_ENABLED=false` and recreate `documentation-site`. Request validation rejects local sessions as soon as the provider is disabled, before any database access, so revocation does not depend on the database being reachable. Other enabled providers (OIDC) remain usable. Disabling the provider does not remove the provisioned administrator, organization, or membership; removing them is a separate operator action. Never leave a deployment with OIDC and local identity both disabled — preflight and release readiness both fail closed.
+6. **Single administrator lockout.** Exactly one bootstrap administrator is provisioned and there is no self-service reset and no second local administrator. Losing the credential, or disabling local sign-in before the external provider is proven, is an operator decision: confirm the OIDC path works first and treat recovery as an out-of-band action.
+7. **Issuer integrity.** `CLOUD_LOCAL_IDENTITY_ISSUER` identifies local sessions. Changing it invalidates local sessions and is only supported together with a planned re-sign-in; it must never equal `CLOUD_OIDC_AUTHORITY`.
+8. Run `./scripts/beta/preflight.sh --env-file .env.beta` after any change; it reports failures by variable name only and never prints the credential.
 
 ---
 

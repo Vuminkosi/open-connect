@@ -8,7 +8,11 @@
 # those images. A rendered production release bundle substitutes the digests
 # itself, so only a local build must supply them. The Meta API key is supplied
 # directly as OpenConnect__Meta__ApiKey; the former OC_BETA_META_API_KEY_FILE
-# host-file input is rejected.
+# host-file input is rejected. At least one identity provider must be enabled:
+# the external OIDC provider (CLOUD_OIDC_ENABLED, default true) or the built-in
+# local provider (CLOUD_LOCAL_IDENTITY_ENABLED). Enabling local identity adds a
+# bootstrap contract for the administrator email, exactly one password source,
+# the organisation name and a collision-free local issuer.
 # Usage: ./scripts/beta/preflight.sh --env-file .env.beta [--skip-file-checks]
 set -eu
 
@@ -114,6 +118,21 @@ is_placeholder() {
     return 1
 }
 
+# Common bootstrap passwords rejected by the application password policy
+# (CloudLocalPasswordPolicy.RejectedValues, OC-CLOUD-ADR-010). The list mirrors the
+# runtime set so preflight never passes a value startup would reject; it must not be
+# narrower than the application's list. The caller passes the lowercased value.
+is_common_password() {
+    case "$1" in
+        password|password1|password12|password123|password1234) return 0 ;;
+        123456789012|1234567890123|qwertyuiop12|qwerty123456) return 0 ;;
+        letmein12345|welcome12345|changeme1234|admin1234567) return 0 ;;
+        iloveyou1234|monkey123456|dragon123456|abcdefghijkl) return 0 ;;
+        aaaaaaaaaaaa|111111111111|openconnect1) return 0 ;;
+    esac
+    return 1
+}
+
 require_nonempty() {
     key="$1"
     val="$(get_var "$key")"
@@ -172,6 +191,36 @@ require_secret() {
     fi
 }
 
+# Capability switches accept only the exact literals `true` and `false`; an empty
+# value means the caller's documented default applies.
+require_boolean() {
+    key="$1"
+    val="$(get_var "$key")"
+    case "$val" in
+        ""|true|false) return 0 ;;
+    esac
+    fail "$key must be exactly true or false"
+}
+
+# Resolve a capability switch to a validated literal or its documented default.
+# An invalid value has already been reported by require_boolean, so it resolves
+# to the default and must not select a provider on its own.
+boolean_or_default() {
+    key="$1"
+    default="$2"
+    val="$(get_var "$key")"
+    case "$val" in
+        true|false) printf '%s' "$val" ;;
+        *) printf '%s' "$default" ;;
+    esac
+}
+
+# Normalise an issuer/authority for equality comparison without echoing it:
+# lowercase, trim surrounding whitespace, and drop trailing slashes.
+normalize_issuer() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's:/*$::'
+}
+
 # 1. Required deployment values
 require_nonempty "OC_BETA_PUBLIC_HOST"
 public_host="$(get_var "OC_BETA_PUBLIC_HOST")"
@@ -195,10 +244,98 @@ require_digest "OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST"
 require_digest "OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST"
 require_digest "OC_BETA_RELEASE_VOICE_IMAGE_DIGEST"
 
-# 2. Required identity provider configuration (never echo values)
-require_nonempty "CLOUD_OIDC_AUTHORITY"
-require_nonempty "CLOUD_OIDC_CLIENT_ID"
-require_secret "CLOUD_OIDC_CLIENT_SECRET"
+# 2. Identity providers (never echo values). At least one provider must be enabled.
+#    OIDC keeps every existing requirement when enabled; the built-in local provider
+#    instead enforces its own bootstrap contract.
+require_boolean "CLOUD_OIDC_ENABLED"
+require_boolean "CLOUD_LOCAL_IDENTITY_ENABLED"
+oidc_enabled="$(boolean_or_default "CLOUD_OIDC_ENABLED" "true")"
+local_identity_enabled="$(boolean_or_default "CLOUD_LOCAL_IDENTITY_ENABLED" "false")"
+
+if [ "$oidc_enabled" = "true" ]; then
+    require_nonempty "CLOUD_OIDC_AUTHORITY"
+    require_nonempty "CLOUD_OIDC_CLIENT_ID"
+    require_secret "CLOUD_OIDC_CLIENT_SECRET"
+fi
+
+if [ "$local_identity_enabled" = "true" ]; then
+    # Local issuer: `local:<host label>`, lowercase, at most 254 characters after
+    # the scheme. It must not collide with an external authority, because a shared
+    # issuer would let a local session impersonate that provider (or the reverse).
+    local_issuer="$(get_var "CLOUD_LOCAL_IDENTITY_ISSUER")"
+    if [ -z "$local_issuer" ]; then
+        fail "CLOUD_LOCAL_IDENTITY_ISSUER must be set when CLOUD_LOCAL_IDENTITY_ENABLED=true"
+    elif ! printf '%s' "$local_issuer" | grep -Eq '^local:[a-z0-9]([a-z0-9.-]{0,253})$'; then
+        fail "CLOUD_LOCAL_IDENTITY_ISSUER must match local:<lowercase host label> when CLOUD_LOCAL_IDENTITY_ENABLED=true"
+    else
+        local_issuer_norm="$(normalize_issuer "$local_issuer")"
+        oidc_authority_norm="$(normalize_issuer "$(get_var "CLOUD_OIDC_AUTHORITY")")"
+        if [ -n "$oidc_authority_norm" ] && [ "$local_issuer_norm" = "$oidc_authority_norm" ]; then
+            fail "CLOUD_LOCAL_IDENTITY_ISSUER must differ from CLOUD_OIDC_AUTHORITY"
+        fi
+        if [ "$local_issuer_norm" = "https://accounts.google.com" ]; then
+            fail "CLOUD_LOCAL_IDENTITY_ISSUER must not be the Google authority"
+        fi
+    fi
+
+    # Bootstrap administrator email: exactly one `@` and no whitespace.
+    local_admin_email="$(get_var "CLOUD_LOCAL_ADMIN_EMAIL")"
+    if [ -z "$local_admin_email" ]; then
+        fail "CLOUD_LOCAL_ADMIN_EMAIL must be set when CLOUD_LOCAL_IDENTITY_ENABLED=true"
+    elif ! printf '%s' "$local_admin_email" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+$'; then
+        fail "CLOUD_LOCAL_ADMIN_EMAIL must be a single address with one @ and no whitespace"
+    fi
+
+    local_org_name="$(get_var "CLOUD_LOCAL_ORG_NAME")"
+    if [ -z "$local_org_name" ]; then
+        fail "CLOUD_LOCAL_ORG_NAME must be set when CLOUD_LOCAL_IDENTITY_ENABLED=true"
+    fi
+
+    # Exactly one password source. The file form keeps the credential out of the
+    # environment file; it must be readable and non-empty where preflight runs.
+    local_password="$(get_var "CLOUD_LOCAL_ADMIN_PASSWORD")"
+    local_password_file="$(get_var "CLOUD_LOCAL_ADMIN_PASSWORD_FILE")"
+    if [ -n "$local_password" ] && [ -n "$local_password_file" ]; then
+        fail "set exactly one of CLOUD_LOCAL_ADMIN_PASSWORD or CLOUD_LOCAL_ADMIN_PASSWORD_FILE"
+    elif [ -z "$local_password" ] && [ -z "$local_password_file" ]; then
+        fail "one of CLOUD_LOCAL_ADMIN_PASSWORD or CLOUD_LOCAL_ADMIN_PASSWORD_FILE must be set when CLOUD_LOCAL_IDENTITY_ENABLED=true"
+    fi
+    if [ -n "$local_password" ]; then
+        if [ "${#local_password}" -lt 12 ]; then
+            fail "CLOUD_LOCAL_ADMIN_PASSWORD must be at least 12 characters when set"
+        fi
+        local_password_lc="$(printf '%s' "$local_password" | tr '[:upper:]' '[:lower:]')"
+        if is_common_password "$local_password_lc"; then
+            fail "CLOUD_LOCAL_ADMIN_PASSWORD must not be a common password"
+        fi
+        # Identity equality: the account email, its local part, or the organization
+        # name must not double as the password (ADR-010 password policy).
+        local_email_lc="$(printf '%s' "$local_admin_email" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        local_email_part_lc="${local_email_lc%%@*}"
+        local_org_lc="$(printf '%s' "$local_org_name" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        if [ -n "$local_email_lc" ] && [ "$local_password_lc" = "$local_email_lc" ]; then
+            fail "CLOUD_LOCAL_ADMIN_PASSWORD must not be the administrator email"
+        elif [ -n "$local_email_part_lc" ] && [ "$local_password_lc" = "$local_email_part_lc" ]; then
+            fail "CLOUD_LOCAL_ADMIN_PASSWORD must not be the email local part"
+        elif [ -n "$local_org_lc" ] && [ "$local_password_lc" = "$local_org_lc" ]; then
+            fail "CLOUD_LOCAL_ADMIN_PASSWORD must not be the organization name"
+        fi
+    fi
+    if [ -n "$local_password_file" ]; then
+        case "$local_password_file" in
+            /dev/null)
+                fail "CLOUD_LOCAL_ADMIN_PASSWORD_FILE must identify a readable, non-empty file" ;;
+            *)
+                if [ ! -f "$local_password_file" ] || [ ! -r "$local_password_file" ] || [ ! -s "$local_password_file" ]; then
+                    fail "CLOUD_LOCAL_ADMIN_PASSWORD_FILE must identify a readable, non-empty file"
+                fi ;;
+        esac
+    fi
+fi
+
+if [ "$oidc_enabled" != "true" ] && [ "$local_identity_enabled" != "true" ]; then
+    fail "at least one identity provider must be enabled (CLOUD_OIDC_ENABLED or CLOUD_LOCAL_IDENTITY_ENABLED)"
+fi
 
 # The compose contract interpolates these with `:?`, and the LiveUI worker refuses
 # to serve a model whose licence was not accepted and whose artifact was not reviewed.

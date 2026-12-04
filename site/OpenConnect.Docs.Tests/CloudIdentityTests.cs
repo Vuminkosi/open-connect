@@ -35,15 +35,16 @@ public sealed class CloudIdentityTests
     }
 
     [Fact]
-    public void ProviderSuppliedIssuerMarkerCannotOverrideLegacyIssuer()
+    public void ProviderSuppliedIssuerMarkerCannotResolveAnUntrustedSubject()
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, "same-subject"),
             new Claim(CloudIdentity.IssuerClaim, CloudIdentity.GoogleIssuer, ClaimValueTypes.String, "https://issuer.example")
         ], "test"));
 
-        Assert.Equal(new CloudSubject("https://issuer.example", "same-subject"),
-            CloudSubjectResolver.FromPrincipal(principal, "https://issuer.example"));
+        // Fail closed: a marker not stamped by the trusted handler is not a recognised issuer,
+        // and the configured OIDC authority is no longer used as a fallback.
+        Assert.Null(CloudSubjectResolver.FromPrincipal(principal, "https://issuer.example"));
         Assert.False(CloudIdentity.IsGoogle(principal));
     }
 

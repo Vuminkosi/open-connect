@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using System.Threading.RateLimiting;
 using OpenConnect.Privacy.Rules;
 using OpenConnect.Privacy.Worker;
 
@@ -63,6 +64,16 @@ if (args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase))
     return;
 }
 
+// Resolve local identity before authentication is configured so the cookie validator and the
+// sign-in endpoint share exactly one validated issuer.
+var localIdentity = builder.Services.AddCloudLocalIdentity(builder.Configuration);
+if (localIdentity.Enabled && string.IsNullOrWhiteSpace(
+        builder.Configuration[CloudLocalIdentityConfiguration.SectionPath + ":Issuer"]))
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        [CloudLocalIdentityConfiguration.SectionPath + ":Issuer"] = localIdentity.Issuer,
+    });
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     CloudForwardedHeaders.Configure(options, builder.Configuration["OpenConnect:Cloud:Forwarding:TrustedProxyAddress"],
@@ -105,8 +116,24 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.SlidingExpiration = true;
         options.Events.OnValidatePrincipal = async context =>
         {
-            if (!CloudIdentity.IsEnabled(context.Principal, context.HttpContext.RequestServices
-                .GetRequiredService<IConfiguration>().GetSection("OpenConnect:Cloud:Identity")))
+            var identity = context.HttpContext.RequestServices.GetRequiredService<IConfiguration>()
+                .GetSection("OpenConnect:Cloud:Identity");
+            var issuer = context.Principal is null ? null : CloudIdentity.GetIssuer(context.Principal);
+            if (CloudLocalIdentityIssuer.IsLocalIssuer(issuer))
+            {
+                var valid = localIdentity.Enabled &&
+                    string.Equals(issuer, localIdentity.Issuer, StringComparison.Ordinal) &&
+                    await context.HttpContext.RequestServices.GetRequiredService<CloudLocalSessionValidator>()
+                        .ValidateAsync(context.Principal!, issuer, context.HttpContext.RequestAborted) ==
+                        CloudLocalSessionValidation.Valid;
+                if (!valid)
+                {
+                    context.RejectPrincipal();
+                    await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                }
+                return;
+            }
+            if (context.Principal is null || !CloudIdentity.IsEnabled(context.Principal, identity))
             {
                 context.RejectPrincipal();
                 await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -144,6 +171,25 @@ builder.Services.AddAntiforgery(options =>
     options.HeaderName = "X-CSRF-TOKEN";
     options.Cookie.HttpOnly = true;
     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+});
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) =>
+    {
+        context.HttpContext.Response.Headers.CacheControl = "no-store";
+        return ValueTask.CompletedTask;
+    };
+    options.AddPolicy(CloudLocalSignInEndpoints.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            CloudLocalSignInEndpoints.ClientPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            }));
 });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<CloudOperatorAccess>();
@@ -344,6 +390,10 @@ var app = builder.Build();
 var content = app.Services.GetRequiredService<DocumentationContentStore>();
 content.Load();
 
+// Provision or reconcile the single local bootstrap administrator before serving requests.
+if (localIdentity.Enabled && localIdentity.BootstrapEnabled)
+    await CloudLocalBootstrapHost.RunAsync(app.Services, localIdentity, app.Logger, CancellationToken.None);
+
 app.UseExceptionHandler("/error");
 if (!app.Environment.IsDevelopment())
 {
@@ -359,6 +409,7 @@ app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = staticFileConte
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+app.UseRateLimiter();
 app.Use(async (context, next) =>
 {
     if (context.Request.Path.StartsWithSegments("/cloud/api/v1"))
@@ -445,7 +496,8 @@ app.MapCloudControlPlaneEndpoints(cloudOidc["Authority"], !string.IsNullOrWhiteS
 app.MapCloudProviderFailoverTelemetry();
 app.MapCloudLiveUIReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
 app.MapCloudInferenceReconciliation(!string.IsNullOrWhiteSpace(cloudDatabaseConnection));
-app.MapCloudIdentityEndpoints(cloudIdentityEnabled, googleIdentityEnabled);
+app.MapCloudIdentityEndpoints(cloudIdentityEnabled, googleIdentityEnabled, localIdentity);
+app.MapCloudLocalSignInEndpoints(localIdentity, cloudIdentityEnabled, googleIdentityEnabled);
 
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
 app.MapGet("/health/ready", (DocumentationContentStore store) =>
