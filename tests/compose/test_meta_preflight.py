@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,55 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/beta/validate_meta_input
 spec = importlib.util.spec_from_file_location("validate_meta_inputs", SCRIPT)
 validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(validator)
+
+PREFLIGHT = Path(__file__).resolve().parents[2] / "scripts/beta/preflight.sh"
+
+CANONICAL_IMAGE_DIGESTS = {
+    "OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST": "sha256:" + "1a2b3c4d" * 8,
+    "OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST": "sha256:" + "5e6f7a8b" * 8,
+    "OC_BETA_RELEASE_VOICE_IMAGE_DIGEST": "sha256:" + "9c0d1e2f" * 8,
+}
+
+BASE_ENV = {
+    "OC_BETA_PUBLIC_HOST": "beta.example.com",
+    "OC_BETA_IMAGE_TAG": "local",
+    "CLOUD_OIDC_AUTHORITY": "https://login.example.com/beta",
+    "CLOUD_OIDC_CLIENT_ID": "openconnect-beta-client",
+    "CLOUD_OIDC_CLIENT_SECRET": "oidc-client-secret-sentinel",
+    "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED": "true",
+    "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED": "true",
+    "OpenConnect__ApiKey": "meta-api-key-sentinel",
+    **CANONICAL_IMAGE_DIGESTS,
+}
+
+
+def _write_env(path: Path, values: dict) -> Path:
+    lines = [f"{key}={value}" for key, value in values.items() if value is not None]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def _shell() -> str | None:
+    sh = shutil.which("sh")
+    if not sh:
+        git = shutil.which("git")
+        if git:
+            candidate = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+            if candidate.is_file():
+                sh = str(candidate)
+    return sh
+
+
+def _run_preflight(env_file: Path, *args: str):
+    sh = _shell()
+    if not sh:
+        pytest.skip("A local POSIX shell is required")
+    return subprocess.run(
+        [sh, str(PREFLIGHT), "--env-file", str(env_file), *args],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
 
 
 def test_meta_inputs_accept_exact_contract_and_reject_tampering(tmp_path):
@@ -86,3 +136,74 @@ def test_invalid_secret_is_not_reported(tmp_path):
                             capture_output=True, text=True)
     assert result.returncode != 0
     assert "private placeholder value" not in result.stdout + result.stderr
+
+
+def test_preflight_accepts_inline_meta_api_key(tmp_path):
+    env_file = _write_env(tmp_path / "environment", BASE_ENV)
+    result = _run_preflight(env_file)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "preflight: OK" in result.stdout
+    assert BASE_ENV["OpenConnect__ApiKey"] not in result.stdout + result.stderr
+
+
+def test_preflight_accepts_mounted_meta_api_key_file(tmp_path):
+    key_file = tmp_path / "meta-key"
+    key_file.write_text("meta-api-key-from-file-sentinel\n", encoding="utf-8")
+    values = dict(BASE_ENV)
+    values.pop("OpenConnect__ApiKey")
+    values["OC_BETA_META_API_KEY_FILE"] = str(key_file)
+    result = _run_preflight(_write_env(tmp_path / "environment", values))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "preflight: OK" in result.stdout
+    assert "meta-api-key-from-file-sentinel" not in result.stdout + result.stderr
+
+
+def test_preflight_rejects_conflicting_meta_credential_sources(tmp_path):
+    key_file = tmp_path / "meta-key"
+    key_file.write_text("meta-api-key-from-file-sentinel\n", encoding="utf-8")
+    values = dict(BASE_ENV, OC_BETA_META_API_KEY_FILE=str(key_file))
+    result = _run_preflight(_write_env(tmp_path / "environment", values))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Set only one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE" in result.stderr
+    combined = result.stdout + result.stderr
+    assert "meta-api-key-sentinel" not in combined
+    assert "meta-api-key-from-file-sentinel" not in combined
+
+
+def test_preflight_requires_exactly_one_meta_credential_source(tmp_path):
+    values = dict(BASE_ENV)
+    values.pop("OpenConnect__ApiKey")
+    result = _run_preflight(_write_env(tmp_path / "environment", values))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Set exactly one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE" in result.stderr
+
+
+def test_preflight_rejects_unreadable_meta_api_key_file(tmp_path):
+    empty = tmp_path / "empty-key"
+    empty.write_text("", encoding="utf-8")
+    directory = tmp_path / "key-dir"
+    directory.mkdir()
+    for key_path in (tmp_path / "missing-key", empty, directory):
+        values = dict(BASE_ENV)
+        values.pop("OpenConnect__ApiKey")
+        values["OC_BETA_META_API_KEY_FILE"] = str(key_path)
+        result = _run_preflight(_write_env(tmp_path / "environment", values))
+        assert result.returncode == 1, (key_path, result.stdout + result.stderr)
+        assert "OC_BETA_META_API_KEY_FILE must identify a readable, non-empty API key file" in result.stderr
+
+
+def test_preflight_rejects_placeholder_inline_meta_api_key(tmp_path):
+    values = dict(BASE_ENV, OpenConnect__ApiKey="changeme-meta-api-key")
+    result = _run_preflight(_write_env(tmp_path / "environment", values))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "OpenConnect__ApiKey contains a forbidden placeholder or development value" in result.stderr
+    assert "changeme-meta-api-key" not in result.stdout + result.stderr
+
+
+def test_meta_credentials_are_sufficient_without_an_overlay_selection(tmp_path):
+    # Meta-first is the default topology: the credential source alone configures it.
+    assert "CLOUD_INFERENCE_PROVIDER" not in BASE_ENV
+    env_file = _write_env(tmp_path / "environment", BASE_ENV)
+    result = _run_preflight(env_file)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "preflight: OK" in result.stdout

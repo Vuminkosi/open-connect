@@ -1,6 +1,21 @@
+# Local-build deployment: build every OpenConnect service image from this repository.
+# Configure the required deployment environment before building this stack.
 # =============================================================================
-# OpenConnect Production Beta — Canonical Compose Topology (Meta-First Default)
+# OpenConnect Production Beta — Local-Build Compose Topology (Meta-First Default)
 # =============================================================================
+# Topology, hardening, volumes, networks and initialization flow match
+# docker-compose-beta-prod.yml. The only intended difference is image sourcing:
+# OpenConnect application images are built locally from this checkout as
+# `openconnect-<name>:${OC_BETA_IMAGE_TAG}` instead of pulling published :latest
+# images. Third-party images keep their pinned prod references.
+#
+# Set OC_BETA_IMAGE_TAG to the tag the locally built images should carry, then
+# build before starting. `up` reuses a locally present image; for a missing
+# local-only `openconnect-*` tag it attempts a pull that is denied because the tag
+# is never published, then falls back to building that service, while pinned
+# third-party images are pulled as usual. Building first avoids the failed pull
+# and the unplanned build.
+#
 # Meta-first inference (muse-spark-1.3-contributor) and transcription
 # (muse-voice-transcribe-1.0) via controlled `meta-egress` are the default.
 # Local GGUF / Faster Whisper initializers are optional behind
@@ -10,8 +25,11 @@
 # Operator validation (never prints secret values):
 #   ./scripts/beta/preflight.sh --env-file .env.beta
 #   docker compose --env-file .env.beta -f docker-compose-beta.yml config --quiet
-#   docker compose --env-file .env.beta -f docker-compose-beta.yml build --pull
+#   docker compose --env-file .env.beta -f docker-compose-beta.yml build
 #   docker compose --env-file .env.beta -f docker-compose-beta.yml up -d --wait
+#
+# The edge obtains a public certificate through ACME unless an existing
+# certificate directory is imported through OC_BETA_EDGE_TLS_DIR.
 # =============================================================================
 
 x-hardened-defaults: &hardened-defaults
@@ -29,29 +47,29 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   NODE_ENV: production
   PORT: "8091"
   CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
-  CLOUD_AUTHORITY_CA_FILE: /run/openconnect-cloud/authority-ca.crt
-  CLOUD_AUTHORITY_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
-  CLOUD_AUTHORITY_KEY_FILE: /run/openconnect-cloud/gateway-client.key
-  CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:?CLOUD_FINGERPRINT_ACTIVE_KEY_ID is required}
+  CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki-cloud/current/authority-ca.crt
+  CLOUD_AUTHORITY_CERT_FILE: /run/openconnect-pki-cloud/current/authority-client.crt
+  CLOUD_AUTHORITY_KEY_FILE: /run/openconnect-pki-cloud/current/authority-client.key
+  CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:-v1}
   CLOUD_FINGERPRINT_KEYS_FILE: /run/openconnect-cloud/fingerprint-keys.json
   # Inference capability (Meta-first default)
   CLOUD_INFERENCE_EXECUTION_ENABLED: ${CLOUD_INFERENCE_EXECUTION_ENABLED:-true}
   CLOUD_INFERENCE_TOKENIZER_ENABLED: ${CLOUD_INFERENCE_TOKENIZER_ENABLED:-true}
   CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
-  CLOUD_INFERENCE_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
+  CLOUD_INFERENCE_META_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
   CLOUD_INFERENCE_ORIGIN: https://worker-inference:8080
-  CLOUD_INFERENCE_CA_FILE: /run/openconnect-cloud/inference-ca.crt
-  CLOUD_INFERENCE_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
-  CLOUD_INFERENCE_KEY_FILE: /run/openconnect-cloud/gateway-client.key
+  CLOUD_INFERENCE_CA_FILE: /run/openconnect-pki-cloud/current/worker-server-ca.crt
+  CLOUD_INFERENCE_CERT_FILE: /run/openconnect-pki-cloud/current/inference-client.crt
+  CLOUD_INFERENCE_KEY_FILE: /run/openconnect-pki-cloud/current/inference-client.key
   CLOUD_INFERENCE_TOKEN_FILE: /run/openconnect-cloud/inference-worker-token
-  CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
+  CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
   CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
   CLOUD_INFERENCE_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
   CLOUD_INFERENCE_MODEL_PATH: ${CLOUD_INFERENCE_MODEL_PATH:-/models/inference.gguf}
   CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-  CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
-  CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+  CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:-}
+  CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:-}
   CLOUD_INFERENCE_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
   CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
   CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:-false}
@@ -61,37 +79,37 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_LIVEUI_EXECUTION_ENABLED: ${CLOUD_LIVEUI_EXECUTION_ENABLED:-true}
   CLOUD_LIVEUI_METERED_ENABLED: ${CLOUD_LIVEUI_METERED_ENABLED:-true}
   CLOUD_LIVEUI_ORIGIN: https://worker-liveui:8080
-  CLOUD_LIVEUI_CA_FILE: /run/openconnect-cloud/liveui-ca.crt
-  CLOUD_LIVEUI_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
-  CLOUD_LIVEUI_KEY_FILE: /run/openconnect-cloud/gateway-client.key
+  CLOUD_LIVEUI_CA_FILE: /run/openconnect-pki-cloud/current/worker-server-ca.crt
+  CLOUD_LIVEUI_CERT_FILE: /run/openconnect-pki-cloud/current/liveui-client.crt
+  CLOUD_LIVEUI_KEY_FILE: /run/openconnect-pki-cloud/current/liveui-client.key
   CLOUD_LIVEUI_TOKEN_FILE: /run/openconnect-cloud/liveui-worker-token
-  CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
+  CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:-}
   CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
   CLOUD_LIVEUI_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
-  CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
-  CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
-  CLOUD_LIVEUI_MODEL_DIGEST: sha256:${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+  CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:-bartowski/Qwen_Qwen3-0.6B-GGUF}
+  CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:-60b85c0e3d8fe0f6474f406922a26d12aca4550d}
+  CLOUD_LIVEUI_MODEL_DIGEST: sha256:${CLOUD_LIVEUI_MODEL_SHA256:-9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14}
   CLOUD_LIVEUI_MODEL_CONTEXT_TOKENS: ${CLOUD_LIVEUI_MODEL_CONTEXT_TOKENS:-2048}
   # Voice capability
   CLOUD_VOICE_EXECUTION_ENABLED: ${CLOUD_VOICE_EXECUTION_ENABLED:-true}
   CLOUD_VOICE_ORIGIN: https://worker-tls:8446
-  CLOUD_VOICE_CA_FILE: /run/openconnect-cloud/worker-tls-ca.crt
-  CLOUD_VOICE_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
-  CLOUD_VOICE_KEY_FILE: /run/openconnect-cloud/gateway-client.key
-  CLOUD_VOICE_TOKEN_FILE: /run/openconnect-cloud/kokoro-worker-token
-  CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+  CLOUD_VOICE_CA_FILE: /run/openconnect-pki-cloud/current/worker-server-ca.crt
+  CLOUD_VOICE_CERT_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.crt
+  CLOUD_VOICE_KEY_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.key
+  CLOUD_VOICE_TOKEN_FILE: /run/openconnect-worker-token/value
+  CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
   CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
   CLOUD_VOICE_REGION: ${OC_BETA_REGION:-eu-west-1}
   CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
   CLOUD_VOICE_MODEL_ID: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
-  CLOUD_VOICE_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
-  CLOUD_VOICE_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+  CLOUD_VOICE_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:-f3ff3571791e39611d31c381e3a41a3af07b4987}
+  CLOUD_VOICE_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:-sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4}
   CLOUD_VOICE_SCREEN_ORIGIN: https://worker-tls:8443
-  CLOUD_VOICE_SCREEN_CA_FILE: /run/openconnect-cloud/worker-tls-ca.crt
-  CLOUD_VOICE_SCREEN_CERT_FILE: /run/openconnect-cloud/gateway-client.crt
-  CLOUD_VOICE_SCREEN_KEY_FILE: /run/openconnect-cloud/gateway-client.key
-  CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-cloud/transcription-worker-token
+  CLOUD_VOICE_SCREEN_CA_FILE: /run/openconnect-pki-cloud/current/worker-server-ca.crt
+  CLOUD_VOICE_SCREEN_CERT_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.crt
+  CLOUD_VOICE_SCREEN_KEY_FILE: /run/openconnect-pki-cloud/current/worker-tls-client.key
+  CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-worker-token/value
   CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
   CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
   CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-5bfb54edd30e047c85237fd61eacb229f66694535cde59c56b47008440f792d8}
@@ -109,19 +127,22 @@ services:
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 128
-    entrypoint: ["/bin/sh", "/run/openconnect-edge/entrypoint.sh"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-acme-entrypoint.sh"]
     environment:
       OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/edge-production.conf
     ports:
-      - "${OC_BETA_HTTP_PORT:-80}:8080"
       - "${OC_BETA_HTTPS_PORT:-443}:8443"
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ./infra/beta/edge.conf:/etc/nginx/nginx.conf:ro
-      - ./scripts/beta/edge-entrypoint.sh:/run/openconnect-edge/entrypoint.sh:ro
-      - ${OC_BETA_EDGE_TLS_DIR:?OC_BETA_EDGE_TLS_DIR is required}:/run/edge-tls:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_edge_public_tls:/run/edge-tls:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      public-cert-init:
+        condition: service_completed_successfully
       waf:
         condition: service_healthy
     networks:
@@ -133,9 +154,88 @@ services:
       retries: 5
       start_period: 10s
 
+  acme-http:
+    <<: *hardened-defaults
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    user: "101:101"
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/edge-entrypoint.sh"]
+    environment:
+      OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+      OC_BETA_EDGE_CONFIG: /bootstrap-assets/current/infra/acme-http.conf
+    ports:
+      - "${OC_BETA_HTTP_PORT:-80}:8080"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_acme_challenge:/var/acme:ro
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  public-cert-init: &public-cert-init
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_acme.py"]
+    environment:
+      OC_BETA_PUBLIC_HOST: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
+    tmpfs:
+      - /tmp:rw,nosuid,size=64m
+    volumes:
+      - type: volume
+        source: oc_beta_acme_state
+        target: /etc/letsencrypt
+        volume: { nocopy: true }
+      - type: volume
+        source: oc_beta_acme_challenge
+        target: /var/acme
+        volume: { nocopy: true }
+      - type: volume
+        source: oc_beta_edge_public_tls
+        target: /edge-tls
+        volume: { nocopy: true }
+      - type: bind
+        source: ${OC_BETA_EDGE_TLS_DIR:-/dev/null}
+        target: /legacy
+        read_only: true
+        bind: { create_host_path: false }
+    depends_on:
+      acme-http:
+        condition: service_healthy
+    networks:
+      - beta-init-egress
+
+  public-cert-renew:
+    <<: *public-cert-init
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/app/bootstrap/acme-renew.sh"]
+    depends_on:
+      public-cert-init:
+        condition: service_completed_successfully
+      acme-http:
+        condition: service_healthy
+
   waf:
     <<: *hardened-defaults
-    image: owasp/modsecurity-crs:4.11.0-nginx-alpine-202502070602@sha256:30cfe4e1285ebd127407cb844d812830e802eb83e1593a73ee613d6cfbeb1be7
+    build:
+      context: .
+      dockerfile: infra/beta/Dockerfile.waf
+    image: openconnect-waf:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "101:101"
     mem_limit: 256m
     cpus: 0.50
@@ -151,9 +251,6 @@ services:
       MODSEC_REQ_BODY_NOFILES_LIMIT: "262144"
       MODSEC_AUDIT_ENGINE: "RelevantOnly"
       MODSEC_AUDIT_LOG_PARTS: "AZ"
-    volumes:
-      - ./infra/beta/waf-crs-exclusions.conf:/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
-      - ./infra/beta/waf.conf:/etc/nginx/templates/conf.d/default.conf.template:ro
     depends_on:
       documentation-site:
         condition: service_healthy
@@ -164,7 +261,7 @@ services:
     networks:
       beta-edge: {}
       beta-private:
-        ipv4_address: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+        ipv4_address: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/live >/dev/null || exit 1"]
       interval: 15s
@@ -176,17 +273,22 @@ services:
     <<: *hardened-defaults
     image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     user: "101:101"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 128
-    command: ["nginx", "-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
+    command: ["nginx", "-c", "/bootstrap-assets/current/infra/worker-tls-production.conf", "-g", "daemon off;"]
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ./infra/beta/worker-tls.conf:/etc/nginx/nginx.conf:ro
-      - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}:/run/worker-tls:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_worker_tls:/run/worker-tls:ro
     depends_on:
+      pki-init:
+        condition: service_completed_successfully
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       worker-security:
@@ -210,6 +312,171 @@ services:
       retries: 5
       start_period: 10s
 
+  bootstrap-assets-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_assets.py"]
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets
+
+  meta-key-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_key.py"]
+    environment:
+      OPENCONNECT_META_API_KEY: ${OpenConnect__ApiKey:-}
+      OPENCONNECT_META_KEY_FILE_SELECTED: ${OC_BETA_META_API_KEY_FILE:+true}
+    volumes:
+      - type: bind
+        source: ${OC_BETA_META_API_KEY_FILE:-/dev/null}
+        target: /input/api-key
+        read_only: true
+        bind:
+          create_host_path: false
+      - oc_beta_meta_api_key:/bootstrap-meta-key
+
+  meta-token-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_token.py"]
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_meta_proxy_token:/bootstrap-meta-token
+
+  worker-secrets-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_worker_secrets.py"]
+    environment:
+      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:-}
+      OPENCONNECT_SCAN_TOKEN: ${OPENCONNECT_SCAN_TOKEN:-}
+      OPENCONNECT_WORKER_SIGNING_KEY: ${OPENCONNECT_WORKER_SIGNING_KEY:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_worker_token:/exports/worker-token
+      - oc_beta_scan_token:/exports/scan-token
+      - oc_beta_worker_signing:/exports/signing-key
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+
+  cloud-secrets-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_cloud_secrets.py"]
+    environment:
+      CLOUD_FINGERPRINT_ACTIVE_KEY_ID: ${CLOUD_FINGERPRINT_ACTIVE_KEY_ID:-v1}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_cloud_gateway_secrets:/exports/gateway
+      - oc_beta_cloud_inference_secret:/exports/inference
+      - oc_beta_cloud_liveui_secret:/exports/liveui
+      - type: bind
+        source: ${CLOUD_GATEWAY_SECRETS_DIR:-/dev/null}
+        target: /legacy/cloud
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:-/dev/null}
+        target: /legacy/inference
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CLOUD_LIVEUI_WORKER_SECRETS_DIR:-/dev/null}
+        target: /legacy/liveui
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+      worker-secrets-init:
+        condition: service_completed_successfully
+
+  app-identity-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_app_identity.py"]
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_app_identity:/bootstrap-app-identity
+      - oc_beta_app_replay_key:/bootstrap-app-replay
+      - type: bind
+        source: ${OC_BETA_APP_KEY_CERT_DIR:-/dev/null}
+        target: /legacy/app
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+
+  pki-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN"]
+    read_only: true
+    network_mode: none
+    mem_limit: 256m
+    pids_limit: 64
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_pki_orchestrator.py"]
+    environment:
+      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
+      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:-}
+      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
+      CLOUD_GATEWAY_TRUST_CERT_SHA256: ${CLOUD_GATEWAY_TRUST_CERT_SHA256:-}
+      CLOUD_INFERENCE_WORKER_CERT_SHA256: ${CLOUD_INFERENCE_WORKER_CERT_SHA256:-}
+      CLOUD_LIVEUI_WORKER_CERT_SHA256: ${CLOUD_LIVEUI_WORKER_CERT_SHA256:-}
+      CLOUD_VOICE_WORKER_CERT_SHA256: ${CLOUD_VOICE_WORKER_CERT_SHA256:-}
+      CLOUD_HOST_PRIVACY_CERT_SHA256: ${CLOUD_HOST_PRIVACY_CERT_SHA256:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_pki_state:/bootstrap-pki
+      - oc_beta_pki_cloud_gateway:/exports/cloud-gateway
+      - oc_beta_pki_inference:/exports/inference
+      - oc_beta_pki_liveui:/exports/liveui
+      - oc_beta_pki_voice:/exports/voice
+      - oc_beta_pki_worker_tls:/exports/worker-tls
+      - oc_beta_pki_worker_trust:/exports/worker-server-trust
+      - oc_beta_pki_docs_worker:/exports/docs-worker
+      - oc_beta_pki_app_worker:/exports/app-worker
+      - oc_beta_pki_app_authority_ca:/exports/app-authority-ca
+      - oc_beta_pki_docs_server:/exports/docs-server
+      - oc_beta_pki_host_privacy:/exports/host-privacy
+      - oc_beta_pki_app_protection:/exports/app-data-protection
+      - oc_beta_pki_bindings:/exports/deployment-bindings
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+
   meta-egress:
     <<: *hardened-defaults
     build:
@@ -217,17 +484,18 @@ services:
       dockerfile: infra/beta/Dockerfile.meta-egress
     image: openconnect-meta-egress:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "1000:1000"
+    group_add: ["10001"]
+    environment:
+      OC_META_EGRESS_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
     read_only: true
     mem_limit: 128m
     cpus: 0.25
     pids_limit: 64
     volumes:
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     networks:
       - beta-meta-private
       - beta-meta-egress
@@ -237,22 +505,86 @@ services:
       timeout: 5s
       retries: 5
 
+  clamav-egress:
+    <<: *hardened-defaults
+    image: openconnect-meta-egress:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "1000:1000"
+    group_add: ["10001"]
+    environment:
+      OC_META_EGRESS_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
+      OC_EGRESS_TARGET: clamav
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    volumes:
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+    networks:
+      - beta-clamav-private
+      - beta-egress
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   # ===========================================================================
   # 2. Core Stateful Infrastructure (PostgreSQL, NATS JetStream, MinIO, ClamAV)
   # ===========================================================================
+  postgres-volume-init:
+    <<: *oneshot-defaults
+    image: postgres:16-alpine
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['if [ -z "$$(ls -A /var/lib/postgresql/data)" ]; then chmod 700 /var/lib/postgresql/data; chown 70:70 /var/lib/postgresql/data; fi']
+    volumes:
+      - oc_beta_postgres_data:/var/lib/postgresql/data
+
+  postgres-credential-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_postgres.py"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_postgres_credential:/bootstrap-postgres
+      - oc_beta_postgres_data:/postgres-data:ro
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      postgres-volume-init:
+        condition: service_completed_successfully
+
   postgres:
     <<: *hardened-defaults
     image: postgres:16-alpine
     user: "70:70"
+    group_add: ["10001"]
     mem_limit: 768m
     cpus: 1.00
     pids_limit: 256
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-openconnect}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
     volumes:
       - oc_beta_postgres_data:/var/lib/postgresql/data
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
@@ -266,20 +598,24 @@ services:
     <<: *oneshot-defaults
     image: postgres:16-alpine
     user: "70:70"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 128m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "database"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "database"]
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_USER: ${POSTGRES_USER:-openconnect}
+      POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       POSTGRES_APP_DB: ${POSTGRES_APP_DB:-openconnect_app}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     networks:
@@ -287,58 +623,116 @@ services:
 
   cloud-migrate:
     <<: *oneshot-defaults
-    build:
-      context: .
-      dockerfile: site/OpenConnect.Docs/Dockerfile
     image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
+    group_add: ["10001"]
     mem_limit: 512m
     pids_limit: 128
     entrypoint: ["dotnet", "/app/OpenConnect.Docs.dll", "--migrate-only"]
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       database-init:
         condition: service_completed_successfully
     networks:
       - beta-private
 
+  catalog-manifest-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    group_add: ["10001"]
+    read_only: true
+    cap_add: ["CHOWN"]
+    mem_limit: 128m
+    pids_limit: 64
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/meta_defaults.py", "python3", "/app/bootstrap/bootstrap_catalog_manifest.py"]
+    environment:
+      OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
+      OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
+      CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
+      CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
+      CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
+      CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
+      CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:-}
+      CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:-}
+      CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
+      CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
+      CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:-bartowski/Qwen_Qwen3-0.6B-GGUF}
+      CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:-60b85c0e3d8fe0f6474f406922a26d12aca4550d}
+      CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:-9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14}
+      CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
+      CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
+      OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:-f3ff3571791e39611d31c381e3a41a3af07b4987}
+      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:-sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4}
+      OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST: ${OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST:-}
+      OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST: ${OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST:-}
+      OC_BETA_RELEASE_VOICE_IMAGE_DIGEST: ${OC_BETA_RELEASE_VOICE_IMAGE_DIGEST:-}
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
+      - oc_beta_catalog_manifest:/bootstrap-catalog
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
+
   catalog-init:
     <<: *oneshot-defaults
     image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
+    group_add: ["10001"]
     read_only: true
     mem_limit: 512m
     pids_limit: 128
-    entrypoint: ["dotnet", "/app/OpenConnect.Docs.dll", "--bootstrap-beta-catalog"]
+    entrypoint: ["python3", "/app/bootstrap/meta_defaults.py", "dotnet", "/app/OpenConnect.Docs.dll", "--bootstrap-beta-catalog"]
     environment:
+      OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
+      OPENCONNECT_GENERATED_CONFIG: /run/openconnect-bindings/current/settings.json
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
-      OC_BETA_CATALOG_MANIFEST_PATH: /config/catalog.json
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+      OC_BETA_CATALOG_MANIFEST_PATH: /run/openconnect-catalog/catalog.json
       POSTGRES_CLOUD_DB: ${POSTGRES_CLOUD_DB:-openconnect_cloud}
       OC_BETA_REGION: ${OC_BETA_REGION:-eu-west-1}
-      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
+      CLOUD_INFERENCE_DEPLOYMENT_ID: ${CLOUD_INFERENCE_DEPLOYMENT_ID:-}
+      CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
       CLOUD_INFERENCE_ENDPOINT_REFERENCE: ${CLOUD_INFERENCE_ENDPOINT_REFERENCE:-beta-inference-primary}
       CLOUD_INFERENCE_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
       CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-      CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
-      CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
-      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
+      CLOUD_INFERENCE_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:-}
+      CLOUD_INFERENCE_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:-}
+      CLOUD_LIVEUI_DEPLOYMENT_ID: ${CLOUD_LIVEUI_DEPLOYMENT_ID:-}
       CLOUD_LIVEUI_ENDPOINT_REFERENCE: ${CLOUD_LIVEUI_ENDPOINT_REFERENCE:-beta-liveui-primary}
       CLOUD_LIVEUI_CONTRACT_VERSION: ${CLOUD_LIVEUI_CONTRACT_VERSION:-v1}
-      CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
-      CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
-      CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
-      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      CLOUD_LIVEUI_MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:-bartowski/Qwen_Qwen3-0.6B-GGUF}
+      CLOUD_LIVEUI_MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:-60b85c0e3d8fe0f6474f406922a26d12aca4550d}
+      CLOUD_LIVEUI_MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:-9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14}
+      CLOUD_VOICE_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
       CLOUD_VOICE_ENDPOINT_REFERENCE: ${CLOUD_VOICE_ENDPOINT_REFERENCE:-beta-voice-primary}
       CLOUD_VOICE_CONTRACT_VERSION: ${CLOUD_VOICE_CONTRACT_VERSION:-v1}
       OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
-      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:?OC_KOKORO_MODEL_REVISION is required}
-      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+      OC_KOKORO_MODEL_REVISION: ${OC_KOKORO_MODEL_REVISION:-f3ff3571791e39611d31c381e3a41a3af07b4987}
+      OC_KOKORO_MODEL_DIGEST: ${OC_KOKORO_MODEL_DIGEST:-sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4}
     volumes:
-      - ${OC_BETA_CATALOG_MANIFEST_FILE:?OC_BETA_CATALOG_MANIFEST_FILE is required}:/config/catalog.json:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
+      - oc_beta_catalog_manifest:/run/openconnect-catalog:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
+      catalog-manifest-init:
+        condition: service_completed_successfully
       cloud-migrate:
         condition: service_completed_successfully
     networks:
@@ -346,17 +740,18 @@ services:
 
   application-migrate:
     <<: *oneshot-defaults
-    build:
-      context: .
-      dockerfile: site/OpenConnect.Docs.AssistantHost/Dockerfile
     image: openconnect-application-gateway:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
+    group_add: ["10001"]
     mem_limit: 512m
     pids_limit: 128
     entrypoint: ["dotnet", "/app/OpenConnect.Docs.AssistantHost.dll", "--migrate-only"]
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
     depends_on:
       database-init:
         condition: service_completed_successfully
@@ -382,28 +777,59 @@ services:
     volumes:
       - oc_beta_nats_data:/data
 
+  nats-credential-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_nats.py"]
+    environment:
+      NATS_APP_USER: ${NATS_APP_USER:-openconnect_app}
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:-}
+      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_nats_app_credential:/bootstrap-nats-app
+      - oc_beta_nats_admin_credential:/bootstrap-nats-admin
+      - oc_beta_nats_data:/nats-data:ro
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      nats-volume-init:
+        condition: service_completed_successfully
+
   nats:
     <<: *hardened-defaults
     image: nats:2.15.1-alpine3.22
     user: "1000:1000"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 256m
     cpus: 0.50
     pids_limit: 256
-    entrypoint: ["/bin/sh", "/etc/nats/nats-entrypoint.sh"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/infra/nats-entrypoint.sh"]
     environment:
-      NATS_APP_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
-      NATS_APP_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
-      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
-      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}
+      NATS_APP_USER: ${NATS_APP_USER:-openconnect_app}
+      NATS_APP_PASSWORD_FILE: /run/openconnect-nats-app/password
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_BOOTSTRAP_PASSWORD_FILE: /run/openconnect-nats-admin/password
+      NATS_TEMPLATE_PATH: /bootstrap-assets/current/infra/nats.conf
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
     volumes:
-      - ./infra/beta/nats.conf:/etc/nats/nats.template.conf:ro
-      - ./infra/beta/nats-entrypoint.sh:/etc/nats/nats-entrypoint.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_nats_data:/data
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_nats_admin_credential:/run/openconnect-nats-admin:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       nats-volume-init:
+        condition: service_completed_successfully
+      nats-credential-init:
         condition: service_completed_successfully
     networks:
       - beta-private
@@ -418,14 +844,18 @@ services:
     <<: *oneshot-defaults
     image: natsio/nats-box:0.19.7
     user: "65532:65532"
+    group_add: ["10001"]
     read_only: true
+    working_dir: /tmp
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     mem_limit: 128m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "broker"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/bootstrap.sh", "--mode", "broker"]
     environment:
       NATS_URL: nats://nats:4222
-      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:?NATS_BOOTSTRAP_USER is required}
-      NATS_BOOTSTRAP_PASSWORD: ${NATS_BOOTSTRAP_PASSWORD:?NATS_BOOTSTRAP_PASSWORD is required}
+      NATS_BOOTSTRAP_USER: ${NATS_BOOTSTRAP_USER:-openconnect_bootstrap}
+      NATS_BOOTSTRAP_PASSWORD_FILE: /run/openconnect-nats-admin/password
       NATS_NOTIFICATION_STREAM: ${NATS_NOTIFICATION_STREAM:-OC_NOTIFICATIONS}
       NATS_NOTIFICATION_SUBJECT: ${NATS_NOTIFICATION_SUBJECT:-oc.v1.notifications.inapp}
       NATS_INGESTION_STREAM: ${NATS_INGESTION_STREAM:-OC_INGESTION}
@@ -435,8 +865,11 @@ services:
       NATS_DEAD_LETTER_STREAM: ${NATS_DEAD_LETTER_STREAM:-OC_DEAD_LETTER}
       NATS_DEAD_LETTER_SUBJECT: ${NATS_DEAD_LETTER_SUBJECT:-oc.v1.dlq.>}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_nats_admin_credential:/run/openconnect-nats-admin:ro
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       nats:
         condition: service_healthy
     networks:
@@ -461,20 +894,86 @@ services:
     volumes:
       - oc_beta_minio_data:/data
 
+  minio-root-credential-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_root.py"]
+    environment:
+      OC_MINIO_ROOT_USER: ${OC_MINIO_ROOT_USER:-}
+      OC_MINIO_ROOT_PASSWORD: ${OC_MINIO_ROOT_PASSWORD:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_root_credential:/bootstrap-minio-root
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      meta-token-init:
+        condition: service_completed_successfully
+      minio-volume-init:
+        condition: service_completed_successfully
+
+  minio-app-credential-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    group_add: ["10001"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_app.py"]
+    environment:
+      OC_STORAGE_BOOTSTRAP_ACCESS_KEY: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:-}
+      OC_STORAGE_BOOTSTRAP_SECRET_KEY: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_app_credential:/bootstrap-minio-app
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      minio-root-credential-init:
+        condition: service_completed_successfully
+
+  minio-attachment-credential-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    group_add: ["10001"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_app.py"]
+    environment:
+      OC_MINIO_IDENTITY_ROLE: attachment
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_attachment_credential:/bootstrap-minio-app
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-document-app:ro
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      minio-root-credential-init:
+        condition: service_completed_successfully
+      minio-app-credential-init:
+        condition: service_completed_successfully
+
   minio:
     <<: *hardened-defaults
     image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
     user: "65532:65532"
+    group_add: ["10001"]
     read_only: true
     mem_limit: 384m
     cpus: 0.50
     pids_limit: 256
     entrypoint: ["/bin/sh", "-ec"]
     command:
-      - 'test -n "$$MINIO_ROOT_USER" && test -n "$$MINIO_ROOT_PASSWORD" && exec /usr/bin/minio server /data --console-address :9001'
+      - 'test -s "$$MINIO_ROOT_USER_FILE" && test -s "$$MINIO_ROOT_PASSWORD_FILE" && exec /usr/bin/minio server /data --console-address :9001'
     environment:
-      MINIO_ROOT_USER: ${OC_MINIO_ROOT_USER:?OC_MINIO_ROOT_USER is required}
-      MINIO_ROOT_PASSWORD: ${OC_MINIO_ROOT_PASSWORD:?OC_MINIO_ROOT_PASSWORD is required}
+      MINIO_ROOT_USER_FILE: /run/openconnect-minio-root/access-key
+      MINIO_ROOT_PASSWORD_FILE: /run/openconnect-minio-root/secret-key
     tmpfs:
       - /tmp:rw,nosuid,size=32m
     volumes:
@@ -483,8 +982,11 @@ services:
         target: /data
         volume:
           nocopy: true
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
     depends_on:
       minio-volume-init:
+        condition: service_completed_successfully
+      minio-root-credential-init:
         condition: service_completed_successfully
     networks:
       - beta-private
@@ -505,19 +1007,29 @@ services:
     read_only: true
     mem_limit: 256m
     pids_limit: 64
-    entrypoint: ["/bin/sh", "/bootstrap.sh", "--mode", "storage"]
+    entrypoint: ["python", "-m", "openconnect_knowledge.storage_account_init"]
     environment:
       OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
-      OC_STORAGE_BOOTSTRAP_TLS: "true"
-      OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/ca.crt
-      OC_STORAGE_BOOTSTRAP_ACCESS_KEY: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:?OC_STORAGE_BOOTSTRAP_ACCESS_KEY is required}
-      OC_STORAGE_BOOTSTRAP_SECRET_KEY: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:?OC_STORAGE_BOOTSTRAP_SECRET_KEY is required}
+      OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/current/ca.crt
+      OC_MINIO_ROOT_ACCESS_FILE: /run/openconnect-minio-root/access-key
+      OC_MINIO_ROOT_SECRET_FILE: /run/openconnect-minio-root/secret-key
+      OC_MINIO_APP_ACCESS_FILE: /run/openconnect-minio-app/access-key
+      OC_MINIO_APP_SECRET_FILE: /run/openconnect-minio-app/secret-key
       OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
     volumes:
-      - ./scripts/beta/bootstrap.sh:/bootstrap.sh:ro
-      - ${OC_BETA_WORKER_TLS_DIR:?OC_BETA_WORKER_TLS_DIR is required}/ca.crt:/run/worker-tls/ca.crt:ro
+      - oc_beta_pki_worker_trust:/run/worker-tls:ro
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
     depends_on:
+      pki-init:
+        condition: service_completed_successfully
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      minio-app-credential-init:
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       worker-tls:
@@ -525,11 +1037,41 @@ services:
     networks:
       - beta-private
 
+  storage-attachment-init:
+    <<: *oneshot-defaults
+    image: openconnect-worker-knowledge:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "10001:10001"
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 64
+    entrypoint: ["python", "-m", "openconnect_knowledge.storage_account_init"]
+    environment:
+      OC_STORAGE_PROFILE: attachments
+      OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
+      OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/current/ca.crt
+      OC_MINIO_ROOT_ACCESS_FILE: /run/openconnect-minio-root/access-key
+      OC_MINIO_ROOT_SECRET_FILE: /run/openconnect-minio-root/secret-key
+      OC_MINIO_APP_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OC_MINIO_APP_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
+      OC_MESSAGING_ATTACHMENT_BUCKET: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
+      OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
+    volumes:
+      - oc_beta_pki_worker_trust:/run/worker-tls:ro
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      minio-attachment-credential-init:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-private
+
   document-volume-init:
     <<: *oneshot-defaults
-    build:
-      context: .
-      dockerfile: workers/document-intelligence/Dockerfile
     image: openconnect-worker-document:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "0:0"
     cap_add: ["CHOWN"]
@@ -559,21 +1101,60 @@ services:
 
   clamav-database-init:
     <<: *oneshot-defaults
-    image: python:3.12-slim
+    image: clamav/clamav:1.4_base@sha256:21622d96b8a7080af7974d99ca60a9e061eff5ff831ed6986d00953fc19ff67f
     user: "100:101"
-    mem_limit: 256m
+    group_add: ["10001"]
+    mem_limit: 2g
     pids_limit: 64
-    network_mode: none
     read_only: true
-    entrypoint: ["python", "/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", "initialize"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
     volumes:
-      - ./scripts/beta/provision_clamav.py:/scripts/provision_clamav.py:ro
-      - ${OC_BETA_CLAMAV_SOURCE_DIR:?OC_BETA_CLAMAV_SOURCE_DIR is required}:/source:ro
-      - ${OC_BETA_CLAMAV_MANIFEST_FILE:?OC_BETA_CLAMAV_MANIFEST_FILE is required}:/config/signatures.json:ro
-      - oc_beta_clamav_database:/database
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+      - oc_beta_clamav_database:/var/lib/clamav
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       document-volume-init:
         condition: service_completed_successfully
+      document-model-init:
+        condition: service_completed_successfully
+      clamav-egress:
+        condition: service_healthy
+    networks:
+      - beta-clamav-private
+
+  clamav-refresh:
+    <<: *hardened-defaults
+    image: clamav/clamav:1.4_base@sha256:21622d96b8a7080af7974d99ca60a9e061eff5ff831ed6986d00953fc19ff67f
+    user: "100:101"
+    group_add: ["10001"]
+    mem_limit: 2g
+    pids_limit: 64
+    read_only: true
+    entrypoint: ["/bin/sh", "/bootstrap-assets/current/scripts/freshclam-entrypoint.sh", "refresh"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+      - oc_beta_clamav_database:/var/lib/clamav
+      - oc_beta_clamav_socket:/run/clamav:ro
+    depends_on:
+      clamav:
+        condition: service_healthy
+      clamav-egress:
+        condition: service_healthy
+    networks:
+      - beta-clamav-private
+    healthcheck:
+      test: ["CMD-SHELL", "read -r process < /proc/1/comm; { [ \"$$process\" = sh ] || [ \"$$process\" = freshclam ]; } && clamdscan --config-file=/bootstrap-assets/current/document/clamd.conf --ping 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   clamav:
     <<: *hardened-defaults
@@ -581,13 +1162,15 @@ services:
     user: "100:101"
     read_only: true
     network_mode: none
-    entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/etc/clamav/clamd.conf"]
+    entrypoint: ["/usr/sbin/clamd", "--foreground=true", "--config-file=/bootstrap-assets/current/document/clamd.conf"]
     mem_limit: 1536m
     cpus: 0.75
     pids_limit: 128
     environment:
       TZ: UTC
     depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
       clamav-database-init:
         condition: service_completed_successfully
     volumes:
@@ -598,11 +1181,11 @@ services:
         volume:
           nocopy: true
       - oc_beta_clamav_socket:/run/clamav
-      - ./workers/document-intelligence/config/clamd.conf:/etc/clamav/clamd.conf:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
-      test: ["CMD", "clamdscan", "--config-file=/etc/clamav/clamd.conf", "--ping", "1"]
+      test: ["CMD", "clamdscan", "--config-file=/bootstrap-assets/current/document/clamd.conf", "--ping", "1"]
       interval: 30s
       timeout: 10s
       retries: 10
@@ -618,30 +1201,23 @@ services:
       dockerfile: site/OpenConnect.Docs/Dockerfile
     image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
+    group_add: ["10001"]
     mem_limit: 512m
     cpus: 0.50
     pids_limit: 256
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080;https://+:8443
-      ASPNETCORE_Kestrel__Certificates__Default__Path: /run/openconnect-docs-tls/server.pfx
-      ASPNETCORE_Kestrel__Certificates__Default__Password: ${CLOUD_DOCS_TLS_CERTIFICATE_PASSWORD:?CLOUD_DOCS_TLS_CERTIFICATE_PASSWORD is required}
+      OPENCONNECT_GENERATED_CONFIG: /run/openconnect-pki-docs/current/settings.json
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       # Separate embedded services are deployed as dedicated beta containers.
       CLOUD_GATEWAY_ENABLED: "false"
       DOCS_ASSISTANT_HOST_ENABLED: "false"
-      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
+      ConnectionStrings__CloudControlPlane: "Host=postgres;Port=5432;Database=${POSTGRES_CLOUD_DB:-openconnect_cloud};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
       # Explicit .NET GatewayTrust, WorkerTrust, and separate HostPrivacyTrust bindings.
       OpenConnect__Cloud__GatewayTrust__Enabled: ${CLOUD_GATEWAY_TRUST_ENABLED:-true}
-      OpenConnect__Cloud__GatewayTrust__ClientCertificateSha256__0: ${CLOUD_GATEWAY_TRUST_CERT_SHA256:?CLOUD_GATEWAY_TRUST_CERT_SHA256 is required}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
-      OpenConnect__Cloud__WorkerTrust__Certificates__0__DeploymentId: ${CLOUD_INFERENCE_DEPLOYMENT_ID:?CLOUD_INFERENCE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__0__ClientCertificateSha256: ${CLOUD_INFERENCE_WORKER_CERT_SHA256:?CLOUD_INFERENCE_WORKER_CERT_SHA256 is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__1__DeploymentId: ${CLOUD_LIVEUI_DEPLOYMENT_ID:?CLOUD_LIVEUI_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__1__ClientCertificateSha256: ${CLOUD_LIVEUI_WORKER_CERT_SHA256:?CLOUD_LIVEUI_WORKER_CERT_SHA256 is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__2__DeploymentId: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
-      OpenConnect__Cloud__WorkerTrust__Certificates__2__ClientCertificateSha256: ${CLOUD_VOICE_WORKER_CERT_SHA256:?CLOUD_VOICE_WORKER_CERT_SHA256 is required}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
-      OpenConnect__Cloud__HostPrivacyTrust__ClientCertificateSha256__0: ${CLOUD_HOST_PRIVACY_CERT_SHA256:?CLOUD_HOST_PRIVACY_CERT_SHA256 is required}
       OpenConnect__Cloud__ApplicationGrantKeyFile: /run/openconnect-app-identity/identity-signing-key
       # Identity provider (OIDC)
       OpenConnect__Cloud__Identity__Enabled: ${CLOUD_OIDC_ENABLED:-true}
@@ -653,7 +1229,7 @@ services:
       OpenConnect__Cloud__Identity__Google__ClientSecret: ${CLOUD_OIDC_GOOGLE_CLIENT_SECRET:-${CLOUD_OIDC_CLIENT_SECRET:-}}
       OpenConnect__Cloud__Operators__0__Issuer: ${CLOUD_OPERATOR_ISSUER:-${CLOUD_OIDC_AUTHORITY:-}}
       OpenConnect__Cloud__Operators__0__Subject: ${CLOUD_OPERATOR_SUBJECT:-}
-      OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"
       OpenConnect__Cloud__QuotaRecovery__UnconsumedClaimsEnabled: "true"
@@ -662,25 +1238,28 @@ services:
       OpenConnect__Assistant__EnableContinuousVoice: "true"
       OpenConnect__Assistant__GatewayUrl: https://${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}/openconnect/v1/
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
-      OpenConnect__SecurityWorker__BearerToken: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
+      OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
       OpenConnect__SecurityWorker__MutualTlsEnabled: "true"
-      OpenConnect__SecurityWorker__ClientCertificatePath: /run/openconnect-docs-worker/client.crt
-      OpenConnect__SecurityWorker__ClientKeyPath: /run/openconnect-docs-worker/client.key
-      OpenConnect__SecurityWorker__ServerCaPath: /run/openconnect-docs-worker/ca.crt
+      OpenConnect__SecurityWorker__ClientCertificatePath: /run/openconnect-pki-docs-worker/current/client.crt
+      OpenConnect__SecurityWorker__ClientKeyPath: /run/openconnect-pki-docs-worker/current/client.key
+      OpenConnect__SecurityWorker__ServerCaPath: /run/openconnect-pki-docs-worker/current/ca.crt
       OpenConnect__SecurityWorker__RequireAuthenticatedTransport: "true"
       OpenConnect__SecurityWorker__AllowInsecureLoopbackHttpInDevelopment: "false"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
-      - type: bind
-        source: ${OC_BETA_APP_KEY_CERT_DIR:?OC_BETA_APP_KEY_CERT_DIR is required}/identity-signing-key
-        target: /run/openconnect-app-identity/identity-signing-key
-        read_only: true
-        bind:
-          create_host_path: false
-      - ${OC_BETA_DOCS_TLS_DIR:?OC_BETA_DOCS_TLS_DIR is required}:/run/openconnect-docs-tls:ro
-      - ${OC_BETA_DOCS_WORKER_TLS_DIR:?OC_BETA_DOCS_WORKER_TLS_DIR is required}:/run/openconnect-docs-worker:ro
+      - oc_beta_app_identity:/run/openconnect-app-identity:ro
+      - oc_beta_pki_docs_server:/run/openconnect-pki-docs:ro
+      - oc_beta_pki_docs_worker:/run/openconnect-pki-docs-worker:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+      - oc_beta_scan_token:/run/openconnect-scan-token:ro
     depends_on:
+      app-identity-init:
+        condition: service_completed_successfully
+      worker-secrets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
       catalog-init:
         condition: service_completed_successfully
       postgres:
@@ -708,9 +1287,13 @@ services:
     pids_limit: 256
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      OPENCONNECT_GENERATED_CONFIG: /run/openconnect-pki-app/current/settings.json
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       ASPNETCORE_URLS: http://+:8098
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
-      Nats__Url: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+      Nats__Url: nats://nats:4222
+      OPENCONNECT_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OPENCONNECT_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OpenConnect__Privacy__Enabled: "true"
       OpenConnect__Privacy__Mode: ${OC_BETA_PRIVACY_MODE:-strict-local}
       OpenConnect__Privacy__OnFailure: deny
@@ -721,19 +1304,22 @@ services:
       Workers__Transcription__RealtimeLocalOnly: ${OC_BETA_TRANSCRIPTION_REALTIME_LOCAL_ONLY:-false}
       Workers__Kokoro__Endpoint: https://worker-tls:8444
       Workers__MutualTls__Enabled: "true"
-      Workers__MutualTls__ClientCertificatePath: /run/openconnect-app-worker/client.crt
-      Workers__MutualTls__ClientKeyPath: /run/openconnect-app-worker/client.key
-      Workers__MutualTls__ServerCaPath: /run/openconnect-app-worker/ca.crt
+      Workers__MutualTls__ClientCertificatePath: /run/openconnect-pki-app-worker/current/client.crt
+      Workers__MutualTls__ClientKeyPath: /run/openconnect-pki-app-worker/current/client.key
+      Workers__MutualTls__ServerCaPath: /run/openconnect-pki-app-worker/current/ca.crt
       Workers__RealtimeVoice__Endpoint: https://worker-tls:8445
       Workers__Document__SocketPath: /run/openconnect-document/worker.sock
       OpenConnect__Storage__Minio__Endpoint: https://worker-tls:9443
-      OpenConnect__Storage__Minio__AccessKey: ${OC_STORAGE_BOOTSTRAP_ACCESS_KEY:?OC_STORAGE_BOOTSTRAP_ACCESS_KEY is required}
-      OpenConnect__Storage__Minio__SecretKey: ${OC_STORAGE_BOOTSTRAP_SECRET_KEY:?OC_STORAGE_BOOTSTRAP_SECRET_KEY is required}
+      OPENCONNECT_MINIO_ACCESS_FILE: /run/openconnect-minio-app/access-key
+      OPENCONNECT_MINIO_SECRET_FILE: /run/openconnect-minio-app/secret-key
+      OpenConnect__Messaging__Attachments__Bucket: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OPENCONNECT_MESSAGING_MINIO_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OPENCONNECT_MESSAGING_MINIO_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
       OpenConnect__Storage__Minio__QuarantineBucket: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OpenConnect__Storage__Minio__ResultsBucket: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
-      OPENCONNECT_WORKER_SIGNING_KEY: ${OPENCONNECT_WORKER_SIGNING_KEY:?OPENCONNECT_WORKER_SIGNING_KEY is required}
-      OPENCONNECT_SCAN_TOKEN: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
+      OPENCONNECT_WORKER_SIGNING_KEY_FILE: /run/openconnect-signing-key/value
+      OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
       # Meta-first reasoning & voice contract (secret API key mounted via ApiKeyFile)
       OpenConnect__ApiUrl: ${OpenConnect__ApiUrl:-https://api.meta.ai/v1}
       OpenConnect__ReasoningModel: ${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}
@@ -748,39 +1334,48 @@ services:
       # Tool-capable reasoning provider prerequisite (I1 — Meta-first default)
       OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
       OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-      OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-key/identity-signing-key
-      OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:?OC_BETA_WAF_PRIVATE_IP is required}
+      OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-identity/identity-signing-key
+      OpenConnect__Messaging__ReplayCursorKeyFile: /run/openconnect-app-replay/value
+      OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
-      OpenConnect__Assistant__DataProtectionCertificatePath: /run/openconnect-app-key/certificate.pfx
-      OpenConnect__Assistant__DataProtectionCertificatePasswordFile: /run/openconnect-app-key/password
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
-      OpenConnect__Cloud__AuthorityServerCaPath: /run/openconnect-authority/authority-ca.crt
+      OpenConnect__Cloud__AuthorityServerCaPath: /run/openconnect-pki-authority-ca/current/ca.crt
       OpenConnect__Cloud__GatewayOrigin: https://worker-tls:8447
       OpenConnect__CloudPrivacy__Enabled: "true"
       OpenConnect__CloudPrivacy__Origin: https://documentation-site:8443
-      OpenConnect__CloudPrivacy__CertificatePath: /run/openconnect-host-privacy/client.pfx
-      OpenConnect__CloudPrivacy__CertificatePassword: ${CLOUD_HOST_PRIVACY_PFX_PASSWORD:?CLOUD_HOST_PRIVACY_PFX_PASSWORD is required}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_app_keys:/home/app/.aspnet/DataProtection-Keys
-      - ${OC_BETA_APP_KEY_CERT_DIR:?OC_BETA_APP_KEY_CERT_DIR is required}:/run/openconnect-app-key:ro
       - oc_beta_document_api_socket:/run/openconnect-document:ro
-      - ${OC_BETA_HOST_PRIVACY_SECRETS_DIR:?OC_BETA_HOST_PRIVACY_SECRETS_DIR is required}:/run/openconnect-host-privacy:ro
-      - type: bind
-        source: ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}/authority-ca.crt
-        target: /run/openconnect-authority/authority-ca.crt
-        read_only: true
-        bind:
-          create_host_path: false
-      - ${OC_BETA_APP_WORKER_TLS_DIR:?OC_BETA_APP_WORKER_TLS_DIR is required}:/run/openconnect-app-worker:ro
+      - oc_beta_pki_host_privacy:/run/openconnect-pki-privacy:ro
+      - oc_beta_pki_app_authority_ca:/run/openconnect-pki-authority-ca:ro
+      - oc_beta_pki_app_protection:/run/openconnect-pki-app:ro
+      - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
+      - oc_beta_scan_token:/run/openconnect-scan-token:ro
+      - oc_beta_worker_signing:/run/openconnect-signing-key:ro
+      - oc_beta_app_identity:/run/openconnect-app-identity:ro
+      - oc_beta_app_replay_key:/run/openconnect-app-replay:ro
     depends_on:
+      app-identity-init:
+        condition: service_completed_successfully
+      worker-secrets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
       application-migrate:
         condition: service_completed_successfully
       broker-init:
         condition: service_completed_successfully
       storage-init:
+        condition: service_completed_successfully
+      storage-attachment-init:
         condition: service_completed_successfully
       worker-tls:
         condition: service_healthy
@@ -792,7 +1387,6 @@ services:
         condition: service_healthy
     networks:
       - beta-private
-      - beta-egress
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8098/health/ready >/dev/null || exit 1"]
       interval: 15s
@@ -807,18 +1401,33 @@ services:
       dockerfile: cloud/gateway/Dockerfile
     image: openconnect-cloud-gateway:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python3", "/app/bootstrap/meta_defaults.py"]
+    command: ["node", "/app/gateway/start.mjs"]
     read_only: true
     mem_limit: 384m
     cpus: 0.50
     pids_limit: 128
     environment:
+      OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
       <<: *cloud-gateway-environment
+      OPENCONNECT_DEPLOYMENT_BINDINGS_FILE: /run/openconnect-bindings/current/settings.json
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
-      - ${CLOUD_GATEWAY_SECRETS_DIR:?CLOUD_GATEWAY_SECRETS_DIR is required}:/run/openconnect-cloud:ro
-      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
+      - oc_beta_pki_cloud_gateway:/run/openconnect-pki-cloud:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
+      - oc_beta_cloud_gateway_secrets:/run/openconnect-cloud:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
+      worker-secrets-init:
+        condition: service_completed_successfully
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
       documentation-site:
         condition: service_healthy
       worker-inference:
@@ -836,6 +1445,22 @@ services:
       retries: 10
       start_period: 60s
 
+  outbox-identity-init:
+    <<: *oneshot-defaults
+    image: openconnect-docs:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
+    user: "0:0"
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_outbox.py"]
+    environment:
+      OC_BETA_OUTBOX_SUPERVISOR_TENANT: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:-}
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_outbox_identity:/bootstrap-outbox
+    depends_on:
+      postgres-credential-init:
+        condition: service_completed_successfully
+
   outbox-dispatcher:
     <<: *hardened-defaults
     build:
@@ -843,22 +1468,32 @@ services:
       dockerfile: src/OpenConnect.WorkerHosts.Outbox/Dockerfile
     image: openconnect-worker-outbox:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: app
+    group_add: ["10001"]
     read_only: true
     mem_limit: 192m
     cpus: 0.25
     pids_limit: 128
     environment:
       DOTNET_ENVIRONMENT: Production
+      OPENCONNECT_POSTGRES_PASSWORD_FILE: /run/openconnect-postgres/password
       WorkerHosts__Outbox__Mode: Standalone
       WorkerHosts__Outbox__EmbeddedDispatcherEnabled: "false"
-      WorkerHosts__Outbox__TenantUlid: ${OC_BETA_OUTBOX_SUPERVISOR_TENANT:?OC_BETA_OUTBOX_SUPERVISOR_TENANT is required}
+      OPENCONNECT_OUTBOX_TENANT_FILE: /run/openconnect-outbox/tenant-ulid
       WorkerHosts__Outbox__DatabaseProvider: npgsql
-      WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:?POSTGRES_USER is required};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};SSL Mode=Prefer"
-      WorkerHosts__Outbox__NatsUrl: "nats://${NATS_APP_USER:?NATS_APP_USER is required}:${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}@nats:4222"
+      WorkerHosts__Outbox__ConnectionString: "Host=postgres;Port=5432;Database=${POSTGRES_APP_DB:-openconnect_app};Username=${POSTGRES_USER:-openconnect};SSL Mode=Prefer"
+      WorkerHosts__Outbox__NatsUrl: nats://nats:4222
+      OPENCONNECT_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OPENCONNECT_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
+    volumes:
+      - oc_beta_postgres_credential:/run/openconnect-postgres:ro
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_outbox_identity:/run/openconnect-outbox:ro
     depends_on:
+      outbox-identity-init:
+        condition: service_completed_successfully
       application-migrate:
         condition: service_completed_successfully
       broker-init:
@@ -878,9 +1513,6 @@ services:
   inference-model-init:
     <<: *oneshot-defaults
     profiles: ["local-fallback"]
-    build:
-      context: .
-      dockerfile: cloud/inference-worker/Dockerfile
     image: openconnect-cloud-inference-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -892,7 +1524,7 @@ services:
       - --target
       - /models/inference.gguf
       - --digest
-      - ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+      - ${CLOUD_INFERENCE_MODEL_DIGEST:-}
       - --license-accepted
       - ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
       - --artifact-reviewed
@@ -905,9 +1537,6 @@ services:
 
   liveui-model-init:
     <<: *oneshot-defaults
-    build:
-      context: ./workers/liveui-inference
-      dockerfile: Dockerfile
     image: openconnect-cloud-liveui-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -919,15 +1548,15 @@ services:
       - --source
       - /input/liveui.gguf
       - --model-id
-      - ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
+      - ${CLOUD_LIVEUI_MODEL_ID:-bartowski/Qwen_Qwen3-0.6B-GGUF}
       - --revision
-      - ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
+      - ${CLOUD_LIVEUI_MODEL_REVISION:-60b85c0e3d8fe0f6474f406922a26d12aca4550d}
       - --filename
-      - ${CLOUD_LIVEUI_MODEL_FILENAME:?CLOUD_LIVEUI_MODEL_FILENAME is required}
+      - ${CLOUD_LIVEUI_MODEL_FILENAME:-Qwen_Qwen3-0.6B-Q4_K_M.gguf}
       - --target
       - /models/liveui.gguf
       - --digest
-      - ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      - ${CLOUD_LIVEUI_MODEL_SHA256:-9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14}
       - --license-accepted
       - ${CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED:?CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED is required}
       - --artifact-reviewed
@@ -940,9 +1569,6 @@ services:
   transcription-model-init:
     <<: *oneshot-defaults
     profiles: ["local-fallback"]
-    build:
-      context: workers/transcription
-      dockerfile: Dockerfile
     image: openconnect-worker-transcription:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -972,9 +1598,6 @@ services:
 
   kokoro-model-init:
     <<: *oneshot-defaults
-    build:
-      context: workers/kokoro
-      dockerfile: Dockerfile
     image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -990,7 +1613,7 @@ services:
       - --model-id
       - ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
       - --model-digest
-      - ${OC_KOKORO_MODEL_DIGEST:?OC_KOKORO_MODEL_DIGEST is required}
+      - ${OC_KOKORO_MODEL_DIGEST:-sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4}
     volumes:
       - oc_beta_kokoro_models:/models
     depends_on:
@@ -1001,9 +1624,6 @@ services:
 
   security-model-init:
     <<: *oneshot-defaults
-    build:
-      context: .
-      dockerfile: workers/security/Dockerfile
     image: openconnect-worker-security:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -1024,9 +1644,6 @@ services:
 
   document-model-init:
     <<: *oneshot-defaults
-    build:
-      context: .
-      dockerfile: workers/document-intelligence/Dockerfile
     image: openconnect-worker-document:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 1g
@@ -1057,9 +1674,6 @@ services:
 
   realtime-voice-model-init:
     <<: *oneshot-defaults
-    build:
-      context: workers/realtime-voice
-      dockerfile: Dockerfile
     image: openconnect-worker-realtime-voice:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     mem_limit: 512m
@@ -1085,18 +1699,21 @@ services:
       dockerfile: cloud/inference-worker/Dockerfile
     image: openconnect-cloud-inference-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python3", "/app/bootstrap/meta_defaults.py"]
+    command: ["uvicorn", "openconnect_inference.app:app", "--host", "0.0.0.0", "--port", "8080", "--ssl-certfile", "/run/openconnect-pki/current/server.crt", "--ssl-keyfile", "/run/openconnect-pki/current/server.key", "--ssl-ca-certs", "/run/openconnect-pki/current/gateway-client-ca.crt", "--ssl-cert-reqs", "2", "--no-access-log"]
     read_only: true
     mem_limit: 384m
     cpus: 0.50
     pids_limit: 128
     environment:
+      OPENCONNECT_META_RELEASE_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
       OPENCONNECT_CLOUD_INFERENCE_ENABLED: "true"
       OPENCONNECT_CLOUD_INFERENCE_PROVIDER: ${CLOUD_INFERENCE_PROVIDER:-meta-model-api}
       OPENCONNECT_CLOUD_CONTRACT_VERSION: ${CLOUD_INFERENCE_CONTRACT_VERSION:-meta-contract-v1}
       OPENCONNECT_CLOUD_META_ORIGIN: ${OPENCONNECT_CLOUD_META_ORIGIN:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
-      OPENCONNECT_CLOUD_META_CONTRACT_FILE: /run/openconnect-meta/provider-contract.json
-      OPENCONNECT_CLOUD_META_API_KEY_FILE: /run/openconnect-meta/api-key
-      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OPENCONNECT_CLOUD_META_CONTRACT_FILE: /bootstrap-assets/current/infra/meta-provider-contract.json
+      OPENCONNECT_CLOUD_META_API_KEY_FILE: /run/openconnect-meta-api/api-key
+      OPENCONNECT_CLOUD_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OPENCONNECT_CLOUD_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
       OpenConnect__ApiUrl: ${OpenConnect__ApiUrl:-https://api.meta.ai/v1}
       OpenConnect__ReasoningModel: ${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}
@@ -1109,13 +1726,13 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-cloud/worker-token
       OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
-      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-cloud/authority-ca.crt
-      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-cloud/authority-client.crt
-      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-cloud/authority-client.key
+      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki/current/authority-ca.crt
+      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-pki/current/authority-client.crt
+      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-pki/current/authority-client.key
       OPENCONNECT_CLOUD_MODEL_PATH: ${CLOUD_INFERENCE_MODEL_PATH:-/models/inference.gguf}
       OPENCONNECT_CLOUD_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-      OPENCONNECT_CLOUD_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:?CLOUD_INFERENCE_MODEL_REVISION is required}
-      OPENCONNECT_CLOUD_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:?CLOUD_INFERENCE_MODEL_DIGEST is required}
+      OPENCONNECT_CLOUD_MODEL_REVISION: ${CLOUD_INFERENCE_MODEL_REVISION:-}
+      OPENCONNECT_CLOUD_MODEL_DIGEST: ${CLOUD_INFERENCE_MODEL_DIGEST:-}
       OPENCONNECT_CLOUD_MODEL_FORMAT: ${CLOUD_INFERENCE_MODEL_FORMAT:-chatml}
       OPENCONNECT_CLOUD_MODEL_LICENSE_ACCEPTED: ${CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED:-false}
       OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED: ${CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED:-false}
@@ -1124,24 +1741,28 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_pki_inference:/run/openconnect-pki:ro
       - oc_beta_inference_models:/models:ro
-      - ${CLOUD_INFERENCE_WORKER_SECRETS_DIR:?CLOUD_INFERENCE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
-      - ${OC_BETA_META_CONTRACT_FILE:?OC_BETA_META_CONTRACT_FILE is required}:/run/openconnect-meta/provider-contract.json:ro
-      - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_cloud_inference_secret:/run/openconnect-cloud:ro
+      - oc_beta_meta_api_key:/run/openconnect-meta-api:ro
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
+      meta-key-init:
+        condition: service_completed_successfully
       meta-egress:
         condition: service_healthy
     networks:
       - beta-private
       - beta-meta-private
     healthcheck:
-      test: ["CMD", "python", "-c", "import ssl, urllib.request; from pathlib import Path; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/health-client.crt','/run/openconnect-cloud/health-client.key'); token=Path('/run/openconnect-cloud/worker-token').read_text(encoding='ascii').rstrip('\\r\\n'); req=urllib.request.Request('https://worker-inference:8080/internal/cloud/v1/inference/ready', headers={'Authorization':'Bearer '+token}); urllib.request.urlopen(req, context=ctx, timeout=20)"]
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; from pathlib import Path; ctx=ssl.create_default_context(cafile='/run/openconnect-pki/current/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-pki/current/health-client.crt','/run/openconnect-pki/current/health-client.key'); token=Path('/run/openconnect-cloud/worker-token').read_text(encoding='ascii').rstrip('\\r\\n'); req=urllib.request.Request('https://worker-inference:8080/internal/cloud/v1/inference/ready', headers={'Authorization':'Bearer '+token}); urllib.request.urlopen(req, context=ctx, timeout=20)"]
       interval: 30s
       timeout: 25s
       retries: 10
@@ -1149,13 +1770,19 @@ services:
 
   worker-liveui:
     <<: *hardened-defaults
+    # Compose resolves build.dockerfile relative to build.context, whereas
+    # docker/build-push-action's `file` resolves from the repository root. Do not
+    # copy the release matrix literal here.
+    build:
+      context: workers/liveui-inference
+      dockerfile: Dockerfile
     image: openconnect-cloud-liveui-worker:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
     read_only: true
     mem_limit: 1024m
     cpus: 1.00
     pids_limit: 128
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--ssl-certfile", "/run/openconnect-cloud/server.crt", "--ssl-keyfile", "/run/openconnect-cloud/server.key", "--ssl-ca-certs", "/run/openconnect-cloud/gateway-client-ca.crt", "--ssl-cert-reqs", "2", "--no-access-log"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--ssl-certfile", "/run/openconnect-pki/current/server.crt", "--ssl-keyfile", "/run/openconnect-pki/current/server.key", "--ssl-ca-certs", "/run/openconnect-pki/current/gateway-client-ca.crt", "--ssl-cert-reqs", "2", "--no-access-log"]
     environment:
       OPENCONNECT_CLOUD_LIVEUI_ENABLED: "true"
       MODEL_ENABLED: "true"
@@ -1165,30 +1792,35 @@ services:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
       MODEL_PATH: /models/liveui.gguf
-      MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:?CLOUD_LIVEUI_MODEL_ID is required}
-      MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:?CLOUD_LIVEUI_MODEL_REVISION is required}
-      MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:?CLOUD_LIVEUI_MODEL_SHA256 is required}
+      MODEL_ID: ${CLOUD_LIVEUI_MODEL_ID:-bartowski/Qwen_Qwen3-0.6B-GGUF}
+      MODEL_REVISION: ${CLOUD_LIVEUI_MODEL_REVISION:-60b85c0e3d8fe0f6474f406922a26d12aca4550d}
+      MODEL_SHA256: ${CLOUD_LIVEUI_MODEL_SHA256:-9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14}
       MODEL_CONTEXT_SIZE: ${CLOUD_LIVEUI_MODEL_CONTEXT_TOKENS:-2048}
       OPENCONNECT_CLOUD_LIVEUI_METERED_ENABLED: ${CLOUD_LIVEUI_METERED_ENABLED:-true}
       OPENCONNECT_CLOUD_MODEL_LICENSE_ACCEPTED: ${CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED:?CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED is required}
       OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED: ${CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED:?CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED is required}
       OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-cloud/worker-token
       OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
-      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-cloud/authority-ca.crt
-      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-cloud/authority-client.crt
-      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-cloud/authority-client.key
+      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki/current/authority-ca.crt
+      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-pki/current/authority-client.crt
+      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-pki/current/authority-client.key
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
+      - oc_beta_pki_liveui:/run/openconnect-pki:ro
       - oc_beta_liveui_models:/models:ro
-      - ${CLOUD_LIVEUI_WORKER_SECRETS_DIR:?CLOUD_LIVEUI_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - oc_beta_cloud_liveui_secret:/run/openconnect-cloud:ro
     depends_on:
+      cloud-secrets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
       liveui-model-init:
         condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
-      test: ["CMD", "python", "-c", "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/openconnect-cloud/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-cloud/health-client.crt','/run/openconnect-cloud/health-client.key'); urllib.request.urlopen('https://worker-liveui:8080/health/ready', context=ctx, timeout=5)"]
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/openconnect-pki/current/server-ca.crt'); ctx.load_cert_chain('/run/openconnect-pki/current/health-client.crt','/run/openconnect-pki/current/health-client.key'); urllib.request.urlopen('https://worker-liveui:8080/health/ready', context=ctx, timeout=5)"]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -1197,10 +1829,12 @@ services:
   worker-transcription:
     <<: *hardened-defaults
     build:
-      context: workers/transcription
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: workers/transcription/Dockerfile
     image: openconnect-worker-transcription:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_transcription.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
     mem_limit: 256m
     cpus: 0.50
@@ -1222,8 +1856,8 @@ services:
       OC_TRANSCRIPTION_MODEL: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
       OC_TRANSCRIPTION_REALTIME_URL: ${OC_TRANSCRIPTION_REALTIME_URL:-${OpenConnect__ASR_WSS:-wss://api.meta.ai/v1/asr/realtime}}
       OC_TRANSCRIPTION_BATCH_URL: ${OC_TRANSCRIPTION_BATCH_URL:-${OpenConnect__TranscriptionApiUrl:-${OpenConnect__ASR_Transcription__URL:-https://api.meta.ai/v1/asr/transcribe}}}
-      OC_TRANSCRIPTION_META_API_KEY_FILE: /run/openconnect-meta/api-key
-      OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE: /run/openconnect-meta/proxy-token
+      OC_TRANSCRIPTION_META_API_KEY_FILE: /run/openconnect-meta-api/api-key
+      OC_TRANSCRIPTION_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OC_TRANSCRIPTION_LOCAL_FALLBACK_ENABLED: ${OC_BETA_LOCAL_FALLBACK_ENABLED:-false}
       # Realtime Speak (duplex ASR) settings
       OpenConnect__ASR_MODEL: ${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}
@@ -1238,19 +1872,20 @@ services:
       TRANSCRIPTION_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
       TRANSCRIPTION_MAX_AUDIO_BYTES: ${TRANSCRIPTION_MAX_AUDIO_BYTES:-5760044}
       TRANSCRIPTION_MAX_DURATION_MS: ${TRANSCRIPTION_MAX_DURATION_MS:-120000}
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_transcription_models:/models:ro
-      - ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}:/run/openconnect-meta/api-key:ro
-      - type: bind
-        source: ${OC_BETA_META_PROXY_TOKEN_FILE:?OC_BETA_META_PROXY_TOKEN_FILE is required}
-        target: /run/openconnect-meta/proxy-token
-        read_only: true
-        bind:
-          create_host_path: false
+      - oc_beta_meta_api_key:/run/openconnect-meta-api:ro
+      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
+      meta-key-init:
+        condition: service_completed_successfully
       meta-egress:
         condition: service_healthy
     networks:
@@ -1265,8 +1900,16 @@ services:
 
   worker-realtime-voice:
     <<: *hardened-defaults
+    # Compose resolves build.dockerfile relative to build.context, whereas
+    # docker/build-push-action's `file` resolves from the repository root. Do not
+    # copy the release matrix literal here.
+    build:
+      context: workers/realtime-voice
+      dockerfile: Dockerfile
     image: openconnect-worker-realtime-voice:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_realtime_voice.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
     mem_limit: 256m
     cpus: 0.50
@@ -1283,12 +1926,16 @@ services:
       OC_MODEL_OFFLINE: "true"
       OC_TRANSCRIPTION_MODE: ENDPOINTING
       OC_REALTIME_ORCHESTRATION_ONLY: "1"
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
       - oc_beta_realtime_voice_models:/models:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
       realtime-voice-model-init:
         condition: service_completed_successfully
     networks:
@@ -1302,10 +1949,18 @@ services:
 
   worker-kokoro:
     <<: *hardened-defaults
+    # Compose resolves build.dockerfile relative to build.context, whereas
+    # docker/build-push-action's `file` resolves from the repository root. Do not
+    # copy the release matrix literal here.
+    build:
+      context: workers/kokoro
+      dockerfile: Dockerfile
     image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_kokoro.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
-    mem_limit: 512m
+    mem_limit: 1024m
     cpus: 0.75
     pids_limit: 128
     environment:
@@ -1319,13 +1974,17 @@ services:
       OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
       OC_KOKORO_VOICE: ${OC_KOKORO_VOICE:-af_heart}
       KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
       OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: "false"
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_kokoro_models:/models:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
       kokoro-model-init:
         condition: service_completed_successfully
     networks:
@@ -1341,11 +2000,14 @@ services:
     <<: *hardened-defaults
     image: openconnect-worker-kokoro:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_kokoro.app:app", "--host", "0.0.0.0", "--port", "8080"]
     read_only: true
-    mem_limit: 512m
+    mem_limit: 1024m
     cpus: 0.75
     pids_limit: 128
     environment:
+      OPENCONNECT_DEPLOYMENT_BINDINGS_FILE: /run/openconnect-bindings/current/settings.json
       OC_ENVIRONMENT: Production
       OC_MODEL_CACHE_DIR: /models
       OC_MODEL_OFFLINE: "true"
@@ -1356,19 +2018,26 @@ services:
       OC_KOKORO_MODEL: ${OC_KOKORO_MODEL:-hexgrad/Kokoro-82M}
       OC_KOKORO_VOICE: ${OC_KOKORO_VOICE:-af_heart}
       KOKORO_VOICES: ${OC_KOKORO_VOICES:-af_heart}
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
-      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:?OC_KOKORO_CLOUD_CONSUMPTION_ENABLED is required}
-      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:?CLOUD_VOICE_DEPLOYMENT_ID is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
+      OPENCONNECT_CLOUD_CONSUMPTION_ENABLED: ${OC_KOKORO_CLOUD_CONSUMPTION_ENABLED:-true}
+      OPENCONNECT_CLOUD_DEPLOYMENT_ID: ${CLOUD_VOICE_DEPLOYMENT_ID:-}
       OPENCONNECT_CLOUD_AUTHORITY_ORIGIN: https://documentation-site:8443
-      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-cloud/authority-ca.crt
-      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-cloud/authority-client.crt
-      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-cloud/authority-client.key
+      OPENCONNECT_CLOUD_AUTHORITY_CA_FILE: /run/openconnect-pki/current/authority-ca.crt
+      OPENCONNECT_CLOUD_WORKER_CERT_FILE: /run/openconnect-pki/current/authority-client.crt
+      OPENCONNECT_CLOUD_WORKER_KEY_FILE: /run/openconnect-pki/current/authority-client.key
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
+      - oc_beta_pki_bindings:/run/openconnect-bindings:ro
+      - oc_beta_pki_voice:/run/openconnect-pki:ro
       - oc_beta_kokoro_models:/models:ro
-      - ${CLOUD_VOICE_WORKER_SECRETS_DIR:?CLOUD_VOICE_WORKER_SECRETS_DIR is required}:/run/openconnect-cloud:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
+      pki-init:
+        condition: service_completed_successfully
       kokoro-model-init:
         condition: service_completed_successfully
     networks:
@@ -1382,8 +2051,13 @@ services:
 
   worker-security:
     <<: *hardened-defaults
+    build:
+      context: .
+      dockerfile: workers/security/Dockerfile
     image: openconnect-worker-security:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_security.app:app", "--host", "0.0.0.0", "--port", "8080", "--limit-concurrency", "16"]
     group_add: ["101"]
     read_only: true
     mem_limit: 256m
@@ -1409,13 +2083,17 @@ services:
       OC_SECURITY_MALWARE_ENABLED: ${OC_SECURITY_MALWARE_ENABLED:-true}
       OC_SECURITY_CLAMAV_SOCKET: /run/clamav/clamd.sock
       OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS: ${OC_CLAMAV_MAX_SIGNATURE_AGE_SECONDS:-604800}
-      OPENCONNECT_SCAN_TOKEN: ${OPENCONNECT_SCAN_TOKEN:?OPENCONNECT_SCAN_TOKEN is required}
+      OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     volumes:
       - oc_beta_security_models:/models:ro
       - oc_beta_clamav_socket:/run/clamav:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_scan_token:/run/openconnect-scan-token:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
       security-model-init:
         condition: service_completed_successfully
       clamav:
@@ -1436,6 +2114,8 @@ services:
       dockerfile: workers/imessaging/Dockerfile
     image: openconnect-worker-imessaging:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_imessaging.api.app:app", "--host", "0.0.0.0", "--port", "8081", "--limit-concurrency", "64"]
     read_only: true
     mem_limit: 256m
     cpus: 0.25
@@ -1445,18 +2125,29 @@ services:
       OC_IMESSAGING_ENABLED: ${OC_IMESSAGING_ENABLED:-true}
       OC_IMESSAGING_NATS_REQUIRED: "true"
       OPENCONNECT_NATS_URL: nats://nats:4222
-      OC_IMESSAGING_NATS_USER: ${NATS_APP_USER:?NATS_APP_USER is required}
-      OC_IMESSAGING_NATS_PASSWORD: ${NATS_APP_PASSWORD:?NATS_APP_PASSWORD is required}
+      OC_IMESSAGING_NATS_USER: ${NATS_APP_USER:-openconnect_app}
+      OC_IMESSAGING_NATS_PASSWORD_FILE: /run/openconnect-nats-app/password
       OC_IMESSAGING_PUSH_MODE: ${OC_IMESSAGING_PUSH_MODE:-direct}
       OC_IMESSAGING_FCM_PROJECT_ID: ${OC_IMESSAGING_FCM_PROJECT_ID:-}
       OC_IMESSAGING_FCM_CREDENTIALS_PATH: /run/imessaging-secrets/fcm-service-account.json
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
-      OPENCONNECT_WORKER_SIGNING_KEY: ${OPENCONNECT_WORKER_SIGNING_KEY:?OPENCONNECT_WORKER_SIGNING_KEY is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
+      OPENCONNECT_WORKER_SIGNING_KEY_FILE: /run/openconnect-signing-key/value
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     volumes:
-      - ${OC_BETA_IMESSAGING_SECRETS_DIR:?OC_BETA_IMESSAGING_SECRETS_DIR is required}:/run/imessaging-secrets:ro
+      - type: bind
+        source: ${OC_BETA_IMESSAGING_SECRETS_DIR:-/dev/null}
+        target: /run/imessaging-secrets
+        read_only: true
+        bind:
+          create_host_path: false
+      - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
+      - oc_beta_worker_signing:/run/openconnect-signing-key:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
       broker-init:
         condition: service_completed_successfully
       nats:
@@ -1473,8 +2164,13 @@ services:
 
   worker-document:
     <<: *hardened-defaults
+    build:
+      context: .
+      dockerfile: workers/document-intelligence/Dockerfile
     image: openconnect-worker-document:${OC_BETA_IMAGE_TAG:?OC_BETA_IMAGE_TAG is required}
     user: "10001:10001"
+    entrypoint: ["python", "/bootstrap-assets/current/scripts/worker_secrets_exec.py"]
+    command: ["uvicorn", "openconnect_document_intelligence.app:app", "--uds", "/run/openconnect/worker.sock", "--no-access-log", "--limit-concurrency", "16"]
     group_add: ["101"]
     network_mode: none
     read_only: true
@@ -1493,15 +2189,20 @@ services:
       OC_MODEL_PROVISIONING: verify-existing-only
       OC_MODEL_DEVICE: cpu
       OC_WORKER_ENGINE: real
-      OPENCONNECT_WORKER_TOKEN: ${OPENCONNECT_WORKER_TOKEN:?OPENCONNECT_WORKER_TOKEN is required}
-      OPENCONNECT_WORKER_SIGNING_KEY: ${OPENCONNECT_WORKER_SIGNING_KEY:?OPENCONNECT_WORKER_SIGNING_KEY is required}
+      OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
+      OPENCONNECT_WORKER_SIGNING_KEY_FILE: /run/openconnect-signing-key/value
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=128m
     volumes:
       - oc_beta_document_models:/models:ro
       - oc_beta_document_api_socket:/run/openconnect
       - oc_beta_clamav_socket:/run/clamav:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - oc_beta_worker_token:/run/openconnect-worker-token:ro
+      - oc_beta_worker_signing:/run/openconnect-signing-key:ro
     depends_on:
+      worker-secrets-init:
+        condition: service_completed_successfully
       document-model-init:
         condition: service_completed_successfully
       clamav:
@@ -1524,13 +2225,16 @@ services:
     mem_limit: 192m
     cpus: 0.25
     pids_limit: 128
-    command: ["--config=/etc/otelcol/config.yaml"]
+    command: ["--config=/bootstrap-assets/current/infra/otel-collector.yaml"]
     volumes:
-      - ./infra/beta/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+    depends_on:
+      bootstrap-assets-init:
+        condition: service_completed_successfully
     networks:
       - beta-private
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      test: ["CMD", "/bootstrap-assets/current/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -1569,9 +2273,12 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: ${OC_BETA_PRIVATE_SUBNET:?OC_BETA_PRIVATE_SUBNET is required}
-          ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:?OC_BETA_PRIVATE_DYNAMIC_RANGE is required}
+        - subnet: ${OC_BETA_PRIVATE_SUBNET:-172.30.240.0/24}
+          ip_range: ${OC_BETA_PRIVATE_DYNAMIC_RANGE:-172.30.240.128/25}
   beta-meta-private:
+    driver: bridge
+    internal: true
+  beta-clamav-private:
     driver: bridge
     internal: true
   beta-meta-egress:
@@ -1586,9 +2293,16 @@ networks:
 # Persistent Named Volumes
 # =============================================================================
 volumes:
+  oc_beta_outbox_identity:
   oc_beta_postgres_data:
+  oc_beta_postgres_credential:
   oc_beta_nats_data:
+  oc_beta_nats_app_credential:
+  oc_beta_nats_admin_credential:
   oc_beta_minio_data:
+  oc_beta_minio_root_credential:
+  oc_beta_minio_app_credential:
+  oc_beta_minio_attachment_credential:
   oc_beta_docs_keys:
   oc_beta_app_keys:
   oc_beta_clamav_database:
@@ -1601,3 +2315,33 @@ volumes:
   oc_beta_security_models:
   oc_beta_document_models:
   oc_beta_realtime_voice_models:
+  oc_beta_bootstrap_state:
+  oc_beta_meta_proxy_token:
+  oc_beta_bootstrap_assets:
+  oc_beta_acme_state:
+  oc_beta_acme_challenge:
+  oc_beta_edge_public_tls:
+  oc_beta_meta_api_key:
+  oc_beta_worker_token:
+  oc_beta_scan_token:
+  oc_beta_worker_signing:
+  oc_beta_cloud_gateway_secrets:
+  oc_beta_cloud_inference_secret:
+  oc_beta_cloud_liveui_secret:
+  oc_beta_app_identity:
+  oc_beta_app_replay_key:
+  oc_beta_pki_state:
+  oc_beta_pki_cloud_gateway:
+  oc_beta_pki_inference:
+  oc_beta_pki_liveui:
+  oc_beta_pki_voice:
+  oc_beta_pki_worker_tls:
+  oc_beta_pki_worker_trust:
+  oc_beta_pki_docs_worker:
+  oc_beta_pki_app_worker:
+  oc_beta_pki_docs_server:
+  oc_beta_pki_host_privacy:
+  oc_beta_pki_app_authority_ca:
+  oc_beta_pki_app_protection:
+  oc_beta_pki_bindings:
+  oc_beta_catalog_manifest:

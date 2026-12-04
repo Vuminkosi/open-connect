@@ -1,9 +1,16 @@
 # Optional verified local inference and transcription assets. Enable the
 # local-fallback profile and provide the model identities, digests and sources.
+# Apply with: docker compose --profile local-fallback -f docker-compose-beta.yml \
+#   -f docker-compose-beta-local-fallback.yml ...
 services:
   inference-model-init:
     volumes:
-      - ${OC_BETA_INFERENCE_SOURCE_FILE:?OC_BETA_INFERENCE_SOURCE_FILE is required}:/input/inference.gguf:ro
+      - type: bind
+        source: ${OC_BETA_INFERENCE_SOURCE_FILE:?OC_BETA_INFERENCE_SOURCE_FILE is required}
+        target: /input/inference.gguf
+        read_only: true
+        bind:
+          create_host_path: false
     command:
       - --source
       - /input/inference.gguf
@@ -33,8 +40,18 @@ services:
 
   transcription-model-init:
     volumes:
-      - ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:?OC_BETA_TRANSCRIPTION_SOURCE_DIR is required}:/input/assets:ro
-      - ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:?OC_BETA_TRANSCRIPTION_MANIFEST_FILE is required}:/input/manifest.json:ro
+      - type: bind
+        source: ${OC_BETA_TRANSCRIPTION_SOURCE_DIR:?OC_BETA_TRANSCRIPTION_SOURCE_DIR is required}
+        target: /input/assets
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OC_BETA_TRANSCRIPTION_MANIFEST_FILE:?OC_BETA_TRANSCRIPTION_MANIFEST_FILE is required}
+        target: /input/manifest.json
+        read_only: true
+        bind:
+          create_host_path: false
     command:
       - --source
       - /input/assets
