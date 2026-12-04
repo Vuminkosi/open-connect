@@ -367,7 +367,7 @@ def build_valid_sanitized_env(base_dir: Path) -> dict[str, str]:
         "OC_BETA_INFERENCE_SOURCE_FILE": str(init_cfg),
         "OC_BETA_LIVEUI_SOURCE_FILE": str(init_cfg),
         "OC_BETA_META_CONTRACT_FILE": str(init_cfg),
-        "OC_BETA_META_API_KEY_FILE": str(init_cfg),
+        "OpenConnect__Meta__ApiKey": "sk-live-meta-key-value",
         "OC_BETA_META_PROXY_TOKEN_FILE": str(init_cfg),
         "CLOUD_INFERENCE_MODEL_FORMAT": "chatml",
         "CLOUD_INFERENCE_MODEL_PATH": "/models/inference.gguf",
@@ -838,10 +838,13 @@ class BetaComposeTopologyTests(unittest.TestCase):
         services = json.loads(result.stdout)["services"]
         init = services["meta-key-init"]
         self.assertEqual("none", init["network_mode"])
-        source = next(m for m in init["volumes"] if m["target"] == "/input/api-key")
-        self.assertEqual("bind", source["type"])
-        self.assertTrue(source["read_only"])
-        self.assertFalse(source.get("bind", {}).get("create_host_path", False))
+        self.assertEqual(self._env_values["OpenConnect__Meta__ApiKey"],
+                         init["environment"]["OPENCONNECT_META_API_KEY"])
+        self.assertNotIn("OPENCONNECT_META_KEY_FILE_SELECTED", init["environment"])
+        self.assertFalse(any(m["target"] == "/input/api-key" for m in init["volumes"]))
+        output = next(m for m in init["volumes"] if m["target"] == "/bootstrap-meta-key")
+        self.assertEqual("volume", output["type"])
+        self.assertEqual("oc_beta_meta_api_key", output["source"])
         for name in ("worker-inference", "worker-transcription"):
             service = services[name]
             self.assertEqual("service_completed_successfully", service["depends_on"]["meta-key-init"]["condition"])
@@ -1456,7 +1459,7 @@ class BetaComposeTopologyTests(unittest.TestCase):
         values = dict(self._env_values)
         values.update(CLOUD_INFERENCE_PROVIDER="meta-model-api", CLOUD_INFERENCE_CONTRACT_VERSION="meta-contract-v1",
                       CLOUD_INFERENCE_MODEL_ID="muse-spark-1.3", OC_BETA_META_CONTRACT_FILE=str(self._env_file),
-                      OC_BETA_META_API_KEY_FILE=str(self._env_file), OC_BETA_META_PROXY_TOKEN_FILE=str(self._env_file))
+                      OC_BETA_META_PROXY_TOKEN_FILE=str(self._env_file))
         for key in ("OC_BETA_INFERENCE_SOURCE_FILE", "CLOUD_INFERENCE_MODEL_LICENSE_ACCEPTED",
                     "CLOUD_INFERENCE_MODEL_ARTIFACT_REVIEWED"):
             values.pop(key, None)
@@ -1560,8 +1563,6 @@ class BetaComposeTopologyTests(unittest.TestCase):
             self.skipTest("POSIX shell unavailable")
         env_file = self._tmp_path / "meta-preflight.env"
         base = dict(self._env_values)
-        base.pop("OpenConnect__ApiKey", None)
-        base["OC_BETA_META_API_KEY_FILE"] = str(self._env_file)
         write_env_file(env_file, base)
         command = [sh, "scripts/beta/preflight.sh", "--env-file", env_file.as_posix(), "--skip-file-checks"]
 
@@ -1569,18 +1570,12 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertEqual(0, accepted.returncode, accepted.stdout + accepted.stderr)
 
         no_source = dict(base)
-        no_source.pop("OC_BETA_META_API_KEY_FILE", None)
+        no_source.pop("OpenConnect__Meta__ApiKey", None)
         write_env_file(env_file, no_source)
         missing = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(0, missing.returncode)
-        self.assertIn("exactly one Meta credential source", missing.stderr)
-
-        both = dict(base, OpenConnect__ApiKey="sk-live-meta-key-value")
-        write_env_file(env_file, both)
-        duplicate = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-        self.assertNotEqual(0, duplicate.returncode)
-        self.assertIn("Set only one Meta credential source", duplicate.stderr)
-        self.assertNotIn("sk-live-meta-key-value", duplicate.stdout + duplicate.stderr)
+        self.assertIn("OpenConnect__Meta__ApiKey must be set and non-empty", missing.stderr)
+        self.assertNotIn(base["OpenConnect__Meta__ApiKey"], missing.stdout + missing.stderr)
 
     def test_preflight_rejects_invalid_scanner_freshness_limits(self) -> None:
         git = shutil.which("git")
@@ -2818,8 +2813,6 @@ assert opener.open(base, timeout=5).status == 200
 
         preflight = "scripts/beta/preflight.sh"
         valid = dict(self._env_values)
-        valid.pop("OpenConnect__ApiKey", None)
-        valid["OC_BETA_META_API_KEY_FILE"] = self._env_values["OC_BETA_META_API_KEY_FILE"]
         valid_file = self._tmp_path / ".env.beta.preflight-valid"
         write_env_file(valid_file, valid)
         ok = subprocess.run([sh, preflight, "--env-file", to_shell_path(valid_file)], cwd=ROOT,
@@ -2852,7 +2845,7 @@ assert opener.open(base, timeout=5).status == 200
                 self.assertNotEqual(0, bad.returncode, combined)
                 for fragment in expected:
                     self.assertIn(fragment, combined)
-                for secret in (valid["CLOUD_OIDC_CLIENT_SECRET"], valid["OC_BETA_META_API_KEY_FILE"],
+                for secret in (valid["CLOUD_OIDC_CLIENT_SECRET"], valid["OpenConnect__Meta__ApiKey"],
                                valid["OPENCONNECT_WORKER_TOKEN"]):
                     self.assertNotIn(secret, combined)
 

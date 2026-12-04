@@ -6,7 +6,9 @@
 # and OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST, OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST
 # and OC_BETA_RELEASE_VOICE_IMAGE_DIGEST bind the generated deployment catalog to
 # those images. A rendered production release bundle substitutes the digests
-# itself, so only a local build must supply them.
+# itself, so only a local build must supply them. The Meta API key is supplied
+# directly as OpenConnect__Meta__ApiKey; the former OC_BETA_META_API_KEY_FILE
+# host-file input is rejected.
 # Usage: ./scripts/beta/preflight.sh --env-file .env.beta [--skip-file-checks]
 set -eu
 
@@ -204,25 +206,29 @@ require_secret "CLOUD_OIDC_CLIENT_SECRET"
 require_true "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED"
 require_true "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED"
 
-# 3. Exactly one Meta credential source: inline API key or mounted key file.
-meta_key="$(get_var "OpenConnect__ApiKey")"
+# 3. Meta credential: one API key supplied directly in the environment file as
+#    OpenConnect__Meta__ApiKey. `meta-key-init` no longer reads a host key file, so
+#    an environment file that still points at one must fail closed instead of being
+#    silently ignored.
 meta_key_file="$(get_var "OC_BETA_META_API_KEY_FILE")"
-if [ -n "$meta_key" ] && [ -n "$meta_key_file" ]; then
-    fail "Set only one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE"
-elif [ -z "$meta_key" ] && [ -z "$meta_key_file" ]; then
-    fail "Set exactly one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE"
-elif [ -n "$meta_key" ] && is_placeholder "$meta_key"; then
-    fail "OpenConnect__ApiKey contains a forbidden placeholder or development value"
+if [ -n "$meta_key_file" ]; then
+    fail "OC_BETA_META_API_KEY_FILE is no longer supported; set OpenConnect__Meta__ApiKey directly"
+fi
+meta_key="$(get_var "OpenConnect__Meta__ApiKey")"
+if [ -z "$meta_key" ]; then
+    fail "OpenConnect__Meta__ApiKey must be set and non-empty"
+elif is_placeholder "$meta_key"; then
+    fail "OpenConnect__Meta__ApiKey contains a forbidden placeholder or development value"
 fi
 
 # The worker's own validation (bootstrap_meta_key) rejects any byte outside
-# printable ASCII, so a whitespace-only or non-printable inline key would satisfy
-# the source rule and then fail at `meta-key-init`. `get_var` trims unquoted
+# printable ASCII, so a whitespace-only or non-printable key would pass the
+# required-value check and then fail at `meta-key-init`. `get_var` trims unquoted
 # surrounding whitespace; quoted padding is preserved by both Compose and `get_var`
 # and must fail here exactly as the worker rejects it. Never echo the value.
 if [ -n "$meta_key" ]; then
     if [ "${#meta_key}" -gt 4096 ] || ! printf '%s' "$meta_key" | LC_ALL=C grep -Eq '^[!-~]+$'; then
-        fail "OpenConnect__ApiKey must be a printable ASCII API key of 1 to 4096 characters"
+        fail "OpenConnect__Meta__ApiKey must be a printable ASCII API key of 1 to 4096 characters"
     fi
 fi
 
@@ -268,11 +274,6 @@ fi
 # validated (chain, expiry, key match) by bootstrap_acme/bootstrap_public_certificate
 # at startup, so preflight only checks that the directory exists.
 if [ "$SKIP_FILE_CHECKS" -eq 0 ]; then
-    if [ -n "$meta_key_file" ]; then
-        if [ ! -f "$meta_key_file" ] || [ ! -r "$meta_key_file" ] || [ ! -s "$meta_key_file" ]; then
-            fail "OC_BETA_META_API_KEY_FILE must identify a readable, non-empty API key file"
-        fi
-    fi
     for dir_var in \
         OC_BETA_EDGE_TLS_DIR \
         OC_BETA_APP_KEY_CERT_DIR \

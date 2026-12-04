@@ -30,7 +30,7 @@ BASE_ENV = {
     "CLOUD_OIDC_CLIENT_SECRET": "oidc-client-secret-sentinel",
     "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED": "true",
     "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED": "true",
-    "OpenConnect__ApiKey": "meta-api-key-sentinel",
+    "OpenConnect__Meta__ApiKey": "meta-api-key-sentinel",
     **CANONICAL_IMAGE_DIGESTS,
 }
 
@@ -138,66 +138,61 @@ def test_invalid_secret_is_not_reported(tmp_path):
     assert "private placeholder value" not in result.stdout + result.stderr
 
 
+def _without_meta_api_key() -> dict:
+    return {key: value for key, value in BASE_ENV.items() if key != "OpenConnect__Meta__ApiKey"}
+
+
 def test_preflight_accepts_inline_meta_api_key(tmp_path):
     env_file = _write_env(tmp_path / "environment", BASE_ENV)
     result = _run_preflight(env_file)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "preflight: OK" in result.stdout
-    assert BASE_ENV["OpenConnect__ApiKey"] not in result.stdout + result.stderr
+    assert BASE_ENV["OpenConnect__Meta__ApiKey"] not in result.stdout + result.stderr
 
 
-def test_preflight_accepts_mounted_meta_api_key_file(tmp_path):
+def test_preflight_rejects_removed_meta_api_key_file_source(tmp_path):
     key_file = tmp_path / "meta-key"
     key_file.write_text("meta-api-key-from-file-sentinel\n", encoding="utf-8")
-    values = dict(BASE_ENV)
-    values.pop("OpenConnect__ApiKey")
-    values["OC_BETA_META_API_KEY_FILE"] = str(key_file)
-    result = _run_preflight(_write_env(tmp_path / "environment", values))
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "preflight: OK" in result.stdout
-    assert "meta-api-key-from-file-sentinel" not in result.stdout + result.stderr
-
-
-def test_preflight_rejects_conflicting_meta_credential_sources(tmp_path):
-    key_file = tmp_path / "meta-key"
-    key_file.write_text("meta-api-key-from-file-sentinel\n", encoding="utf-8")
-    values = dict(BASE_ENV, OC_BETA_META_API_KEY_FILE=str(key_file))
-    result = _run_preflight(_write_env(tmp_path / "environment", values))
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "Set only one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE" in result.stderr
-    combined = result.stdout + result.stderr
-    assert "meta-api-key-sentinel" not in combined
-    assert "meta-api-key-from-file-sentinel" not in combined
-
-
-def test_preflight_requires_exactly_one_meta_credential_source(tmp_path):
-    values = dict(BASE_ENV)
-    values.pop("OpenConnect__ApiKey")
-    result = _run_preflight(_write_env(tmp_path / "environment", values))
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "Set exactly one Meta credential source: OpenConnect__ApiKey or OC_BETA_META_API_KEY_FILE" in result.stderr
-
-
-def test_preflight_rejects_unreadable_meta_api_key_file(tmp_path):
-    empty = tmp_path / "empty-key"
-    empty.write_text("", encoding="utf-8")
-    directory = tmp_path / "key-dir"
-    directory.mkdir()
-    for key_path in (tmp_path / "missing-key", empty, directory):
-        values = dict(BASE_ENV)
-        values.pop("OpenConnect__ApiKey")
-        values["OC_BETA_META_API_KEY_FILE"] = str(key_path)
+    for values in (dict(BASE_ENV, OC_BETA_META_API_KEY_FILE=str(key_file)),
+                   dict(_without_meta_api_key(), OC_BETA_META_API_KEY_FILE=str(key_file))):
         result = _run_preflight(_write_env(tmp_path / "environment", values))
-        assert result.returncode == 1, (key_path, result.stdout + result.stderr)
-        assert "OC_BETA_META_API_KEY_FILE must identify a readable, non-empty API key file" in result.stderr
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "OC_BETA_META_API_KEY_FILE is no longer supported; set OpenConnect__Meta__ApiKey directly" in result.stderr
+        combined = result.stdout + result.stderr
+        assert str(key_file) not in combined
+        assert "meta-api-key-from-file-sentinel" not in combined
+        assert BASE_ENV["OpenConnect__Meta__ApiKey"] not in combined
+
+
+def test_preflight_requires_primary_meta_api_key(tmp_path):
+    result = _run_preflight(_write_env(tmp_path / "environment", _without_meta_api_key()))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "OpenConnect__Meta__ApiKey must be set and non-empty" in result.stderr
+
+
+def test_preflight_rejects_legacy_meta_api_key_names(tmp_path):
+    for name in ("OpenConnect__MetaApiKey", "OpenConnect__ApiKey"):
+        values = dict(_without_meta_api_key(), **{name: "legacy-meta-api-key-sentinel"})
+        result = _run_preflight(_write_env(tmp_path / "environment", values))
+        assert result.returncode == 1, (name, result.stdout + result.stderr)
+        assert "OpenConnect__Meta__ApiKey must be set and non-empty" in result.stderr, (name, result.stderr)
+        assert "legacy-meta-api-key-sentinel" not in result.stdout + result.stderr, name
 
 
 def test_preflight_rejects_placeholder_inline_meta_api_key(tmp_path):
-    values = dict(BASE_ENV, OpenConnect__ApiKey="changeme-meta-api-key")
+    values = dict(BASE_ENV, OpenConnect__Meta__ApiKey="changeme-meta-api-key")
     result = _run_preflight(_write_env(tmp_path / "environment", values))
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "OpenConnect__ApiKey contains a forbidden placeholder or development value" in result.stderr
+    assert "OpenConnect__Meta__ApiKey contains a forbidden placeholder or development value" in result.stderr
     assert "changeme-meta-api-key" not in result.stdout + result.stderr
+
+
+def test_preflight_rejects_non_printable_inline_meta_api_key(tmp_path):
+    values = dict(BASE_ENV, OpenConnect__Meta__ApiKey="meta\tkey-sentinel")
+    result = _run_preflight(_write_env(tmp_path / "environment", values))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "OpenConnect__Meta__ApiKey must be a printable ASCII API key of 1 to 4096 characters" in result.stderr
+    assert "meta\tkey-sentinel" not in result.stdout + result.stderr
 
 
 def test_meta_credentials_are_sufficient_without_an_overlay_selection(tmp_path):

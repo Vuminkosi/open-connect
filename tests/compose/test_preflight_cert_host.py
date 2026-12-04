@@ -25,7 +25,7 @@ REQUIRED_ENV = {
     "CLOUD_OIDC_CLIENT_SECRET": "oidc-client-secret-sentinel",
     "CLOUD_LIVEUI_MODEL_LICENSE_ACCEPTED": "true",
     "CLOUD_LIVEUI_MODEL_ARTIFACT_REVIEWED": "true",
-    "OpenConnect__ApiKey": "meta-api-key-sentinel",
+    "OpenConnect__Meta__ApiKey": "meta-api-key-sentinel",
     **CANONICAL_IMAGE_DIGESTS,
 }
 
@@ -153,10 +153,7 @@ class PreflightOperatorContractTests(unittest.TestCase):
                 result = self._run(env_file)
                 self.assertEqual(1, result.returncode, (key, result.stdout + result.stderr))
                 self.assertIn(key, result.stderr, (key, result.stderr))
-                if key == "OpenConnect__ApiKey":
-                    self.assertIn("Set exactly one Meta credential source", result.stderr, (key, result.stderr))
-                else:
-                    self.assertIn("must be set", result.stderr, (key, result.stderr))
+                self.assertIn("must be set", result.stderr, (key, result.stderr))
                 self.assertNotIn("oidc-client-secret-sentinel", result.stderr)
                 self.assertNotIn("meta-api-key-sentinel", result.stderr)
 
@@ -235,10 +232,10 @@ class PreflightOperatorContractTests(unittest.TestCase):
                 self.assertIn(f"{key} must be set to true", result.stderr, (key, result.stderr))
 
     def test_meta_inline_key_shape_is_printable_ascii(self):
-        message = "OpenConnect__ApiKey must be a printable ASCII API key of 1 to 4096 characters"
+        message = "OpenConnect__Meta__ApiKey must be a printable ASCII API key of 1 to 4096 characters"
         with tempfile.TemporaryDirectory() as directory:
             env_file = Path(directory) / "environment"
-            key = "OpenConnect__ApiKey"
+            key = "OpenConnect__Meta__ApiKey"
 
             # A valid unquoted key and the 4096-character upper bound pass.
             for value in (VALID_INLINE_META_KEY, "a" * 4096):
@@ -257,19 +254,20 @@ class PreflightOperatorContractTests(unittest.TestCase):
                 self.assertNotIn(value, result.stdout + result.stderr, (repr(value)[:12], result.stdout + result.stderr))
 
             # Unquoted surrounding whitespace follows Compose and is trimmed, so the
-            # key stays valid; a whitespace-only value collapses to the no-source rule.
+            # key stays valid; a whitespace-only value collapses to the required-value
+            # failure because the inline key is the only Meta credential source.
             write_env(env_file, {**REQUIRED_ENV, key: "  abc  "})
             result = self._run(env_file)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             write_env(env_file, {**REQUIRED_ENV, key: "   "})
             result = self._run(env_file)
             self.assertEqual(1, result.returncode, result.stdout + result.stderr)
-            self.assertIn("Set exactly one Meta credential source", result.stderr)
+            self.assertIn("OpenConnect__Meta__ApiKey must be set and non-empty", result.stderr)
 
     def test_valid_inline_meta_key_passes_under_sh(self):
         with tempfile.TemporaryDirectory() as directory:
             env_file = write_env(Path(directory) / "environment",
-                                 {**REQUIRED_ENV, "OpenConnect__ApiKey": VALID_INLINE_META_KEY})
+                                 {**REQUIRED_ENV, "OpenConnect__Meta__ApiKey": VALID_INLINE_META_KEY})
             result = self._run(env_file)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
@@ -278,21 +276,21 @@ class PreflightOperatorContractTests(unittest.TestCase):
         if not dash:
             self.skipTest(
                 "dash is unavailable in this environment; POSIX dash portability for "
-                "OpenConnect__ApiKey is NOT verified (bash is never substituted for dash)"
+                "OpenConnect__Meta__ApiKey is NOT verified (bash is never substituted for dash)"
             )
         with tempfile.TemporaryDirectory() as directory:
             env_file = write_env(Path(directory) / "environment",
-                                 {**REQUIRED_ENV, "OpenConnect__ApiKey": VALID_INLINE_META_KEY})
+                                 {**REQUIRED_ENV, "OpenConnect__Meta__ApiKey": VALID_INLINE_META_KEY})
             result = self._run_with(dash, env_file, self._dash_environment())
             self.assertEqual(0, result.returncode, (dash, result.stdout + result.stderr))
 
     def test_leading_space_hash_value_agrees_with_compose(self):
         with tempfile.TemporaryDirectory() as directory:
             env_file = write_env(Path(directory) / "environment",
-                                 {**REQUIRED_ENV, "OpenConnect__ApiKey": " #value"})
+                                 {**REQUIRED_ENV, "OpenConnect__Meta__ApiKey": " #value"})
             result = self._run(env_file)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-            composed = self._compose_value(env_file, "OpenConnect__ApiKey")
+            composed = self._compose_value(env_file, "OpenConnect__Meta__ApiKey")
             if composed is not None:
                 self.assertEqual("#value", composed,
                                  "preflight and Compose must agree that `KEY= #value` is `#value`")

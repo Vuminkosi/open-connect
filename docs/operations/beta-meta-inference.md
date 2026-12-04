@@ -35,24 +35,26 @@ digest, and `catalog-manifest-init` fails closed on an empty or malformed
 value. Neither field verifies the weights or revision of the externally hosted
 model.
 
-Supply only the Meta API credential as a host input. `meta-key-init` reads a
-file selected with `OC_BETA_META_API_KEY_FILE` (or the inline
-`OpenConnect__ApiKey` value), rejects conflicting values, and publishes it to
-the restricted `oc_beta_meta_api_key` volume; preflight requires exactly one of
-those two sources. The relay credential is generated rather than provisioned:
-`meta-token-init` writes it to the `oc_beta_meta_proxy_token` volume, so there
-is no `OC_BETA_META_PROXY_TOKEN_FILE`. The credential file must not contain
-spaces or additional lines. Store it using the deployment environment's secret
-management controls, and verify on the target host that the inference worker
-(UID 10001) and the relay (UID 1000) can read their mounted volumes without
-making the credential broadly readable.
+Supply the Meta API credential directly as `OpenConnect__Meta__ApiKey` in the
+deployment environment file. `meta-key-init` publishes it to the restricted
+`oc_beta_meta_api_key` volume, which the workers mount read-only, so worker
+configuration is unchanged. The former host-file input
+(`OC_BETA_META_API_KEY_FILE`) is no longer read, and preflight rejects an
+environment file that still sets it. The value must be printable ASCII with no
+spaces, surrounding whitespace or additional lines. The relay credential is
+generated rather than provisioned: `meta-token-init` writes it to the
+`oc_beta_meta_proxy_token` volume, so there is no `OC_BETA_META_PROXY_TOKEN_FILE`.
+Store the key using the deployment environment's secret management controls, and
+verify on the target host that the inference worker (UID 10001) and the relay
+(UID 1000) can read their mounted volumes without making the credential broadly
+readable.
 
 In the beta environment file, set these values in addition to the other
 required beta settings:
 
 ```dotenv
 OC_BETA_IMAGE_TAG=<locally-built-image-tag>
-OC_BETA_META_API_KEY_FILE=<absolute-credential-file-path>
+OpenConnect__Meta__ApiKey=<meta-api-key>
 CLOUD_INFERENCE_MODEL_ID=muse-spark-1.3-contributor
 CLOUD_INFERENCE_MODEL_REVISION=provider-managed-unversioned
 CLOUD_INFERENCE_MODEL_DIGEST=sha256:<model-artifact-digest>
@@ -93,9 +95,9 @@ missing local-only `openconnect-*` tag it attempts a pull that is denied because
 the tag is never published, then falls back to building that service, while
 pinned third-party images are pulled as usual. Building first avoids the failed
 pull and the unplanned build. Do not use `--skip-file-checks` as release
-evidence. Preflight checks the required values and the API-key file; it does not
-verify container file permissions, the actual provider credential, the deployed
-images or a model response.
+evidence. Preflight checks the required values; it does not verify container
+file permissions, the actual provider credential, the deployed images or a
+model response.
 
 The relay only accepts authenticated CONNECT requests to `api.meta.ai:443`.
 The worker's provider traffic uses TLS through that relay. Verify the actual
