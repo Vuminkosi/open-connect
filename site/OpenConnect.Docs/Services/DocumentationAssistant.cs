@@ -27,7 +27,11 @@ public static class DocumentationAssistant
 {
     public static IServiceCollection AddDocumentationAssistant(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var gateway = ResolveGateway(configuration, environment);
+        // AllowInsecureHttp is an explicit opt-in for a plain-HTTP gateway reachable only over a private
+        // docker-network host. It must never be enabled for a public endpoint; in that case TLS is
+        // provided by the surrounding network and this flag stays false (the default).
+        var allowInsecureHttp = configuration.GetValue<bool>("OpenConnect:Assistant:AllowInsecureHttp");
+        var gateway = ResolveGateway(configuration, environment, allowInsecureHttp);
         var configured = gateway is not null;
         services.AddSingleton(new DocumentationAssistantAvailability(configured));
         services.AddSingleton(provider => DocumentationLiveUIManifest.Create(
@@ -46,18 +50,19 @@ public static class DocumentationAssistant
             var visitorIdentityEnabled = !string.IsNullOrWhiteSpace(visitorKey) || !string.IsNullOrWhiteSpace(visitorTenant);
             var localVoiceReadiness = configuration.GetValue<bool>("OpenConnect:Assistant:LocalVoiceReadinessEnabled");
             if (visitorIdentityEnabled && (!string.IsNullOrEmpty(credential) ||
-                string.IsNullOrWhiteSpace(visitorKey) || string.IsNullOrWhiteSpace(visitorTenant) || gateway!.Scheme != Uri.UriSchemeHttps))
+                string.IsNullOrWhiteSpace(visitorKey) || string.IsNullOrWhiteSpace(visitorTenant) ||
+                (gateway!.Scheme != Uri.UriSchemeHttps && !allowInsecureHttp)))
                 throw new InvalidOperationException("The documentation visitor identity requires HTTPS, a tenant and signing key, without a shared gateway bearer.");
             if (localVoiceReadiness && (!visitorIdentityEnabled || !gateway!.IsLoopback))
                 throw new InvalidOperationException("Local voice readiness requires visitor identity and a loopback application host.");
             if (!string.IsNullOrEmpty(credential) &&
                 (credential.Any(char.IsWhiteSpace) || credential.Any(char.IsControl) ||
-                 (gateway!.Scheme != Uri.UriSchemeHttps && !(environment.IsDevelopment() && gateway.IsLoopback))))
+                 (gateway!.Scheme != Uri.UriSchemeHttps && !allowInsecureHttp && !(environment.IsDevelopment() && gateway.IsLoopback))))
                 throw new InvalidOperationException("The assistant gateway credential requires HTTPS or a development loopback gateway and a valid bearer token.");
             services.AddOpenConnectClient(options =>
             {
                 options.ApiBaseAddress = gateway;
-                options.AllowInsecureHttp = environment.IsDevelopment();
+                options.AllowInsecureHttp = environment.IsDevelopment() || allowInsecureHttp;
             });
             services.AddTransient<DocumentationGatewayDiagnosticsHandler>();
             services.AddHttpClient(nameof(IOpenConnectClient))
@@ -71,7 +76,10 @@ public static class DocumentationAssistant
                 services.AddOpenConnectVoiceBridge(options =>
                 {
                     options.GatewayBaseAddress = gateway!;
-                    options.AllowLoopbackHttp = environment.IsDevelopment();
+                    options.AllowLoopbackHttp = environment.IsDevelopment() || allowInsecureHttp;
+                    // AllowInsecureHttp is a private docker-network gateway opt-in only; TLS is provided by the
+                    // surrounding network. Never enable this for a public endpoint.
+                    options.AllowInsecureHttp = allowInsecureHttp;
                 });
                 services.AddScoped<DocumentationGatewayVisitorIdentity>();
                 if (localVoiceReadiness)
@@ -93,6 +101,9 @@ public static class DocumentationAssistant
                     options.GatewayBaseAddress = gateway!;
                     options.AllowLoopbackHttp = false;
                     options.ApplyForwardedHeaders = true;
+                    // AllowInsecureHttp is a private docker-network gateway opt-in only; TLS is provided by the
+                    // surrounding network. Never enable this for a public endpoint.
+                    options.AllowInsecureHttp = allowInsecureHttp;
                 });
                 services.AddHttpClient(nameof(IOpenConnectClient)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
                 {
@@ -154,11 +165,11 @@ public static class DocumentationAssistant
         return client;
     }
 
-    private static Uri? ResolveGateway(IConfiguration configuration, IHostEnvironment environment)
+    private static Uri? ResolveGateway(IConfiguration configuration, IHostEnvironment environment, bool allowInsecureHttp)
     {
         if (!configuration.GetValue<bool>("OpenConnect:Assistant:Enabled")) return null;
         if (!Uri.TryCreate(configuration["OpenConnect:Assistant:GatewayUrl"], UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && !(environment.IsDevelopment() && uri.Scheme == Uri.UriSchemeHttp)) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !((environment.IsDevelopment() || allowInsecureHttp) && uri.Scheme == Uri.UriSchemeHttp)) ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
             throw new InvalidOperationException("The documentation assistant requires a valid application gateway URL.");
         var path = uri.AbsolutePath.TrimEnd('/');
