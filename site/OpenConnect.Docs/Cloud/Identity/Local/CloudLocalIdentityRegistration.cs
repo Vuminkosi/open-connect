@@ -28,6 +28,8 @@ public static class CloudLocalIdentityRegistration
         services.AddScoped<ICloudLocalAccountStore, EfCloudLocalAccountStore>();
         services.AddScoped<CloudLocalAuthenticator>();
         services.AddScoped<CloudLocalBootstrapCoordinator>();
+        services.AddScoped<ICloudBootstrapAuditStore, EfCloudBootstrapAuditStore>();
+        services.AddScoped<CloudLocalCapabilityBootstrap>();
         services.AddScoped<CloudLocalSessionValidator>();
         services.AddSingleton<CloudLocalSignInConcurrencyGate>();
         return options;

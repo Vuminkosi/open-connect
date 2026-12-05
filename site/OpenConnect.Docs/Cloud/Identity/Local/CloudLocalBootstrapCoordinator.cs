@@ -139,6 +139,13 @@ public static class CloudLocalBootstrapHost
         hasher.Warmup();
         var coordinator = scope.ServiceProvider.GetRequiredService<CloudLocalBootstrapCoordinator>();
         await coordinator.ReconcileAsync(cancellationToken);
+
+        // Config-gated capability entitlement seed. It runs only after the bootstrap organization
+        // and account are provisioned above, and only when OpenConnect:Cloud:Bootstrap:EntitleAllCapabilities
+        // is enabled. The seed is intentionally outside the credential bootstrap transaction.
+        var seed = scope.ServiceProvider.GetRequiredService<CloudLocalCapabilityBootstrap>();
+        await seed.ReconcileAsync(CloudLocalTenantId.Compute(options.Issuer), cancellationToken);
+
         logger.LogInformation("Local identity bootstrap finished.");
     }
 }
