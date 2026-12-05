@@ -24,6 +24,7 @@ public interface ICloudBootstrapAuditStore
 public sealed class CloudLocalCapabilityBootstrap(
     ICloudCapabilityReader reader,
     ICloudCapabilityAvailabilityStore availability,
+    ICloudDeploymentStore deployments,
     ICloudEntitlementAdministrationStore entitlements,
     ICloudBootstrapAuditStore audit,
     IConfiguration configuration,
@@ -62,12 +63,26 @@ public sealed class CloudLocalCapabilityBootstrap(
     {
         var current = await availability.GetAsync(capabilityId, cancellationToken);
         // A missing revision row means the capability cannot be reconciled through the canonical
-        // store; skip rather than invent a revision. The operator deployment guard is preserved:
-        // the store still refuses "available" for capabilities without an enabled deployment.
+        // store; skip rather than invent a revision. Already available means no write.
         if (current is null || string.Equals(current.Availability, "available", StringComparison.Ordinal))
+            return false;
+        // Mirror the store's own "deployment_required" precondition before writing: a capability
+        // can only be declared "available" while it has an enabled worker deployment. Skipping
+        // here keeps the store from refusing the write and emitting a
+        // "catalog.availability.changed | deployment_required" audit row on every reconcile.
+        if (!await HasEnabledDeploymentAsync(capabilityId, cancellationToken))
             return false;
         var result = await availability.PutAsync(actor, traceId, capabilityId, "available", current.Revision, cancellationToken);
         return result.Status == "succeeded";
+    }
+
+    private async Task<bool> HasEnabledDeploymentAsync(string capabilityId, CancellationToken cancellationToken)
+    {
+        // Same predicate the availability store's guard uses: at least one enabled worker
+        // deployment for the capability. A capability has a bounded number of deployments, so a
+        // single page is sufficient; check the Enabled flag rather than re-deriving a divergent rule.
+        var page = await deployments.ListAsync(capabilityId, 0, 100, cancellationToken);
+        return page.Any(deployment => deployment.Enabled);
     }
 
     private async Task<bool> EnsureEntitledAsync(CloudSubject actor, string traceId, Guid tenantId, string capabilityId, CancellationToken cancellationToken)

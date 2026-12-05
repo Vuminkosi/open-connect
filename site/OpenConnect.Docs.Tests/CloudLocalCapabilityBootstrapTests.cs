@@ -14,10 +14,12 @@ public sealed class CloudLocalCapabilityBootstrapTests
     public async Task FlagTrueMarksEveryCapabilityAvailableAndEntitlesAndAuditsOnce()
     {
         var reader = new FakeReader(Catalog.Select(Capability).ToArray());
-        var availability = new FakeAvailabilityStore(Catalog.Select(id => new CloudCapabilityAvailabilityView(id, "not_configured", 1)).ToArray());
+        var availability = new FakeAvailabilityStore(
+            Catalog.Select(id => new CloudCapabilityAvailabilityView(id, "not_configured", 1)).ToArray(), Catalog);
         var entitlements = new FakeEntitlementStore();
         var audit = new FakeAuditStore();
-        var seed = Create(reader, availability, entitlements, audit, entitleAll: true);
+        var seed = Create(reader, availability, entitlements, audit, entitleAll: true,
+            deployments: new FakeDeploymentStore(Catalog.Select(id => (id, true))));
 
         var outcome = await seed.ReconcileAsync(Tenant, CancellationToken.None);
 
@@ -98,13 +100,52 @@ public sealed class CloudLocalCapabilityBootstrapTests
         Assert.True(entitlements.Values[(Tenant, "inference.chat")].PlanGranted);
     }
 
+    [Fact]
+    public async Task CapabilityWithoutEnabledDeploymentIsSkippedWithNoAvailabilityAudit()
+    {
+        // A disabled deployment does not satisfy the store's "enabled worker deployment"
+        // precondition, so the bootstrap must skip the capability without calling PutAsync and
+        // without emitting a "catalog.availability.changed | deployment_required" audit row.
+        var reader = new FakeReader([Capability("inference.chat")]);
+        var availability = new FakeAvailabilityStore([new CloudCapabilityAvailabilityView("inference.chat", "not_configured", 1)]);
+        var deployments = new FakeDeploymentStore([("inference.chat", false)]);
+        var seed = Create(reader, availability, new FakeEntitlementStore(), new FakeAuditStore(), entitleAll: true,
+            deployments: deployments);
+
+        var outcome = await seed.ReconcileAsync(Tenant, CancellationToken.None);
+
+        Assert.Equal(0, outcome.AvailabilityChanges);
+        Assert.Empty(availability.Puts);
+        Assert.Empty(availability.Audits);
+    }
+
+    [Fact]
+    public async Task RepeatedReconcileDoesNotAccumulateAvailabilityAuditRows()
+    {
+        // A capability with no enabled deployment must be skipped on every reconcile, so a second
+        // reconcile produces no additional availability writes or audit rows.
+        var reader = new FakeReader([Capability("inference.chat")]);
+        var availability = new FakeAvailabilityStore([new CloudCapabilityAvailabilityView("inference.chat", "not_configured", 1)]);
+        var deployments = new FakeDeploymentStore([("inference.chat", false)]);
+        var seed = Create(reader, availability, new FakeEntitlementStore(), new FakeAuditStore(), entitleAll: true,
+            deployments: deployments);
+
+        await seed.ReconcileAsync(Tenant, CancellationToken.None);
+        await seed.ReconcileAsync(Tenant, CancellationToken.None);
+
+        Assert.Empty(availability.Puts);
+        Assert.Empty(availability.Audits);
+    }
+
     private static CloudLocalCapabilityBootstrap Create(
         ICloudCapabilityReader reader,
         ICloudCapabilityAvailabilityStore availability,
         ICloudEntitlementAdministrationStore entitlements,
         ICloudBootstrapAuditStore audit,
-        bool entitleAll) =>
-        new(reader, availability, entitlements, audit, Config(entitleAll), NullLogger<CloudLocalCapabilityBootstrap>.Instance);
+        bool entitleAll,
+        ICloudDeploymentStore? deployments = null) =>
+        new(reader, availability, deployments ?? new FakeDeploymentStore(), entitlements, audit,
+            Config(entitleAll), NullLogger<CloudLocalCapabilityBootstrap>.Instance);
 
     private static IConfiguration Config(bool entitleAll) => new ConfigurationBuilder().AddInMemoryCollection(
         new Dictionary<string, string?> { [CloudLocalCapabilityBootstrap.EntitleAllKey] = entitleAll ? "true" : "false" }).Build();
@@ -134,12 +175,22 @@ public sealed class CloudLocalCapabilityBootstrapTests
             throw new NotSupportedException();
     }
 
-    private sealed class FakeAvailabilityStore(IReadOnlyList<CloudCapabilityAvailabilityView> initial) : ICloudCapabilityAvailabilityStore
+    private sealed class FakeAvailabilityStore : ICloudCapabilityAvailabilityStore
     {
-        public Dictionary<string, CloudCapabilityAvailabilityView> Values { get; } =
-            initial.ToDictionary(x => x.CapabilityId, StringComparer.Ordinal);
+        private readonly HashSet<string> _enabledDeploymentCapabilities;
+
+        public FakeAvailabilityStore(IReadOnlyList<CloudCapabilityAvailabilityView>? initial, IEnumerable<string>? enabledDeploymentCapabilities = null)
+        {
+            if (initial is not null)
+                foreach (var view in initial) Values[view.CapabilityId] = view;
+            _enabledDeploymentCapabilities = new HashSet<string>(enabledDeploymentCapabilities ?? [], StringComparer.Ordinal);
+        }
+
+        public Dictionary<string, CloudCapabilityAvailabilityView> Values { get; } = new(StringComparer.Ordinal);
 
         public List<(string CapabilityId, string Availability, long Revision)> Puts { get; } = [];
+
+        public List<(string CapabilityId, string Outcome, bool Denied)> Audits { get; } = [];
 
         public Task<CloudCapabilityAvailabilityView?> GetAsync(string capabilityId, CancellationToken cancellationToken) =>
             Task.FromResult(Values.GetValueOrDefault(capabilityId));
@@ -150,13 +201,67 @@ public sealed class CloudLocalCapabilityBootstrapTests
             Puts.Add((capabilityId, availability, revision));
             if (!Values.TryGetValue(capabilityId, out var current) || current.Revision != revision)
                 return Task.FromResult(new CloudCapabilityAvailabilityResult("conflict"));
+            // Mirror the real store's deployment_required guard so the test can observe the
+            // audit row that would otherwise be written when no enabled deployment exists.
+            if (availability == "available" && !_enabledDeploymentCapabilities.Contains(capabilityId))
+            {
+                Audits.Add((capabilityId, "deployment_required", false));
+                return Task.FromResult(new CloudCapabilityAvailabilityResult("deployment_required"));
+            }
             var next = new CloudCapabilityAvailabilityView(capabilityId, availability, current.Revision + 1);
             Values[capabilityId] = next;
             return Task.FromResult(new CloudCapabilityAvailabilityResult("succeeded", next));
         }
 
         public Task RecordAsync(CloudSubject actor, string traceId, string capabilityId, string outcome, bool denied,
+            CancellationToken cancellationToken)
+        {
+            Audits.Add((capabilityId, outcome, denied));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeDeploymentStore : ICloudDeploymentStore
+    {
+        private readonly Dictionary<string, List<CloudWorkerDeployment>> _deployments = new(StringComparer.Ordinal);
+
+        public FakeDeploymentStore()
+        {
+        }
+
+        public FakeDeploymentStore(IEnumerable<(string CapabilityId, bool Enabled)> seed)
+        {
+            foreach (var (capabilityId, enabled) in seed)
+            {
+                if (!_deployments.TryGetValue(capabilityId, out var list))
+                    _deployments[capabilityId] = list = [];
+                list.Add(new CloudWorkerDeployment
+                {
+                    Id = Guid.NewGuid(),
+                    CapabilityId = capabilityId,
+                    EndpointReference = $"https://{capabilityId}.example/",
+                    Transport = "https-mtls",
+                    Region = "test",
+                    ContractVersion = "v1",
+                    ImageDigest = "sha256:" + new string('0', 64),
+                    Enabled = enabled,
+                });
+            }
+        }
+
+        public Task<string> PutAsync(CloudSubject actor, string traceId, CloudWorkerDeployment deployment, long expectedRevision,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task RecordAsync(CloudSubject actor, string traceId, Guid deploymentId, string outcome,
             CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RecordDeniedAsync(CloudSubject actor, string traceId, Guid deploymentId,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<CloudWorkerDeployment>> ListAsync(string capabilityId, int offset, int limit,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CloudWorkerDeployment>>(
+                (_deployments.GetValueOrDefault(capabilityId) ?? []).Skip(offset).Take(limit).ToArray());
     }
 
     private sealed class FakeEntitlementStore : ICloudEntitlementAdministrationStore
