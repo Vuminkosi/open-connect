@@ -4,7 +4,7 @@ namespace OpenConnect.Docs.Services;
 
 // The bearer is attached only to the configured gateway origin and API path.
 // The inner transport must not follow redirects with this credential.
-internal sealed class DocumentationAssistantAuthorizationHandler(DocumentationAssistantGrantSession session, Uri gateway) : DelegatingHandler
+internal sealed class DocumentationAssistantAuthorizationHandler(IDocumentationAssistantTokenSource session, Uri gateway) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {

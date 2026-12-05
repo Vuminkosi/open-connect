@@ -82,7 +82,8 @@
 
     protected override void OnInitialized()
     {
-        _requiresSelection = Services.GetService<DocumentationAssistantGrantSession>() is not null;
+        _requiresSelection = Services.GetService<DocumentationAssistantHostAccessSession>() is null &&
+            Services.GetService<DocumentationAssistantGrantSession>() is not null;
         _enableContinuousVoice = Services.GetService<IConfiguration>()
             ?.GetValue<bool>("OpenConnect:Assistant:EnableContinuousVoice") ?? false;
         if (Services.GetService<DocumentationVoiceAvailability>() is not null)

@@ -45,6 +45,7 @@ public static class DocumentationAssistant
         if (configured)
         {
             var credential = configuration["OpenConnect:Assistant:GatewayBearer"];
+            var hostAccessEnabled = configuration.GetValue<bool>("OpenConnect:Assistant:HostAccess:Enabled");
             var visitorKey = configuration["OpenConnect:Assistant:VisitorSigningKey"];
             var visitorTenant = configuration["OpenConnect:Assistant:VisitorTenant"];
             var visitorIdentityEnabled = !string.IsNullOrWhiteSpace(visitorKey) || !string.IsNullOrWhiteSpace(visitorTenant);
@@ -110,19 +111,43 @@ public static class DocumentationAssistant
                     AllowAutoRedirect = false,
                     UseCookies = false
                 });
-                services.AddScoped(provider => new DocumentationAssistantGrantSession(
-                    provider.GetRequiredService<AuthenticationStateProvider>(),
-                    configuration["OpenConnect:Cloud:Identity:Authority"], provider.GetRequiredService<TimeProvider>(),
-                    (subject, tenant, application, cancellation) =>
-                        provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(subject, tenant, application, cancellation)));
-                services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
-                    provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<DocumentationAssistantGrantSession>(), gateway!));
-                services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
-                    provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
-                    Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
-                services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
-                    provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
-                services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
+                if (hostAccessEnabled)
+                {
+                    services.AddScoped<DocumentationAssistantHostAccessSession>(provider => new DocumentationAssistantHostAccessSession(
+                        provider.GetRequiredService<AuthenticationStateProvider>(),
+                        configuration["OpenConnect:Cloud:Identity:Authority"], provider.GetRequiredService<TimeProvider>(),
+                        cancellation => provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(
+                            HostAccessIdentities.HostSubject,
+                            HostAccessIdentities.PlatformTenantId,
+                            HostAccessIdentities.AssistantApplicationId,
+                            cancellation)));
+                    services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantHostAccessSession>());
+                    services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                    services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
+                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
+                        Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
+                    services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
+                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
+                    services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
+                }
+                else
+                {
+                    services.AddScoped<DocumentationAssistantGrantSession>(provider => new DocumentationAssistantGrantSession(
+                        provider.GetRequiredService<AuthenticationStateProvider>(),
+                        configuration["OpenConnect:Cloud:Identity:Authority"], provider.GetRequiredService<TimeProvider>(),
+                        (subject, tenant, application, cancellation) =>
+                            provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(subject, tenant, application, cancellation)));
+                    services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantGrantSession>());
+                    services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                    services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
+                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
+                        Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
+                    services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
+                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
+                    services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
+                }
             }
         }
         else

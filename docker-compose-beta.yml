@@ -1244,6 +1244,7 @@ services:
       OpenConnect__Assistant__EnableContinuousVoice: "true"
       OpenConnect__Assistant__GatewayUrl: http://application-gateway:8098/openconnect/v1/
       OpenConnect__Assistant__AllowInsecureHttp: ${CLOUD_ASSISTANT_ALLOW_INSECURE_HTTP:-false}
+      OpenConnect__Assistant__HostAccess__Enabled: ${CLOUD_ASSISTANT_HOST_ACCESS:-false}
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
       OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
       OpenConnect__SecurityWorker__MutualTlsEnabled: "true"

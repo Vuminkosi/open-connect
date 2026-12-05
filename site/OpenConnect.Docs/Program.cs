@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Threading.RateLimiting;
 using OpenConnect.Privacy.Rules;
 using OpenConnect.Privacy.Worker;
@@ -229,6 +230,7 @@ var cloudOidc = builder.Configuration.GetSection("OpenConnect:Cloud:Identity");
 var cloudIdentityEnabled = cloudOidc.GetValue<bool>("Enabled");
 var googleIdentityEnabled = cloudOidc.GetValue<bool>("Google:Enabled");
 var cloudDatabaseConnection = builder.Configuration.GetConnectionString("CloudControlPlane");
+var hostAccessEnabled = builder.Configuration.GetValue<bool>("OpenConnect:Assistant:HostAccess:Enabled");
 if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
 {
     builder.Services.AddDbContextFactory<CloudControlPlaneDbContext>(options => options.UseNpgsql(cloudDatabaseConnection));
@@ -237,6 +239,13 @@ if (!string.IsNullOrWhiteSpace(cloudDatabaseConnection))
         builder.Services.AddSingleton(services => CloudApplicationGrantIssuer.FromFile(
             services.GetRequiredService<IDbContextFactory<CloudControlPlaneDbContext>>(),
             services.GetRequiredService<TimeProvider>(), applicationGrantKeyPath));
+    if (hostAccessEnabled)
+    {
+        HostAccessIdentities.AssertReserved();
+        builder.Services.TryAddScoped<ICloudBootstrapAuditStore, EfCloudBootstrapAuditStore>();
+        builder.Services.AddScoped<IHostAccessIdentityStore, EfHostAccessIdentityStore>();
+        builder.Services.AddScoped<CloudHostAccessProvisioning>();
+    }
     builder.Services.AddPersistentCloudSecurityEvidence<CloudControlPlaneDbContext>();
     builder.Services.AddScoped<ICloudTenantStore, EfCloudTenantStore>();
     builder.Services.AddScoped<ICloudInvitationStore, EfCloudInvitationStore>();
@@ -393,6 +402,14 @@ content.Load();
 // Provision or reconcile the single local bootstrap administrator before serving requests.
 if (localIdentity.Enabled && localIdentity.BootstrapEnabled)
     await CloudLocalBootstrapHost.RunAsync(app.Services, localIdentity, app.Logger, CancellationToken.None);
+
+// Provision the reserved first-party host identity and entitlement seed when enabled.
+if (hostAccessEnabled && !string.IsNullOrWhiteSpace(cloudDatabaseConnection))
+{
+    await using var hostAccessScope = app.Services.CreateAsyncScope();
+    await hostAccessScope.ServiceProvider.GetRequiredService<CloudHostAccessProvisioning>()
+        .ReconcileAsync(CancellationToken.None);
+}
 
 app.UseExceptionHandler("/error");
 if (!app.Environment.IsDevelopment())
