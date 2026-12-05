@@ -110,6 +110,30 @@ Run the release acceptance runner against the public edge after startup:
 
 Any missing prerequisite or failed required gate exits nonzero and writes a content-free `summary.json` under the output directory.
 
+### Local development access (no edge)
+
+`docker-compose-beta-dev.yml` is a **local-development-only** overlay that publishes selected application ports directly on the loopback interface, so an operator can reach the running stack on their own machine without going through `edge` (which enforces the `Host: ${OC_BETA_PUBLIC_HOST}` header and tunnels traffic). Apply it on top of the base beta stack, for the exposed services only:
+
+```bash
+docker compose --env-file .env -f docker-compose-beta.yml -f docker-compose-beta-dev.yml up -d --no-deps documentation-site application-gateway cloud-gateway
+```
+
+| URL | Service / port | Purpose |
+|---|---|---|
+| `https://localhost:8443/cloud/sign-in` | `documentation-site` (`8443`) | Primary local entry point (HTTPS). Use this for sign-in and any authenticated browsing. |
+| `http://localhost:8080/health/ready` | `documentation-site` (`8080`) | Plain-HTTP health and latency probing of the docs host. |
+| `http://localhost:8098/health/ready` | `application-gateway` (`8098`) | Assistant/API gateway health. |
+| `http://localhost:8091/cloud/v1/health/ready` | `cloud-gateway` (`8091`) | Cloud control-plane gateway health. |
+
+Notes:
+
+- **Every publish is bound to `127.0.0.1` only.** Verify with `docker port`; never change a mapping to `0.0.0.0`, and never expose these ports beyond the local machine.
+- **Sign-in requires the HTTPS URL.** The application sets `__Host-` prefixed `Secure` cookies; browsers only store and return them over HTTPS, so authentication will not complete over the plain-HTTP `8080` mapping.
+- The overlay bypasses `edge` and `waf` entirely. It adds no authentication of its own: existing authentication, antiforgery, rate limiting, TLS and host checks are unchanged, but traffic that reaches these ports is not WAF-inspected. Treat it as a developer convenience, not a deployment mode.
+- The overlay adds a dev-only non-internal bridge (`beta-dev-loopback`, IP masquerading disabled) so loopback publishes take effect for `application-gateway` and `cloud-gateway`; without it Docker drops host publishes because those services sit only on the `internal: true` `beta-private` network.
+- Certificate warnings are expected: `documentation-site` serves the internal PKI server certificate (`CN=authority-server`, issued by the OpenConnect internal authority), not the public edge certificate.
+- Applying the base file again without the overlay recreates these services and removes the local port publishes; re-apply the overlay to restore access.
+
 ---
 
 ## 4. Secret, Certificate, and Key Rotation

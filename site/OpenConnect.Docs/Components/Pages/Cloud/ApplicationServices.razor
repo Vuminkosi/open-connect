@@ -9,43 +9,134 @@
 @inject ILogger<ApplicationServices> Logger
 
 <PageTitle>Application services | OpenConnect Cloud</PageTitle>
-<h1>Application service selection</h1>
-@if (_loading)
-{
-    <p role="status">Loading application services…</p>
-}
-else if (!string.IsNullOrEmpty(_status))
-{
-    <p role="status">@_status</p>
-}
-else if (_capabilities.Count == 0)
-{
-    <p>No service definitions are configured.</p>
-}
-else
-{
-    <p>An application can select only organization-enabled capabilities. Credential scopes and platform readiness remain additional independent gates.</p>
-    <div class="cloud-capabilities">
-        @foreach (var capability in _capabilities)
+
+<section class="as-page" aria-labelledby="as-title">
+    <header class="as-header">
+        <p class="as-eyebrow">Application</p>
+        <h1 id="as-title">Service selection</h1>
+        <p class="as-lead">Choose which organization-enabled capabilities this application can use. Credential scopes and platform readiness remain separate gates.</p>
+    </header>
+
+    @if (_loading)
+    {
+        <p class="as-status" role="status">Loading application services…</p>
+    }
+    else if (!string.IsNullOrEmpty(_status))
+    {
+        <div class="as-alert" role="alert">
+            <svg class="as-alert-ico" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M9 6v4M9 12.5v.5M2.6 14.2h12.8a1 1 0 0 0 .86-1.5L9.86 4.1a1 1 0 0 0-1.72 0L1.74 12.7a1 1 0 0 0 .86 1.5Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>@_status</span>
+        </div>
+    }
+    else if (_capabilities.Count == 0)
+    {
+        <div class="as-empty">
+            <h2>No services configured</h2>
+            <p>No service definitions are configured for this environment. Services appear here once the platform catalog is available.</p>
+        </div>
+    }
+    else
+    {
+        @if (_savedMessage is not null)
         {
-            <article>
-                <h2>@capability.Name</h2>
-                <p>Organization: @(capability.TenantEnabled == true ? "Enabled" : "Disabled") · Application: @(capability.ApplicationEnabled == true ? "Enabled" : "Disabled")</p>
-                <p>Platform: @capability.PlatformAvailability · Entitlement: @(capability.Entitled == true ? "Entitled" : "Not entitled")</p>
-                @if (!string.IsNullOrEmpty(capability.ReasonCode))
-                {
-                    <p class="cloud-reason">@capability.ReasonCode</p>
-                }
-                @if (_canAdminister)
-                {
-                    <button class="button" disabled="@(!CanChange(capability))" @onclick="() => SetEnabledAsync(capability, capability.ApplicationEnabled != true)">
-                        @(capability.ApplicationEnabled == true ? "Disable for application" : "Enable for application")
-                    </button>
-                }
-            </article>
+            <p class="as-saved" role="status">
+                <svg class="as-saved-ico" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                @_savedMessage
+            </p>
         }
-    </div>
-}
+
+        @if (EnabledCapabilities.Any())
+        {
+            <section class="as-group" aria-labelledby="as-enabled-title">
+                <h2 id="as-enabled-title">Enabled for this application</h2>
+                <p class="as-group-hint">Capabilities this application is currently using.</p>
+                <div class="as-grid">
+                    @foreach (var capability in EnabledCapabilities)
+                    {
+                        <article class="as-card as-card-enabled">
+                            <div class="as-card-head">
+                                <h3>@capability.Name</h3>
+                                <span class="as-pill as-pill-enabled">
+                                    <svg class="as-pill-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                    Enabled
+                                </span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(capability.Description))
+                            {
+                                <p class="as-desc">@capability.Description</p>
+                            }
+                            @if (!string.IsNullOrEmpty(capability.ReasonCode))
+                            {
+                                <p class="as-reason">@ReasonText(capability)</p>
+                            }
+                            @if (_canAdminister && CanChange(capability))
+                            {
+                                <button class="as-toggle" type="button" disabled="@(!CanChange(capability))" @onclick="() => SetEnabledAsync(capability, false)">Disable for application</button>
+                            }
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (AvailableCapabilities.Any())
+        {
+            <section class="as-group" aria-labelledby="as-available-title">
+                <h2 id="as-available-title">Available to enable</h2>
+                <p class="as-group-hint">Capabilities you can switch on for this application.</p>
+                <div class="as-grid">
+                    @foreach (var capability in AvailableCapabilities)
+                    {
+                        <article class="as-card as-card-available">
+                            <div class="as-card-head">
+                                <h3>@capability.Name</h3>
+                                <span class="as-pill as-pill-available">
+                                    <svg class="as-pill-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/></svg>
+                                    Available
+                                </span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(capability.Description))
+                            {
+                                <p class="as-desc">@capability.Description</p>
+                            }
+                            @if (_canAdminister && CanChange(capability))
+                            {
+                                <button class="as-toggle as-toggle-on" type="button" disabled="@(!CanChange(capability))" @onclick="() => SetEnabledAsync(capability, true)">Enable for application</button>
+                            }
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (UnavailableCapabilities.Any())
+        {
+            <section class="as-group" aria-labelledby="as-unavailable-title">
+                <h2 id="as-unavailable-title">Not available yet</h2>
+                <p class="as-group-hint">Capabilities that need organization or platform changes before they can be enabled.</p>
+                <div class="as-grid">
+                    @foreach (var capability in UnavailableCapabilities)
+                    {
+                        <article class="as-card as-card-unavailable">
+                            <div class="as-card-head">
+                                <h3>@capability.Name</h3>
+                                <span class="as-pill as-pill-unavailable">
+                                    <svg class="as-pill-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="6" width="10" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M5 6V4.5a3 3 0 0 1 6 0V6" stroke="currentColor" stroke-width="1.5"/></svg>
+                                    Unavailable
+                                </span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(capability.Description))
+                            {
+                                <p class="as-desc">@capability.Description</p>
+                            }
+                            <p class="as-reason">@ReasonText(capability)</p>
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+    }
+</section>
 
 @code {
     [Parameter] public Guid TenantId { get; set; }
@@ -57,11 +148,22 @@ else
     private bool _loading = true;
     private bool _canAdminister;
     private string? _status;
+    private string? _savedMessage;
+
+    private IEnumerable<CloudCapabilityView> EnabledCapabilities =>
+        _capabilities.Where(c => c.ApplicationEnabled == true);
+
+    private IEnumerable<CloudCapabilityView> AvailableCapabilities =>
+        _capabilities.Where(c => c.ApplicationEnabled != true && string.IsNullOrEmpty(c.ReasonCode));
+
+    private IEnumerable<CloudCapabilityView> UnavailableCapabilities =>
+        _capabilities.Where(c => c.ApplicationEnabled != true && !string.IsNullOrEmpty(c.ReasonCode));
 
     protected override async Task OnParametersSetAsync()
     {
         _service = Services.GetService(typeof(CloudCapabilityService)) as CloudCapabilityService;
         _tenantService = Services.GetService(typeof(CloudControlPlaneService)) as CloudControlPlaneService;
+        _savedMessage = null;
         if (_service is null || _tenantService is null)
         {
             _status = "The Cloud control plane is not configured.";
@@ -84,7 +186,14 @@ else
             var result = await _service.SetApplicationSelectionAsync(
                 subject, TenantId, ApplicationId, capability.Id, enabled, capability.Revision ?? 0, CancellationToken.None);
             await ReloadAsync();
-            if (result.Status != "succeeded") _status = result.Status;
+            if (result.Status != "succeeded")
+            {
+                _status = result.Status;
+            }
+            else
+            {
+                _savedMessage = $"{capability.Name} is now {(enabled ? "enabled" : "disabled")} for this application.";
+            }
         }
         catch (Exception)
         {
@@ -138,6 +247,15 @@ else
             _loading = false;
         }
     }
+
+    private static string ReasonText(CloudCapabilityView capability) => capability.ReasonCode switch
+    {
+        "capability_unavailable" => "This service isn't available on the platform yet.",
+        "capability_not_entitled" => "Your organization's plan doesn't include this service.",
+        "capability_disabled" => "This service is disabled at the organization level.",
+        "dependency_not_enabled" => "A required dependency isn't enabled yet.",
+        _ => "This service isn't available to this application right now.",
+    };
 
     private async Task<CloudSubject?> GetSubjectAsync()
     {
