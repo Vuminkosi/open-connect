@@ -114,9 +114,6 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     /// </summary>
     [Parameter] public bool EnableContinuousVoice { get; set; }
 
-    /// <summary>Whether to render the "Live voice" bar under the composer input. Defaults to true so existing consumers are unchanged.</summary>
-    [Parameter] public bool ShowLiveVoiceBar { get; set; } = true;
-
     /// <summary>Opt-in Linked Devices entry point inside Composer Settings for desktop QR pairing.</summary>
     [Parameter] public bool EnableLinkedDevices { get; set; }
 
@@ -182,15 +179,29 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private bool VoiceInputBlocked => VoiceInputChecking || VoiceInputAvailable == false;
 
+    private bool IsDuplexSpeaking => _duplexVoiceActive && string.Equals(_duplexStatus, "speaking", StringComparison.Ordinal);
+
+    private bool CanStop => IsLoading || _sending || IsDuplexSpeaking;
+
+    private string StopActionLabel => IsDuplexSpeaking ? "Stop speaking" : "Stop reply";
+
+    private string MicrophoneActionLabel => _duplexVoiceActive
+        ? (_duplexMuted ? "Unmute microphone" : "Mute microphone")
+        : (_micOn ? "Turn off microphone" : "Turn on microphone");
+
+    private string MicrophoneStatusLabel => _duplexVoiceActive
+        ? (_duplexMuted ? "Muted" : "Mic on")
+        : (_micOn ? "Mic on" : "Mic off");
+
     private string? ContinuousVoiceStatusLabel => (_duplexStatus ?? Session?.ContinuousVoiceStatus) switch
     {
         "listening" => "Listening",
-        "thinking" => "Thinking",
+        "thinking" => "Thinking…",
         "speaking" => "Speaking",
         "muted" => "Muted",
         "awaiting_confirmation" => "Awaiting confirmation",
         "unavailable" => "Unavailable",
-        _ => VoiceInputAvailable == false ? "Unavailable" : null
+        _ => null
     };
 
     [Inject] private IOpenConnectClient Client { get; set; } = default!;
@@ -306,8 +317,10 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
                     _ => "Coordinating live page actions…"
                 };
             }
-            if (_duplexVoiceActive && string.Equals(_duplexStatus, "thinking", StringComparison.Ordinal))
-                return "Thinking…";
+            if (_duplexVoiceActive && ContinuousVoiceStatusLabel is { Length: > 0 } voiceStatus)
+                return voiceStatus;
+            if (!_duplexVoiceActive && string.Equals(_duplexStatus, "unavailable", StringComparison.Ordinal))
+                return "Unavailable";
             if (Session.Connection == ComposerConnectionState.Streaming || _sending)
             {
                 if (!string.IsNullOrWhiteSpace(Session.StreamingText))
@@ -779,6 +792,10 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         _speechOn = !_speechOn;
         if (!_speechOn)
         {
+            if (IsDuplexSpeaking)
+            {
+                await InterruptContinuousPlaybackAsync().ConfigureAwait(false);
+            }
             _speechCts?.Cancel();
             lock (_speechQueue)
                 _speechQueue.Clear();
@@ -824,7 +841,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task OnMicrophoneSwitchChanged(bool value)
     {
-        if (_micOn != value)
+        if ((_micOn && !_duplexMuted) != value)
             await ToggleMicrophoneAsync();
         await InvokeAsync(CloseSettingsMenuAsync);
     }
@@ -834,6 +851,11 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     private async Task ToggleMicrophoneAsync()
     {
         if (VoiceInputBlocked) return;
+        if (_duplexVoiceActive)
+        {
+            await ToggleContinuousMuteAsync().ConfigureAwait(false);
+            return;
+        }
         _micOn = !_micOn;
         if (!_micOn && _voiceActive)
         {
@@ -1562,6 +1584,10 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task StopSending()
     {
+        if (IsDuplexSpeaking)
+        {
+            await InterruptContinuousPlaybackAsync().ConfigureAwait(false);
+        }
         if (_admissionInFlight)
         {
             // Wait for the admission response so cancellation targets the server-issued task ID.

@@ -40,7 +40,6 @@
                           VoiceInputAvailable="_voiceInputAvailable"
                           VoiceInputChecking="_voiceInputChecking"
                           EnableContinuousVoice="_enableContinuousVoice"
-                          ShowLiveVoiceBar="false"
                           CloseBehavior="ComposerCloseBehavior.MinimizeOnly" />
             <OpenConnectNavigatorProvider />
         </OpenConnectLiveUIProvider>
@@ -56,13 +55,13 @@
     }
 
     private Func<string, CancellationToken, Task<string?>>? ProductionVoiceTicket =>
-        _requiresSelection ? IssueProductionVoiceTicketAsync : null;
+        Services.GetService<IDocumentationAssistantTokenSource>() is not null ? IssueProductionVoiceTicketAsync : null;
 
     private async Task<string?> IssueProductionVoiceTicketAsync(string sessionId, CancellationToken cancellationToken)
     {
         var tickets = Services.GetService<OpenConnectVoiceTicketStore>() ?? throw new InvalidOperationException("Voice is unavailable.");
-        var grant = Services.GetRequiredService<DocumentationAssistantGrantSession>();
-        return tickets.Issue(sessionId, await grant.GetTokenAsync(cancellationToken));
+        var tokenSource = Services.GetRequiredService<IDocumentationAssistantTokenSource>();
+        return tickets.Issue(sessionId, await tokenSource.GetTokenAsync(cancellationToken));
     }
 
     private bool _dark;
