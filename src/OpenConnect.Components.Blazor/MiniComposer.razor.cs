@@ -114,6 +114,9 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     /// </summary>
     [Parameter] public bool EnableContinuousVoice { get; set; }
 
+    /// <summary>Whether to render the "Live voice" bar under the composer input. Defaults to true so existing consumers are unchanged.</summary>
+    [Parameter] public bool ShowLiveVoiceBar { get; set; } = true;
+
     /// <summary>Opt-in Linked Devices entry point inside Composer Settings for desktop QR pairing.</summary>
     [Parameter] public bool EnableLinkedDevices { get; set; }
 

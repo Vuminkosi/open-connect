@@ -201,7 +201,7 @@
                 <p class="oc-voice-unavailable" role="status">Voice input is unavailable. You can continue using text; voice output is configured separately.</p>
             }
 
-            @if (EnableContinuousVoice)
+            @if (EnableContinuousVoice && ShowLiveVoiceBar)
             {
                 <div class="oc-live-voice-bar" role="group" aria-label="Live voice controls">
                     <button type="button"
