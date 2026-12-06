@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.3" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
     <PackageVersion Include="Minio" Version="7.0.0" />
     <!-- Microsoft packages -->
     <!-- SqlClient servicing release fixes transitive Pkcs CVE-2026-70162 / CVE-2026-84008. -->
