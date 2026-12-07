@@ -1,5 +1,9 @@
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -24,6 +28,24 @@ class RenderReleaseBundleTests(unittest.TestCase):
         self.assertNotIn(":latest", rendered)
         self.assertEqual(self.revision, metadata["revision"])
         self.assertEqual(self.record["digest"], metadata["images"]["openconnect-docs"])
+
+    def test_bundle_includes_the_operator_environment_template(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compose = root / "compose.yml"
+            compose.write_text(self.compose, encoding="utf-8")
+            records = root / "records"
+            records.mkdir()
+            (records / "image.json").write_text(json.dumps(self.record), encoding="utf-8")
+            template = root / "environment.example"
+            template.write_text("OC_BETA_PUBLIC_HOST=\nOpenConnect__ApiKey=\nCLOUD_OPERATOR_SUBJECT=\n", encoding="utf-8")
+            output = root / "bundle"
+            subprocess.run([sys.executable, str(ROOT / "scripts/beta/render_release_bundle.py"), "--compose", str(compose),
+                            "--records", str(records), "--environment-template", str(template), "--revision", self.revision,
+                            "--output", str(output)], check=True, capture_output=True, text=True)
+            self.assertEqual(template.read_text(encoding="utf-8"), (output / "env.beta-prod.example").read_text(encoding="utf-8"))
+            self.assertTrue((output / "docker-compose-beta-prod.yml").is_file())
+            self.assertTrue((output / "release-metadata.json").is_file())
 
     def test_rejects_missing_mismatched_or_duplicate_provenance(self):
         invalid = [[], [dict(self.record, revision="b" * 40)], [dict(self.record, digest="sha256:" + "0" * 64)],

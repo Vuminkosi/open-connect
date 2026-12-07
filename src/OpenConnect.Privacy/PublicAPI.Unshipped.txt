@@ -428,6 +428,7 @@ override OpenConnect.Privacy.Worker.TextSanitizationResult.Equals(object? obj) -
 override OpenConnect.Privacy.Worker.TextSanitizationResult.GetHashCode() -> int
 override OpenConnect.Privacy.Worker.TextSanitizationResult.ToString() -> string!
 override OpenConnect.Privacy.Worker.Utf16TextSpan.GetHashCode() -> int
+static OpenConnect.Privacy.CloudTenantIdentity.ToCloudTenantId(OpenConnect.Abstractions.TenantId hostTenantId) -> System.Guid
 static OpenConnect.Privacy.CloudTenantIdentity.ToHostTenantId(System.Guid cloudTenantId) -> OpenConnect.Abstractions.TenantId
 static OpenConnect.Privacy.DetectorResult.operator !=(OpenConnect.Privacy.DetectorResult? left, OpenConnect.Privacy.DetectorResult? right) -> bool
 static OpenConnect.Privacy.DetectorResult.operator ==(OpenConnect.Privacy.DetectorResult? left, OpenConnect.Privacy.DetectorResult? right) -> bool

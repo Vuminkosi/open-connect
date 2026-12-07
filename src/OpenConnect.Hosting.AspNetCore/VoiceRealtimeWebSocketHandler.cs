@@ -514,7 +514,8 @@ internal static class VoiceRealtimeWebSocketHandler
         if (connectionId is not null && (presence is null || !string.Equals(presence.ConnectionId, connectionId, StringComparison.Ordinal)))
             return false;
         var idempotency = $"voice:{captureId}:{speechEpoch}";
-        var request = new TaskRequest(idempotency, transcript, sessionId) { BoundConnectionId = presence?.ConnectionId };
+        var request = new TaskRequest(idempotency, transcript, sessionId) { BoundConnectionId = presence?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal)) };
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{sessionId}")));
         var result = await dispatcher.AcceptAsync(request, idempotency, fingerprint,
             new TenantId(tenant), new PrincipalId(principal), token, origin).ConfigureAwait(false);

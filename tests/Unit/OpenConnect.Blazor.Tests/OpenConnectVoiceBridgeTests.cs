@@ -47,6 +47,39 @@ public sealed class OpenConnectVoiceBridgeTests
         Assert.Throws<InvalidOperationException>(() => tooLargeWindow.Validate());
     }
 
+    [Theory]
+    [InlineData(false, "http://gateway.example:8098", false)]
+    [InlineData(true, "http://gateway.example:8098", true)]
+    [InlineData(true, "https://gateway.example:8098", true)]
+    [InlineData(true, "http://127.0.0.1:5000", true)]
+    public void Options_Validate_AllowsNonLoopbackHttpOnlyWhenExplicitlyOptedIn(bool allowInsecureHttp, string gateway, bool valid)
+    {
+        var options = new OpenConnectVoiceBridgeOptions
+        {
+            GatewayBaseAddress = new Uri(gateway),
+            AllowInsecureHttp = allowInsecureHttp
+        };
+
+        if (valid)
+            options.Validate();
+        else
+            Assert.Throws<InvalidOperationException>(() => options.Validate());
+    }
+
+    [Theory]
+    [InlineData("http://user:pass@gateway.example/")]
+    [InlineData("gateway.example/relative")]
+    public void Options_Validate_RejectsInvalidGatewaysEvenWhenInsecureHttpAllowed(string gateway)
+    {
+        var options = new OpenConnectVoiceBridgeOptions
+        {
+            GatewayBaseAddress = new Uri(gateway, UriKind.RelativeOrAbsolute),
+            AllowInsecureHttp = true
+        };
+
+        Assert.Throws<InvalidOperationException>(() => options.Validate());
+    }
+
     [Fact]
     public void RollingAudioBudget_EvictsExpiredEntriesAfterWindow()
     {

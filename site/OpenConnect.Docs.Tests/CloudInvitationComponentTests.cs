@@ -76,7 +76,7 @@ public sealed class CloudInvitationComponentTests : BunitContext
     private sealed class TestAuthentication : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(
-            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "current-subject")], "test"))));
+            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "current-subject"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class FakeStore : ICloudInvitationStore

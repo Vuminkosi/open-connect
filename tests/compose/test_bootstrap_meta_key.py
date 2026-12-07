@@ -9,8 +9,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "beta")
 import bootstrap_meta_key as bootstrap
 
 
+class BootstrapMetaKeyInputTests(unittest.TestCase):
+    def test_environment_and_file_inputs_are_validated_and_must_agree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source"
+            output = Path(directory) / "output"
+            source.write_bytes(b"fixture-key\n")
+            with patch.object(bootstrap, "_publish_key") as publish:
+                bootstrap.publish_configured(source, output, "fixture-key", False)
+                publish.assert_called_with(b"fixture-key", output, 10001)
+                bootstrap.publish_configured(source, output, "", True)
+                publish.assert_called_with(b"fixture-key", output, 10001)
+                bootstrap.publish_configured(source, output, "fixture-key", True)
+                publish.assert_called_with(b"fixture-key", output, 10001)
+                with self.assertRaisesRegex(ValueError, "meta_key_conflict"):
+                    bootstrap.publish_configured(source, output, "different-key", True)
+                with self.assertRaisesRegex(ValueError, "meta_key_missing"):
+                    bootstrap.publish_configured(source, output, "", False)
+                with self.assertRaisesRegex(ValueError, "meta_key_invalid"):
+                    bootstrap.publish_configured(source, output, "invalid key", False)
+                with self.assertRaisesRegex(ValueError, "meta_key_invalid"):
+                    bootstrap.publish_configured(source, output, "not-ascii-\u00e9", False)
+
+
 @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "requires Linux root for ownership checks")
 class BootstrapMetaKeyTests(unittest.TestCase):
+    def test_environment_key_is_persisted_and_conflicts_do_not_replace_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, output = root / "source", root / "output"
+            bootstrap.publish_configured(source, output, "fixture-key", False)
+            target = output / "api-key"
+            self.assertEqual(b"fixture-key", target.read_bytes())
+            self.assertEqual(0o440, target.stat().st_mode & 0o777)
+            original = target.stat().st_ino
+            bootstrap.publish_configured(source, output, "fixture-key", False)
+            self.assertEqual(original, target.stat().st_ino)
+            source.write_bytes(b"different-key")
+            with self.assertRaisesRegex(ValueError, "meta_key_conflict"):
+                bootstrap.publish_configured(source, output, "fixture-key", True)
+            self.assertEqual(b"fixture-key", target.read_bytes())
+
     def test_secure_copy_reuse_and_rotation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

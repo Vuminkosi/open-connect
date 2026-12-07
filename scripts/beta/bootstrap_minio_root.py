@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import tempfile
 
 from bootstrap_state import _lock, _sync_directory, initialize
@@ -29,8 +30,8 @@ def _write(target: Path, value: bytes, mode: int, group: int) -> None:
 
 
 def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = "", legacy_password: str = "",
-            *, role: str = "root", forbidden_user: str = "") -> None:
-    if role not in {"root", "app"}:
+            *, role: str = "root", forbidden_user: str = "", forbidden_users: tuple[str, ...] = ()) -> None:
+    if role not in {"root", "app", "attachment"}:
         raise ValueError("minio_identity_invalid")
     paths = (state_root, output, data_root)
     if any(not path.is_absolute() or any(p.is_symlink() for p in (path, *path.parents)) for path in paths):
@@ -53,6 +54,17 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
     with _lock(lock):
         if selection.is_symlink() or any(t.is_symlink() for t in targets):
             raise ValueError("minio_path_invalid")
+        attachment_marker = state_root / ".minio-attachment-initialized"
+        if role == "attachment":
+            if attachment_marker.is_symlink():
+                raise ValueError("minio_path_invalid")
+            if attachment_marker.exists():
+                info = attachment_marker.stat()
+                if (not attachment_marker.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or info.st_size != 32 or
+                        attachment_marker.read_bytes() != b"openconnect-minio-attachment-v1\n"):
+                    raise ValueError("minio_state_invalid")
+                if not selection.exists():
+                    raise ValueError("minio_state_missing")
         if selection.exists():
             info = selection.stat()
             if not selection.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or info.st_size > 8192:
@@ -66,23 +78,35 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
                 raise ValueError("minio_state_invalid")
             if (legacy_user and legacy_user != identity["user"]) or (legacy_password and legacy_password != identity["password"]):
                 raise ValueError("minio_identity_conflict")
-            if forbidden_user and identity["user"] == forbidden_user:
+            if identity["user"] in {forbidden_user, *forbidden_users}:
                 raise ValueError("minio_app_root_identity_forbidden")
+            if role != "root" and len(identity["password"]) > 40:
+                raise ValueError("minio_app_secret_length_invalid")
         else:
             if any(t.exists() for t in targets):
                 raise ValueError("minio_state_missing")
             if bool(legacy_user) != bool(legacy_password) or (role == "root" and any(data_root.iterdir()) and not legacy_user):
                 raise ValueError("minio_existing_credentials_required")
             deployment = json.loads((state_root / "state/identity.json").read_bytes())["deployment"].replace("-", "")
-            user = legacy_user or ("oc" if role == "root" else "oa") + deployment[:18]
+            prefix = {"root": "oc", "app": "oa", "attachment": "ob"}[role]
+            user = legacy_user or prefix + deployment[:18]
             secret_name = "minio-root-password" if role == "root" else "minio-app-secret"
-            password = legacy_password or (state_root / "state/secrets" / secret_name).read_text(encoding="ascii")
+            password = legacy_password or (secrets.token_urlsafe(30) if role == "attachment" else
+                                           (state_root / "state/secrets" / secret_name).read_text(encoding="ascii"))
+            # MinIO's service-account API rejects secrets longer than 40 characters.
+            # The generated URL-safe secret retains 240 bits in its first 40 characters.
+            if role != "root" and not legacy_password:
+                password = password[:40]
+            if role != "root" and len(password) > 40:
+                raise ValueError("minio_app_secret_length_invalid")
             if not TOKEN.fullmatch(user) or "=" in user or not TOKEN.fullmatch(password) or len(password) < 8 or user == password:
                 raise ValueError("minio_credential_invalid")
-            if forbidden_user and user == forbidden_user:
+            if user in {forbidden_user, *forbidden_users}:
                 raise ValueError("minio_app_root_identity_forbidden")
             identity = {"user": user, "password": password}
             _write(selection, json.dumps(identity, separators=(",", ":")).encode("ascii"), 0o600, 0)
+        if role == "attachment" and not attachment_marker.exists():
+            _write(attachment_marker, b"openconnect-minio-attachment-v1\n", 0o600, 0)
         for target, value in zip(targets, (identity["user"], identity["password"])):
             if target.exists():
                 info = target.stat()

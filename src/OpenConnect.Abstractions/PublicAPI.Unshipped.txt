@@ -365,6 +365,8 @@ OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.get -> Sy
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseExpiresAtUtc.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.get -> string?
 OpenConnect.Abstractions.Documents.DocumentJobRecord.LeaseOwner.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.MaxPages.get -> int
+OpenConnect.Abstractions.Documents.DocumentJobRecord.MaxPages.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.get -> string!
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OperationKind.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.OwnerPrincipalId.get -> OpenConnect.Abstractions.PrincipalId
@@ -375,6 +377,8 @@ OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.get -> s
 OpenConnect.Abstractions.Documents.DocumentJobRecord.RequestFingerprint.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.get -> string?
 OpenConnect.Abstractions.Documents.DocumentJobRecord.ResultId.init -> void
+OpenConnect.Abstractions.Documents.DocumentJobRecord.SchemaJson.get -> string?
+OpenConnect.Abstractions.Documents.DocumentJobRecord.SchemaJson.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.State.get -> OpenConnect.Abstractions.Documents.DocumentJobState
 OpenConnect.Abstractions.Documents.DocumentJobRecord.State.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobRecord.TenantId.get -> OpenConnect.Abstractions.TenantId
@@ -1194,6 +1198,8 @@ OpenConnect.Abstractions.Messaging.IAgentDiscoveryAuthorizer
 OpenConnect.Abstractions.Messaging.IAgentDiscoveryAuthorizer.GetAuthorizedAgentsAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.OperationalAgentDiscoveryItem!>!>
 OpenConnect.Abstractions.Messaging.IAtomicDeviceRevocationStore
 OpenConnect.Abstractions.Messaging.IAtomicDeviceRevocationStore.RevokeDeviceAtomicallyAsync(OpenConnect.Abstractions.Messaging.DeviceRecord! device, System.DateTimeOffset revokedAt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceRecord!>
+OpenConnect.Abstractions.Messaging.IAtomicMessagingCommitStore
+OpenConnect.Abstractions.Messaging.IAtomicMessagingCommitStore.CommitMessageAtomicallyAsync(OpenConnect.Abstractions.Messaging.MessageRecord! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer.AuthorizeConfirmAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.EnrollmentId enrollmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingAuthorizationDecision!>
 OpenConnect.Abstractions.Messaging.IDeviceEnrollmentAuthorizer.AuthorizeInitiateAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessagingAuthorizationDecision!>
@@ -2015,6 +2021,8 @@ OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.get -> string?
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Deconstruct(out System.Guid Id, out OpenConnect.Abstractions.TenantId TenantId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.TaskId TaskId, out string! State, out string? Decision) -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Equals(OpenConnect.Abstractions.Persistence.ApprovalRecord? other) -> bool
+OpenConnect.Abstractions.Persistence.ApprovalRecord.ExpiresAt.get -> System.DateTimeOffset?
+OpenConnect.Abstractions.Persistence.ApprovalRecord.ExpiresAt.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Id.get -> System.Guid
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Id.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.PrincipalId.get -> OpenConnect.Abstractions.PrincipalId
@@ -3006,6 +3014,7 @@ const OpenConnect.Abstractions.ClientInteractionEventTypes.Cancellation = "liveu
 const OpenConnect.Abstractions.ClientInteractionEventTypes.Request = "liveui.request" -> string!
 const OpenConnect.Abstractions.ClientInteractionEventTypes.Response = "liveui.response" -> string!
 const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxPages = 30 -> int
+const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxSchemaJsonBytes = 65536 -> int
 const OpenConnect.Abstractions.Documents.DocumentServiceLimits.MaxUploadBytes = 10485760 -> int
 const OpenConnect.Abstractions.ErrorCodes.ApprovalRequired = "approval_required" -> string!
 const OpenConnect.Abstractions.ErrorCodes.CallInvalidState = "call_invalid_state" -> string!

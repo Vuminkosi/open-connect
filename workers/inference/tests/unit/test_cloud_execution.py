@@ -13,7 +13,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from openconnect_inference.cloud import meta_model_visible, post_json, validate_cloud_url
-from openconnect_inference.cloud_execution import ProviderInferenceResult, execute_claimed
+from openconnect_inference.cloud_execution import (
+    ProviderInferenceResult,
+    ProviderUsageUnknown,
+    _Payload,
+    execute_claimed,
+)
 from openconnect_inference.cloud_meta_runtime import MetaRuntime
 
 
@@ -30,6 +35,43 @@ def envelope(value):
     return json.dumps({"schemaVersion": "openconnect.cloud.worker.inference/v1", "reservationId": str(uuid4()),
                        "claimId": str(uuid4()), "payload": base64.b64encode(raw).decode(),
                        "key": base64.b64encode(bytes(32)).decode()}).encode()
+
+
+def meta_stream(monkeypatch, chunks):
+    monkeypatch.setattr("openconnect_inference.cloud.post_sse", lambda **_kwargs: iter(chunks))
+    runtime = MetaRuntime(origin="https://api.meta.ai/v1", api_key="test-key", model_id="registry/model-a",
+                          model_revision="revision-1", model_digest="sha256:" + "a" * 64,
+                          input_bound=3, timeout_seconds=5)
+    value = payload()
+    value["input"]["stream"] = True
+    return runtime.prepare(_Payload.model_validate(value), allow_stream=True).generate_stream(4)
+
+
+def test_meta_stream_requires_finish_and_provider_usage(monkeypatch):
+    chunks = [
+        {"model": "registry/model-a", "choices": [{"delta": {"content": "safe"}, "finish_reason": None}]},
+        {"model": "registry/model-a", "choices": [{"delta": {}, "finish_reason": "stop"}],
+         "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}},
+    ]
+    result = list(meta_stream(monkeypatch, chunks))
+    assert result[0].content == "safe"
+    assert result[-1].finish_reason == "stop"
+    assert (result[-1].input_tokens, result[-1].output_tokens) == (2, 1)
+
+
+@pytest.mark.parametrize("chunks", [
+    [],
+    [{"error": {"code": "model_not_found"}}],
+    [{"choices": [{"delta": {"content": "partial"}, "finish_reason": None}]}],
+    [{"choices": [{"delta": {}, "finish_reason": "stop"}]}],
+    [{"choices": [{"delta": {}, "finish_reason": "stop"}],
+      "usage": {"prompt_tokens": 2, "completion_tokens": 1}}],
+    [{"choices": [{"delta": {}, "finish_reason": "stop"}],
+      "usage": {"prompt_tokens": 2, "completion_tokens": 5, "total_tokens": 7}}],
+])
+def test_meta_stream_rejects_incomplete_or_invalid_provider_result(monkeypatch, chunks):
+    with pytest.raises(ProviderUsageUnknown):
+        list(meta_stream(monkeypatch, chunks))
 
 
 class Prepared:

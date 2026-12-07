@@ -11,53 +11,122 @@
 @inject ILogger<TenantApplications> Logger
 
 <PageTitle>Applications | OpenConnect Cloud</PageTitle>
-<h1>Applications</h1>
-@if (_loading)
-{
-    <p role="status">Loading applications…</p>
-}
-else if (_controlPlane is null || !string.IsNullOrEmpty(_status))
-{
-    <p role="status">@_status</p>
-}
-else
-{
-    <p>Organization role: @_role</p>
-    @if (_applications.Count == 0)
+
+<section class="ta-page" aria-labelledby="ta-title">
+    <header class="ta-header">
+        <div class="ta-head-main">
+            <p class="ta-eyebrow">Cloud</p>
+            <h1 id="ta-title">Applications</h1>
+            <p class="ta-lead">Register applications, choose their services, and issue server credentials.</p>
+        </div>
+        <div class="ta-head-actions">
+            @if (!_loading && _controlPlane is not null && string.IsNullOrEmpty(_status) && _role is not null)
+            {
+                <span class="ta-role-pill">Organization role: @_role</span>
+            }
+            @if (_canAdminister && !_loading && _controlPlane is not null && string.IsNullOrEmpty(_status) && _applications.Count > 0)
+            {
+                <a class="ta-btn ta-btn-primary" href="#new-application">New application</a>
+            }
+        </div>
+    </header>
+
+    @if (_loading)
     {
-        <p>No applications are registered for this organization.</p>
+        <p class="ta-status" role="status">Loading applications…</p>
+    }
+    else if (_controlPlane is null || !string.IsNullOrEmpty(_status))
+    {
+        <div class="ta-alert" role="alert">
+            <svg class="ta-alert-ico" width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M9 6v4M9 12.5v.5M2.6 14.2h12.8a1 1 0 0 0 .86-1.5L9.86 4.1a1 1 0 0 0-1.72 0L1.74 12.7a1 1 0 0 0 .86 1.5Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>@_status</span>
+        </div>
+    }
+    else if (_applications.Count == 0)
+    {
+        <div class="ta-empty">
+            <svg class="ta-empty-ico" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <rect x="3" y="4" width="26" height="24" rx="3" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M3 10h26M9 16h6M9 20h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <h2>No applications yet</h2>
+            <p>Register an application to start selecting its services and issuing server credentials.</p>
+            @if (_canAdminister)
+            {
+                <a class="ta-btn ta-btn-primary" href="#new-application">New application</a>
+            }
+        </div>
     }
     else
     {
-        <ul class="cloud-list">
-            @foreach (var application in _applications)
-            {
-                <li><strong>@application.Name</strong> <span>@application.Environment</span>
-                    <a href="/cloud/tenants/@TenantId/applications/@application.Id/services">Service selection</a>
-                    <a href="/cloud/tenants/@TenantId/applications/@application.Id/credentials">Credentials</a>
-                </li>
-            }
-        </ul>
+        <div class="ta-table-wrap" role="region" aria-label="Applications" tabindex="0">
+            <table class="ta-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Environment</th>
+                        <th scope="col" class="ta-num">Created</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var application in _applications)
+                    {
+                        <tr>
+                            <td data-label="Name"><span class="ta-name">@application.Name</span></td>
+                            <td data-label="Environment"><span class="ta-env">@application.Environment</span></td>
+                            <td data-label="Created" class="ta-num ta-date">@application.CreatedAt.ToString("yyyy-MM-dd")</td>
+                            <td data-label="Actions">
+                                <div class="ta-row-actions">
+                                    <a class="ta-row-btn" href="/cloud/tenants/@TenantId/applications/@application.Id/services">
+                                        <svg class="ta-ico" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7M9.5 2v4M5.5 10v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                                        Service selection
+                                    </a>
+                                    <a class="ta-row-btn" href="/cloud/tenants/@TenantId/applications/@application.Id/credentials">
+                                        <svg class="ta-ico" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="5" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M7.4 10.4 14 3.8M11.5 4.5l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                                        Credentials
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     }
-    @if (_canAdminister)
+
+    @if (_canAdminister && !_loading && _controlPlane is not null && string.IsNullOrEmpty(_status))
     {
-        <h2>Register application</h2>
-        <EditForm Model="_newApplication" OnValidSubmit="CreateApplicationAsync" FormName="create-cloud-application">
-            <DataAnnotationsValidator />
-            <label for="cloud-application-name">Application name</label>
-            <InputText id="cloud-application-name" @bind-Value="_newApplication.Name" maxlength="200" disabled="@(!_interactive || _saving)" />
-            <ValidationMessage For="() => _newApplication.Name" />
-            <label for="cloud-application-environment">Environment</label>
-            <InputSelect id="cloud-application-environment" @bind-Value="_newApplication.Environment" disabled="@(!_interactive || _saving)">
-                <option value="Development">Development</option>
-                <option value="Staging">Staging</option>
-                <option value="Production">Production</option>
-            </InputSelect>
-            <button class="button primary" type="submit" disabled="@(_saving || !_interactive)">Register application</button>
-        </EditForm>
+        <section class="ta-create" id="new-application" aria-labelledby="new-application-title">
+            <div class="ta-section-head">
+                <h2 id="new-application-title">Register a new application</h2>
+                <p>Applications are environment-scoped. Choose a name and the environment where it will run.</p>
+            </div>
+            <EditForm Model="_newApplication" OnValidSubmit="CreateApplicationAsync" FormName="create-cloud-application">
+                <DataAnnotationsValidator />
+                <div class="ta-form-grid">
+                    <div class="ta-field">
+                        <label for="cloud-application-name">Application name</label>
+                        <InputText id="cloud-application-name" @bind-Value="_newApplication.Name" maxlength="200" disabled="@(!_interactive || _saving)" />
+                        <ValidationMessage For="() => _newApplication.Name" />
+                    </div>
+                    <div class="ta-field">
+                        <label for="cloud-application-environment">Environment</label>
+                        <InputSelect id="cloud-application-environment" @bind-Value="_newApplication.Environment" disabled="@(!_interactive || _saving)">
+                            <option value="Development">Development</option>
+                            <option value="Staging">Staging</option>
+                            <option value="Production">Production</option>
+                        </InputSelect>
+                        <ValidationMessage For="() => _newApplication.Environment" />
+                    </div>
+                    <div class="ta-form-actions">
+                        <button class="ta-btn ta-btn-primary" type="submit" disabled="@(_saving || !_interactive)">@(_saving ? "Creating…" : "Create application")</button>
+                    </div>
+                </div>
+            </EditForm>
+        </section>
     }
-    <p>Manage service selections and server credentials for each application.</p>
-}
+</section>
 
 @code {
     [Parameter] public Guid TenantId { get; set; }

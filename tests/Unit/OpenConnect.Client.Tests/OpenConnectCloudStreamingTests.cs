@@ -127,9 +127,182 @@ public sealed class OpenConnectCloudStreamingTests
             response.Headers.Add("x-openconnect-finish-reason", "length");
             return response;
         });
-        var result = await client.ChatAsync(new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")])));
+        var result = await client.ChatAsync(new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")]),
+            "11111111-1111-1111-1111-111111111111"));
         Assert.Equal("length", result.FinishReason);
         Assert.DoesNotContain("finishReason", JsonSerializer.Serialize(result), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChatAsync_RoundTripsOfferedToolAndScreenedCall()
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }), "Find a guide")) };
+        var input = new CloudChatInput([new CloudChatMessage("user", "Find a guide")]) { Tools = tools, ToolChoice = "auto" };
+        var client = CreateClient(request =>
+        {
+            using var sent = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.Equal("lookup", sent.RootElement.GetProperty("input").GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
+            Assert.Equal("auto", sent.RootElement.GetProperty("input").GetProperty("tool_choice").GetString());
+            var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
+                modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
+                toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } } });
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            response.Headers.Add("x-openconnect-finish-reason", "tool_calls");
+            return response;
+        });
+        var result = await client.ChatAsync(new CloudChatRequest("model-1", input, requestId));
+        Assert.Equal("tool_calls", result.FinishReason);
+        Assert.Equal("lookup", Assert.Single(result.ToolCalls!).Function.Name);
+    }
+
+    [Fact]
+    public async Task BufferedStream_EmitsToolCallOnlyOnTerminalEvent()
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
+        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
+            modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
+            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{}" } } } });
+        var client = CreateClient(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            response.Headers.Add("x-openconnect-finish-reason", "tool_calls");
+            return response;
+        });
+        var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")]) { Tools = tools }, requestId);
+        var events = new List<CloudChatStreamEvent>();
+        await foreach (var item in client.StreamChatAsync(request)) events.Add(item);
+        Assert.Equal(2, events.Count);
+        Assert.Null(events[0].ToolCalls);
+        Assert.Equal(CloudChatStreamEventKind.Completed, events[1].Kind);
+        Assert.Equal("lookup", Assert.Single(events[1].ToolCalls!).Function.Name);
+    }
+
+    [Fact]
+    public async Task ChatAsync_SerializesToolHistoryUsingProviderWireNames()
+    {
+        var priorCall = new CloudChatToolCall("call-1", "function", new CloudChatFunctionCall("lookup", "{}"));
+        var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
+        var client = CreateClient(request =>
+        {
+            using var sent = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var messages = sent.RootElement.GetProperty("input").GetProperty("messages");
+            Assert.Equal("call-1", messages[1].GetProperty("tool_calls")[0].GetProperty("id").GetString());
+            Assert.Equal("call-1", messages[2].GetProperty("tool_call_id").GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                """{"schemaVersion":"openconnect.cloud.inference.result/v1","requestId":"11111111-1111-1111-1111-111111111111","modelId":"model-1","traceId":"trace","output":"done","usage":{"inputTokens":2,"outputTokens":1}}""", Encoding.UTF8, "application/json") };
+        });
+        var input = new CloudChatInput([new CloudChatMessage("user", "find"),
+            new CloudChatMessage("assistant", "") { ToolCalls = [priorCall] },
+            new CloudChatMessage("tool", "found") { ToolCallId = "call-1" }]) { Tools = tools };
+        Assert.Equal("done", (await client.ChatAsync(new CloudChatRequest("model-1", input,
+            "11111111-1111-1111-1111-111111111111"))).Output);
+    }
+
+    [Fact]
+    public async Task StreamChatAsync_RejectsIncrementalToolCallsUntilSupported()
+    {
+        var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("", Encoding.UTF8, "text/event-stream") });
+        var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")]) { Tools = tools });
+        await Assert.ThrowsAsync<InvalidDataException>(async () => { await foreach (var _ in client.StreamChatAsync(request)) { } });
+    }
+
+    [Theory]
+    [InlineData("schema")]
+    [InlineData("request")]
+    [InlineData("model")]
+    public async Task ChatAsync_RejectsUnboundResponseWithoutToolCalls(string mismatch)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = mismatch == "schema" ? "other" : "openconnect.cloud.inference.result/v1",
+            requestId = mismatch == "request" ? Guid.NewGuid().ToString("D") : requestId,
+            modelId = mismatch == "model" ? "other" : "model-1",
+            traceId = "trace", output = "answer", usage = new { inputTokens = 2, outputTokens = 1 }
+        });
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ChatAsync(new CloudChatRequest("model-1",
+            new CloudChatInput([new CloudChatMessage("user", "hi")]), requestId)));
+    }
+
+    [Theory]
+    [InlineData("missingUsage")]
+    [InlineData("negativeInput")]
+    [InlineData("negativeOutput")]
+    [InlineData("excessOutput")]
+    [InlineData("missingOutput")]
+    public async Task ChatAsync_RejectsInvalidOutputOrUsage(string invalid)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1", requestId, modelId = "model-1", traceId = "trace",
+            output = invalid == "missingOutput" ? null : "answer",
+            usage = invalid == "missingUsage" ? null : new
+            {
+                inputTokens = invalid == "negativeInput" ? -1 : 2,
+                outputTokens = invalid == "negativeOutput" ? -1 : invalid == "excessOutput" ? 11 : 1
+            }
+        });
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ChatAsync(new CloudChatRequest("model-1",
+            new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId)));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"inputTokens\":-1,\"outputTokens\":1}")]
+    [InlineData("{\"inputTokens\":1,\"outputTokens\":11}")]
+    [InlineData("{\"inputTokens\":\"1\",\"outputTokens\":1}")]
+    [InlineData("42")]
+    public async Task StreamChatAsync_RejectsMalformedUsage(string usageJson)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                $$"""
+                data: {"schemaVersion":"openconnect.cloud.inference.stream/v1","requestId":"{{requestId}}","claimId":"claim","modelId":"model-1","kind":"started","sequence":0}
+
+                data: {"schemaVersion":"openconnect.cloud.inference.stream/v1","requestId":"{{requestId}}","claimId":"claim","modelId":"model-1","kind":"completed","sequence":1,"usage":{{usageJson}}}
+
+                """, Encoding.UTF8, "text/event-stream")
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await foreach (var _ in client.StreamChatAsync(new CloudChatRequest("model-1",
+                new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId))) { }
+        });
+    }
+
+    [Theory]
+    [InlineData("other", "{}", "tool_calls")]
+    [InlineData("lookup", "{\"x\":1,\"x\":2}", "tool_calls")]
+    [InlineData("lookup", "{}", "stop")]
+    public async Task ChatAsync_RejectsInvalidOrUnofferedToolCall(string name, string arguments, string finishReason)
+    {
+        var requestId = Guid.NewGuid().ToString("D");
+        var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
+        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
+            modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
+            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name, arguments } } } });
+        var client = CreateClient(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            response.Headers.Add("x-openconnect-finish-reason", finishReason);
+            return response;
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ChatAsync(new CloudChatRequest("model-1",
+            new CloudChatInput([new CloudChatMessage("user", "hi")]) { Tools = tools }, requestId)));
     }
 
     [Theory]

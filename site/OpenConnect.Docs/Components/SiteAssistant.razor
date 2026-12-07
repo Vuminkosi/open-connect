@@ -24,19 +24,28 @@
     <p class="site-assistant-status" role="status">Assistant unavailable: an application gateway has not been configured.
         <a href="/docs/v1/troubleshooting">Setup help</a></p>
 }
-<OpenConnectProvider>
-    <OpenConnectLiveUIProvider Manifest="Manifest">
-        <MiniComposer Placement="ComposerPlacement.BottomRight"
-                      AssistantName="OpenConnect Assistant"
-                      Placeholder="Ask about OpenConnect..."
-                      VoiceConnectionTicket="IssueVoiceTicket"
-                      VoiceInputAvailable="_voiceInputAvailable"
-                      VoiceInputChecking="_voiceInputChecking"
-                      EnableContinuousVoice="_enableContinuousVoice"
-                      CloseBehavior="ComposerCloseBehavior.MinimizeOnly" />
-        <OpenConnectNavigatorProvider />
-    </OpenConnectLiveUIProvider>
-</OpenConnectProvider>
+@if (_requiresSelection)
+{
+    <AssistantApplicationSelector ConnectionChanged="OnConnectionChanged" />
+}
+@if (!_requiresSelection || _connected)
+{
+    <OpenConnectProvider>
+        <OpenConnectLiveUIProvider Manifest="Manifest">
+            <MiniComposer Placement="ComposerPlacement.BottomRight"
+                          AssistantName="OpenConnect Assistant"
+                          Placeholder="Ask about OpenConnect..."
+                          VoiceConnectionTicket="IssueVoiceTicket"
+                          VoiceConnectionTicketAsync="@ProductionVoiceTicket"
+                          VoiceInputAvailable="_voiceInputAvailable"
+                          VoiceInputChecking="_voiceInputChecking"
+                          EnableContinuousVoice="_enableContinuousVoice"
+                          ShowLiveVoiceBar="false"
+                          CloseBehavior="ComposerCloseBehavior.MinimizeOnly" />
+            <OpenConnectNavigatorProvider />
+        </OpenConnectLiveUIProvider>
+    </OpenConnectProvider>
+}
 
 @code {
     private string? IssueVoiceTicket(string sessionId)
@@ -46,7 +55,19 @@
         return tickets is not null && visitor is not null ? tickets.Issue(sessionId, visitor.Token) : null;
     }
 
+    private Func<string, CancellationToken, Task<string?>>? ProductionVoiceTicket =>
+        _requiresSelection ? IssueProductionVoiceTicketAsync : null;
+
+    private async Task<string?> IssueProductionVoiceTicketAsync(string sessionId, CancellationToken cancellationToken)
+    {
+        var tickets = Services.GetService<OpenConnectVoiceTicketStore>() ?? throw new InvalidOperationException("Voice is unavailable.");
+        var grant = Services.GetRequiredService<DocumentationAssistantGrantSession>();
+        return tickets.Issue(sessionId, await grant.GetTokenAsync(cancellationToken));
+    }
+
     private bool _dark;
+    private bool _requiresSelection;
+    private bool _connected;
     private bool? _voiceInputAvailable;
     private bool _voiceInputChecking;
     private bool _enableContinuousVoice;
@@ -62,6 +83,8 @@
 
     protected override void OnInitialized()
     {
+        _requiresSelection = Services.GetService<DocumentationAssistantHostAccessSession>() is null &&
+            Services.GetService<DocumentationAssistantGrantSession>() is not null;
         _enableContinuousVoice = Services.GetService<IConfiguration>()
             ?.GetValue<bool>("OpenConnect:Assistant:EnableContinuousVoice") ?? false;
         if (Services.GetService<DocumentationVoiceAvailability>() is not null)
@@ -70,6 +93,8 @@
             _voiceInputChecking = true;
         }
     }
+
+    private void OnConnectionChanged(bool connected) => _connected = connected;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

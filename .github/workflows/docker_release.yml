@@ -102,7 +102,7 @@ jobs:
           - { name: openconnect-worker-outbox, context: '.', dockerfile: src/OpenConnect.WorkerHosts.Outbox/Dockerfile }
           - { name: openconnect-worker-realtime-voice, context: workers/realtime-voice, dockerfile: workers/realtime-voice/Dockerfile }
           - { name: openconnect-worker-security, context: '.', dockerfile: workers/security/Dockerfile }
-          - { name: openconnect-worker-transcription, context: workers/transcription, dockerfile: workers/transcription/Dockerfile }
+          - { name: openconnect-worker-transcription, context: '.', dockerfile: workers/transcription/Dockerfile }
           - { name: openconnect-worker-imessaging, context: '.', dockerfile: workers/imessaging/Dockerfile }
           - { name: openconnect-worker-document, context: '.', dockerfile: workers/document-intelligence/Dockerfile }
           - { name: openconnect-worker-knowledge, context: '.', dockerfile: workers/knowledge/Dockerfile }
@@ -238,7 +238,7 @@ jobs:
           path: image-digests
           merge-multiple: true
       - name: Render immutable Compose
-        run: python3 scripts/beta/render_release_bundle.py --compose docker-compose-beta-prod.yml --records image-digests --revision "$GITHUB_SHA" --output beta-release
+        run: python3 scripts/beta/render_release_bundle.py --compose docker-compose-beta-prod.yml --records image-digests --environment-template .env.beta-prod.example --revision "$GITHUB_SHA" --output beta-release
       - name: Upload Compose and release metadata
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

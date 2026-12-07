@@ -68,7 +68,9 @@ public sealed class CloudCredentialComponentTests : BunitContext
         component.WaitForAssertion(() => Assert.Contains("Portal service", component.Markup));
         Assert.DoesNotContain(replacement, component.Markup);
         component.FindAll("button").Single(x => x.TextContent == "Revoke").Click();
-        component.WaitForAssertion(() => Assert.DoesNotContain(component.FindAll("button"), x => x.TextContent == "Revoke"));
+        component.WaitForAssertion(() => Assert.Contains("Confirm revoke", component.Markup));
+        component.FindAll("button").Single(x => x.TextContent == "Confirm revoke").Click();
+        component.WaitForAssertion(() => Assert.Contains("Revoked", component.Markup));
         Assert.Null(await validator.ValidateAsync(replacement, CancellationToken.None));
     }
 

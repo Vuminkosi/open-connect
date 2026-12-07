@@ -52,6 +52,21 @@ OpenConnect.Storage.Minio.MinioDocumentReference.VersionId.get -> string!
 OpenConnect.Storage.Minio.MinioDocumentWriter
 OpenConnect.Storage.Minio.MinioDocumentWriter.MinioDocumentWriter(Minio.IMinioClient! client, string! bucket, OpenConnect.Storage.Minio.ClamAvScanner! scanner, System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<bool>>! authorizeRetention) -> void
 OpenConnect.Storage.Minio.MinioDocumentWriter.StoreAsync(string! tenantId, System.ReadOnlyMemory<byte> content, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Storage.Minio.MinioDocumentReference!>!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.<Clone>$() -> OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.Deconstruct(out string! ObjectKey, out string! VersionId) -> void
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.Equals(OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? other) -> bool
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.MinioEncryptedAttachmentReference(string! ObjectKey, string! VersionId) -> void
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.ObjectKey.get -> string!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.ObjectKey.init -> void
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.VersionId.get -> string!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.VersionId.init -> void
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.MinioEncryptedAttachmentStore(Minio.IMinioClient! client, string! bucket) -> void
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.ReadAsync(string! tenantId, string! applicationId, string! attachmentId, string! objectKey, string! version, string! sha256, int expectedSize, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.RecoverAsync(string! tenantId, string! applicationId, string! attachmentId, string! objectKey, string! sha256, int expectedSize, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference?>!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.WriteAsync(string! tenantId, string! applicationId, string! attachmentId, System.ReadOnlyMemory<byte> ciphertext, string! sha256, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference!>!
+OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.WritePreparedAsync(string! tenantId, string! applicationId, string! attachmentId, string! objectKey, System.ReadOnlyMemory<byte> ciphertext, string! sha256, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference!>!
 OpenConnect.Storage.Minio.MinioVersionedObjectReader
 OpenConnect.Storage.Minio.MinioVersionedObjectReader.MinioVersionedObjectReader(Minio.IMinioClient! client, string! bucket) -> void
 OpenConnect.Storage.Minio.MinioVersionedObjectReader.OpenVersionAsync(string! objectKey, string! version, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.IO.Stream!>!
@@ -84,10 +99,16 @@ OpenConnect.Storage.Minio.UploadReleaseState.Released = 1 -> OpenConnect.Storage
 override OpenConnect.Storage.Minio.MalwareScanReceipt.Equals(object? obj) -> bool
 override OpenConnect.Storage.Minio.MalwareScanReceipt.GetHashCode() -> int
 override OpenConnect.Storage.Minio.MalwareScanReceipt.ToString() -> string!
+override OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.Equals(object? obj) -> bool
+override OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.GetHashCode() -> int
+override OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.ToString() -> string!
 override OpenConnect.Storage.Minio.UploadReleaseDecision.Equals(object? obj) -> bool
 override OpenConnect.Storage.Minio.UploadReleaseDecision.GetHashCode() -> int
 override OpenConnect.Storage.Minio.UploadReleaseDecision.ToString() -> string!
 static OpenConnect.Storage.Minio.MalwareScanReceipt.operator !=(OpenConnect.Storage.Minio.MalwareScanReceipt? left, OpenConnect.Storage.Minio.MalwareScanReceipt? right) -> bool
 static OpenConnect.Storage.Minio.MalwareScanReceipt.operator ==(OpenConnect.Storage.Minio.MalwareScanReceipt? left, OpenConnect.Storage.Minio.MalwareScanReceipt? right) -> bool
+static OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.CreateObjectKey(string! tenantId, string! applicationId, string! attachmentId) -> string!
+static OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.operator !=(OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? left, OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? right) -> bool
+static OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.operator ==(OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? left, OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? right) -> bool
 static OpenConnect.Storage.Minio.UploadReleaseDecision.operator !=(OpenConnect.Storage.Minio.UploadReleaseDecision? left, OpenConnect.Storage.Minio.UploadReleaseDecision? right) -> bool
 static OpenConnect.Storage.Minio.UploadReleaseDecision.operator ==(OpenConnect.Storage.Minio.UploadReleaseDecision? left, OpenConnect.Storage.Minio.UploadReleaseDecision? right) -> bool

@@ -57,8 +57,17 @@ test('voice execution is opt-in and requires a pinned deployment and output scre
     assert.equal(voiceSynthesisFromEnvironment({}, undefined), undefined);
     assert.throws(() => voiceSynthesisFromEnvironment(config, undefined, read));
     for (const change of [{ CLOUD_VOICE_ORIGIN: 'http://worker' }, { CLOUD_VOICE_DEPLOYMENT_ID: 'invalid' },
-        { CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: 'invalid' }, { CLOUD_VOICE_SCREEN_ORIGIN: 'http://screen' }, { CLOUD_VOICE_KEY_FILE: 'relative' }])
+        { CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: 'invalid' }, { CLOUD_VOICE_SCREEN_ORIGIN: 'http://screen' }, { CLOUD_VOICE_KEY_FILE: 'relative' },
+        { CLOUD_VOICE_SCREEN_FALLBACK_MODEL_ID: 'local-whisper' },
+        { CLOUD_VOICE_SCREEN_FALLBACK_MODEL_ID: 'local-whisper', CLOUD_VOICE_SCREEN_FALLBACK_MODEL_REVISION: 'v1', CLOUD_VOICE_SCREEN_FALLBACK_MODEL_FINGERPRINT: 'invalid' }])
         assert.throws(() => voiceSynthesisFromEnvironment({ ...config, ...change }, {}, read));
     const execution = voiceSynthesisFromEnvironment(config, {}, read);
     assert.equal(execution.modelId, 'kokoro'); execution.keyring.dispose();
+    const withFallback = voiceSynthesisFromEnvironment({
+        ...config,
+        CLOUD_VOICE_SCREEN_FALLBACK_MODEL_ID: 'local-whisper',
+        CLOUD_VOICE_SCREEN_FALLBACK_MODEL_REVISION: 'v1',
+        CLOUD_VOICE_SCREEN_FALLBACK_MODEL_FINGERPRINT: 'c'.repeat(64),
+    }, {}, read);
+    assert.equal(withFallback.modelId, 'kokoro'); withFallback.keyring.dispose();
 });

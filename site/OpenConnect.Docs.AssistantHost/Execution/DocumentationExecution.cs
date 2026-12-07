@@ -21,13 +21,40 @@ internal sealed class DocumentationTaskAuthorizer : IHostTaskExecutionAuthorizer
     }
 }
 
+internal interface IDocumentationTaskChatProvider
+{
+    ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken);
+}
+
+internal sealed class DevelopmentTaskChatProvider(IChatClient chat) : IDocumentationTaskChatProvider
+{
+    public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(chat);
+    }
+}
+
+// Production must never fall back to a shared, unmetered direct-provider client.
+internal sealed class UnavailableProductionTaskChatProvider : IDocumentationTaskChatProvider
+{
+    public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("Task-scoped cloud reasoning is unavailable.");
+    }
+}
+
 internal sealed class DocumentationExecutionInputsFactory(
     IAgentDefinitionRegistry registry,
-    IChatClient chat,
+    IDocumentationTaskChatProvider chatProvider,
     IEgressGate gate,
     INativeAgentSessionStore store,
     INativeAgentSessionProtector protector,
-    INativeSessionTurnGate turnGate) : ILiveUIHostExecutionInputsFactory
+    INativeSessionTurnGate turnGate,
+    IHostTaskExecutionAuthorizer authorizer) : ILiveUIHostExecutionInputsFactory
 {
     private const string Instructions =
         "You are the interactive assistant for OpenConnect, an open-source .NET-first, privacy-first AI application framework " +
@@ -61,9 +88,13 @@ internal sealed class DocumentationExecutionInputsFactory(
             "Reads the verified Markdown content and code examples for an OpenConnect v1 documentation page by slug (e.g. 'persistence', 'privacy', 'liveui', 'voice-and-translation', 'getting-started').")
     ];
 
-    public Task<LiveUIHostExecutionInputs> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    public async Task<LiveUIHostExecutionInputs> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(task);
         cancellationToken.ThrowIfCancellationRequested();
+        await authorizer.AuthorizeAsync(task, cancellationToken).ConfigureAwait(false);
+        var chat = await chatProvider.CreateAsync(task, cancellationToken).ConfigureAwait(false);
+        await authorizer.AuthorizeAsync(task, cancellationToken).ConfigureAwait(false);
         var binding = new NativeAgentSessionBinding(task.SessionId, task.TenantId, task.PrincipalId,
             "documentation-assistant", "documentation-v1", "maf", "v1", "configured-provider");
         var context = new AgentExecutionContext
@@ -77,8 +108,13 @@ internal sealed class DocumentationExecutionInputsFactory(
         var egress = new EgressContext(task.TenantId, task.PrincipalId, task.SessionId, EgressDestination.ExternalModel);
         var factory = new MafRealAgentFactory(registry, chat, gate, new FixedEgressContextProvider(egress));
         var persistence = new NativeSessionTurnPersistenceContext(new NativeAgentSessionPersistence(store, protector), binding, turnGate);
-        return Task.FromResult(new LiveUIHostExecutionInputs(factory, new AgentId("documentation-assistant"), context,
-            (_, ct) => { ct.ThrowIfCancellationRequested(); return ValueTask.FromResult(false); }, persistence, Instructions, DocumentationTools));
+        return new LiveUIHostExecutionInputs(factory, new AgentId("documentation-assistant"), context,
+            async (_, ct) =>
+            {
+                try { await authorizer.AuthorizeAsync(task, ct).ConfigureAwait(false); return false; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { return true; }
+            }, persistence, Instructions, DocumentationTools);
     }
 
     private static string ListOpenConnectDocs()

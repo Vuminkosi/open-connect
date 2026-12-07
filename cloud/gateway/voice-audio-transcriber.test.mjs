@@ -45,5 +45,15 @@ test('transcriber requires mutual TLS, pinned model identity and matching audio 
         wrongModel = true; assert.equal(await client.isReady(), false);
         assert.equal(await client.transcribe(request), null);
         assert.equal(await client.transcribe(request, AbortSignal.abort()), null);
+
+        // When configured with a fallback model identity, the client accepts fallback
+        // responses and surfaces the fallback model's fingerprint for audit evidence.
+        const fallbackClient = createVoiceAudioTranscriber({
+            ...options,
+            fallback: { modelId: 'whisper', modelRevision: 'v1', modelFingerprint: 'b'.repeat(64) },
+        });
+        wrongDigest = false;
+        assert.equal(await fallbackClient.isReady(), true);
+        assert.deepEqual(await fallbackClient.transcribe(request), { transcript: 'hello', modelFingerprint: 'b'.repeat(64) });
     } finally { if (server) await new Promise(resolve => server.close(resolve)); rmSync(directory, { recursive: true, force: true }); }
 });

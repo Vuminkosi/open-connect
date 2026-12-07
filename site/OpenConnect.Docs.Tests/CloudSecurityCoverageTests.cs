@@ -249,7 +249,7 @@ public sealed class CloudSecurityCoverageTests
         const string issuer = "https://idp.example";
         var unauthenticated = new ClaimsPrincipal(new ClaimsIdentity());
         var authenticated = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("sub", "user-1"), new Claim("iss", issuer)],
+            [new Claim("sub", "user-1"), new Claim("iss", issuer), new Claim(CloudIdentity.IssuerClaim, issuer, ClaimValueTypes.String, "OpenConnect.Cloud")],
             "TestAuth"));
 
         var unauthContext = new DefaultHttpContext { TraceIdentifier = "trace-unauth" };

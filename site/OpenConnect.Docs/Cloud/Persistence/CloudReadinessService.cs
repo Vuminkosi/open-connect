@@ -74,17 +74,38 @@ public sealed class CloudReadinessService(IDbContextFactory<CloudControlPlaneDbC
             string.IsNullOrEmpty(oidcAuthority.Query) && string.IsNullOrEmpty(oidcAuthority.Fragment) &&
             !string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientId"]) &&
             !string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientSecret"]);
-        var discoveryReady = oidcConfigured && identityProbe is not null &&
-            await identityProbe.IsAvailableAsync(configuration["OpenConnect:Cloud:Identity:Authority"]!, cancellationToken).ConfigureAwait(false);
-        components.Add(new CloudComponentReadiness(
-            "identityDiscovery", oidcConfigured, discoveryReady,
-            !oidcConfigured ? "unconfigured" : identityProbe is null ? "not_verified" : discoveryReady ? "ready" : "unavailable"));
-        // Discovery alone cannot prove sign-in or credential validation succeeds.
-        components.Add(new CloudComponentReadiness(
-            "identityProvider",
-            oidcConfigured,
-            false,
-            oidcConfigured ? "not_verified" : "unconfigured"));
+        if (oidcConfigured)
+        {
+            var discoveryReady = identityProbe is not null &&
+                await identityProbe.IsAvailableAsync(configuration["OpenConnect:Cloud:Identity:Authority"]!, cancellationToken).ConfigureAwait(false);
+            components.Add(new CloudComponentReadiness(
+                "identityDiscovery", true, discoveryReady,
+                identityProbe is null ? "not_verified" : discoveryReady ? "ready" : "unavailable"));
+            // Discovery alone cannot prove sign-in or credential validation succeeds.
+            components.Add(new CloudComponentReadiness("identityProvider", true, false, "not_verified"));
+        }
+
+        var localEnabled = bool.TryParse(configuration["OpenConnect:Cloud:Identity:Local:Enabled"], out var parsedLocalEnabled) &&
+            parsedLocalEnabled;
+        var localErrors = CloudLocalIdentityConfiguration.Validate(configuration);
+        if (localEnabled)
+        {
+            // A file-sourced bootstrap password is supported but its strength cannot be verified
+            // without reading the file, so readiness reports not_verified rather than ready.
+            var notVerified = localErrors.Contains(CloudLocalIdentityCodes.BootstrapPasswordNotVerified);
+            var blocking = localErrors
+                .Where(code => code != CloudLocalIdentityCodes.BootstrapPasswordNotVerified)
+                .ToList();
+            var localReady = blocking.Count == 0 && !notVerified;
+            var localStatus = blocking.Count > 0
+                ? blocking[0]
+                : notVerified
+                    ? "not_verified"
+                    : "ready";
+            components.Add(new CloudComponentReadiness("localIdentity", true, localReady, localStatus));
+        }
+        if (!oidcConfigured && !localEnabled)
+            components.Add(new CloudComponentReadiness("identityProvider", false, false, "unconfigured"));
 
         var allReady = components.All(c => c.Ready);
         return new CloudReleaseReadinessReport(
@@ -113,6 +134,8 @@ public static class CloudReleaseConfigurationValidator
         var wkEnabled = configuration.GetValue<bool>("OpenConnect:Cloud:WorkerTrust:Enabled");
         var hpEnabled = configuration.GetValue<bool>("OpenConnect:Cloud:HostPrivacyTrust:Enabled");
         var oidcEnabled = configuration.GetValue<bool>("OpenConnect:Cloud:Identity:Enabled");
+        var localEnabled = bool.TryParse(configuration["OpenConnect:Cloud:Identity:Local:Enabled"], out var parsedLocalEnabled) &&
+            parsedLocalEnabled;
 
         if (nodeAuthorityConfigured || gwEnabled || wkEnabled || hpEnabled)
         {
@@ -124,13 +147,25 @@ public static class CloudReleaseConfigurationValidator
                 errors.Add("trust: OpenConnect:Cloud:WorkerTrust:Enabled must be true.");
             if (!hpEnabled)
                 errors.Add("trust: OpenConnect:Cloud:HostPrivacyTrust:Enabled must be true.");
-            var authority = configuration["OpenConnect:Cloud:Identity:Authority"];
-            if (!oidcEnabled || !Uri.TryCreate(authority, UriKind.Absolute, out var identityUri) ||
-                identityUri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(identityUri.UserInfo) ||
-                !string.IsNullOrEmpty(identityUri.Query) || !string.IsNullOrEmpty(identityUri.Fragment) ||
-                string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientId"]) ||
-                string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientSecret"]))
-                errors.Add("identity: OpenConnect:Cloud:Identity requires an HTTPS Authority, ClientId, and ClientSecret.");
+
+            // At least one provider must be enabled. Every existing OIDC check stays in force
+            // whenever OIDC is enabled; local validation runs whenever local auth is enabled.
+            if (!oidcEnabled && !localEnabled)
+                errors.Add("identity: OpenConnect:Cloud:Identity or OpenConnect:Cloud:Identity:Local must be enabled.");
+            if (oidcEnabled)
+            {
+                var authority = configuration["OpenConnect:Cloud:Identity:Authority"];
+                if (!Uri.TryCreate(authority, UriKind.Absolute, out var identityUri) ||
+                    identityUri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(identityUri.UserInfo) ||
+                    !string.IsNullOrEmpty(identityUri.Query) || !string.IsNullOrEmpty(identityUri.Fragment) ||
+                    string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientId"]) ||
+                    string.IsNullOrWhiteSpace(configuration["OpenConnect:Cloud:Identity:ClientSecret"]))
+                    errors.Add("identity: OpenConnect:Cloud:Identity requires an HTTPS Authority, ClientId, and ClientSecret.");
+            }
+            if (localEnabled)
+                errors.AddRange(CloudLocalIdentityConfiguration.Validate(configuration)
+                    .Where(code => code != CloudLocalIdentityCodes.BootstrapPasswordNotVerified)
+                    .Select(code => "identity: " + code));
 
             var gwCerts = configuration.GetSection("OpenConnect:Cloud:GatewayTrust:ClientCertificateSha256").Get<string[]>() ?? [];
             var hpCerts = configuration.GetSection("OpenConnect:Cloud:HostPrivacyTrust:ClientCertificateSha256").Get<string[]>() ?? [];

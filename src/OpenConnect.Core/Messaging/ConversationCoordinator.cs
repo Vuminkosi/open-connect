@@ -307,6 +307,13 @@ public sealed class ConversationCoordinator : IMessagingCoordinator
             throw new MessagingDomainException(auth.ErrorCode ?? ErrorCodes.Unauthorized, auth.Reason ?? "Message send denied.", 403);
 
         var digest = ComputeEnvelopeDigestSha256(envelope);
+        if (_store is IAtomicMessagingCommitStore atomicStore)
+        {
+            var candidate = new MessageRecord(sender.TenantId, conversationId, new MessageId(Ulid.NewUlid()), conversation.NextSequence,
+                sender.Kind, sender.PrincipalId, sender.AgentId, sender.DeviceId, envelope, clientOperationId, digest,
+                _timeProvider.GetUtcNow(), correlationId);
+            return await atomicStore.CommitMessageAtomicallyAsync(candidate, cancellationToken).ConfigureAwait(false);
+        }
         var existing = await _store.GetMessageByClientOperationIdAsync(sender.TenantId, conversationId, clientOperationId, cancellationToken).ConfigureAwait(false);
         if (existing is not null)
         {

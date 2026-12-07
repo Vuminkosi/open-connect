@@ -121,6 +121,14 @@ class BetaAcceptanceScriptTests(unittest.TestCase):
             self.assertNotEqual(0, res.returncode, "Invalid env must fail closed")
             combined = res.stdout + res.stderr
             self.assertNotIn(secret_sentinel, combined, "stdout/stderr must never leak secret values")
+            preflight_log = (out_dir / "preflight.log").read_text(encoding="utf-8")
+            self.assertIn(
+                "OC_BETA_PUBLIC_HOST must be set and non-empty",
+                preflight_log,
+                "preflight must name the missing required value",
+            )
+            self.assertIn("CLOUD_OIDC_CLIENT_SECRET (secret) must be set", preflight_log)
+            self.assertNotIn(secret_sentinel, preflight_log, "preflight log must never leak secret values")
             summary_text = (out_dir / "summary.json").read_text(encoding="utf-8")
             self.assertNotIn(secret_sentinel, summary_text, "summary.json must never leak secret values")
             summary = json.loads(summary_text)

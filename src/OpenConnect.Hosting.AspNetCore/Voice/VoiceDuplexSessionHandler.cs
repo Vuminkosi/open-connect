@@ -1440,7 +1440,8 @@ internal static class VoiceDuplexSessionHandler
 
             var request = new TaskRequest(idempotencyKey, transcript, _sessionIdText)
             {
-                BoundConnectionId = presence?.ConnectionId
+                BoundConnectionId = presence?.ConnectionId,
+                BoundAuthorization = HostTaskAuthorizationCapture.Capture(_context.User, _tenant, _principal)
             };
             var fingerprint = Convert.ToHexString(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{_sessionIdText}")));

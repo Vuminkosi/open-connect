@@ -19,7 +19,7 @@ public sealed class CloudOperatorAccessTests
         }).Build();
         var access = new CloudOperatorAccess(configuration);
         ClaimsPrincipal Principal(string subject, string issuer, bool authenticated = true) => new(
-            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, issuer)], authenticated ? "test" : null));
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, issuer), new Claim(CloudIdentity.IssuerClaim, issuer, ClaimValueTypes.String, "OpenConnect.Cloud")], authenticated ? "test" : null));
         Assert.True(access.IsAllowed(Principal("operator", "https://issuer.example")));
         Assert.False(access.IsAllowed(Principal("other", "https://issuer.example")));
         Assert.False(access.IsAllowed(Principal("operator", "https://other.example")));

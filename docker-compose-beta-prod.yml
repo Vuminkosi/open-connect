@@ -96,7 +96,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-worker-token/value
   CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
   CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
-  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-}
+  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-5bfb54edd30e047c85237fd61eacb229f66694535cde59c56b47008440f792d8}
   OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
 
 services:
@@ -315,13 +315,9 @@ services:
     read_only: true
     network_mode: none
     entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_key.py"]
+    environment:
+      OPENCONNECT_META_API_KEY: ${OpenConnect__Meta__ApiKey:-}
     volumes:
-      - type: bind
-        source: ${OC_BETA_META_API_KEY_FILE:?OC_BETA_META_API_KEY_FILE is required}
-        target: /input/api-key
-        read_only: true
-        bind:
-          create_host_path: false
       - oc_beta_meta_api_key:/bootstrap-meta-key
 
   meta-token-init:
@@ -413,6 +409,7 @@ services:
     volumes:
       - oc_beta_bootstrap_state:/bootstrap-state
       - oc_beta_app_identity:/bootstrap-app-identity
+      - oc_beta_app_replay_key:/bootstrap-app-replay
       - type: bind
         source: ${OC_BETA_APP_KEY_CERT_DIR:-/dev/null}
         target: /legacy/app
@@ -454,6 +451,7 @@ services:
       - oc_beta_pki_worker_trust:/exports/worker-server-trust
       - oc_beta_pki_docs_worker:/exports/docs-worker
       - oc_beta_pki_app_worker:/exports/app-worker
+      - oc_beta_pki_app_authority_ca:/exports/app-authority-ca
       - oc_beta_pki_docs_server:/exports/docs-server
       - oc_beta_pki_host_privacy:/exports/host-privacy
       - oc_beta_pki_app_protection:/exports/app-data-protection
@@ -481,7 +479,7 @@ services:
       - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
     networks:
       - beta-meta-private
-      - beta-egress
+      - beta-meta-egress
     healthcheck:
       test: ["CMD", "node", "-e", "const s=require('node:net').connect(8080,'127.0.0.1',()=>s.end());s.on('error',()=>process.exit(1));s.setTimeout(2000,()=>process.exit(1));"]
       interval: 15s
@@ -928,6 +926,30 @@ services:
       minio-root-credential-init:
         condition: service_completed_successfully
 
+  minio-attachment-credential-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-docs:latest
+    pull_policy: always
+    user: "0:0"
+    cap_add: ["CHOWN", "DAC_OVERRIDE"]
+    group_add: ["10001"]
+    read_only: true
+    network_mode: none
+    entrypoint: ["python3", "/app/bootstrap/bootstrap_minio_app.py"]
+    environment:
+      OC_MINIO_IDENTITY_ROLE: attachment
+    volumes:
+      - oc_beta_bootstrap_state:/bootstrap-state
+      - oc_beta_minio_attachment_credential:/bootstrap-minio-app
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_app_credential:/run/openconnect-minio-document-app:ro
+      - oc_beta_minio_data:/minio-data:ro
+    depends_on:
+      minio-root-credential-init:
+        condition: service_completed_successfully
+      minio-app-credential-init:
+        condition: service_completed_successfully
+
   minio:
     <<: *hardened-defaults
     image: cgr.dev/chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
@@ -1004,6 +1026,40 @@ services:
     networks:
       - beta-private
 
+  storage-attachment-init:
+    <<: *oneshot-defaults
+    image: vuminkosimatibe/openconnect-worker-knowledge:latest
+    pull_policy: always
+    user: "10001:10001"
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 64
+    entrypoint: ["python", "-m", "openconnect_knowledge.storage_account_init"]
+    environment:
+      OC_STORAGE_PROFILE: attachments
+      OC_STORAGE_BOOTSTRAP_ENDPOINT: worker-tls:9443
+      OC_STORAGE_BOOTSTRAP_CA_FILE: /run/worker-tls/current/ca.crt
+      OC_MINIO_ROOT_ACCESS_FILE: /run/openconnect-minio-root/access-key
+      OC_MINIO_ROOT_SECRET_FILE: /run/openconnect-minio-root/secret-key
+      OC_MINIO_APP_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OC_MINIO_APP_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
+      OC_MESSAGING_ATTACHMENT_BUCKET: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OC_DOCUMENT_QUARANTINE_BUCKET: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
+      OC_DOCUMENT_RESULTS_BUCKET: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
+    volumes:
+      - oc_beta_pki_worker_trust:/run/worker-tls:ro
+      - oc_beta_minio_root_credential:/run/openconnect-minio-root:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    depends_on:
+      minio-attachment-credential-init:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+    networks:
+      - beta-private
+
   document-volume-init:
     <<: *oneshot-defaults
     image: vuminkosimatibe/openconnect-worker-document:latest
@@ -1076,6 +1132,7 @@ services:
       - oc_beta_bootstrap_assets:/bootstrap-assets:ro
       - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
       - oc_beta_clamav_database:/var/lib/clamav
+      - oc_beta_clamav_socket:/run/clamav:ro
     depends_on:
       clamav:
         condition: service_healthy
@@ -1083,6 +1140,12 @@ services:
         condition: service_healthy
     networks:
       - beta-clamav-private
+    healthcheck:
+      test: ["CMD-SHELL", "read -r process < /proc/1/comm; { [ \"$$process\" = sh ] || [ \"$$process\" = freshclam ]; } && clamdscan --config-file=/bootstrap-assets/current/document/clamd.conf --ping 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   clamav:
     <<: *hardened-defaults
@@ -1144,18 +1207,40 @@ services:
       OpenConnect__Cloud__GatewayTrust__Enabled: ${CLOUD_GATEWAY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
-      # Identity provider (OIDC)
+      OpenConnect__Cloud__ApplicationGrantKeyFile: /run/openconnect-app-identity/identity-signing-key
+      # Identity provider (OIDC). The external provider is optional: a deployment
+      # that enables the built-in local identity provider below instead can start
+      # without OIDC values, so these interpolate empty rather than failing Compose.
       OpenConnect__Cloud__Identity__Enabled: ${CLOUD_OIDC_ENABLED:-true}
-      OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
-      OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:?CLOUD_OIDC_CLIENT_ID is required}
-      OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:?CLOUD_OIDC_CLIENT_SECRET is required}
+      OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:-}
+      OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:-}
+      OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:-}
+      OpenConnect__Cloud__Identity__Google__Enabled: ${CLOUD_OIDC_GOOGLE_ENABLED:-false}
+      OpenConnect__Cloud__Identity__Google__ClientId: ${CLOUD_OIDC_GOOGLE_CLIENT_ID:-${CLOUD_OIDC_CLIENT_ID:-}}
+      OpenConnect__Cloud__Identity__Google__ClientSecret: ${CLOUD_OIDC_GOOGLE_CLIENT_SECRET:-${CLOUD_OIDC_CLIENT_SECRET:-}}
+      # Built-in local identity provider. Every entry is empty-safe so a deployment
+      # without local sign-in renders empty strings; preflight.sh enforces the
+      # bootstrap contract when CLOUD_LOCAL_IDENTITY_ENABLED=true.
+      OpenConnect__Cloud__Identity__Local__Enabled: ${CLOUD_LOCAL_IDENTITY_ENABLED:-false}
+      OpenConnect__Cloud__Identity__Local__Issuer: ${CLOUD_LOCAL_IDENTITY_ISSUER:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapEmail: ${CLOUD_LOCAL_ADMIN_EMAIL:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapPassword: ${CLOUD_LOCAL_ADMIN_PASSWORD:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapPasswordFile: ${CLOUD_LOCAL_ADMIN_PASSWORD_FILE:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapOrganizationName: ${CLOUD_LOCAL_ORG_NAME:-}
+      OpenConnect__Cloud__Identity__Local__SyncCredentials: ${CLOUD_LOCAL_SYNC_CREDENTIALS:-true}
+      OpenConnect__Cloud__Operators__0__Issuer: ${CLOUD_OPERATOR_ISSUER:-${CLOUD_OIDC_AUTHORITY:-}}
+      OpenConnect__Cloud__Operators__0__Subject: ${CLOUD_OPERATOR_SUBJECT:-}
+      OpenConnect__Cloud__Bootstrap__EntitleAllCapabilities: ${CLOUD_BOOTSTRAP_ENTITLE_ALL:-false}
       OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"
       OpenConnect__Cloud__QuotaRecovery__UnconsumedClaimsEnabled: "true"
       # Interactive docs assistant points to the production application-gateway via edge.
       OpenConnect__Assistant__Enabled: "true"
-      OpenConnect__Assistant__GatewayUrl: https://${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}/openconnect/v1/
+      OpenConnect__Assistant__EnableContinuousVoice: "true"
+      OpenConnect__Assistant__GatewayUrl: http://application-gateway:8098/openconnect/v1/
+      OpenConnect__Assistant__AllowInsecureHttp: ${CLOUD_ASSISTANT_ALLOW_INSECURE_HTTP:-false}
+      OpenConnect__Assistant__HostAccess__Enabled: ${CLOUD_ASSISTANT_HOST_ACCESS:-false}
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
       OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
       OpenConnect__SecurityWorker__MutualTlsEnabled: "true"
@@ -1167,11 +1252,14 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_docs_keys:/home/app/.aspnet/DataProtection-Keys
+      - oc_beta_app_identity:/run/openconnect-app-identity:ro
       - oc_beta_pki_docs_server:/run/openconnect-pki-docs:ro
       - oc_beta_pki_docs_worker:/run/openconnect-pki-docs-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_scan_token:/run/openconnect-scan-token:ro
     depends_on:
+      app-identity-init:
+        condition: service_completed_successfully
       worker-secrets-init:
         condition: service_completed_successfully
       pki-init:
@@ -1226,6 +1314,9 @@ services:
       OpenConnect__Storage__Minio__Endpoint: https://worker-tls:9443
       OPENCONNECT_MINIO_ACCESS_FILE: /run/openconnect-minio-app/access-key
       OPENCONNECT_MINIO_SECRET_FILE: /run/openconnect-minio-app/secret-key
+      OpenConnect__Messaging__Attachments__Bucket: ${OC_MESSAGING_ATTACHMENT_BUCKET:-openconnect-messaging-attachments}
+      OPENCONNECT_MESSAGING_MINIO_ACCESS_FILE: /run/openconnect-minio-attachment/access-key
+      OPENCONNECT_MESSAGING_MINIO_SECRET_FILE: /run/openconnect-minio-attachment/secret-key
       OpenConnect__Storage__Minio__QuarantineBucket: ${OC_DOCUMENT_QUARANTINE_BUCKET:-openconnect-documents-quarantine}
       OpenConnect__Storage__Minio__ResultsBucket: ${OC_DOCUMENT_RESULTS_BUCKET:-openconnect-documents-results}
       OPENCONNECT_WORKER_TOKEN_FILE: /run/openconnect-worker-token/value
@@ -1245,42 +1336,37 @@ services:
       # Tool-capable reasoning provider prerequisite (I1 — Meta-first default)
       OpenConnect__Assistant__Model__Endpoint: ${OPENCONNECT_REASONING_ENDPOINT:-${OpenConnect__ApiUrl:-https://api.meta.ai/v1}}
       OpenConnect__Assistant__Model__ModelId: ${OPENCONNECT_REASONING_MODEL:-${OpenConnect__ReasoningModel:-muse-spark-1.3-contributor}}
-      OpenConnect__Assistant__Model__ApiKeyFile: /run/openconnect-meta-api/api-key
-      OPENCONNECT_META_PROXY_URL: http://meta-egress:8080
-      OPENCONNECT_META_PROXY_REQUIRED: "true"
-      OPENCONNECT_META_PROXY_TOKEN_FILE: /run/openconnect-meta-token/proxy-token
       OpenConnect__Assistant__Identity__SigningKeyFile: /run/openconnect-app-identity/identity-signing-key
+      OpenConnect__Messaging__ReplayCursorKeyFile: /run/openconnect-app-replay/value
       OpenConnect__Assistant__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Assistant__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Assistant__DataProtectionPreviousCertificatesPath: ${OC_BETA_APP_KEY_PREVIOUS_CERTIFICATES_PATH:-}
       # Cloud authority and host-privacy trust reporting
       OpenConnect__Cloud__AuthorityOrigin: https://documentation-site:8443
-      OpenConnect__Cloud__GatewayOrigin: http://cloud-gateway:8091
+      OpenConnect__Cloud__AuthorityServerCaPath: /run/openconnect-pki-authority-ca/current/ca.crt
+      OpenConnect__Cloud__GatewayOrigin: https://worker-tls:8447
       OpenConnect__CloudPrivacy__Enabled: "true"
       OpenConnect__CloudPrivacy__Origin: https://documentation-site:8443
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
     volumes:
       - oc_beta_app_keys:/home/app/.aspnet/DataProtection-Keys
-      - oc_beta_meta_api_key:/run/openconnect-meta-api:ro
-      - oc_beta_meta_proxy_token:/run/openconnect-meta-token:ro
       - oc_beta_document_api_socket:/run/openconnect-document:ro
       - oc_beta_pki_host_privacy:/run/openconnect-pki-privacy:ro
+      - oc_beta_pki_app_authority_ca:/run/openconnect-pki-authority-ca:ro
       - oc_beta_pki_app_protection:/run/openconnect-pki-app:ro
       - oc_beta_pki_app_worker:/run/openconnect-pki-app-worker:ro
       - oc_beta_postgres_credential:/run/openconnect-postgres:ro
       - oc_beta_nats_app_credential:/run/openconnect-nats-app:ro
       - oc_beta_minio_app_credential:/run/openconnect-minio-app:ro
+      - oc_beta_minio_attachment_credential:/run/openconnect-minio-attachment:ro
       - oc_beta_worker_token:/run/openconnect-worker-token:ro
       - oc_beta_scan_token:/run/openconnect-scan-token:ro
       - oc_beta_worker_signing:/run/openconnect-signing-key:ro
       - oc_beta_app_identity:/run/openconnect-app-identity:ro
+      - oc_beta_app_replay_key:/run/openconnect-app-replay:ro
     depends_on:
       app-identity-init:
         condition: service_completed_successfully
-      meta-key-init:
-        condition: service_completed_successfully
-      meta-egress:
-        condition: service_healthy
       worker-secrets-init:
         condition: service_completed_successfully
       pki-init:
@@ -1291,19 +1377,22 @@ services:
         condition: service_completed_successfully
       storage-init:
         condition: service_completed_successfully
+      storage-attachment-init:
+        condition: service_completed_successfully
       worker-tls:
         condition: service_healthy
       worker-document:
         condition: service_healthy
       documentation-site:
         condition: service_healthy
+      cloud-gateway:
+        condition: service_healthy
     networks:
       - beta-private
-      - beta-meta-private
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8098/health/ready >/dev/null || exit 1"]
       interval: 15s
-      timeout: 5s
+      timeout: 90s
       retries: 10
       start_period: 30s
 
@@ -2172,6 +2261,9 @@ networks:
   beta-clamav-private:
     driver: bridge
     internal: true
+  beta-meta-egress:
+    driver: bridge
+    enable_ipv6: true
   beta-egress:
     driver: bridge
   beta-init-egress:
@@ -2190,6 +2282,7 @@ volumes:
   oc_beta_minio_data:
   oc_beta_minio_root_credential:
   oc_beta_minio_app_credential:
+  oc_beta_minio_attachment_credential:
   oc_beta_docs_keys:
   oc_beta_app_keys:
   oc_beta_clamav_database:
@@ -2216,6 +2309,7 @@ volumes:
   oc_beta_cloud_inference_secret:
   oc_beta_cloud_liveui_secret:
   oc_beta_app_identity:
+  oc_beta_app_replay_key:
   oc_beta_pki_state:
   oc_beta_pki_cloud_gateway:
   oc_beta_pki_inference:
@@ -2227,6 +2321,7 @@ volumes:
   oc_beta_pki_app_worker:
   oc_beta_pki_docs_server:
   oc_beta_pki_host_privacy:
+  oc_beta_pki_app_authority_ca:
   oc_beta_pki_app_protection:
   oc_beta_pki_bindings:
   oc_beta_catalog_manifest:

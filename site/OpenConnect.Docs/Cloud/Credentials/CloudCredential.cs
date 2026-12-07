@@ -13,4 +13,6 @@ public sealed class CloudCredential
     public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public DateTimeOffset? LastUsedAt { get; set; }
+    public string? DelegatedGrantTokenId { get; set; }
+    public string? DelegatedTaskId { get; set; }
 }

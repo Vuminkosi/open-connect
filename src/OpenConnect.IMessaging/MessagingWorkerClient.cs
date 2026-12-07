@@ -227,7 +227,11 @@ public sealed class MessagingWorkerClient : IMessagingWorkerClient, IDisposable
             using var doc = JsonDocument.Parse(buffer);
             return WorkerResponseValidator.ValidateCapabilitiesResponse(doc.RootElement, now);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or MessagingDomainException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or MessagingDomainException)
         {
             return new MessagingWorkerReadiness(false, Array.Empty<string>(), "openconnect.v1", now);
         }

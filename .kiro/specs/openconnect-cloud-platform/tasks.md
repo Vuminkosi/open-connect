@@ -13,6 +13,10 @@ Status: In progress. The checkboxes record repository implementation state, not 
 - [ ] Verify Google sign-in with a configured Google OAuth client, including callback, issuer separation, and sign-out.
 - [x] Add configurable OIDC authorization-code flow with PKCE and fail-fast configuration validation.
 - [x] Add secure server-side cookie authentication and antiforgery-protected sign-out.
+- [x] Amend `CLOUD-IDENTITY-002` to forbid only implicit or fallback local sign-in, and add `CLOUD-IDENTITY-003` for an explicitly enabled local provider with no default credential.
+- [x] Record the supersession note under `OC-CLOUD-ADR-002`, add proposed `OC-CLOUD-ADR-010`, and reconcile the "no home-grown passwords" decision in the main requirements specification without deleting its history.
+- [ ] Implement the local provider: explicit enablement, issuer `local:<public-host>`, idempotent single bootstrap administrator and organization, salted adaptive hash persistence, `__Host-` session reuse with security-stamp revalidation, and fail-fast startup validation. Nothing is seeded while the provider is disabled.
+- [ ] Verify the local provider before relying on it: startup failure on incomplete enabled configuration; no fallback when an external provider fails, is absent, or is disabled; hash-only persistence with no credential in logs, audit, responses, or pages; credential change plus restart signing out existing local sessions; rejection of local sessions after the provider is disabled; minimum-length and password-policy enforcement with no default credential; issuer separation from OIDC and Google subjects; and denial of step-up and platform-operator authorization.
 - [x] Add authorized Cloud overview and separate Cloud layout without changing the public docs layout.
 - [x] Add optional PostgreSQL Cloud schema, tenant membership, application registration, explicit migration, and append-only audit records.
 - [x] Scope organization/application read APIs to the OIDC issuer and subject; new organization creator is owner; app registration requires owner/admin role.

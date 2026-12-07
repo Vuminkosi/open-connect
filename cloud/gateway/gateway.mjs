@@ -267,7 +267,8 @@ export async function handle(request, { authorization, classificationProbe, clas
                 if (signal.aborted) return reject('capability_unavailable');
                 if (result.status !== 'completed') return reject(result.status);
                 return Response.json({ schemaVersion: 'openconnect.cloud.inference.result/v1', requestId: value.requestId,
-                    modelId: value.modelId, traceId: trace.traceId, output: result.result.output, usage: result.result.usage },
+                    modelId: value.modelId, traceId: trace.traceId, output: result.result.output, usage: result.result.usage,
+                    ...(result.result.toolCalls ? { toolCalls: result.result.toolCalls } : {}) },
                 { headers: { 'cache-control': 'no-store', 'x-trace-id': trace.traceId,
                     ...(result.result.finishReason ? { 'x-openconnect-finish-reason': result.result.finishReason } : {}),
                     ...(result.result.executedProvider ? { 'x-openconnect-executed-provider': result.result.executedProvider,

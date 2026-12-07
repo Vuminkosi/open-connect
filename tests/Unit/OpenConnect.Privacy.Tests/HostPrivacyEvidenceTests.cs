@@ -13,6 +13,10 @@ public sealed class HostPrivacyEvidenceTests
         Assert.Equal("00000000000000000000000001", CloudTenantIdentity.ToHostTenantId(Guid.Parse("00000000-0000-0000-0000-000000000001")).Value.ToString());
         Assert.Equal("7ZZZZZZZZZZZZZZZZZZZZZZZZZ", CloudTenantIdentity.ToHostTenantId(Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff")).Value.ToString());
         Assert.Throws<ArgumentException>(() => CloudTenantIdentity.ToHostTenantId(Guid.Empty));
+        foreach (var cloud in new[] { Guid.Parse("00000000-0000-0000-0000-000000000001"),
+            Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff"), Guid.Parse("01234567-89ab-cdef-0123-456789abcdef"), Guid.NewGuid() })
+            Assert.Equal(cloud, CloudTenantIdentity.ToCloudTenantId(CloudTenantIdentity.ToHostTenantId(cloud)));
+        Assert.Throws<ArgumentException>(() => CloudTenantIdentity.ToCloudTenantId(default));
     }
 
     [Fact]
