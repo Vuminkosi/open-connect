@@ -718,6 +718,103 @@ public sealed class MessagingSdkHostRoundTripTests
     }
 
     [Fact]
+    public async Task AttachmentRoutes_RequireActiveParticipationAndInitiator_AndAllowHappyPath()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var mallory = new PrincipalId(Ulid.NewUlid());
+        var aliceDevice = new DeviceId(Ulid.NewUlid());
+        var malloryDevice = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, alice, aliceDevice, "Alice Device");
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, mallory, malloryDevice, "Mallory Device");
+
+        var convId = new ConversationId(Ulid.NewUlid());
+        var conversation = new ConversationRecord(
+            tenant, AppId, convId, ConversationSecurityProfile.AgentE2EE, ConversationState.Active, 1, 1, 1, DateTimeOffset.UtcNow,
+            [new ConversationParticipant(convId, ParticipantKind.Human, alice, null, ParticipantRole.Owner, ParticipantStatus.Active, 1)]);
+        await host.ConversationStore.CreateConversationAsync(conversation);
+
+        var payload = Encoding.UTF8.GetBytes("ciphertext");
+        var digest = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        using var aliceHttp = host.CreateAuthenticatedHttpClient(tenant, alice, aliceDevice);
+        using var malloryHttp = host.CreateAuthenticatedHttpClient(tenant, mallory, malloryDevice);
+
+        // Non-participant cannot reserve an upload.
+        var malloryInit = await malloryHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, malloryInit.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        // Participant: init, complete, download.
+        var aliceInit = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.Created, aliceInit.StatusCode);
+        var reserved = (await aliceInit.Content.ReadFromJsonAsync<AttachmentRecord>(WireJson))!;
+
+        // Non-initiator cannot complete.
+        var malloryComplete = await malloryHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.Forbidden, malloryComplete.StatusCode);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        // Initiator removed from the conversation cannot complete.
+        var removed = conversation with
+        {
+            Participants = [conversation.Participants[0] with { Status = ParticipantStatus.Removed }]
+        };
+        await host.ConversationStore.UpdateConversationAsync(removed, conversation.MembershipVersion);
+        var removedComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, removedComplete.StatusCode);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+        await host.ConversationStore.UpdateConversationAsync(conversation, removed.MembershipVersion);
+
+        var aliceComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.OK, aliceComplete.StatusCode);
+        Assert.Equal(AttachmentState.Committed, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var aliceDownload = await aliceHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.OK, aliceDownload.StatusCode);
+        Assert.Equal(payload, await aliceDownload.Content.ReadAsByteArrayAsync());
+
+        // Non-participant cannot download.
+        var malloryDownload = await malloryHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, malloryDownload.StatusCode);
+    }
+
+    [Fact]
+    public async Task AttachmentRoutes_FailClosedWith503_WhenConversationStoreMissing()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(registerConversationStore: false);
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, alice, device, "Alice Device");
+        using var http = host.CreateAuthenticatedHttpClient(tenant, alice, device);
+
+        var init = await http.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init",
+            new InitAttachmentRequest(new ConversationId(Ulid.NewUlid()), 16, "0000"), WireJson);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, init.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        var download = await http.GetAsync($"openconnect/v1/messaging/attachments/{Ulid.NewUlid()}");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, download.StatusCode);
+
+        var complete = await http.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String([1])), WireJson);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, complete.StatusCode);
+    }
+
+    [Fact]
     public async Task MissingAuthorizerOrDeviceStore_FailsClosedWith503_AndZeroStoreEffects()
     {
         await using var host = await MessagingHostFixture.StartAsync(registerAuthorizer: false, registerDeviceStore: false);
@@ -839,6 +936,7 @@ public sealed class MessagingSdkHostRoundTripTests
         public InMemoryDeviceStore DeviceStore { get; }
         public InMemoryFollowUpStore FollowUpStore { get; }
         public InMemoryAttachmentStore AttachmentStore { get; }
+        public IMessagingConversationStore ConversationStore { get; }
         public InMemoryKeyPackageStore KeyPackageStore { get; }
         public InMemoryPushStore PushStore { get; }
         public MessagingRealtimeHub RealtimeHub => _app.Services.GetRequiredService<MessagingRealtimeHub>();
@@ -854,6 +952,7 @@ public sealed class MessagingSdkHostRoundTripTests
             InMemoryDeviceStore deviceStore,
             InMemoryFollowUpStore followUpStore,
             InMemoryAttachmentStore attachmentStore,
+            IMessagingConversationStore conversationStore,
             InMemoryKeyPackageStore keyPackageStore,
             InMemoryPushStore pushStore)
         {
@@ -865,6 +964,7 @@ public sealed class MessagingSdkHostRoundTripTests
             DeviceStore = deviceStore;
             FollowUpStore = followUpStore;
             AttachmentStore = attachmentStore;
+            ConversationStore = conversationStore;
             KeyPackageStore = keyPackageStore;
             PushStore = pushStore;
         }
@@ -872,6 +972,7 @@ public sealed class MessagingSdkHostRoundTripTests
         public static async Task<MessagingHostFixture> StartAsync(
             bool registerAuthorizer = true,
             bool registerDeviceStore = true,
+            bool registerConversationStore = true,
             int maxKeyPackageConsumptionsPerMinute = 60,
             TimeSpan? deviceValidationInterval = null,
             bool useAuthenticatedApplicationId = false,
@@ -920,7 +1021,8 @@ public sealed class MessagingSdkHostRoundTripTests
 
             builder.Services.AddSingleton<IMessagingWorkerClient>(new ReadyWorkerClient());
             builder.Services.AddSingleton<IAgentDiscoveryAuthorizer>(agentDiscovery);
-            builder.Services.AddSingleton<IMessagingConversationStore>(convStore);
+            if (registerConversationStore)
+                builder.Services.AddSingleton<IMessagingConversationStore>(convStore);
             builder.Services.AddSingleton<IMessagingEventReplayStore>(convStore);
             builder.Services.AddSingleton<IMessagingCompositeEventReplayStore>(convStore);
             builder.Services.AddSingleton<IMessagingCallStore>(callStore);
@@ -975,6 +1077,7 @@ public sealed class MessagingSdkHostRoundTripTests
                 deviceStore,
                 followUpStore,
                 attachmentStore,
+                convStore,
                 keyPackageStore,
                 pushStore);
         }
