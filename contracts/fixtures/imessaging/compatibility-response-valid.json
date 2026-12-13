@@ -1,0 +1,18 @@
+{
+  "contractVersion": "openconnect.messaging.v1",
+  "issuer": "https://auth.company.example",
+  "applicationId": "insurance-crm",
+  "companyDisplayName": "Acme Insurance",
+  "applicationDisplayName": "Claims Workspace",
+  "requireEncryption": true,
+  "allowUnencryptedFallback": false,
+  "capabilities": [
+    "messaging.inapp.send",
+    "messaging.inapp.receive",
+    "messaging.device.enrollment"
+  ],
+  "supportedSecurityProfiles": [
+    "private-e2ee",
+    "agent-e2ee"
+  ]
+}

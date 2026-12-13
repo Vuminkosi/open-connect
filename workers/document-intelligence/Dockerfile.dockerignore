@@ -10,5 +10,7 @@
 !workers/document-intelligence/uv.lock
 !workers/document-intelligence/src
 !workers/document-intelligence/src/**
+!workers/document-intelligence/config
+!workers/document-intelligence/config/beta.json
 **/__pycache__
 **/*.pyc

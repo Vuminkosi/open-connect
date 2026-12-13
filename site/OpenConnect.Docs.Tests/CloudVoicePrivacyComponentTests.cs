@@ -14,7 +14,8 @@ public sealed class CloudVoicePrivacyComponentTests : BunitContext
     [Fact]
     public async Task DisplaysSeparateBoundariesAndClearsObservationsWhenIdentityChanges()
     {
-        var tenant = Guid.NewGuid(); var authentication = new MutableAuthentication();
+        var tenant = Guid.NewGuid();
+        var authentication = new MutableAuthentication();
         Services.AddSingleton<ICloudVoicePrivacyReader>(new Reader(tenant));
         Services.AddSingleton<AuthenticationStateProvider>(authentication);
         Services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -49,7 +50,7 @@ public sealed class CloudVoicePrivacyComponentTests : BunitContext
         private bool _signedIn = true;
         public void SignOut() { _signedIn = false; NotifyAuthenticationStateChanged(GetAuthenticationStateAsync()); }
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(_signedIn
-            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "analyst", ClaimValueTypes.String, "https://issuer.example")], "test"))
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "analyst", ClaimValueTypes.String, "https://issuer.example"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))
             : new ClaimsPrincipal(new ClaimsIdentity())));
     }
 }
