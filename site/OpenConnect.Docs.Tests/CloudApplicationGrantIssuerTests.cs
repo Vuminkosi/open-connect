@@ -1,10 +1,10 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using System.Security.Claims;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,8 +41,15 @@ public sealed class CloudApplicationGrantIssuerTests
         {
             seed.Applications.Add(new CloudApplication { Id = application, TenantId = tenant, Name = "app", Environment = "Production", CreatedAt = clock.Now });
             seed.Applications.Add(new CloudApplication { Id = otherApplication, TenantId = tenant, Name = "other", Environment = "Production", CreatedAt = clock.Now });
-            seed.Memberships.Add(new CloudMembership { TenantId = tenant, SubjectIssuer = subject.Issuer, SubjectId = subject.SubjectId,
-                Role = "Owner", Revision = 1, CreatedAt = clock.Now });
+            seed.Memberships.Add(new CloudMembership
+            {
+                TenantId = tenant,
+                SubjectIssuer = subject.Issuer,
+                SubjectId = subject.SubjectId,
+                Role = "Owner",
+                Revision = 1,
+                CreatedAt = clock.Now
+            });
             await seed.SaveChangesAsync();
         }
         var key = Encoding.UTF8.GetBytes("a-unique-signing-key-at-least-32-bytes");
@@ -85,7 +92,8 @@ public sealed class CloudApplicationGrantIssuerTests
                 context.Request.Scheme = "https";
                 context.Request.ContentType = "application/json";
                 context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
-                if (trusted) context.Connection.ClientCertificate = certificate;
+                if (trusted)
+                    context.Connection.ClientCertificate = certificate;
                 return context;
             }
             var payload = JsonSerializer.Serialize(new { tenantId = tenant, applicationId = application, principalId = principal, deviceId });
@@ -165,7 +173,7 @@ public sealed class CloudApplicationGrantIssuerTests
     private sealed class TestAuthentication(string subject) : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject)], "test"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example.test", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class Clock : TimeProvider

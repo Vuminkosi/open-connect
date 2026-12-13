@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Agents.Templates;
@@ -102,7 +103,8 @@ internal static class ProductionHostRegistration
             }
             catch
             {
-                foreach (var certificate in decryptionCertificates) certificate.Dispose();
+                foreach (var certificate in decryptionCertificates)
+                    certificate.Dispose();
                 throw;
             }
         }
@@ -167,8 +169,15 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<IMessagingCryptoProvider, MessagingCryptoEnvelopeService>();
         builder.Services.AddScoped<DeviceEnrollmentCoordinator>();
         builder.Services.AddScoped<IDeviceEnrollmentCoordinator, ProductionAtomicEnrollmentCoordinator>();
-        builder.Services.Configure<MessagingHostingOptions>(options =>
+        builder.Services.Configure<MessagingHostingOptions>(config.GetSection("OpenConnect:Messaging"));
+        builder.Services.PostConfigure<MessagingHostingOptions>(options =>
         {
+            // Security-critical messaging settings are applied after configuration binding so that
+            // environment configuration cannot relax them. Enabling messaging requires the complete
+            // messaging service set, including the composite event replay store, which is intentionally
+            // not registered in this host yet; /health/ready reports messaging_services_unavailable until
+            // it is. Messaging therefore stays at the library default (disabled) and only
+            // OpenConnect__Messaging__Enabled=true opts in.
             options.UseAuthenticatedApplicationId = true;
             options.RequireRealtimeCredentialValidation = true;
             options.CursorSigningKey = replayKey;
@@ -244,10 +253,15 @@ internal static class ProductionHostRegistration
         builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
         // Scoped because DocumentationExecutionInputsFactory consumes scoped INativeAgentSessionStore.
         builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
-        builder.Services.AddSingleton<CloudGatewayTransport>();
+        // CloudGatewayTransport keeps its constructor internal so the gateway client cannot be
+        // constructed ad hoc. Type-based activation only considers public constructors, so the
+        // singleton must be built through a factory or readiness fails to activate it.
+        builder.Services.AddSingleton(services => new CloudGatewayTransport(
+            config, services.GetRequiredService<SecurityWorkerMtlsTransport>()));
         builder.Services.AddScoped<IDocumentationTaskChatProvider>(services => new CloudTaskChatProvider(
             () => services.GetRequiredService<CloudDelegatedCredentialClient>(), () => services.GetRequiredService<CloudGatewayTransport>().Client,
-            services.GetRequiredService<MetaReasoningModelConfig>(), services.GetRequiredService<TimeProvider>()));
+            services.GetRequiredService<MetaReasoningModelConfig>(), services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<ILogger<CloudTaskChatProvider>>()));
         builder.Services.AddOpenConnectLiveUIHostExecution();
     }
 
@@ -376,7 +390,8 @@ internal static class ProductionHostRegistration
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            if (required) throw new InvalidOperationException("Replay cursor key is unavailable.");
+            if (required)
+                throw new InvalidOperationException("Replay cursor key is unavailable.");
             return null;
         }
         try
@@ -384,7 +399,8 @@ internal static class ProductionHostRegistration
             var file = new FileInfo(path);
             if (!file.Exists)
             {
-                if (required || file.LinkTarget is not null) throw new InvalidOperationException("Replay cursor key is unavailable.");
+                if (required || file.LinkTarget is not null)
+                    throw new InvalidOperationException("Replay cursor key is unavailable.");
                 return null;
             }
             if (file.LinkTarget is not null || file.Length != 43)

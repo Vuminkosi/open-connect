@@ -55,13 +55,20 @@ public sealed class WorkerEventConsumer : IMessagingEventDispatcher
         var dedupKey = $"{envelope.TenantId.Value}:{envelope.EventId}";
         var serialized = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            envelope.SchemaVersion, envelope.EventId, envelope.Type,
+            envelope.SchemaVersion,
+            envelope.EventId,
+            envelope.Type,
             TenantId = envelope.TenantId.Value.ToString(),
             ConversationId = envelope.ConversationId?.Value.ToString(),
-            envelope.Sequence, envelope.Cursor, envelope.OccurredAt, envelope.PayloadJson, envelope.CorrelationId
+            envelope.Sequence,
+            envelope.Cursor,
+            envelope.OccurredAt,
+            envelope.PayloadJson,
+            envelope.CorrelationId
         });
         byte[] digest;
-        try { digest = SHA256.HashData(serialized); }
+        try
+        { digest = SHA256.HashData(serialized); }
         finally { CryptographicOperations.ZeroMemory(serialized); }
         lock (_sync)
         {
@@ -92,7 +99,8 @@ public sealed class WorkerEventConsumer : IMessagingEventDispatcher
         }
         catch
         {
-            lock (_sync) _processedEvents.Remove(dedupKey);
+            lock (_sync)
+                _processedEvents.Remove(dedupKey);
             throw;
         }
     }

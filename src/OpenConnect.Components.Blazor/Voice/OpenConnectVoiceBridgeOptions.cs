@@ -14,6 +14,13 @@ public sealed class OpenConnectVoiceBridgeOptions
     /// </summary>
     public bool AllowLoopbackHttp { get; set; } = true;
 
+    /// <summary>
+    /// Opts in to a non-loopback plain-HTTP <see cref="GatewayBaseAddress"/>. Intended only for a private
+    /// docker-network gateway where TLS is provided by the surrounding network; never enable this for a public
+    /// endpoint. Defaults to <see langword="false"/>.
+    /// </summary>
+    public bool AllowInsecureHttp { get; set; }
+
     public int MaxFrameBytes { get; set; } = 96 * 1024;
 
     public long MaxAudioBytes { get; set; } = 32 * 1024 * 1024;
@@ -34,15 +41,21 @@ public sealed class OpenConnectVoiceBridgeOptions
 
     internal void Validate()
     {
-        if (GatewayBaseAddress is null || !GatewayBaseAddress.IsAbsoluteUri ||
-            (GatewayBaseAddress.Scheme != Uri.UriSchemeHttps &&
-             !(GatewayBaseAddress.Scheme == Uri.UriSchemeHttp && GatewayBaseAddress.IsLoopback)) ||
-            !string.IsNullOrEmpty(GatewayBaseAddress.UserInfo) ||
-            !string.IsNullOrEmpty(GatewayBaseAddress.Query) ||
-            !string.IsNullOrEmpty(GatewayBaseAddress.Fragment))
+        // AllowInsecureHttp is a deliberate opt-in for a private docker-network gateway only: TLS is provided by
+        // the surrounding network, so this must never be enabled for a public endpoint. Without it, non-loopback
+        // HTTP is still rejected.
+        var validGateway = GatewayBaseAddress is { IsAbsoluteUri: true } &&
+            (GatewayBaseAddress.Scheme == Uri.UriSchemeHttps ||
+             (GatewayBaseAddress.Scheme == Uri.UriSchemeHttp &&
+              (GatewayBaseAddress.IsLoopback || AllowInsecureHttp))) &&
+            string.IsNullOrEmpty(GatewayBaseAddress.UserInfo) &&
+            string.IsNullOrEmpty(GatewayBaseAddress.Query) &&
+            string.IsNullOrEmpty(GatewayBaseAddress.Fragment);
+
+        if (!validGateway)
         {
             throw new InvalidOperationException(
-                "OpenConnectVoiceBridgeOptions.GatewayBaseAddress must be an absolute HTTPS URI (or loopback HTTP URI for local development) without credentials, query, or fragment.");
+                "OpenConnectVoiceBridgeOptions.GatewayBaseAddress must be an absolute HTTPS URI (or loopback HTTP URI for local development, or a non-loopback HTTP URI when AllowInsecureHttp is enabled) without credentials, query, or fragment.");
         }
 
         if (MaxFrameBytes is < 1024 or > 1024 * 1024)

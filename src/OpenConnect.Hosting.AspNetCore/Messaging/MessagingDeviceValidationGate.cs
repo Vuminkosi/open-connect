@@ -1,4 +1,4 @@
-﻿namespace OpenConnect.Hosting.AspNetCore.Messaging;
+namespace OpenConnect.Hosting.AspNetCore.Messaging;
 
 // A stuck provider keeps its permit until its scope can safely be disposed. Exhaustion fails closed.
 internal sealed class MessagingDeviceValidationGate(int capacity)

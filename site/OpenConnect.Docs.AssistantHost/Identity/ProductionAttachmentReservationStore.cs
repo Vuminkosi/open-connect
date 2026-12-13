@@ -32,13 +32,15 @@ internal sealed class ProductionAttachmentReservationStore(OpenConnectDbContext 
                 member.Kind == nameof(ParticipantKind.Human) && member.PrincipalId == principalText && member.Status == nameof(ParticipantStatus.Active)))
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.ReservationPrincipalId, principalText)
                 .SetProperty(item => item.ReservationDeviceId, deviceText), cancellationToken).ConfigureAwait(false);
-        if (changed != 1) throw new MessagingDomainException("conflict", "Attachment reservation is unavailable.", 409);
+        if (changed != 1)
+            throw new MessagingDomainException("conflict", "Attachment reservation is unavailable.", 409);
     }
 
     public async ValueTask<MessagingAttachmentReservation?> GetAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || attachmentId.Value == default) return null;
+        if (tenantId != tenant || attachmentId.Value == default)
+            return null;
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();
@@ -54,7 +56,8 @@ internal sealed class ProductionAttachmentReservationStore(OpenConnectDbContext 
     public async ValueTask RemoveAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || attachmentId.Value == default) return;
+        if (tenantId != tenant || attachmentId.Value == default)
+            return;
         var tenantText = tenant.Value.ToString();
         var attachmentText = attachmentId.Value.ToString();
         var principalText = principal.Value.ToString();

@@ -49,7 +49,8 @@ public sealed class CloudControlPlaneEndpointTests
         var connection = Environment.GetEnvironmentVariable("OPENCONNECT_CLOUD_TEST_DATABASE")!;
         var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>().UseNpgsql(connection).Options;
         var factory = new Microsoft.EntityFrameworkCore.Infrastructure.PooledDbContextFactory<CloudControlPlaneDbContext>(options);
-        await using (var db = await factory.CreateDbContextAsync()) await db.Database.MigrateAsync();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
         var store = new EfCloudTenantStore(factory, TimeProvider.System);
         var owner = new CloudSubject(TestIssuer, "user-1");
         var tenant = await store.CreateTenantAsync(owner, "HTTP external approval", default);
@@ -97,7 +98,8 @@ public sealed class CloudControlPlaneEndpointTests
         var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>()
             .UseNpgsql(Environment.GetEnvironmentVariable("OPENCONNECT_CLOUD_TEST_DATABASE")).Options;
         var factory = new Microsoft.EntityFrameworkCore.Infrastructure.PooledDbContextFactory<CloudControlPlaneDbContext>(options);
-        await using (var db = await factory.CreateDbContextAsync()) await db.Database.MigrateAsync();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
         var store = new EfCloudTenantStore(factory, TimeProvider.System);
         await using var app = CreateApp(store, databaseConfigured: true,
             Environment.GetEnvironmentVariable("OPENCONNECT_CLOUD_TEST_DATABASE"), realCapabilities: true);
@@ -448,7 +450,7 @@ public sealed class CloudControlPlaneEndpointTests
             if (Request.Headers.ContainsKey("X-Test-Anonymous"))
                 return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer)],
+                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer), new Claim(CloudIdentity.IssuerClaim, TestIssuer, ClaimValueTypes.String, "OpenConnect.Cloud")],
                 "Test");
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), "Test")));
         }

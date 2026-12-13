@@ -107,8 +107,8 @@ override OpenConnect.Storage.Minio.UploadReleaseDecision.GetHashCode() -> int
 override OpenConnect.Storage.Minio.UploadReleaseDecision.ToString() -> string!
 static OpenConnect.Storage.Minio.MalwareScanReceipt.operator !=(OpenConnect.Storage.Minio.MalwareScanReceipt? left, OpenConnect.Storage.Minio.MalwareScanReceipt? right) -> bool
 static OpenConnect.Storage.Minio.MalwareScanReceipt.operator ==(OpenConnect.Storage.Minio.MalwareScanReceipt? left, OpenConnect.Storage.Minio.MalwareScanReceipt? right) -> bool
-static OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.CreateObjectKey(string! tenantId, string! applicationId, string! attachmentId) -> string!
 static OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.operator !=(OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? left, OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? right) -> bool
 static OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference.operator ==(OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? left, OpenConnect.Storage.Minio.MinioEncryptedAttachmentReference? right) -> bool
+static OpenConnect.Storage.Minio.MinioEncryptedAttachmentStore.CreateObjectKey(string! tenantId, string! applicationId, string! attachmentId) -> string!
 static OpenConnect.Storage.Minio.UploadReleaseDecision.operator !=(OpenConnect.Storage.Minio.UploadReleaseDecision? left, OpenConnect.Storage.Minio.UploadReleaseDecision? right) -> bool
 static OpenConnect.Storage.Minio.UploadReleaseDecision.operator ==(OpenConnect.Storage.Minio.UploadReleaseDecision? left, OpenConnect.Storage.Minio.UploadReleaseDecision? right) -> bool

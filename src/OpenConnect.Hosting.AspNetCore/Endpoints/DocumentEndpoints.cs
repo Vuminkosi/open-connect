@@ -69,7 +69,8 @@ internal static class DocumentEndpoints
             while (true)
             {
                 var read = await context.Request.Body.ReadAsync(buffer, ct).ConfigureAwait(false);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 total += read;
                 if (total > DocumentServiceLimits.MaxUploadBytes)
                     return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Document exceeds 10 MiB upload ceiling.");
@@ -159,6 +160,23 @@ internal static class DocumentEndpoints
         if (maxPages is <= 0 or > DocumentServiceLimits.MaxPages)
             return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"MaxPages must be between 1 and {DocumentServiceLimits.MaxPages}.");
 
+        var schemaJson = request.SchemaJson;
+        if (schemaJson is not null)
+        {
+            if (Encoding.UTF8.GetByteCount(schemaJson) > DocumentServiceLimits.MaxSchemaJsonBytes)
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: $"SchemaJson must not exceed {DocumentServiceLimits.MaxSchemaJsonBytes} UTF-8 bytes.");
+
+            try
+            {
+                using (JsonDocument.Parse(schemaJson))
+                { }
+            }
+            catch (JsonException)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "SchemaJson must contain valid JSON.");
+            }
+        }
+
         var idempotencyKey = context.Request.Headers["Idempotency-Key"].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(idempotencyKey))
             idempotencyKey = request.IdempotencyKey;
@@ -173,7 +191,7 @@ internal static class DocumentEndpoints
         if (doc.State != DocumentLifecycleState.StoredAuthorized)
             return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Document is not in StoredAuthorized state.");
 
-        var fingerprintInput = $"{doc.DocumentId}|{doc.ContentSha256}|{doc.StorageVersionId}|{request.OperationKind}|{maxPages}|{request.SchemaJson ?? string.Empty}";
+        var fingerprintInput = $"{doc.DocumentId}|{doc.ContentSha256}|{doc.StorageVersionId}|{request.OperationKind}|{maxPages}|{schemaJson ?? string.Empty}";
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintInput))).ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
         var job = new DocumentJobRecord(
@@ -193,7 +211,11 @@ internal static class DocumentEndpoints
             ResultId: null,
             ReasonCode: "accepted",
             CreatedAtUtc: now,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now)
+        {
+            MaxPages = maxPages,
+            SchemaJson = schemaJson
+        };
 
         var outcome = await store.SubmitJobAsync(job, ct).ConfigureAwait(false);
         if (outcome.FingerprintConflict)

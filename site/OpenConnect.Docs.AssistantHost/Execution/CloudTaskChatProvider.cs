@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenConnect.Client.Cloud;
 using OpenConnect.Docs.AssistantHost.Identity;
@@ -32,7 +33,7 @@ internal sealed class CloudGatewayTransport : IDisposable
 }
 
 internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient> credentials, Func<HttpClient> gatewayClient,
-    MetaReasoningModelConfig model, TimeProvider clock) : IProductionTaskChatProvider
+    MetaReasoningModelConfig model, TimeProvider clock, ILogger<CloudTaskChatProvider> logger) : IProductionTaskChatProvider
 {
     public async ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
@@ -41,8 +42,10 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
         var origin = gateway.BaseAddress ?? throw new InvalidOperationException("Cloud gateway transport is unavailable.");
         var options = Options.Create(new OpenConnectCloudOptions { Endpoint = origin, ApiKey = secret });
         var deadline = clock.GetUtcNow().AddMinutes(3);
-        if (task.Authorization is null) throw new UnauthorizedAccessException("Task authorization is unavailable.");
-        if (task.Authorization.ExpiresAtUtc < deadline) deadline = task.Authorization.ExpiresAtUtc;
+        if (task.Authorization is null)
+            throw new UnauthorizedAccessException("Task authorization is unavailable.");
+        if (task.Authorization.ExpiresAtUtc < deadline)
+            deadline = task.Authorization.ExpiresAtUtc;
         return new CloudGatewayChatClient(new OpenConnectCloudClient(gateway, options), model.ModelId, deadline, clock);
     }
 
@@ -56,19 +59,23 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
             using var request = new HttpRequestMessage(HttpMethod.Get, "cloud/v1/health/ready");
             using var response = await gateway.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 4096 ||
-                response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json") return false;
+                response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json")
+                return false;
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             var bytes = new byte[4097];
             var length = 0;
             while (length < bytes.Length)
             {
                 var count = await stream.ReadAsync(bytes.AsMemory(length), timeout.Token).ConfigureAwait(false);
-                if (count == 0) break;
+                if (count == 0)
+                    break;
                 length += count;
             }
-            if (length > 4096) return false;
+            if (length > 4096)
+                return false;
             using var doc = JsonDocument.Parse(bytes.AsMemory(0, length));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
             var fields = doc.RootElement.EnumerateObject().ToArray();
             return fields.Count(x => x.NameEquals("status")) == 1 && fields.Count(x => x.NameEquals("capabilities")) == 1 &&
                 doc.RootElement.GetProperty("status").ValueKind == JsonValueKind.String && doc.RootElement.GetProperty("status").GetString() == "ready" &&
@@ -76,6 +83,12 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
                 doc.RootElement.GetProperty("capabilities").EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "inference.chat");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return false; }
+        catch (Exception exception)
+        {
+            // Readiness stays fail-closed, but activation, configuration, and transport failures
+            // must be diagnosable instead of collapsing into an unexplained "reasoning_unavailable".
+            logger.LogWarning(exception, "Cloud gateway reasoning readiness probe failed.");
+            return false;
+        }
     }
 }

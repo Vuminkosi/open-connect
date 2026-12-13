@@ -22,10 +22,12 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
         hub.SetDeliveryAvailable(false);
         Volatile.Write(ref _ready, 0);
         var url = configuration["Nats:Url"];
-        if (string.IsNullOrWhiteSpace(url)) throw new InvalidOperationException("messaging_broker_configuration_unavailable");
+        if (string.IsNullOrWhiteSpace(url))
+            throw new InvalidOperationException("messaging_broker_configuration_unavailable");
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await RunConnectionAsync(url, stoppingToken).ConfigureAwait(false); }
+            try
+            { await RunConnectionAsync(url, stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch { hub.SetDeliveryAvailable(false); }
             await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken).ConfigureAwait(false);
@@ -37,7 +39,8 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
     {
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         long generation;
-        lock (_lifecycleLock) generation = ++_generation;
+        lock (_lifecycleLock)
+            generation = ++_generation;
         var lost = false;
         void FailClosed()
         {
@@ -50,7 +53,9 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
                     hub.SetDeliveryAvailable(false);
                 }
             }
-            try { session.Cancel(); } catch (ObjectDisposedException) { }
+            try
+            { session.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
         await using var connection = new NatsConnection(NatsOpts.Default with { Url = url, Name = "openconnect-messaging-delivery" });
         connection.ConnectionDisconnected += (_, _) => { FailClosed(); return ValueTask.CompletedTask; };
@@ -62,7 +67,8 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
         await connection.PingAsync(session.Token).ConfigureAwait(false);
         lock (_lifecycleLock)
         {
-            if (generation != _generation || lost || session.IsCancellationRequested) throw new OperationCanceledException(session.Token);
+            if (generation != _generation || lost || session.IsCancellationRequested)
+                throw new OperationCanceledException(session.Token);
             hub.SetDeliveryAvailable(true);
             Volatile.Write(ref _ready, 1);
         }
@@ -70,7 +76,8 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
         {
             await foreach (var message in subscription.Msgs.ReadAllAsync(session.Token).ConfigureAwait(false))
             {
-                if (message.Data is not { Length: > 0 and <= 65536 }) throw new InvalidOperationException("messaging_broker_event_invalid");
+                if (message.Data is not { Length: > 0 and <= 65536 })
+                    throw new InvalidOperationException("messaging_broker_event_invalid");
                 var payload = StrictUtf8.GetString(message.Data);
                 await using var scope = scopes.CreateAsyncScope();
                 var router = new ProductionMessagingEventRouter(scope.ServiceProvider.GetRequiredService<OpenConnectDbContext>(),
@@ -86,7 +93,8 @@ internal sealed class ProductionMessagingNatsBridge(IServiceScopeFactory scopes,
     {
         public byte[] Deserialize(in ReadOnlySequence<byte> buffer)
         {
-            if (buffer.Length is < 1 or > 65536) throw new InvalidDataException("messaging_broker_event_invalid");
+            if (buffer.Length is < 1 or > 65536)
+                throw new InvalidDataException("messaging_broker_event_invalid");
             return buffer.ToArray();
         }
     }

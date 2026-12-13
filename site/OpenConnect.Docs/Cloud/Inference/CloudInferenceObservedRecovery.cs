@@ -32,7 +32,8 @@ public sealed class CloudInferenceObservedRecovery(IDbContextFactory<CloudContro
         var recovered = 0;
         foreach (var candidate in candidates)
             if (await new EfCloudInferenceTokenSettlementStore(factory, clock).RecoverAsync(candidate.ReservationId, candidate.ClaimId, candidate.DeploymentId,
-                    new(candidate.InputTokens, candidate.OutputTokens), cancellationToken) == "completed") recovered++;
+                    new(candidate.InputTokens, candidate.OutputTokens), cancellationToken) == "completed")
+                recovered++;
         return recovered;
     }
 }

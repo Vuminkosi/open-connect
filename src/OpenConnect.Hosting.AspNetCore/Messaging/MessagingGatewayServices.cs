@@ -173,7 +173,8 @@ public sealed class InMemoryMessagingWebSocketTicketService : IMessagingAuthenti
             principalId,
             deviceId,
             string.IsNullOrWhiteSpace(allowedOrigin) ? null : allowedOrigin.Trim(),
-            now.Add(lifetime)) { CredentialExpiresAtUtc = credentialExpiresAtUtc, AuthorizationPrincipal = principal };
+            now.Add(lifetime))
+        { CredentialExpiresAtUtc = credentialExpiresAtUtc, AuthorizationPrincipal = principal };
 
         _tickets[token] = ticket;
         return ValueTask.FromResult(ticket);
@@ -241,7 +242,8 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
     {
         lock (_deliveryLock)
         {
-            if (!_deliveryAvailable) return null;
+            if (!_deliveryAvailable)
+                return null;
             var capacity = Math.Clamp(_options.Value.MaxWebSocketQueueDepth, 4, 2048);
             var conn = new RealtimeConnection(Guid.NewGuid(), tenantId, principalId, deviceId, capacity, connectionToken, applicationId ?? _options.Value.ApplicationId);
             _connections[conn.ConnectionId] = conn;
@@ -290,7 +292,8 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
     {
         ArgumentNullException.ThrowIfNull(envelope);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!MessagingIdentityBinding.ValidApplication(applicationId)) throw new ArgumentException("Application identity is invalid.", nameof(applicationId));
+        if (!MessagingIdentityBinding.ValidApplication(applicationId))
+            throw new ArgumentException("Application identity is invalid.", nameof(applicationId));
 
         if (envelope.TenantId != tenantId)
             throw new MessagingDomainException(ErrorCodes.Unauthorized, "Cross-tenant event delivery is forbidden.", 403);
@@ -374,7 +377,8 @@ public sealed class MessagingRealtimeHub : IMessagingRealtimeHub
         {
             Interlocked.CompareExchange(ref _closeReason, reason, null);
             _channel.Writer.TryComplete();
-            try { _cts.Cancel(); }
+            try
+            { _cts.Cancel(); }
             catch (ObjectDisposedException) { }
         }
 

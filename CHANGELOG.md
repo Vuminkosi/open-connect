@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- LiveUI inference provider failures now return `inference_unavailable` and follow the configured fallback policy without incrementing `invalid_plans`; validator-rejected plans remain `invalid_plan`.
+
 - `GET /openconnect/v1/components` (#184) no longer returns raw `AgentDefinition` objects. It returns `{ id, name, version }` for each agent the caller is granted through the `openconnect_agent` claim (one value per agent id, or `*` for all). Callers without the claim receive an empty list and unauthenticated callers receive 401. Instructions paths, policies, budgets, model requirements and operational workload identity references are no longer exposed.
 
 - The TypeScript task client now sends the host's `message` and optional `sessionId` fields and returns the host's `id`, tenant, principal, and lifecycle state. Callers must replace the former `input`/`agentId` request and `taskId` response shape; the old request shape is rejected rather than silently dropping the prompt.

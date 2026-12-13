@@ -7,6 +7,7 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
     public DbSet<CloudTenant> Tenants => Set<CloudTenant>();
     public DbSet<CloudRegionPolicy> RegionPolicies => Set<CloudRegionPolicy>();
     public DbSet<CloudMembership> Memberships => Set<CloudMembership>();
+    public DbSet<CloudLocalAccount> LocalAccounts => Set<CloudLocalAccount>();
     public DbSet<CloudMembershipRevision> MembershipRevisions => Set<CloudMembershipRevision>();
     public DbSet<CloudInvitation> Invitations => Set<CloudInvitation>();
     public DbSet<CloudApplication> Applications => Set<CloudApplication>();
@@ -60,6 +61,26 @@ public sealed class CloudControlPlaneDbContext(DbContextOptions<CloudControlPlan
             entity.Property(x => x.Revision).HasDefaultValue(1).IsConcurrencyToken();
             entity.HasIndex(x => new { x.SubjectIssuer, x.SubjectId });
             entity.HasOne<CloudTenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CloudLocalAccount>(entity =>
+        {
+            entity.ToTable("local_accounts", table =>
+            {
+                table.HasCheckConstraint("ck_cloud_local_accounts_security_stamp", "octet_length(\"SecurityStamp\") = 64");
+                table.HasCheckConstraint("ck_cloud_local_accounts_failed_count", "\"FailedCount\" >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EmailNormalized).HasMaxLength(320).IsRequired();
+            entity.Property(x => x.EmailDisplay).HasMaxLength(320).IsRequired();
+            entity.Property(x => x.PasswordHash).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.SecurityStamp).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.FailedCount).HasDefaultValue(0);
+            entity.Property(x => x.PasswordUpdatedAt).IsRequired();
+            entity.Property(x => x.CreatedAt).IsRequired();
+            entity.Property(x => x.UpdatedAt).IsRequired();
+            entity.HasIndex(x => x.EmailNormalized).IsUnique();
+            entity.HasIndex(x => x.IsBootstrap).IsUnique().HasFilter("\"IsBootstrap\"");
         });
 
         modelBuilder.Entity<CloudMembershipRevision>(entity =>

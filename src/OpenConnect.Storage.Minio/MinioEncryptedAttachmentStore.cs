@@ -43,7 +43,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         ValidateKey(tenantId, applicationId, attachmentId, objectKey);
         ValidateBucket();
         _ = Digest(sha256);
-        if (expectedSize is <= 0 or > MaximumBytes) throw new ArgumentException("Invalid encrypted attachment reference.");
+        if (expectedSize is <= 0 or > MaximumBytes)
+            throw new ArgumentException("Invalid encrypted attachment reference.");
         try
         {
             var observed = await client.StatObjectAsync(new StatObjectArgs().WithBucket(bucket).WithObject(objectKey), cancellationToken).ConfigureAwait(false);
@@ -70,7 +71,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         try
         {
             var versioning = await client.GetVersioningAsync(new GetVersioningArgs().WithBucket(bucket), cancellationToken).ConfigureAwait(false);
-            if (versioning?.Status != "Enabled") throw new InvalidOperationException();
+            if (versioning?.Status != "Enabled")
+                throw new InvalidOperationException();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { throw new InvalidOperationException("Attachment storage is unavailable."); }
@@ -81,10 +83,12 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
             using var stream = new MemoryStream(bytes, writable: false);
             var uploaded = await client.PutObjectAsync(new PutObjectArgs().WithBucket(bucket).WithObject(key).WithStreamData(stream)
                 .WithObjectSize(bytes.Length).WithContentType("application/octet-stream"), cancellationToken).ConfigureAwait(false);
-            if (!MinioDocumentWriter.IsSuccessfulUpload(uploaded, key, bytes.Length)) throw new InvalidOperationException("Attachment storage is unavailable.");
+            if (!MinioDocumentWriter.IsSuccessfulUpload(uploaded, key, bytes.Length))
+                throw new InvalidOperationException("Attachment storage is unavailable.");
             var observed = await client.StatObjectAsync(new StatObjectArgs().WithBucket(bucket).WithObject(key), cancellationToken).ConfigureAwait(false);
             if (observed is null || observed.DeleteMarker || observed.Size != bytes.Length || !ValidVersion(observed.VersionId) ||
-                !MinioDocumentWriter.MatchingEntityTags(uploaded.Etag, observed.ETag)) throw new InvalidOperationException("Attachment storage is unavailable.");
+                !MinioDocumentWriter.MatchingEntityTags(uploaded.Etag, observed.ETag))
+                throw new InvalidOperationException("Attachment storage is unavailable.");
             version = observed.VersionId;
             var verified = await ReadAsync(tenantId, applicationId, attachmentId, key, version!, sha256, bytes.Length, cancellationToken).ConfigureAwait(false);
             CryptographicOperations.ZeroMemory(verified);
@@ -101,7 +105,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
                 }
                 catch { }
             }
-            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
+            if (exception is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                throw;
             throw new InvalidOperationException("Attachment storage is unavailable.");
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -115,7 +120,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
         var key = objectKey;
         ValidateBucket();
         var expected = Digest(sha256);
-        if (!ValidVersion(version) || expectedSize is <= 0 or > MaximumBytes) throw new ArgumentException("Invalid encrypted attachment reference.");
+        if (!ValidVersion(version) || expectedSize is <= 0 or > MaximumBytes)
+            throw new ArgumentException("Invalid encrypted attachment reference.");
         using var buffer = new MemoryStream(expectedSize);
         var copied = false;
         try
@@ -128,7 +134,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
                     int count;
                     while ((count = await source.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
                     {
-                        if (buffer.Length + count > expectedSize) throw new InvalidOperationException("Attachment storage verification failed.");
+                        if (buffer.Length + count > expectedSize)
+                            throw new InvalidOperationException("Attachment storage verification failed.");
                         await buffer.WriteAsync(chunk.AsMemory(0, count), token).ConfigureAwait(false);
                     }
                     copied = true;
@@ -172,7 +179,8 @@ public sealed class MinioEncryptedAttachmentStore(IMinioClient client, string bu
 
     private static byte[] Digest(string value)
     {
-        if (value is not { Length: 64 } || !value.All(Uri.IsHexDigit)) throw new ArgumentException("Invalid encrypted attachment digest.");
+        if (value is not { Length: 64 } || !value.All(Uri.IsHexDigit))
+            throw new ArgumentException("Invalid encrypted attachment digest.");
         return Convert.FromHexString(value);
     }
 

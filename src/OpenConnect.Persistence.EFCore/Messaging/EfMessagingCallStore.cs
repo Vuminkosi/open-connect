@@ -150,25 +150,30 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
         var current = await context.Set<MessagingCallEntity>()
             .SingleOrDefaultAsync(c => c.TenantId == tenant && c.ApplicationId == application && c.CallId == id &&
                 c.ConversationId == conv && c.State == expected, cancellationToken).ConfigureAwait(false);
-        if (current is null) return false;
+        if (current is null)
+            return false;
         if (current.Version == long.MaxValue)
             throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
         var conversation = await context.Set<MessagingConversationEntity>()
             .SingleOrDefaultAsync(c => c.TenantId == tenant && c.ApplicationId == application && c.ConversationId == conv,
                 cancellationToken).ConfigureAwait(false);
-        if (conversation is null) return false;
+        if (conversation is null)
+            return false;
         var locked = await context.Set<MessagingConversationEntity>()
             .Where(c => c.TenantId == tenant && c.ApplicationId == application && c.ConversationId == conv &&
                 c.MembershipVersion == conversation.MembershipVersion)
             .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
             .ConfigureAwait(false);
-        if (locked != 1) return false;
+        if (locked != 1)
+            return false;
 
         // Another transition may have committed while this transaction waited for the lock.
         await context.Entry(current).ReloadAsync(cancellationToken).ConfigureAwait(false);
         await context.Entry(conversation).ReloadAsync(cancellationToken).ConfigureAwait(false);
-        if (context.Entry(current).State == EntityState.Detached || current.State != expected) return false;
-        if (context.Entry(conversation).State == EntityState.Detached) return false;
+        if (context.Entry(current).State == EntityState.Detached || current.State != expected)
+            return false;
+        if (context.Entry(conversation).State == EntityState.Detached)
+            return false;
         if (current.Version == long.MaxValue)
             throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
 
@@ -182,9 +187,11 @@ public sealed class EfMessagingCallStore<TContext>(TContext context)
         current.Version++;
         MessagingCallReplayJournal.Append(context, conversation, current, updated.State,
             endedAtUtc ?? DateTime.UtcNow, current.Version);
-        try { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
+        try
+        { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
         catch (DbUpdateConcurrencyException) { context.ChangeTracker.Clear(); return false; }
-        if (tx is not null) await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        if (tx is not null)
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         context.ChangeTracker.Clear();
         return true;
     }

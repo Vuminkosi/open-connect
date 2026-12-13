@@ -65,7 +65,7 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
             Assert.Equal(session.SessionId, id);
             return pending.Task;
         });
-        var click = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        var click = cut.Find("button.oc-bubble__live-speak").ClickAsync(new MouseEventArgs());
         cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
         Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
         pending.SetResult("one-use-ticket");
@@ -79,7 +79,7 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
     {
         var cut = RenderComposer(CreateAttachedSession(), enableContinuousVoice: true,
             issueTicket: (_, _) => Task.FromException<string?>(new UnauthorizedAccessException()));
-        cut.Find("button.oc-live-voice-toggle").Click();
+        cut.Find("button.oc-bubble__live-speak").Click();
         Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
         Assert.Contains("unavailable", cut.Markup, StringComparison.OrdinalIgnoreCase);
     }
@@ -95,7 +95,7 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
             ticketCancellation = cancellation;
             return pending.Task;
         });
-        var click = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        var click = cut.Find("button.oc-bubble__live-speak").ClickAsync(new MouseEventArgs());
         cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
         await cut.FindComponent<MiniComposer>().Instance.DisposeAsync();
         Assert.True(ticketCancellation.IsCancellationRequested);
@@ -115,9 +115,9 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
             return "unused";
         });
-        var start = cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        var start = cut.Find("button.oc-bubble__live-speak").ClickAsync(new MouseEventArgs());
         cut.WaitForAssertion(() => Assert.True(session.IsContinuousVoiceActive));
-        await cut.Find("button.oc-live-voice-toggle").ClickAsync(new MouseEventArgs());
+        await cut.Find("button.oc-bubble__live-speak").ClickAsync(new MouseEventArgs());
         await start;
         Assert.True(cancelled.IsCancellationRequested);
         Assert.False(session.IsContinuousVoiceActive);
@@ -125,34 +125,31 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
     }
 
     [Fact]
-    public void DefaultMode_DoesNotRenderContinuousVoiceBar()
+    public void ContinuousVoice_DoesNotRenderSeparateLiveVoiceBar()
     {
-        var cut = RenderComposer(CreateAttachedSession(), enableContinuousVoice: false);
+        var cut = RenderComposer(CreateAttachedSession(), enableContinuousVoice: true);
         Assert.Empty(cut.FindAll(".oc-live-voice-bar"));
     }
 
     [Fact]
-    public async Task ContinuousVoice_RendersControls_AccessibleStatus_AndTransitions()
+    public async Task ContinuousVoice_UsesExistingVoiceModeControls_AccessibleStatus_AndTransitions()
     {
         var session = CreateAttachedSession();
         var cut = RenderComposer(session, enableContinuousVoice: true);
 
-        var toggle = cut.Find("button.oc-live-voice-toggle");
-        Assert.Equal("false", toggle.GetAttribute("aria-pressed"));
-        Assert.Empty(cut.FindAll("button.oc-live-voice-mute"));
-        Assert.Empty(cut.FindAll("button.oc-live-voice-stop"));
+        var voiceButton = cut.Find("button.oc-bubble__live-speak");
+        Assert.Equal("false", voiceButton.GetAttribute("aria-pressed"));
+        Assert.Empty(cut.FindAll(".oc-live-voice-bar"));
 
-        // Start continuous live voice session
-        toggle.Click();
+        // Start continuous voice session via existing Voice mode button
+        voiceButton.Click();
 
         Assert.Contains(JSInterop.Invocations, inv => inv.Identifier == "ocComposerVoice.startDuplex");
-        Assert.Equal("true", cut.Find("button.oc-live-voice-toggle").GetAttribute("aria-pressed"));
-        Assert.NotNull(cut.Find("button.oc-live-voice-mute"));
-        Assert.NotNull(cut.Find("button.oc-live-voice-stop"));
+        Assert.Equal("true", cut.Find("button.oc-bubble__live-speak").GetAttribute("aria-pressed"));
 
-        var status = cut.Find(".oc-live-voice-status");
-        Assert.Equal("polite", status.GetAttribute("aria-live"));
-        Assert.Equal("Listening", status.TextContent.Trim());
+        var statusLine = cut.Find(".oc-status__line");
+        Assert.Equal("polite", statusLine.GetAttribute("aria-live"));
+        Assert.Equal("Listening", cut.Find(".oc-status__text").TextContent.Trim());
 
         var composer = cut.FindComponent<MiniComposer>();
 
@@ -164,25 +161,28 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
         await composer.InvokeAsync(() => composer.Instance.OnDuplexVoiceFinal("Show my tasks for this week", session.SpeechEpoch));
         Assert.True(session.IsContinuousVoiceActive);
         Assert.Contains(session.Messages, m => m.Role == "user" && m.Text == "Show my tasks for this week");
-        Assert.Equal("Thinking", cut.Find(".oc-live-voice-status").TextContent.Trim());
         Assert.Equal("Thinking…", cut.Find(".oc-status__text").TextContent.Trim());
 
-        // Speaking state shows Interrupt button
+        // Speaking state enables the header Stop button to interrupt playback
         await composer.InvokeAsync(() => composer.Instance.OnDuplexVoiceStateChanged("speaking", session.SpeechEpoch + 1, null));
-        Assert.Equal("Speaking", cut.Find(".oc-live-voice-status").TextContent.Trim());
-        Assert.NotNull(cut.Find("button.oc-live-voice-interrupt"));
+        Assert.Equal("Speaking", cut.Find(".oc-status__text").TextContent.Trim());
+        var stopSpeakingButton = cut.Find("button[aria-label='Stop speaking']");
+        Assert.False(stopSpeakingButton.HasAttribute("disabled"));
+        stopSpeakingButton.Click();
+        Assert.Contains(JSInterop.Invocations, inv => inv.Identifier == "ocComposerVoice.interruptPlayback");
 
         // Awaiting confirmation state
         await composer.InvokeAsync(() => composer.Instance.OnDuplexVoiceStateChanged("awaiting_confirmation", session.SpeechEpoch + 1, null));
-        Assert.Equal("Awaiting confirmation", cut.Find(".oc-live-voice-status").TextContent.Trim());
+        Assert.Equal("Awaiting confirmation", cut.Find(".oc-status__text").TextContent.Trim());
 
-        // Mute / Unmute toggles cleanly
-        cut.Find("button.oc-live-voice-mute").Click();
+        // Existing microphone button mutes / unmutes the continuous session without tearing it down
+        cut.Find("button[aria-label='Mute microphone']").Click();
         Assert.Contains(JSInterop.Invocations, inv => inv.Identifier == "ocComposerVoice.setMuted");
-        Assert.Equal("Muted", cut.Find(".oc-live-voice-status").TextContent.Trim());
+        Assert.Equal("Muted", cut.Find(".oc-status__text").TextContent.Trim());
+        Assert.True(session.IsContinuousVoiceActive);
 
-        // Stop button tears down session
-        cut.Find("button.oc-live-voice-stop").Click();
+        // Toggling the Voice mode button again stops the continuous session
+        cut.Find("button.oc-bubble__live-speak").Click();
         Assert.Contains(JSInterop.Invocations, inv => inv.Identifier == "ocComposerVoice.stopSession");
         Assert.False(session.IsContinuousVoiceActive);
     }
@@ -196,10 +196,10 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
         var session = CreateAttachedSession();
         var cut = RenderComposer(session, enableContinuousVoice: true);
 
-        cut.Find("button.oc-live-voice-toggle").Click();
+        cut.Find("button.oc-bubble__live-speak").Click();
 
         Assert.False(session.IsContinuousVoiceActive);
-        Assert.Equal("Unavailable", cut.Find(".oc-live-voice-status").TextContent.Trim());
+        Assert.Equal("Unavailable", cut.Find(".oc-status__text").TextContent.Trim());
         Assert.Contains("Microphone permission was denied", cut.Find(".oc-live-voice-error").TextContent);
         // Text input remains enabled and accessible
         Assert.NotEmpty(cut.FindAll(".oc-bubble__input-row input, .oc-bubble__input-row textarea"));
@@ -211,7 +211,7 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
         var session = CreateAttachedSession();
         var cut = RenderComposer(session, enableContinuousVoice: true);
 
-        cut.Find("button.oc-live-voice-toggle").Click();
+        cut.Find("button.oc-bubble__live-speak").Click();
         Assert.True(session.IsContinuousVoiceActive);
 
         var composer = cut.FindComponent<MiniComposer>();

@@ -183,7 +183,9 @@ public sealed class MessagingToolSuiteTests
         var escalate = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.Escalate), _human, _tenant, _task);
         var escalationArguments = JsonSerializer.SerializeToElement(new
         {
-            conversation_id = conversation.Value.ToString(), target_human_principal_id = _human.Value.ToString(), reason = "test"
+            conversation_id = conversation.Value.ToString(),
+            target_human_principal_id = _human.Value.ToString(),
+            reason = "test"
         });
 
         foreach (var invalid in new[]
@@ -218,7 +220,9 @@ public sealed class MessagingToolSuiteTests
         var escalation = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.Escalate), _human, _tenant, _task);
         var escalationArguments = JsonSerializer.SerializeToElement(new
         {
-            conversation_id = conversationId.Value.ToString(), target_human_principal_id = _human.Value.ToString(), reason = "test"
+            conversation_id = conversationId.Value.ToString(),
+            target_human_principal_id = _human.Value.ToString(),
+            reason = "test"
         });
         var escalationDenied = await Assert.ThrowsAsync<ToolAuthorizationException>(async () => await broker.InvokeAsync(escalation, escalationArguments));
         Assert.Equal(ErrorCodes.ConversationNotFound, escalationDenied.ErrorCode);

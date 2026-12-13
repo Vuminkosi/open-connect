@@ -29,12 +29,17 @@ internal sealed class CloudAuthorityTransport : IDisposable
             _clientCertificate.Dispose();
             throw new InvalidOperationException("Cloud authority client identity is unavailable.");
         }
-        try { _authority = X509Certificate2.CreateFromPem(File.ReadAllText(authorityPath)); }
+        try
+        { _authority = X509Certificate2.CreateFromPem(File.ReadAllText(authorityPath)); }
         catch { _clientCertificate.Dispose(); throw; }
         _handler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = false, UseCookies = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(5), PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             SslOptions = new SslClientAuthenticationOptions
             {
                 ClientCertificates = new X509CertificateCollection { _clientCertificate },
@@ -49,7 +54,8 @@ internal sealed class CloudAuthorityTransport : IDisposable
 
     internal bool ValidateServer(X509Certificate? certificate, SslPolicyErrors errors, X509Chain? peerChain = null)
     {
-        if (certificate is null || (errors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0) return false;
+        if (certificate is null || (errors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0)
+            return false;
         using var server = new X509Certificate2(certificate);
         using var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;

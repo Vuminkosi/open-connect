@@ -14,7 +14,8 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         if (!await db.Database.CanConnectAsync(cancellationToken) || !db.Database.GetMigrations().Any() ||
-            (await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any()) return false;
+            (await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any())
+            return false;
         _ = await db.Applications.AsNoTracking().AnyAsync(cancellationToken);
         _ = await db.Memberships.AsNoTracking().AnyAsync(cancellationToken);
         _ = await db.ApplicationPrincipals.AsNoTracking().AnyAsync(cancellationToken);
@@ -32,7 +33,8 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (request is null || request.Scope != "messaging.device" || !CanonicalPrincipal(targetPrincipalId) ||
-            !await IsAuthorizedAsync(request, cancellationToken)) return false;
+            !await IsAuthorizedAsync(request, cancellationToken))
+            return false;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var targetExists = await db.ApplicationPrincipals.AsNoTracking().AnyAsync(principal =>
             principal.TenantId == request.TenantId && principal.ApplicationId == request.ApplicationId &&
@@ -50,7 +52,8 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
             !CanonicalPrincipal(request.PrincipalId) || !Valid(request.TokenId, 256) ||
             !(request.Scope == "docs.assistant" && request.DeviceId is null ||
               !requireStepUp && request.Scope == "messaging.device" && CanonicalPrincipal(request.DeviceId)) ||
-            request.ExpiresAtUnix <= clock.GetUtcNow().ToUnixTimeSeconds()) return false;
+            request.ExpiresAtUnix <= clock.GetUtcNow().ToUnixTimeSeconds())
+            return false;
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var grantState = await db.ApplicationGrants.AsNoTracking().Where(grant =>
             grant.TenantId == request.TenantId && grant.ApplicationId == request.ApplicationId &&
@@ -74,8 +77,10 @@ public sealed class CloudApplicationGrantAuthority(IDbContextFactory<CloudContro
 
     private static bool CanonicalPrincipal(string? value)
     {
-        if (value is null || value.Length != 26) return false;
-        try { var parsed = Ulid.Parse(value); return parsed != default && parsed.ToString() == value; }
+        if (value is null || value.Length != 26)
+            return false;
+        try
+        { var parsed = Ulid.Parse(value); return parsed != default && parsed.ToString() == value; }
         catch (FormatException) { return false; }
     }
 }

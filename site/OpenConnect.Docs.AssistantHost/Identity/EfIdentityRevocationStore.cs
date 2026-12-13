@@ -1,4 +1,4 @@
-﻿using System.Data.Common;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using OpenConnect.Persistence.EFCore.Context;
 
@@ -16,7 +16,8 @@ internal sealed class EfIdentityRevocationStore(IServiceScopeFactory scopes) : I
     public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId)
     {
         Validate(tenantId, applicationId, tokenId);
-        if (deviceId is not null) Validate(tenantId, applicationId, deviceId);
+        if (deviceId is not null)
+            Validate(tenantId, applicationId, deviceId);
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OpenConnectDbContext>();
         using var command = CreateCommand(db);

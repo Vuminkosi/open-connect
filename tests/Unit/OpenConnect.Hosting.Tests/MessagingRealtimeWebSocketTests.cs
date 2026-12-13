@@ -1,5 +1,5 @@
-using System.Security.Claims;
 using System.Net.WebSockets;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,7 +79,8 @@ public sealed class MessagingRealtimeWebSocketTests
         hub.SetDeliveryAvailable(false);
         foreach (var connection in await Task.WhenAll(registrations))
         {
-            if (connection is null) continue;
+            if (connection is null)
+                continue;
             Assert.True(connection.Token.IsCancellationRequested);
             hub.UnregisterConnection(connection.ConnectionId);
         }
@@ -119,8 +120,12 @@ public sealed class MessagingRealtimeWebSocketTests
     [Fact]
     public async Task ApplicationScopedRealtimeRejectsEventsWithoutDeviceAuthorization()
     {
-        var options = new MessagingHostingOptions { ApplicationId = "app", UseAuthenticatedApplicationId = true,
-            RequireRealtimeCredentialValidation = true };
+        var options = new MessagingHostingOptions
+        {
+            ApplicationId = "app",
+            UseAuthenticatedApplicationId = true,
+            RequireRealtimeCredentialValidation = true
+        };
         using var provider = new ServiceCollection().AddSingleton<IMessagingRealtimeCredentialValidator>(new MutableRealtimeValidator()).BuildServiceProvider();
         var hub = new MessagingRealtimeHub(Options.Create(options));
         var tenant = new TenantId(Ulid.NewUlid());

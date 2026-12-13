@@ -9,7 +9,8 @@ internal static class CloudForwardedHeaders
     {
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
         options.ForwardLimit = 2;
-        if (string.IsNullOrWhiteSpace(trustedProxyAddress)) return;
+        if (string.IsNullOrWhiteSpace(trustedProxyAddress))
+            return;
         if (!IPAddress.TryParse(trustedProxyAddress, out var proxy) || proxy.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
             IPAddress.IsLoopback(proxy) || proxy.Equals(IPAddress.Any) || proxy.Equals(IPAddress.Broadcast) || proxy.GetAddressBytes()[0] >= 224)
             throw new InvalidOperationException("The Cloud trusted proxy address must be a valid unicast IPv4 address.");

@@ -1,4 +1,4 @@
-﻿using OpenConnect.Abstractions;
+using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using Xunit;
