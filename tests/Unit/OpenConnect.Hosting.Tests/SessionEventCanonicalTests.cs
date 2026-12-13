@@ -23,6 +23,23 @@ public sealed class SessionEventCanonicalTests
     private const string OtherPrincipal = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
 
     [Fact]
+    public void Stored_journal_metadata_projects_without_changing_legacy_json()
+    {
+        var eventId = Guid.NewGuid();
+        var occurred = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var record = new EventRecord(new SessionId(Ulid.NewUlid()), 1, "task.completed", "{\"state\":\"completed\"}")
+        { StoredEventId = eventId, StoredOccurredAt = occurred };
+        Assert.True(CanonicalEventEndpointAdapter.TryToCanonical(record, Guid.NewGuid(), out var canonical));
+        Assert.Equal(eventId, canonical!.EventId);
+        Assert.Equal(occurred, canonical.OccurredAt);
+        var json = JsonSerializer.Serialize(record);
+        Assert.DoesNotContain("StoredEventId", json);
+        Assert.DoesNotContain("StoredOccurredAt", json);
+        Assert.False(CanonicalEventEndpointAdapter.TryToCanonical(record with { Data = "{\"eventId\":\"invalid\"}" }, Guid.NewGuid(), out _));
+        Assert.False(CanonicalEventEndpointAdapter.TryToCanonical(record with { StoredOccurredAt = null }, Guid.NewGuid(), out _));
+    }
+
+    [Fact]
     public async Task Uuid_session_returns_canonical_envelopes_with_contract_field_names()
     {
         var store = new InMemorySessionStore();

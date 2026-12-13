@@ -368,16 +368,56 @@ public sealed class GatewayRouteTests
     }
 
     [Fact]
-    public async Task Components_returns_registered_agent_descriptors()
+    public async Task Components_returns_only_projected_fields_for_granted_agents()
+    {
+        var registry = new AgentDefinitionRegistry();
+        registry.Register(new AgentDefinition(new AgentId("lead"), "Lead")
+        {
+            InstructionsPath = "secret/instructions.md",
+            Operational = new OperationalPolicy(WorkloadIdentityRef: "workload-secret"),
+        });
+        registry.Register(new AgentDefinition(new AgentId("other"), "Other"));
+        await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
+        var context = ComponentsContext(host.App.Services, ("openconnect_agent", "lead"));
+        var result = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(context, host.App.Services), host.App.Services);
+        var body = Encoding.UTF8.GetString(result.Body);
+        Assert.Equal(200, result.StatusCode);
+        Assert.Contains("Lead", body);
+        Assert.DoesNotContain("Other", body);
+        foreach (var excluded in new[] { "InstructionsPath", "instructionsPath", "Operational", "operational", "WorkloadIdentityRef", "workloadIdentityRef", "Budget", "budget", "ToolPolicy", "toolPolicy", "ContextPolicy", "contextPolicy", "MemoryPolicy", "memoryPolicy", "ModelRequirement", "modelRequirement", "secret", "workload-secret" })
+            Assert.DoesNotContain(excluded, body);
+    }
+
+    [Fact]
+    public async Task Components_hides_definitions_from_principal_without_access()
     {
         var registry = new AgentDefinitionRegistry();
         registry.Register(new AgentDefinition(new AgentId("lead"), "Lead"));
         await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
-        var app = host.App;
-        var result = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(app.Services), app.Services);
-        Assert.Equal(200, result.StatusCode);
-        Assert.Contains("Lead", Encoding.UTF8.GetString(result.Body));
+        var none = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services), host.App.Services), host.App.Services);
+        var wrong = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services, ("openconnect_agent", "other")), host.App.Services), host.App.Services);
+        Assert.Equal("[]", Encoding.UTF8.GetString(none.Body));
+        Assert.Equal("[]", Encoding.UTF8.GetString(wrong.Body));
     }
+
+    [Fact]
+    public async Task Components_wildcard_grant_lists_all_and_unauthenticated_is_rejected()
+    {
+        var registry = new AgentDefinitionRegistry();
+        registry.Register(new AgentDefinition(new AgentId("lead"), "Lead"));
+        await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
+        var all = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services, ("openconnect_agent", "*")), host.App.Services), host.App.Services);
+        Assert.Contains("Lead", Encoding.UTF8.GetString(all.Body));
+        var anonymous = new DefaultHttpContext { RequestServices = host.App.Services };
+        var rejected = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(anonymous, host.App.Services), host.App.Services);
+        Assert.Equal(401, rejected.StatusCode);
+    }
+
+    private static DefaultHttpContext ComponentsContext(IServiceProvider services, params (string Type, string Value)[] claims) => new()
+    {
+        RequestServices = services,
+        User = new ClaimsPrincipal(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)).Append(new Claim("sub", "user")), "test")),
+    };
 
     [Fact]
     public async Task Journal_replay_returns_events_after_sequence_in_order()

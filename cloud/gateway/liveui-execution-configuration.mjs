@@ -34,7 +34,7 @@ export function liveUIExecutionFromEnvironment(environment, authorization, read 
     try {
         const options = { origin, ca: read(caFile), certificate: read(certFile), privateKey: read(keyFile),
             workerToken: read(tokenFile).toString('utf8').replace(/\r?\n$/, '') };
-        return Object.freeze({ keyring, modelId, tokenAmount, probe: createLiveUIProbe({ ...options, deploymentId }),
+        return Object.freeze({ keyring, modelId, tokenAmount, probe: createLiveUIProbe({ ...options, deploymentId, modelId, modelRevision, modelDigest }),
             dispatcher: createLiveUIDispatcher(options), createAccessMonitor: createLiveUIAccessMonitor,
             controlPlane: createLiveUIControlPlaneClient({ origin: authorityOrigin, ca: read(authorityCa),
                 certificate: read(authorityCert), privateKey: read(authorityKey) }),

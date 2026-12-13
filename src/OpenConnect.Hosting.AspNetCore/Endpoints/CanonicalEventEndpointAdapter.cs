@@ -61,13 +61,14 @@ public sealed class InMemorySessionUuidResolver : ISessionUuidResolver
 /// Genuine identity only: the public <c>sessionId</c> is the UUID from the request
 /// route (resolved to a ULID solely for storage lookup, never converted into a
 /// UUID), while the per-event <c>eventId</c> and <c>occurredAt</c> must be stored
-/// genuine values carried in the record payload. Missing or malformed identity
+/// genuine values carried in the record payload or supplied by durable storage. Missing or malformed identity
 /// returns <c>false</c> so the endpoint can answer 422; metadata is never fabricated.
 /// </para>
 /// <para>
 /// Stored convention: a projectable record carries a JSON object payload containing
 /// genuine <c>eventId</c> (UUID string) and <c>occurredAt</c> (RFC 3339 date-time)
-/// fields plus an optional <c>correlationId</c>. Those identity fields are promoted
+/// fields, or the journal supplies its stored identity and occurrence time separately.
+/// An optional <c>correlationId</c> may also be present. Embedded identity fields are promoted
 /// to the envelope and excluded from the projected <c>payload</c>; every remaining
 /// property is passed through untouched.
 /// </para>
@@ -112,10 +113,22 @@ public static class CanonicalEventEndpointAdapter
             return false;
         }
 
-        if (!Guid.TryParse(eventIdText, out var eventId) || eventId == Guid.Empty)
-            return false;
-        if (!DateTimeOffset.TryParse(occurredAtText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var occurredAt) || occurredAt == default)
-            return false;
+        Guid eventId;
+        DateTimeOffset occurredAt;
+        if (data.ContainsKey("eventId") || data.ContainsKey("occurredAt"))
+        {
+            if (!Guid.TryParse(eventIdText, out eventId) || eventId == Guid.Empty ||
+                !DateTimeOffset.TryParse(occurredAtText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out occurredAt) || occurredAt == default)
+                return false;
+        }
+        else
+        {
+            if (record.StoredEventId is not { } storedId || storedId == Guid.Empty ||
+                record.StoredOccurredAt is not { } storedTime || storedTime == default)
+                return false;
+            eventId = storedId;
+            occurredAt = storedTime;
+        }
 
         string? correlationId = null;
         var correlationPromoted = false;
