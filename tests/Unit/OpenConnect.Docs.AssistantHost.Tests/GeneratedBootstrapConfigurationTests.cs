@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
-using OpenConnect.Docs.Cloud;
-using OpenConnect.Bootstrap;
 using Npgsql;
+using OpenConnect.Bootstrap;
+using OpenConnect.Docs.Cloud;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;
@@ -41,6 +41,12 @@ public sealed class GeneratedBootstrapConfigurationTests
             File.WriteAllText(secret, "application-secret");
             var configuration = new ConfigurationManager();
             MinioSecretConfiguration.Add(configuration, access, secret);
+            var documentAccess = configuration["OpenConnect:Storage:Minio:AccessKey"];
+            MinioSecretConfiguration.AddMessaging(configuration, access, secret);
+            Assert.Equal(documentAccess, configuration["OpenConnect:Storage:Minio:AccessKey"]);
+            Assert.Equal(documentAccess, configuration["OpenConnect:Messaging:Attachments:Minio:AccessKey"]);
+            Assert.Equal(configuration["OpenConnect:Storage:Minio:SecretKey"], configuration["OpenConnect:Messaging:Attachments:Minio:SecretKey"]);
+            Assert.Throws<InvalidOperationException>(() => MinioSecretConfiguration.AddMessaging(configuration, access, null));
             Assert.Equal("application-key", configuration["OpenConnect:Storage:Minio:AccessKey"]);
             Assert.Equal("application-secret", configuration["OpenConnect:Storage:Minio:SecretKey"]);
             Assert.Throws<InvalidOperationException>(() => MinioSecretConfiguration.Add(configuration, access, null));

@@ -123,6 +123,41 @@ test('cancellation during claim or dispatch never returns an execution result', 
     }
 });
 
+test('tool schema and decoded argument metadata are inspected before a bound payload is dispatched', async () => {
+    const f = fixture();
+    const value = envelope();
+    value.input.messages = [
+        { role: 'user', content: 'find the guide' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', type: 'function',
+            function: { name: 'lookup', arguments: '{"value":"\\u0070rivate"}' } }] },
+        { role: 'tool', content: 'guide', tool_call_id: 'call-1' },
+    ];
+    value.input.tools = [{ type: 'function', function: { name: 'lookup', description: 'schema marker', parameters: { type: 'object' } } }];
+    value.input.tool_choice = 'auto';
+    let inspected;
+    f.controlPlane.inspectInference = async (_, __, messages) => { inspected = messages; return { allowed: true, code: 'allowed' }; };
+    f.controlPlane.reserveInference = async () => ({ status: 'reserved', reservationId: id });
+    f.controlPlane.claimInference = async () => ({ status: 'claimed', claimId: id });
+    const dispatch = async ({ payload }) => {
+        const sent = JSON.parse(payload.toString());
+        assert.deepEqual(sent.input.tools, value.input.tools);
+        assert.deepEqual(sent.input.messages, value.input.messages);
+        return { status: 'test_dispatched' };
+    };
+    const quote = async ({ payload, key }) => ({ requestId: id, modelId: 'registry/model-a', maxOutputTokens: 20,
+        inputTokenUpperBound: 7, workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') });
+    try {
+        assert.deepEqual(await f.run(Buffer.from(JSON.stringify(value)), { dispatch, quote }), { status: 'test_dispatched' });
+        const screened = inspected.map(message => message.content).join('');
+        assert.ok(screened.includes('schema marker'));
+        assert.ok(screened.includes('private'));
+        assert.ok(screened.includes('call-1'));
+        assert.ok(inspected.every(message => Object.keys(message).sort().join(',') === 'content,role'));
+        f.controlPlane.inspectInference = async () => ({ allowed: false, code: 'privacy_blocked' });
+        assert.equal((await f.run(Buffer.from(JSON.stringify(value)), { dispatch: () => assert.fail('must not dispatch') })).status, 'privacy_blocked');
+    } finally { f.keyring.dispose(); }
+});
+
 test('admits default Meta contributor model muse-spark-1.3-contributor', async () => {
     const f = fixture();
     const contributorEnvelope = { ...envelope(), modelId: 'muse-spark-1.3-contributor' };

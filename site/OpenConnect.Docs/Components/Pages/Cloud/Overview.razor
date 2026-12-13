@@ -494,6 +494,7 @@
         "trustBindings" => "Service Trust Bindings",
         "identityDiscovery" => "Identity Discovery",
         "identityProvider" => "Identity Provider",
+        "localIdentity" => "Local sign-in",
         _ => component
     };
 
@@ -504,6 +505,9 @@
         "unavailable" => "Unavailable",
         "misconfigured" => "Misconfigured",
         "not_verified" => "Not verified",
+        // Local identity readiness reports stable local_* reason codes. Those are implementation
+        // language, so the surface only says the configuration needs attention.
+        _ when status.StartsWith("local_", StringComparison.Ordinal) => "Needs attention",
         _ => status
     };
 

@@ -178,10 +178,12 @@ public sealed class MessagingWorkerClient : IMessagingWorkerClient, IDisposable
         finally
         {
             CryptographicOperations.ZeroMemory(body);
-            if (chunk is not null) CryptographicOperations.ZeroMemory(chunk);
+            if (chunk is not null)
+                CryptographicOperations.ZeroMemory(chunk);
             if (buffer is not null)
             {
-                if (buffer.TryGetBuffer(out var seg)) CryptographicOperations.ZeroMemory(seg.AsSpan());
+                if (buffer.TryGetBuffer(out var seg))
+                    CryptographicOperations.ZeroMemory(seg.AsSpan());
                 buffer.Dispose();
             }
         }
@@ -227,7 +229,11 @@ public sealed class MessagingWorkerClient : IMessagingWorkerClient, IDisposable
             using var doc = JsonDocument.Parse(buffer);
             return WorkerResponseValidator.ValidateCapabilitiesResponse(doc.RootElement, now);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or MessagingDomainException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or MessagingDomainException)
         {
             return new MessagingWorkerReadiness(false, Array.Empty<string>(), "openconnect.v1", now);
         }

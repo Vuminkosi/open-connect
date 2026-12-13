@@ -366,7 +366,8 @@ internal static class VoiceDuplexSessionHandler
                         _writeSignal.Release();
                         if (_writerTask is not null)
                         {
-                            try { await _writerTask.WaitAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false); }
+                            try
+                            { await _writerTask.WaitAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false); }
                             catch (TimeoutException) { }
                         }
                         await VoiceRealtimeWebSocketHandler.CloseAsync(_browser, WebSocketCloseStatus.NormalClosure, "session_closed", ct).ConfigureAwait(false);
@@ -802,7 +803,9 @@ internal static class VoiceDuplexSessionHandler
                 }
                 catch (TimeoutException)
                 {
-                    try { await utteranceCts.CancelAsync().ConfigureAwait(false); } catch { }
+                    try
+                    { await utteranceCts.CancelAsync().ConfigureAwait(false); }
+                    catch { }
                     await TryEnqueueControlBestEffortAsync(new
                     {
                         version = VoiceBinaryFrameCodec.ProtocolVersion,
@@ -871,7 +874,9 @@ internal static class VoiceDuplexSessionHandler
 
             foreach (var (cts, _) in pending)
             {
-                try { await cts.CancelAsync().ConfigureAwait(false); } catch { }
+                try
+                { await cts.CancelAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             if (pending.Length > 0)
@@ -1440,7 +1445,8 @@ internal static class VoiceDuplexSessionHandler
 
             var request = new TaskRequest(idempotencyKey, transcript, _sessionIdText)
             {
-                BoundConnectionId = presence?.ConnectionId
+                BoundConnectionId = presence?.ConnectionId,
+                BoundAuthorization = HostTaskAuthorizationCapture.Capture(_context.User, _tenant, _principal)
             };
             var fingerprint = Convert.ToHexString(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{_sessionIdText}")));
@@ -2189,17 +2195,23 @@ internal static class VoiceDuplexSessionHandler
 
             if (cts is not null)
             {
-                try { await cts.CancelAsync().ConfigureAwait(false); } catch { }
+                try
+                { await cts.CancelAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             if (pipe is not null)
             {
-                try { await pipe.Writer.CompleteAsync().ConfigureAwait(false); } catch { }
+                try
+                { await pipe.Writer.CompleteAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             if (task is not null)
             {
-                try { await task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+                try
+                { await task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch { }
             }
 
             cts?.Dispose();
@@ -2241,7 +2253,9 @@ internal static class VoiceDuplexSessionHandler
 
             if (reader is not null)
             {
-                try { await reader.ConfigureAwait(false); } catch { }
+                try
+                { await reader.ConfigureAwait(false); }
+                catch { }
             }
         }
 

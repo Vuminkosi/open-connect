@@ -28,8 +28,30 @@ internal sealed class MessagingConversationEntityConfiguration(OpenConnectModelO
         b.Property(x => x.State).HasMaxLength(32).IsRequired();
         b.Property(x => x.MembershipVersion).IsConcurrencyToken();
         b.Property(x => x.NextSequence).IsConcurrencyToken();
+        b.Property<long>("NextEventSequence").HasDefaultValue(1L).IsConcurrencyToken();
+        b.Property<bool>("ReplayJournalStartedAtCreation").HasDefaultValue(false);
         b.HasIndex(x => new { x.TenantId, x.ConversationId }).IsUnique();
         b.HasIndex(x => new { x.TenantId, x.ApplicationId, x.State });
+    }
+}
+
+internal sealed class MessagingReplayEventEntityConfiguration(OpenConnectModelOptions m)
+    : MessagingEntityConfiguration<MessagingReplayEventEntity>(m, "MessagingReplayEvents")
+{
+    public override void Configure(EntityTypeBuilder<MessagingReplayEventEntity> b)
+    {
+        Map(b);
+        b.HasKey(x => new { x.TenantId, x.ApplicationId, x.ConversationId, x.Sequence });
+        b.Property(x => x.TenantId).HasMaxLength(128).IsRequired();
+        b.Property(x => x.ApplicationId).HasMaxLength(128).IsRequired();
+        b.Property(x => x.ConversationId).HasMaxLength(64).IsRequired();
+        b.Property(x => x.EventId).HasMaxLength(128).IsRequired();
+        b.Property(x => x.Type).HasMaxLength(128).IsRequired();
+        b.Property(x => x.PayloadJson).IsRequired();
+        b.Property(x => x.CorrelationId).HasMaxLength(256);
+        b.HasIndex(x => new { x.TenantId, x.ApplicationId, x.EventId }).IsUnique();
+        b.HasOne(x => x.Conversation).WithMany()
+            .HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.ConversationId }).OnDelete(DeleteBehavior.Cascade);
     }
 }
 
@@ -175,6 +197,8 @@ internal sealed class MessagingAttachmentEntityConfiguration(OpenConnectModelOpt
         b.Property(x => x.ObjectVersion).HasMaxLength(128).IsRequired();
         b.Property(x => x.EncryptedDigestSha256).HasMaxLength(128).IsRequired();
         b.Property(x => x.State).HasMaxLength(32).IsRequired();
+        b.Property(x => x.ReservationPrincipalId).HasMaxLength(64);
+        b.Property(x => x.ReservationDeviceId).HasMaxLength(64);
         b.HasOne(x => x.Conversation)
             .WithMany()
             .HasForeignKey(x => new { x.TenantId, x.ApplicationId, x.ConversationId })
@@ -363,6 +387,7 @@ public static class MessagingModelBuilderExtensions
         modelBuilder.ApplyConfiguration(new MessagingParticipantEntityConfiguration(mapping));
         modelBuilder.ApplyConfiguration(new MessagingDeviceEntityConfiguration(mapping));
         modelBuilder.ApplyConfiguration(new MessagingMessageEntityConfiguration(mapping));
+        modelBuilder.ApplyConfiguration(new MessagingReplayEventEntityConfiguration(mapping));
         modelBuilder.ApplyConfiguration(new MessagingReceiptEntityConfiguration(mapping));
         modelBuilder.ApplyConfiguration(new MessagingKeyPackageEntityConfiguration(mapping));
         modelBuilder.ApplyConfiguration(new MessagingAttachmentEntityConfiguration(mapping));

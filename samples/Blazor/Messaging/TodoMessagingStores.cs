@@ -144,7 +144,8 @@ public sealed class TodoMessagingEventReplayStore(BlazorDbContext db) : IMessagi
                     db.Set<MessagingParticipantEntity>().Any(p => p.TenantId == tenant && p.ApplicationId == applicationId &&
                         p.ConversationId == m.ConversationId && p.PrincipalId == principal && p.Kind == nameof(ParticipantKind.Human) && p.Status == active))
                 .OrderBy(m => m.Sequence).Take(pageSize).ToListAsync(cancellationToken).ConfigureAwait(false);
-            if (rows.Count > 0) queues.Add(new Queue<MessagingMessageEntity>(rows));
+            if (rows.Count > 0)
+                queues.Add(new Queue<MessagingMessageEntity>(rows));
         }
 
         var result = new List<MessagingEventEnvelope>(pageSize);
@@ -152,7 +153,8 @@ public sealed class TodoMessagingEventReplayStore(BlazorDbContext db) : IMessagi
         {
             var queue = queues.OrderBy(q => q.Peek().CreatedAtUtc).ThenBy(q => q.Peek().ConversationId, StringComparer.Ordinal).First();
             var message = queue.Dequeue();
-            if (queue.Count == 0) queues.Remove(queue);
+            if (queue.Count == 0)
+                queues.Remove(queue);
             result.Add(new MessagingEventEnvelope(1, $"msg-{message.MessageId}", "messaging.message.committed", tenantId,
                 new ConversationId(Ulid.Parse(message.ConversationId)), message.Sequence, string.Empty,
                 new DateTimeOffset(DateTime.SpecifyKind(message.CreatedAtUtc, DateTimeKind.Utc)),

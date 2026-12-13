@@ -15,6 +15,12 @@ assets = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(assets)
 
 
+class PackagedShellScriptTests(unittest.TestCase):
+    def test_freshclam_entrypoint_has_a_valid_shebang(self):
+        script = ROOT / "scripts/beta/freshclam-entrypoint.sh"
+        self.assertTrue(script.read_bytes().startswith(b"#!/bin/sh\n"))
+
+
 @unittest.skipUnless(os.name == "posix", "Linux filesystem semantics are required")
 class BootstrapAssetsTests(unittest.TestCase):
     def make_source(self, root):

@@ -82,6 +82,10 @@ class BootstrapPkiOrchestratorTests(unittest.TestCase):
                 current = outputs / role / "current"
                 self.assertTrue(current.is_symlink())
                 self.assertNotIn("ca.key", {path.name for path in current.iterdir()})
+            app_ca = outputs / "app-authority-ca/current"
+            self.assertEqual({"ca.crt"}, {path.name for path in app_ca.iterdir()})
+            self.assertEqual((root / "pki/state/authorities/authority-server/ca.crt").read_bytes(),
+                             (app_ca / "ca.crt").read_bytes())
             gateway_pin = docs["OpenConnect"]["Cloud"]["GatewayTrust"]["ClientCertificateSha256"][0]
             orchestrator.initialize(root / "secrets", root / "pki", outputs,
                                     existing_pins={"gateway-authority-client": gateway_pin})

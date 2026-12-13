@@ -41,7 +41,8 @@ internal static class CloudBetaCatalogBootstrap
     internal static void ValidateApplicationConnection(IConfiguration configuration)
     {
         var connection = configuration.GetConnectionString("Default");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        if (string.IsNullOrWhiteSpace(connection))
+            return;
         var expectedDatabase = configuration["POSTGRES_APP_DB"] ?? "openconnect_app";
         if (!string.Equals(new Npgsql.NpgsqlConnectionStringBuilder(connection).Database, expectedDatabase, StringComparison.Ordinal))
             throw new InvalidOperationException("Beta application database does not match the configured application database.");
@@ -107,7 +108,8 @@ internal static class CloudBetaCatalogBootstrap
                 foreach (var property in element.EnumerateObject())
                     if (!Fields.Contains(property.Name) || !names.Add(property.Name))
                         throw new InvalidOperationException("Beta catalog manifest is invalid.");
-                if (!names.SetEquals(Fields)) throw new InvalidOperationException("Beta catalog manifest is invalid.");
+                if (!names.SetEquals(Fields))
+                    throw new InvalidOperationException("Beta catalog manifest is invalid.");
                 var item = element.Deserialize<CloudWorkerDeployment>(JsonOptions);
                 if (item is null || !CloudDeploymentRegistry.ValidDeployment(item) || !item.Enabled ||
                     item.ImageDigest == "sha256:" + new string('0', 64) || item.ModelDigest == "sha256:" + new string('0', 64) ||
@@ -138,32 +140,61 @@ internal static class CloudBetaCatalogBootstrap
         var endpoints = deployments.Select(item => item.EndpointReference).ToArray();
         var capabilities = deployments.Select(item => item.CapabilityId).ToArray();
         var count = await db.Capabilities.CountAsync(item => capabilities.Contains(item.Id), cancellationToken);
-        if (count != deployments.Count) throw new InvalidOperationException("Required Cloud capabilities are unavailable.");
+        if (count != deployments.Count)
+            throw new InvalidOperationException("Required Cloud capabilities are unavailable.");
         var existing = await db.WorkerDeployments.Where(item => ids.Contains(item.Id) || endpoints.Contains(item.EndpointReference))
             .ToListAsync(cancellationToken);
         foreach (var item in deployments)
         {
             var current = existing.SingleOrDefault(value => value.Id == item.Id);
-            if (existing.Any(value => value.EndpointReference == item.EndpointReference && value.Id != item.Id) ||
-                current is not null && !Same(current, item))
+            if (existing.Any(value => value.EndpointReference == item.EndpointReference && value.Id != item.Id))
                 throw new InvalidOperationException("Existing deployment conflicts with the beta manifest.");
-            if (current is not null) continue;
+            if (current is not null)
+            {
+                if (Same(current, item))
+                    continue;
+                if (!SameExceptImage(current, item) || current.Revision == long.MaxValue)
+                    throw new InvalidOperationException("Existing deployment conflicts with the beta manifest.");
+                var resourceId = item.Id.ToString("D");
+                var writes = await db.AuditEvents.Where(audit => audit.ResourceId == resourceId && audit.Outcome == "succeeded" &&
+                    (audit.Action == "deployment.bootstrap" || audit.Action == "deployment.bootstrap.image-update" || audit.Action == "deployment.write"))
+                    .ToListAsync(cancellationToken);
+                if (writes.Count != current.Revision || writes.Any(audit => audit.SubjectIssuer != "urn:openconnect:bootstrap" ||
+                    audit.SubjectId != "beta-catalog" || audit.Action == "deployment.write") ||
+                    writes.Count(audit => audit.Action == "deployment.bootstrap") != 1)
+                    throw new InvalidOperationException("Existing deployment conflicts with the beta manifest.");
+                current.ImageDigest = item.ImageDigest;
+                current.Revision++;
+                db.AuditEvents.Add(BootstrapAudit(item.Id, "deployment.bootstrap.image-update"));
+                continue;
+            }
             item.Revision = 1;
             db.WorkerDeployments.Add(item);
-            db.AuditEvents.Add(new CloudAuditEvent
-            {
-                Id = Guid.NewGuid(), SubjectIssuer = "urn:openconnect:bootstrap", SubjectId = "beta-catalog",
-                ActorRole = "PlatformOperator", Action = "deployment.bootstrap", ResourceId = item.Id.ToString("D"),
-                Outcome = "succeeded", TraceId = Guid.NewGuid().ToString("N"), OccurredAt = DateTimeOffset.UtcNow
-            });
+            db.AuditEvents.Add(BootstrapAudit(item.Id, "deployment.bootstrap"));
         }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
+    private static CloudAuditEvent BootstrapAudit(Guid id, string action) => new()
+    {
+        Id = Guid.NewGuid(),
+        SubjectIssuer = "urn:openconnect:bootstrap",
+        SubjectId = "beta-catalog",
+        ActorRole = "PlatformOperator",
+        Action = action,
+        ResourceId = id.ToString("D"),
+        Outcome = "succeeded",
+        TraceId = Guid.NewGuid().ToString("N"),
+        OccurredAt = DateTimeOffset.UtcNow
+    };
+
     private static bool Same(CloudWorkerDeployment left, CloudWorkerDeployment right) =>
+        SameExceptImage(left, right) && left.ImageDigest == right.ImageDigest;
+
+    private static bool SameExceptImage(CloudWorkerDeployment left, CloudWorkerDeployment right) =>
         left.Id == right.Id && left.CapabilityId == right.CapabilityId && left.EndpointReference == right.EndpointReference &&
         left.Transport == right.Transport && left.Region == right.Region && left.ContractVersion == right.ContractVersion &&
         left.ModelId == right.ModelId && left.ModelRevision == right.ModelRevision && left.ModelDigest == right.ModelDigest &&
-        left.ImageDigest == right.ImageDigest && left.ConcurrencyLimit == right.ConcurrencyLimit && left.Enabled == right.Enabled;
+        left.ConcurrencyLimit == right.ConcurrencyLimit && left.Enabled == right.Enabled;
 }

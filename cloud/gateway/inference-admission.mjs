@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { parseUniqueJson } from './classification-request.mjs';
+import { flattenToolMetadata, validateTools, validToolCalls } from './inference-tools.mjs';
 
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -15,20 +16,48 @@ export function parseInferenceRequest(body, now) {
         typeof value.expiresAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.expiresAt) ||
         !Number.isFinite(Date.parse(value.expiresAt)) || new Date(value.expiresAt).toISOString() !== value.expiresAt ||
         Date.parse(value.expiresAt) <= now || Date.parse(value.expiresAt) > now + 300000 ||
-        !only(value.input, ['messages', 'maxTokens', 'stream']) || !Array.isArray(value.input.messages) ||
+        !only(value.input, ['messages', 'maxTokens', 'stream', 'tools', 'tool_choice']) || !Array.isArray(value.input.messages) ||
         value.input.messages.length < 1 || value.input.messages.length > 64 ||
         !Number.isInteger(value.input.maxTokens) || value.input.maxTokens < 1 || value.input.maxTokens > 4096 ||
         typeof value.input.stream !== 'boolean') throw new TypeError('Invalid inference request.');
+    const { input, privacyMessages } = parseInferenceInput(value.input);
+    return Object.freeze({ requestId: value.requestId, expiresAt: value.expiresAt, modelId: value.modelId, privacyMessages, input });
+}
+
+// Shared with provider quote validation, so quoting and dispatch agree on the
+// exact set of message and tool metadata that is subject to privacy inspection.
+export function parseInferenceInput(input) {
+    if (!only(input, ['messages', 'maxTokens', 'stream', 'tools', 'tool_choice']) || !Array.isArray(input.messages) ||
+        input.messages.length < 1 || input.messages.length > 64 || !Number.isInteger(input.maxTokens) ||
+        input.maxTokens < 1 || input.maxTokens > 4096 || typeof input.stream !== 'boolean') throw new TypeError('Invalid inference input.');
+    const toolNames = validateTools(input);
+    if (toolNames === null) throw new TypeError('Invalid inference tools.');
     let characters = 0;
-    const messages = value.input.messages.map(item => {
-        if (!only(item, ['role', 'content']) || !['system', 'user', 'assistant', 'tool'].includes(item.role) ||
-            typeof item.content !== 'string' || item.content.length > 32768) throw new TypeError('Invalid inference message.');
+    const metadata = [];
+    if (input.tools !== undefined) metadata.push(input.tools, input.tool_choice ?? '');
+    const messages = input.messages.map(item => {
+        if (!only(item, ['role', 'content', 'tool_call_id', 'name', 'tool_calls']) || !['system', 'user', 'assistant', 'tool'].includes(item.role) ||
+            typeof item.content !== 'string' || item.content.length > 32768 ||
+            (item.role === 'tool' ? typeof item.tool_call_id !== 'string' || !/^[\x21-\x7e]{1,256}$/.test(item.tool_call_id) : item.tool_call_id !== undefined) ||
+            (item.name !== undefined && (item.role !== 'tool' || typeof item.name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.name))) ||
+            (item.tool_calls !== undefined && (item.role !== 'assistant' || !validToolCalls(item.tool_calls))))
+            throw new TypeError('Invalid inference message.');
         characters += item.content.length;
-        return Object.freeze({ role: item.role, content: item.content });
+        if (item.tool_call_id !== undefined || item.name !== undefined || item.tool_calls !== undefined)
+            metadata.push({ ...(item.tool_call_id !== undefined ? { tool_call_id: item.tool_call_id } : {}),
+                ...(item.name !== undefined ? { name: item.name } : {}), ...(item.tool_calls !== undefined ? { tool_calls: item.tool_calls } : {}) });
+        return Object.freeze({ ...item });
     });
-    if (characters < 1 || characters > 65536) throw new TypeError('Invalid inference content.');
-    return Object.freeze({ requestId: value.requestId, expiresAt: value.expiresAt, modelId: value.modelId,
-        input: Object.freeze({ messages: Object.freeze(messages), maxTokens: value.input.maxTokens, stream: value.input.stream }) });
+    const extra = flattenToolMetadata(metadata);
+    if ((metadata.length && !input.tools) || characters < 1 || characters + extra.length > 65536 ||
+        messages.length + Math.ceil(extra.length / 32768) > 64)
+        throw new TypeError('Invalid inference content.');
+    const privacyMessages = messages.map(({ role, content }) => ({ role, content }));
+    for (let index = 0; index < extra.length; index += 32768)
+        privacyMessages.push({ role: 'system', content: extra.slice(index, index + 32768) });
+    return { privacyMessages, input: Object.freeze({ messages: Object.freeze(messages), maxTokens: input.maxTokens, stream: input.stream,
+        ...(input.tools === undefined ? {} : { tools: input.tools }),
+        ...(input.tool_choice === undefined ? {} : { tool_choice: input.tool_choice }) }) };
 }
 
 // The callback owns dispatch and settlement.
@@ -60,7 +89,7 @@ export async function withInferenceAdmission({ credential, identity, body, deplo
         if (workerPayload.length > 131072) return unavailable();
         key = randomBytes(32);
         proof = createHmac('sha256', key).update(workerPayload).digest();
-        const inspection = await controlPlane.inspectInference(credential, request.requestId, request.input.messages, fingerprintKeyId, fingerprint, signal, traceparent, request.modelId);
+        const inspection = await controlPlane.inspectInference(credential, request.requestId, request.privacyMessages, fingerprintKeyId, fingerprint, signal, traceparent, request.modelId);
         if (stopped()) return unavailable();
         if (inspection?.allowed !== true) return { status: inspection?.code === 'privacy_blocked' ? 'privacy_blocked' : 'unavailable' };
         quotePayload = Buffer.from(workerPayload);

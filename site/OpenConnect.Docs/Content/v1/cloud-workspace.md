@@ -23,6 +23,8 @@ ConnectionStrings__CloudControlPlane=<postgresql-connection-string>
 
 Apply reviewed Cloud migrations explicitly to the intended database; site startup does not apply them. The Cloud database and worker persistence migrations are separate. Back up existing data and test upgrades before applying changes. See `site/OpenConnect.Docs/README.md` in the source repository for Compose configuration and migration commands. Protect credentials and data-protection keys, and configure trusted HTTPS termination.
 
+Cloud sign-in also has an opt-in local option that does not replace provider sign-in: signing in through your configured identity provider remains available and is the recommended path. Local sign-in is used only when it has been explicitly enabled with a configured administrator and organization; it is never used automatically or as a substitute when provider sign-in is unavailable. Nothing is created in advance and no default credential is supplied, so an incomplete configuration stops startup rather than falling back to a built-in account. Changing the administrator password ends existing local sessions. Like provider sign-in, it requires trusted HTTPS. Local sign-in is still in development and is not yet verified or hardened for production use.
+
 ## Select a capability
 
 1. Sign in and create or select an organization. The creator becomes its owner; application and credential management require the appropriate owner or administrator role.

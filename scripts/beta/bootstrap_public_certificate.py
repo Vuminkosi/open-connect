@@ -1,4 +1,18 @@
-"""Verify and atomically publish a publicly trusted edge certificate."""
+"""Validate and atomically publish the edge TLS certificate.
+
+Two certificate sources are supported:
+
+* ACME (default): ``certbot`` writes ``live/<host>/fullchain.pem`` and
+  ``privkey.pem``; the leaf is validated against the system trust store.
+* Import (``imported=True``): an operator directory supplies ``server.crt`` and
+  ``server.key``. When that same directory also contains ``ca.crt``, the file
+  replaces the system trust store as the validation anchor for this import
+  only. ACME issuance never consults the import directory and always uses the
+  system store.
+
+A leaf that is not issued by a publicly trusted CA is only appropriate behind
+a TLS-terminating proxy or tunnel, or for clients that already trust that CA.
+"""
 
 from __future__ import annotations
 
@@ -14,6 +28,7 @@ from bootstrap_state import _lock, _sync_directory
 
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 REVISION = re.compile(r"[0-9a-f]{64}")
+SYSTEM_TRUST_STORE = Path("/etc/ssl/certs/ca-certificates.crt")
 
 
 def _run(*arguments: str) -> bytes:
@@ -35,7 +50,7 @@ def _read_bounded(path: Path, root: Path, maximum: int) -> bytes:
     return data
 
 
-def publish(source: Path, output: Path, hostname: str, *, ca_bundle: Path = Path("/etc/ssl/certs/ca-certificates.crt"),
+def publish(source: Path, output: Path, hostname: str, *, ca_bundle: Path | None = None,
             group: int = 101, imported: bool = False) -> None:
     if not HOST.fullmatch(hostname) or not source.is_absolute() or not output.is_absolute():
         raise ValueError("public_certificate_configuration_invalid")
@@ -45,6 +60,19 @@ def publish(source: Path, output: Path, hostname: str, *, ca_bundle: Path = Path
     key_path = source / "server.key" if imported else source / "live" / hostname / "privkey.pem"
     certificate = _read_bounded(cert_path, source, 131072)
     private_key = _read_bounded(key_path, source, 32768)
+    # An explicit ca_bundle always wins, even when it names the system store.
+    # Otherwise an import may carry its own trust anchor: ca.crt is optional, but
+    # its presence replaces the system trust store for that import only. ACME
+    # issuance never reads the import directory and keeps the system store.
+    if ca_bundle is None:
+        ca_bundle = SYSTEM_TRUST_STORE
+        if imported:
+            candidate = source / "ca.crt"
+            if candidate.is_symlink():
+                raise ValueError("public_certificate_source_invalid")
+            if candidate.is_file():
+                _read_bounded(candidate, source, 131072)
+                ca_bundle = candidate.resolve(strict=True)
     output.mkdir(mode=0o750, parents=True, exist_ok=True)
     if not output.is_dir() or output.stat().st_uid != 0:
         raise ValueError("public_certificate_output_invalid")
