@@ -205,6 +205,67 @@ public sealed class PerCallToolReauthorizationTests
         Assert.Equal(["write"], calls);
     }
 
+    [Fact]
+    public async Task WrappedTools_PassedThroughFirewallGuardedChatClient_PreserveDistinctToolDeclarations()
+    {
+        var readTool = new ToolId("read_database");
+        var write = AIFunctionFactory.Create(
+            (string query) => query,
+            new AIFunctionFactoryOptions { Name = "write_database", Description = "Writes a database record." });
+        var read = AIFunctionFactory.Create(
+            (string filter) => filter,
+            new AIFunctionFactoryOptions { Name = "read_database", Description = "Reads database records." });
+        AITool[] tools =
+        [
+            WrapAllowAll(write, WriteTool),
+            WrapAllowAll(read, readTool),
+        ];
+
+        var inner = new CapturingChatClient();
+        var firewall = new OpenConnect.Privacy.PrivacyFirewall(
+            Microsoft.Extensions.Options.Options.Create(new OpenConnect.Privacy.PrivacyOptions()),
+            new OpenConnect.Privacy.Policy.PolicyEngine(new OpenConnect.Privacy.Rules.RulesSecurityDetector()));
+        var contextProvider = new FixedEgressContextProvider(new OpenConnect.Privacy.EgressContext(
+            new TenantId(Ulid.NewUlid()),
+            new PrincipalId(Ulid.NewUlid()),
+            new SessionId(Ulid.NewUlid()),
+            OpenConnect.Privacy.EgressDestination.ExternalModel));
+        var guarded = new FirewallGuardedChatClient(inner, new OpenConnect.Privacy.Gates.EgressGate(firewall), contextProvider);
+
+        await guarded.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hello")],
+            new ChatOptions { Tools = tools });
+
+        Assert.NotNull(inner.LastOptions?.Tools);
+        var captured = inner.LastOptions!.Tools!;
+        Assert.Equal(2, captured.Count);
+        var forwarded = captured.Cast<AIFunction>().ToArray();
+        Assert.Equal(["write_database", "read_database"], forwarded.Select(t => t.Name));
+        Assert.Contains("query", forwarded.Single(t => t.Name == "write_database").JsonSchema.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("filter", forwarded.Single(t => t.Name == "read_database").JsonSchema.GetRawText(), StringComparison.Ordinal);
+    }
+
+    private sealed class CapturingChatClient : IChatClient
+    {
+        public ChatOptions? LastOptions { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            LastOptions = options;
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose() { }
+    }
+
     private static AIFunction WrapAllowAll(AIFunction inner, ToolId toolId) =>
         PerCallToolReauthorizer.Wrap(
             inner,
