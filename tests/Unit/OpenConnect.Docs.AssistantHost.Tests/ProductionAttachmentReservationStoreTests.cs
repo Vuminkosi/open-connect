@@ -28,10 +28,13 @@ public sealed class ProductionAttachmentReservationStoreTests
         var device = new DeviceId(Ulid.NewUlid());
         var conversation = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         await using (var setup = new OpenConnectDbContext(options))
         {
             await setup.Database.MigrateAsync();
@@ -61,7 +64,9 @@ public sealed class ProductionAttachmentReservationStoreTests
         finally
         {
             await transaction.DisposeAsync();
-            try { await pending.WaitAsync(TimeSpan.FromSeconds(10)); } catch (MessagingDomainException) { }
+            try
+            { await pending.WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (MessagingDomainException) { }
         }
     }
 
@@ -78,10 +83,13 @@ public sealed class ProductionAttachmentReservationStoreTests
         var device = new DeviceId(Ulid.NewUlid());
         var conversation = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         await using (var setup = new OpenConnectDbContext(options))
         {
             await setup.Database.EnsureCreatedAsync();
@@ -139,10 +147,13 @@ public sealed class ProductionAttachmentReservationStoreTests
         var attachment = new AttachmentId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
         var expiry = now.AddMinutes(10);
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         await using (var setup = new OpenConnectDbContext(options))
         {
             await setup.Database.EnsureCreatedAsync();
@@ -151,9 +162,20 @@ public sealed class ProductionAttachmentReservationStoreTests
             var member = new ConversationParticipant(conversation, ParticipantKind.Human, principal, null, ParticipantRole.Owner, ParticipantStatus.Active, 1, JoinedAt: now);
             await new EfMessagingConversationStore<OpenConnectDbContext>(setup).CreateConversationAsync(new ConversationRecord(tenant, app, conversation,
                 ConversationSecurityProfile.PrivateE2EE, ConversationState.Active, 1, 1, 1, now, [member]));
-            setup.MessagingAttachments.Add(new MessagingAttachmentEntity { TenantId = tenant.Value.ToString(), ApplicationId = app,
-                AttachmentId = attachment.Value.ToString(), ConversationId = conversation.Value.ToString(), ObjectKey = "pending", ObjectVersion = "pending",
-                EncryptedSizeBytes = 3, EncryptedDigestSha256 = "digest", State = nameof(AttachmentState.Reserved), CreatedAtUtc = now.UtcDateTime, ExpiresAtUtc = expiry.UtcDateTime });
+            setup.MessagingAttachments.Add(new MessagingAttachmentEntity
+            {
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = app,
+                AttachmentId = attachment.Value.ToString(),
+                ConversationId = conversation.Value.ToString(),
+                ObjectKey = "pending",
+                ObjectVersion = "pending",
+                EncryptedSizeBytes = 3,
+                EncryptedDigestSha256 = "digest",
+                State = nameof(AttachmentState.Reserved),
+                CreatedAtUtc = now.UtcDateTime,
+                ExpiresAtUtc = expiry.UtcDateTime
+            });
             await setup.SaveChangesAsync();
             var store = new ProductionAttachmentReservationStore(setup, new HttpContextAccessor { HttpContext = context }, TimeProvider.System);
             await store.SaveAsync(new MessagingAttachmentReservation(tenant, app, attachment, conversation, principal, device, expiry));

@@ -10,7 +10,8 @@ internal static class HostTaskAuthorizationCapture
 {
     internal static HostTaskAuthorization? Capture(ClaimsPrincipal principal, TenantId tenant, PrincipalId subject)
     {
-        if (principal.Identity?.IsAuthenticated != true) return null;
+        if (principal.Identity?.IsAuthenticated != true)
+            return null;
         var cloudTenant = Single(principal, "cloud_tenant_id");
         var application = Single(principal, "application_id");
         var token = Single(principal, "token_id");
@@ -23,15 +24,18 @@ internal static class HostTaskAuthorizationCapture
             Single(principal, ClaimTypes.NameIdentifier) != subject.Value.ToString() ||
             !Valid(application, 128) || !Valid(token, 256) || !Valid(scope, 512) ||
             (device is not null && !Valid(device, 256)) ||
-            !long.TryParse(expiration, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
-        try { return new HostTaskAuthorization(cloudId, application!, token!, device, scope!, DateTimeOffset.FromUnixTimeSeconds(seconds)); }
+            !long.TryParse(expiration, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return null;
+        try
+        { return new HostTaskAuthorization(cloudId, application!, token!, device, scope!, DateTimeOffset.FromUnixTimeSeconds(seconds)); }
         catch (ArgumentOutOfRangeException) { return null; }
     }
 
     private static string? Single(ClaimsPrincipal principal, string type, bool optional = false)
     {
         var values = principal.FindAll(type).Take(2).ToArray();
-        if (values.Length != 1) return optional && values.Length == 0 ? null : string.Empty;
+        if (values.Length != 1)
+            return optional && values.Length == 0 ? null : string.Empty;
         return values[0].Value;
     }
 

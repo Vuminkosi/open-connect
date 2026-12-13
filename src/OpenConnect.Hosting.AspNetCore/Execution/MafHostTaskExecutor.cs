@@ -1,5 +1,5 @@
-using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Agents.Execution;
@@ -114,7 +114,7 @@ public sealed class MafHostTaskExecutor : IHostTaskExecutor
                         if (journal is not IConditionalTaskEventJournal conditional)
                             throw new InvalidOperationException("Atomic task output persistence is unavailable.");
                         if (!await conditional.AppendIfRunningAsync(new EventRecord(task.SessionId, 0, "message.delta", payload)
-                            { TaskId = task.TaskId.Value.ToString() }, task.TenantId, task.PrincipalId, linkedCancellation.Token).ConfigureAwait(false))
+                        { TaskId = task.TaskId.Value.ToString() }, task.TenantId, task.PrincipalId, linkedCancellation.Token).ConfigureAwait(false))
                             throw new InvalidOperationException("The task is no longer running.");
                     }
                 }

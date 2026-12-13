@@ -34,17 +34,37 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
             return new("not_found");
         var membership = await db.Memberships.AsNoTracking().SingleOrDefaultAsync(member => member.TenantId == tenantId &&
             member.SubjectIssuer == principal.SubjectIssuer && member.SubjectId == principal.SubjectId, cancellationToken);
-        if (membership is null || membership.Role is not ("Owner" or "Administrator") || membership.Revision < 1) return new("forbidden");
+        if (membership is null || membership.Role is not ("Owner" or "Administrator") || membership.Revision < 1)
+            return new("forbidden");
         var now = clock.GetUtcNow();
         var expiry = DateTimeOffset.FromUnixTimeSeconds(now.Add(DeviceLifetime).ToUnixTimeSeconds());
         var tokenId = Ulid.NewUlid().ToString();
         const string deviceScope = "messaging.device";
-        db.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenantId, ApplicationId = applicationId,
-            TokenId = tokenId, PrincipalId = principalId, SubjectIssuer = principal.SubjectIssuer, SubjectId = principal.SubjectId,
-            MembershipRevision = membership.Revision, Scope = deviceScope, DeviceId = deviceId, ExpiresAtUnix = expiry.ToUnixTimeSeconds() });
-        db.AuditEvents.Add(new CloudAuditEvent { Id = Guid.NewGuid(), TenantId = tenantId, SubjectIssuer = principal.SubjectIssuer,
-            SubjectId = principal.SubjectId, ActorRole = membership.Role, Action = "application.device_grant.issued",
-            ResourceId = applicationId.ToString("D"), Outcome = "succeeded", OccurredAt = now });
+        db.ApplicationGrants.Add(new CloudApplicationGrant
+        {
+            TenantId = tenantId,
+            ApplicationId = applicationId,
+            TokenId = tokenId,
+            PrincipalId = principalId,
+            SubjectIssuer = principal.SubjectIssuer,
+            SubjectId = principal.SubjectId,
+            MembershipRevision = membership.Revision,
+            Scope = deviceScope,
+            DeviceId = deviceId,
+            ExpiresAtUnix = expiry.ToUnixTimeSeconds()
+        });
+        db.AuditEvents.Add(new CloudAuditEvent
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            SubjectIssuer = principal.SubjectIssuer,
+            SubjectId = principal.SubjectId,
+            ActorRole = membership.Role,
+            Action = "application.device_grant.issued",
+            ResourceId = applicationId.ToString("D"),
+            Outcome = "succeeded",
+            OccurredAt = now
+        });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         var wire = new ApplicationGrantWire(tokenId, tenantId.ToString("D"), CloudTenantIdentity.ToHostTenantId(tenantId).Value.ToString(),
@@ -54,14 +74,17 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
 
     private static bool CanonicalId(string? value)
     {
-        if (value is not { Length: 26 }) return false;
-        try { var id = Ulid.Parse(value); return id != default && id.ToString() == value; }
+        if (value is not { Length: 26 })
+            return false;
+        try
+        { var id = Ulid.Parse(value); return id != default && id.ToString() == value; }
         catch (FormatException) { return false; }
     }
 
     internal static CloudApplicationGrantIssuer FromFile(IDbContextFactory<CloudControlPlaneDbContext> factory, TimeProvider clock, string path)
     {
-        if (!Path.IsPathFullyQualified(path)) throw new InvalidOperationException("Application grant signing configuration is invalid.");
+        if (!Path.IsPathFullyQualified(path))
+            throw new InvalidOperationException("Application grant signing configuration is invalid.");
         var key = File.ReadAllBytes(path);
         if (key.Length is < 32 or > 4096 || key.Any(value => value is < 33 or > 126))
         {
@@ -81,10 +104,12 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
             return new("invalid_request");
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            try { return await IssueOnceAsync(subject, tenantId, applicationId, cancellationToken, strongAuthenticatedAtUnix); }
+            try
+            { return await IssueOnceAsync(subject, tenantId, applicationId, cancellationToken, strongAuthenticatedAtUnix); }
             catch (Exception exception) when (IsConcurrentConflict(exception))
             {
-                if (attempt == 1) return new("unavailable");
+                if (attempt == 1)
+                    return new("unavailable");
             }
         }
         return new("unavailable");
@@ -99,14 +124,22 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
             member.SubjectIssuer == subject.Issuer && member.SubjectId == subject.SubjectId, cancellationToken);
         if (membership is null || !await db.Applications.AsNoTracking().AnyAsync(app => app.TenantId == tenantId && app.Id == applicationId, cancellationToken))
             return new("not_found");
-        if (membership.Role is not ("Owner" or "Administrator") || membership.Revision < 1) return new("forbidden");
+        if (membership.Role is not ("Owner" or "Administrator") || membership.Revision < 1)
+            return new("forbidden");
         var subjectHash = CloudIdentityFingerprint.Compute(subject);
         var principal = await db.ApplicationPrincipals.SingleOrDefaultAsync(item => item.TenantId == tenantId &&
             item.ApplicationId == applicationId && item.SubjectHash == subjectHash, cancellationToken);
         if (principal is null)
         {
-            principal = new CloudApplicationPrincipal { TenantId = tenantId, ApplicationId = applicationId,
-                PrincipalId = Ulid.NewUlid().ToString(), SubjectIssuer = subject.Issuer, SubjectId = subject.SubjectId, SubjectHash = subjectHash };
+            principal = new CloudApplicationPrincipal
+            {
+                TenantId = tenantId,
+                ApplicationId = applicationId,
+                PrincipalId = Ulid.NewUlid().ToString(),
+                SubjectIssuer = subject.Issuer,
+                SubjectId = subject.SubjectId,
+                SubjectHash = subjectHash
+            };
             db.ApplicationPrincipals.Add(principal);
         }
         else if (principal.SubjectIssuer != subject.Issuer || principal.SubjectId != subject.SubjectId)
@@ -116,12 +149,31 @@ internal sealed class CloudApplicationGrantIssuer(IDbContextFactory<CloudControl
             strongAuthenticatedAtUnix = null;
         var expiry = DateTimeOffset.FromUnixTimeSeconds(now.Add(Lifetime).ToUnixTimeSeconds());
         var tokenId = Ulid.NewUlid().ToString();
-        db.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenantId, ApplicationId = applicationId,
-            TokenId = tokenId, PrincipalId = principal.PrincipalId, SubjectIssuer = subject.Issuer, SubjectId = subject.SubjectId,
-            MembershipRevision = membership.Revision, Scope = Scope, ExpiresAtUnix = expiry.ToUnixTimeSeconds(), StrongAuthenticatedAtUnix = strongAuthenticatedAtUnix });
-        db.AuditEvents.Add(new CloudAuditEvent { Id = Guid.NewGuid(), TenantId = tenantId, SubjectIssuer = subject.Issuer,
-            SubjectId = subject.SubjectId, ActorRole = membership.Role, Action = "application.assistant_grant.issued",
-            ResourceId = applicationId.ToString("D"), Outcome = "succeeded", OccurredAt = now });
+        db.ApplicationGrants.Add(new CloudApplicationGrant
+        {
+            TenantId = tenantId,
+            ApplicationId = applicationId,
+            TokenId = tokenId,
+            PrincipalId = principal.PrincipalId,
+            SubjectIssuer = subject.Issuer,
+            SubjectId = subject.SubjectId,
+            MembershipRevision = membership.Revision,
+            Scope = Scope,
+            ExpiresAtUnix = expiry.ToUnixTimeSeconds(),
+            StrongAuthenticatedAtUnix = strongAuthenticatedAtUnix
+        });
+        db.AuditEvents.Add(new CloudAuditEvent
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            SubjectIssuer = subject.Issuer,
+            SubjectId = subject.SubjectId,
+            ActorRole = membership.Role,
+            Action = "application.assistant_grant.issued",
+            ResourceId = applicationId.ToString("D"),
+            Outcome = "succeeded",
+            OccurredAt = now
+        });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         var wire = new ApplicationGrantWire(tokenId, tenantId.ToString("D"), CloudTenantIdentity.ToHostTenantId(tenantId).Value.ToString(),

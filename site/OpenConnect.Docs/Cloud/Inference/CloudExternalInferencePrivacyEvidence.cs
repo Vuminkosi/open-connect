@@ -17,7 +17,8 @@ public sealed class CloudExternalInferencePrivacyEvidence(IDbContextFactory<Clou
         var app = await db.Applications.FromSqlInterpolated($"""
             SELECT * FROM cloud.applications WHERE "Id" = {identity.ApplicationId} AND "TenantId" = {identity.TenantId} FOR UPDATE
             """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        if (app is null) throw new InvalidOperationException("Application unavailable.");
+        if (app is null)
+            throw new InvalidOperationException("Application unavailable.");
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cloud.external_inference_privacy_evidence
                 ("TenantId", "ApplicationId", "RequestId", "Provider", "ModelId", "Outcome", "TraceId", "OccurredAt", "FingerprintKeyId", "RequestFingerprint")

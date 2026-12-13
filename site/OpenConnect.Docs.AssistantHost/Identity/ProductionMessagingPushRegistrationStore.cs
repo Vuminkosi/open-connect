@@ -23,7 +23,8 @@ internal sealed class ProductionMessagingPushRegistrationStore(OpenConnectDbCont
         var protector = protection.CreateProtector("OpenConnect.Messaging.PushRegistration.v1", tenant.Value.ToString(), app,
             principal.Value.ToString(), device.Value.ToString(), provider.ToString());
         var encrypted = protector.Protect(protectedTokenHandle);
-        if (encrypted.Length > 1024) throw new MessagingDomainException("invalid_request", "Push registration is too large.", 400);
+        if (encrypted.Length > 1024)
+            throw new MessagingDomainException("invalid_request", "Push registration is too large.", 400);
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
@@ -31,7 +32,8 @@ internal sealed class ProductionMessagingPushRegistrationStore(OpenConnectDbCont
         var locked = await db.MessagingDevices.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.PrincipalId == principalText && item.DeviceId == deviceText && item.Status == nameof(DeviceStatus.Verified) && item.RevokedAtUtc == null)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, item => item.Status), cancellationToken).ConfigureAwait(false);
-        if (locked != 1) throw new MessagingDomainException("unauthorized", "Push registration denied.", 403);
+        if (locked != 1)
+            throw new MessagingDomainException("unauthorized", "Push registration denied.", 403);
         var now = clock.GetUtcNow();
         var providerText = provider.ToString();
         await db.MessagingPushRegistrations.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
@@ -39,9 +41,19 @@ internal sealed class ProductionMessagingPushRegistrationStore(OpenConnectDbCont
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, nameof(PushRegistrationStatus.Revoked))
                 .SetProperty(item => item.ConsentGranted, false).SetProperty(item => item.UpdatedAtUtc, now.UtcDateTime), cancellationToken).ConfigureAwait(false);
         var id = new PushRegistrationId(Ulid.NewUlid());
-        db.MessagingPushRegistrations.Add(new MessagingPushRegistrationEntity { TenantId = tenantText, ApplicationId = app,
-            RegistrationId = id.Value.ToString(), PrincipalId = principalText, DeviceId = deviceText, Provider = providerText,
-            ProtectedTokenHandle = encrypted, ConsentGranted = true, Status = nameof(PushRegistrationStatus.Active), UpdatedAtUtc = now.UtcDateTime });
+        db.MessagingPushRegistrations.Add(new MessagingPushRegistrationEntity
+        {
+            TenantId = tenantText,
+            ApplicationId = app,
+            RegistrationId = id.Value.ToString(),
+            PrincipalId = principalText,
+            DeviceId = deviceText,
+            Provider = providerText,
+            ProtectedTokenHandle = encrypted,
+            ConsentGranted = true,
+            Status = nameof(PushRegistrationStatus.Active),
+            UpdatedAtUtc = now.UtcDateTime
+        });
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new PushRegistrationRecord(tenant, app, id, principal, device, provider, protectedTokenHandle, true, PushRegistrationStatus.Active, now);
@@ -51,7 +63,8 @@ internal sealed class ProductionMessagingPushRegistrationStore(OpenConnectDbCont
         PushProviderKind? provider = null, CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || principalId != principal || deviceId != device || provider.HasValue && !Enum.IsDefined(provider.Value)) return false;
+        if (tenantId != tenant || principalId != principal || deviceId != device || provider.HasValue && !Enum.IsDefined(provider.Value))
+            return false;
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();
@@ -61,7 +74,8 @@ internal sealed class ProductionMessagingPushRegistrationStore(OpenConnectDbCont
         var locked = await db.MessagingDevices.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.PrincipalId == principalText && item.DeviceId == deviceText)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, item => item.Status), cancellationToken).ConfigureAwait(false);
-        if (locked != 1) return false;
+        if (locked != 1)
+            return false;
         var count = await db.MessagingPushRegistrations.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.PrincipalId == principalText && item.DeviceId == deviceText && (providerText == null || item.Provider == providerText) &&
             item.Status == nameof(PushRegistrationStatus.Active))

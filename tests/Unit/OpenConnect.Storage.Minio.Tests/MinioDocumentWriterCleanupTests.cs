@@ -22,7 +22,8 @@ public sealed class MinioDocumentWriterCleanupTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => writer.VerifyObservedVersionAsync(
             "object", 10, "matching", "version-1", observedTag, 9, false, CancellationToken.None));
         Assert.Equal(expectedDeletes, deleted.Count);
-        if (expectedDeletes == 1) Assert.Equal("version-1", deleted[0]);
+        if (expectedDeletes == 1)
+            Assert.Equal("version-1", deleted[0]);
     }
 
     [Fact]

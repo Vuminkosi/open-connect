@@ -1,14 +1,14 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.Extensions.DependencyInjection;
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -77,7 +77,9 @@ public sealed class CloudIdentityDiscoveryProbeTests
         var authority = Assert.Single(server.Features.Get<IServerAddressesFeature>()!.Addresses).TrimEnd('/');
         using var client = new HttpClient(new HttpClientHandler
         {
-            AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
             ServerCertificateCustomValidationCallback = (_, presented, _, _) => presented is not null &&
                 presented.GetCertHashString(HashAlgorithmName.SHA256) == certificate.GetCertHashString(HashAlgorithmName.SHA256)
         });

@@ -67,7 +67,8 @@ internal sealed class ProductionMobileTokenIssuer(CloudDeviceGrantClient cloud, 
     private static string NewSecret()
     {
         var bytes = RandomNumberGenerator.GetBytes(32);
-        try { return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
+        try
+        { return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 }

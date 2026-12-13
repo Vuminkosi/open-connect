@@ -347,7 +347,8 @@ public sealed class VoiceV1V2RegressionTests
             try
             {
                 var buffer = new byte[1024];
-                while (await pcm24kMono16Bit.ReadAsync(buffer, cancellationToken) > 0) { }
+                while (await pcm24kMono16Bit.ReadAsync(buffer, cancellationToken) > 0)
+                { }
                 // Simulate a provider that never finalizes after PCM EOF.
                 await Task.Delay(Timeout.Infinite, cancellationToken);
                 return new RealtimeTranscriptionResult("hang-session", []);
@@ -371,7 +372,8 @@ public sealed class VoiceV1V2RegressionTests
             Func<RealtimeTranscriptTurn, CancellationToken, ValueTask>? onFinalTranscript = null)
         {
             var buffer = new byte[1024];
-            while (await pcm24kMono16Bit.ReadAsync(buffer, cancellationToken) > 0) { }
+            while (await pcm24kMono16Bit.ReadAsync(buffer, cancellationToken) > 0)
+            { }
             var turn = new RealtimeTranscriptTurn(0, transcript);
             if (onFinalTranscript is not null)
             {
@@ -504,7 +506,8 @@ public sealed class VoiceV1V2RegressionTests
             {
                 foreach (var item in _sentText)
                 {
-                    if (predicate(item)) return item;
+                    if (predicate(item))
+                        return item;
                 }
                 await Task.Delay(10);
             }

@@ -54,7 +54,8 @@ public sealed class ProductionTaskAuthorizerTests
         var services = new ServiceCollection();
         services.AddSingleton<IIdentityRevocationStore>(revocations);
         services.AddSingleton(new ProductionIdentityExchange("a-unique-signing-key-at-least-32-bytes", revocations, clock));
-        if (authority is not null) services.AddSingleton<IProductionGrantAuthority>(authority);
+        if (authority is not null)
+            services.AddSingleton<IProductionGrantAuthority>(authority);
         return services.BuildServiceProvider();
     }
 

@@ -504,14 +504,16 @@ public sealed class MessagingRealtimeConnectionService : IMessagingRealtimeConne
 
         if (cts is not null)
         {
-            try { await cts.CancelAsync().ConfigureAwait(false); }
+            try
+            { await cts.CancelAsync().ConfigureAwait(false); }
             catch (ObjectDisposedException) { }
             cts.Dispose();
         }
 
         if (pump is not null)
         {
-            try { await pump.ConfigureAwait(false); }
+            try
+            { await pump.ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }
     }

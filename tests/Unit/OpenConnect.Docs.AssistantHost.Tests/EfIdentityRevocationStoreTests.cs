@@ -1,8 +1,8 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Abstractions;
+using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Persistence.EFCore.Context;
 using Xunit;
 

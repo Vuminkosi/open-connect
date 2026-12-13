@@ -514,8 +514,11 @@ internal static class VoiceRealtimeWebSocketHandler
         if (connectionId is not null && (presence is null || !string.Equals(presence.ConnectionId, connectionId, StringComparison.Ordinal)))
             return false;
         var idempotency = $"voice:{captureId}:{speechEpoch}";
-        var request = new TaskRequest(idempotency, transcript, sessionId) { BoundConnectionId = presence?.ConnectionId,
-            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal)) };
+        var request = new TaskRequest(idempotency, transcript, sessionId)
+        {
+            BoundConnectionId = presence?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal))
+        };
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{sessionId}")));
         var result = await dispatcher.AcceptAsync(request, idempotency, fingerprint,
             new TenantId(tenant), new PrincipalId(principal), token, origin).ConfigureAwait(false);
@@ -553,7 +556,8 @@ internal static class VoiceRealtimeWebSocketHandler
             captureId = capture.GetString()!;
             if (root.TryGetProperty("clientConnectionId", out var connection) && connection.ValueKind != JsonValueKind.Null)
             {
-                if (connection.ValueKind != JsonValueKind.String || !UlidTryParse(connection.GetString(), out _)) return false;
+                if (connection.ValueKind != JsonValueKind.String || !UlidTryParse(connection.GetString(), out _))
+                    return false;
                 connectionId = connection.GetString();
             }
             return true;
@@ -594,7 +598,8 @@ internal static class VoiceRealtimeWebSocketHandler
     private static Task SendJsonAsync(WebSocket socket, object value, CancellationToken token) => socket.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, JsonOptions)), WebSocketMessageType.Text, true, token);
     internal static async Task CloseAsync(WebSocket socket, WebSocketCloseStatus status, string reason, CancellationToken token)
     {
-        try { await socket.CloseAsync(status, reason, token).ConfigureAwait(false); }
+        try
+        { await socket.CloseAsync(status, reason, token).ConfigureAwait(false); }
         catch (WebSocketException) { }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }

@@ -170,7 +170,8 @@ public sealed class DurableTokenVault : ITokenVault, IDisposable
     /// <summary>Zeroes all in-memory key material.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+            return;
         _disposed = true;
         foreach (var key in _keys.Values)
             CryptographicOperations.ZeroMemory(key);

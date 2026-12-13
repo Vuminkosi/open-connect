@@ -17,7 +17,9 @@ internal static class VoiceReadinessRegistration
         {
             client.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
             {
-                AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false,
             });
         }
     }
