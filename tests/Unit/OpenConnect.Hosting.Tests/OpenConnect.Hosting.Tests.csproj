@@ -15,4 +15,7 @@
     <ProjectReference Include="../../../src/OpenConnect.LiveUI.Agents/OpenConnect.LiveUI.Agents.csproj" />
     <ProjectReference Include="../../../src/OpenConnect.LiveUI.Hosting/OpenConnect.LiveUI.Hosting.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <ProjectReference Include="../../../samples/Blazor/OpenConnect.Samples.Blazor.csproj" />
+  </ItemGroup>
 </Project>

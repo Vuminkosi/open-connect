@@ -14,8 +14,9 @@ services:
       - -c
       - |
         mkdir -p /models
-        printf '{"modelId":"none","revision":"none","license":"none","provisionedBy":"model-init","note":"fake-bounded engine requires no weights"}' > /models/model-manifest.json
-        chmod 0444 /models/model-manifest.json
+        if [ -f /models/model-manifest.json ]; then
+          echo "Preserving existing verified /models/model-manifest.json"
+        fi
     volumes:
       - oc_inference_models:/models
 
@@ -47,7 +48,7 @@ services:
       OC_MODEL_OFFLINE: ${OC_MODEL_OFFLINE:-false}
       OC_INFERENCE_PROVIDER: ${OC_INFERENCE_PROVIDER:-meta-model-api}
       OC_INFERENCE_MODEL: ${OC_INFERENCE_MODEL:-muse-spark-1.3}
-      OC_INFERENCE_API_BASE_URL: ${OC_INFERENCE_API_BASE_URL:-https://api.meta.ai/v1}
+      OC_INFERENCE_API_BASE_URL: ${OC_INFERENCE_API_BASE_URL-https://api.meta.ai/v1}
       OC_CONTRIBUTOR_DATA_USE_APPROVED: ${OC_CONTRIBUTOR_DATA_USE_APPROVED:-0}
       # Deprecated alias for the cloud endpoint; OC_INFERENCE_API_BASE_URL wins.
       INFERENCE_CLOUD_URL: ${INFERENCE_CLOUD_URL:-}

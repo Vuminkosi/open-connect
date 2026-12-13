@@ -275,6 +275,54 @@ public sealed class LiveUIInferenceTests
             measurement.Tags.Any(tag => tag.Key == "error.type" && Equals(tag.Value, "invalid_plan")));
     }
 
+    [Theory]
+    [InlineData("worker_inference_failed", LiveUIFallbackPolicy.OnUnavailable, false)]
+    [InlineData("worker_inference_failed", LiveUIFallbackPolicy.OnFailure, true)]
+    [InlineData("gateway_worker_inference_failed", LiveUIFallbackPolicy.OnUnavailable, false)]
+    [InlineData("gateway_worker_inference_failed", LiveUIFallbackPolicy.OnFailure, true)]
+    [InlineData("gateway_planner_inference_failed", LiveUIFallbackPolicy.OnUnavailable, false)]
+    [InlineData("gateway_planner_inference_failed", LiveUIFallbackPolicy.OnFailure, true)]
+    [InlineData("gateway_inference_failed", LiveUIFallbackPolicy.OnUnavailable, false)]
+    [InlineData("gateway_inference_failed", LiveUIFallbackPolicy.OnFailure, true)]
+    public async Task Router_ClassifiesProviderFailuresAndAppliesFallbackPolicy(
+        string providerOutcome, LiveUIFallbackPolicy policy, bool fallsBack)
+    {
+        var browser = new FakeProvider(LiveUIInferenceProviderKind.Browser, LiveUIInferenceAvailabilityStatus.Available,
+            null, outcome: providerOutcome);
+        var gateway = new FakeProvider(LiveUIInferenceProviderKind.Gateway, LiveUIInferenceAvailabilityStatus.Available,
+            new LiveUIActionPlan(Request.SchemaVersion, [new("activate", "todo.tab.completed")]));
+        var settings = new LiveUIInferenceOptions { Mode = LiveUIInferenceMode.BrowserFirst };
+        settings.Browser.Enabled = true;
+        settings.Gateway.Enabled = true;
+        settings.Gateway.FallbackPolicy = policy;
+        var router = new LiveUIInferenceRouter([browser, gateway], new LiveUIActionPlanValidator(), Options.Create(settings));
+        var measurements = new ConcurrentQueue<(string Name, KeyValuePair<string, object?>[] Tags)>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == "OpenConnect.LiveUI.Inference")
+                    meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+            measurements.Enqueue((instrument.Name, tags.ToArray())));
+        listener.Start();
+
+        var result = await router.GeneratePlanAsync(Request);
+
+        Assert.Equal(fallsBack ? "completed" : "inference_unavailable", result.Outcome);
+        Assert.Equal(fallsBack ? 1 : 0, gateway.GenerateCalls);
+        Assert.DoesNotContain(measurements, measurement => measurement.Name == "openconnect.liveui.inference.invalid_plans");
+        Assert.Contains(measurements, measurement => measurement.Name == "openconnect.liveui.inference.failures" &&
+            measurement.Tags.Any(tag => tag.Key == "error.type" && Equals(tag.Value, "provider_failure")));
+        if (fallsBack)
+        {
+            Assert.Contains(measurements, measurement => measurement.Name == "openconnect.liveui.inference.fallbacks" &&
+                measurement.Tags.Any(tag => tag.Key == "reason" && Equals(tag.Value, "provider_failure")));
+        }
+    }
+
     [Fact]
     public async Task Router_RecordsCallerCancellationWithoutClassifyingItAsFailure()
     {
@@ -539,7 +587,7 @@ public sealed class LiveUIInferenceTests
     [Theory]
     [InlineData(LiveUIFallbackPolicy.OnFailure, true)]
     [InlineData(LiveUIFallbackPolicy.OnUnavailable, false)]
-    public async Task WorkerInvalidPlanFollowsConfiguredFallbackPolicy(LiveUIFallbackPolicy policy, bool fallsBack)
+    public async Task WorkerProviderFailureFollowsConfiguredFallbackPolicy(LiveUIFallbackPolicy policy, bool fallsBack)
     {
         var handler = new RecordingHttpMessageHandler(request => new HttpResponseMessage(
             request.Method == HttpMethod.Get ? HttpStatusCode.OK : HttpStatusCode.UnprocessableEntity));
@@ -560,7 +608,7 @@ public sealed class LiveUIInferenceTests
 
         var result = await router.GeneratePlanAsync(Request);
 
-        Assert.Equal(fallsBack ? "completed" : "invalid_plan", result.Outcome);
+        Assert.Equal(fallsBack ? "completed" : "inference_unavailable", result.Outcome);
         Assert.Equal(fallsBack ? 1 : 0, gateway.GenerateCalls);
     }
 
@@ -730,7 +778,7 @@ public sealed class LiveUIInferenceTests
     }
 
     private sealed class FakeProvider(LiveUIInferenceProviderKind kind, LiveUIInferenceAvailabilityStatus status,
-        LiveUIActionPlan? plan, Exception? failure = null)
+        LiveUIActionPlan? plan, Exception? failure = null, string outcome = "completed")
         : ILiveUIInferenceProvider
     {
         public int GenerateCalls { get; private set; }
@@ -746,7 +794,7 @@ public sealed class LiveUIInferenceTests
             GenerateCalls++;
             if (failure is not null)
                 throw failure;
-            return Task.FromResult(new LiveUIInferenceResult(kind, plan, "completed"));
+            return Task.FromResult(new LiveUIInferenceResult(kind, plan, outcome));
         }
     }
 

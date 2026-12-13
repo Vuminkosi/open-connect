@@ -35,15 +35,37 @@ Semantics:
 from __future__ import annotations
 
 import ipaddress
+import base64
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 
 logger = logging.getLogger("openconnect_transcription_cloud")
+
+
+def meta_proxy_url(token: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+        raise ValueError("invalid Meta egress credential")
+    return f"http://openconnect:{token}@meta-egress:8080"
+
+
+class _ForcedMetaProxy(urllib.request.ProxyHandler):
+    def __init__(self, token: str) -> None:
+        meta_proxy_url(token)
+        self._authorization = "Basic " + base64.b64encode(f"openconnect:{token}".encode()).decode()
+        super().__init__({"https": "http://meta-egress:8080"})
+
+    def proxy_open(self, request, proxy, protocol):
+        if protocol != "https" or urllib.parse.urlsplit(request.full_url).hostname != "api.meta.ai":
+            raise ValueError("invalid Meta egress request")
+        request.add_unredirected_header("Proxy-Authorization", self._authorization)
+        request.set_proxy("meta-egress:8080", "http")
+        return None
 
 CLOUD_TIMEOUT_DEFAULT_MS = 5000
 CLOUD_MAX_ATTEMPTS = 2  # initial attempt + one bounded retry, no sleeps
@@ -53,6 +75,7 @@ LOCAL_FIRST = "local-first"
 
 PRIVACY_ZONE_ENV_VAR = "OC_PRIVACY_ZONE"
 PRIVACY_ZONE_STRICT = "strict-local"
+PRIVACY_ZONES_LOCAL_ONLY = frozenset({"strict-local", "local-only"})
 
 
 class CloudConfigError(ValueError):
@@ -60,7 +83,18 @@ class CloudConfigError(ValueError):
 
 
 class CloudLegFailed(RuntimeError):
-    """Transient cloud leg failure: safe to try the next leg."""
+    """Cloud leg failure carrying HTTP status and retryability metadata."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
 
 
 class _RejectRedirect(urllib.request.HTTPRedirectHandler):
@@ -83,8 +117,9 @@ def _get(env: Mapping[str, str] | None, name: str) -> str | None:
 
 
 def privacy_zone_strict(env: Mapping[str, str] | None = None) -> bool:
-    """True only when OC_PRIVACY_ZONE is exactly ``strict-local``."""
-    return _get(env, PRIVACY_ZONE_ENV_VAR) == PRIVACY_ZONE_STRICT
+    """True when OC_PRIVACY_ZONE is ``strict-local`` or ``local-only``."""
+    raw = (_get(env, PRIVACY_ZONE_ENV_VAR) or "").strip()
+    return raw in PRIVACY_ZONES_LOCAL_ONLY
 
 
 def validate_cloud_url(raw: str | None) -> str | None:
@@ -179,7 +214,11 @@ def post_json(
             )
             if exc.code == 429 or 500 <= exc.code <= 599:
                 continue  # transient: bounded retry, then leg failure
-            raise CloudLegFailed(f"cloud leg rejected with status {exc.code}") from exc
+            raise CloudLegFailed(
+                f"cloud leg rejected with status {exc.code}",
+                status_code=exc.code,
+                retryable=False,
+            ) from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             last_error = type(exc).__name__
             logger.info(
@@ -202,11 +241,11 @@ def post_json(
         try:
             decoded = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise CloudLegFailed("cloud leg returned malformed JSON") from exc
+            raise CloudLegFailed("cloud leg returned malformed JSON", retryable=True) from exc
         if not isinstance(decoded, dict):
-            raise CloudLegFailed("cloud leg returned malformed JSON")
+            raise CloudLegFailed("cloud leg returned malformed JSON", retryable=True)
         return decoded
-    raise CloudLegFailed(f"cloud leg unreachable after retries ({last_error})")
+    raise CloudLegFailed(f"cloud leg unreachable after retries ({last_error})", retryable=True)
 
 
 def post_multipart(
@@ -219,6 +258,7 @@ def post_multipart(
     file_content_type: str,
     api_key: str,
     timeout_s: float,
+    proxy_token: str | None = None,
 ) -> dict[str, object]:
     """POST an audio multipart request to the configured cloud transcription endpoint."""
     boundary = f"----OpenConnectBoundary{os.urandom(12).hex()}"
@@ -236,25 +276,32 @@ def post_multipart(
     )
     body.extend(file_bytes)
     body.extend(b"\r\n" + separator + b"--\r\n")
+    headers = {
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        "Authorization": f"Bearer {api_key}",
+    }
     request = urllib.request.Request(
         url,
         data=bytes(body),
-        headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Authorization": f"Bearer {api_key}",
-        },
+        headers=headers,
         method="POST",
     )
     try:
-        with urllib.request.build_opener(_RejectRedirect()).open(request, timeout=timeout_s) as response:
+        proxy = _ForcedMetaProxy(proxy_token) if proxy_token else urllib.request.ProxyHandler({})
+        with urllib.request.build_opener(proxy, _RejectRedirect()).open(request, timeout=timeout_s) as response:
             raw = response.read()
             decoded = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         logger.info("Cloud multipart transcription rejected host=%s status=%d", cloud_host(url), exc.code)
-        raise CloudLegFailed(f"cloud multipart request rejected with status {exc.code}") from exc
+        is_transient = exc.code == 429 or 500 <= exc.code <= 599
+        raise CloudLegFailed(
+            f"cloud multipart request rejected with status {exc.code}",
+            status_code=exc.code,
+            retryable=is_transient,
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
         logger.info("Cloud multipart transcription failed host=%s outcome=%s", cloud_host(url), type(exc).__name__)
-        raise CloudLegFailed("cloud multipart request failed") from exc
+        raise CloudLegFailed("cloud multipart request failed", retryable=True) from exc
     if not isinstance(decoded, dict):
-        raise CloudLegFailed("cloud multipart response was not an object")
+        raise CloudLegFailed("cloud multipart response was not an object", retryable=True)
     return decoded

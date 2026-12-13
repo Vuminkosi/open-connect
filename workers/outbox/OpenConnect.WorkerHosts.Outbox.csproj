@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Configuration/PostgresSecretConfiguration.cs" />
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Configuration/NatsSecretConfiguration.cs" />
     <ProjectReference Include="../../src/OpenConnect.Abstractions/OpenConnect.Abstractions.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Core/OpenConnect.Core.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Persistence.EFCore/OpenConnect.Persistence.EFCore.csproj" />

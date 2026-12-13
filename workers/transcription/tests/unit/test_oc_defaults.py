@@ -211,8 +211,8 @@ def test_oc_defaults_documented(monkeypatch) -> None:
     assert settings.transcription_realtime_url == "wss://api.meta.ai/v1/asr/realtime"
     assert settings.transcription_file_url == "https://api.meta.ai/v1/asr/transcribe"
     assert settings.cloud_url == "https://api.meta.ai/v1/asr/transcribe"
-    # Model default is EMPTY: never guessed.
-    assert settings.model_id is None
+    assert settings.model_id == "muse-voice-transcribe-1.0"
+    assert settings.local_fallback_enabled is False
     assert settings.provisioning == "first-start-if-missing"
     assert settings.model_dir == "/models"
 
@@ -268,6 +268,7 @@ def test_transcription_mode_invalid_rejected_at_startup(monkeypatch) -> None:
 def test_cloud_unready_without_model(monkeypatch) -> None:
     _hermetic(monkeypatch)
     monkeypatch.setenv("TRANSCRIPTION_CLOUD_API_KEY", "secret-mounted-key")
+    monkeypatch.setenv("OC_TRANSCRIPTION_MODEL", "")
     settings = Settings.from_environment()
     assert settings.cloud_url is not None and settings.model_id is None
     monkeypatch.setattr(
