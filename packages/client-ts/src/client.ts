@@ -302,7 +302,11 @@ export class OpenConnectClient {
     try {
       return (await response.json()) as T;
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new OpenConnectError("invalid_request", "Network request failed.", {
+          retryable: true,
+        });
+      }
       throw new OpenConnectError(
         "invalid_request",
         "Response body was not valid JSON.",

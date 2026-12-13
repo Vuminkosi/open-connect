@@ -284,4 +284,26 @@ describe("successful response body handling", () => {
     const client = clientWith(async () => jsonResponse(200, [{ a: 1 }]));
     await expect(client.listCapabilities()).resolves.toEqual([{ a: 1 }]);
   });
+
+  it("maps AbortError during response body consumption to retryable OpenConnectError", async () => {
+    const abortError = new Error("aborted while reading body");
+    abortError.name = "AbortError";
+    const client = clientWith(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw abortError;
+      },
+    } as unknown as Response));
+
+    const error = await client.getTask(TASK_ULID).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(OpenConnectError);
+    const typed = error as OpenConnectError;
+    expect(typed.code).toBe("invalid_request");
+    expect(typed.message).toBe("Network request failed.");
+    expect(typed.retryable).toBe(true);
+  });
 });
