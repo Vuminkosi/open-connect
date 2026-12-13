@@ -19,7 +19,8 @@ internal sealed class WorkerWebSocketTls : IDisposable
 
     internal static WorkerWebSocketTls? Configure(ClientWebSocket socket, Uri endpoint, IConfiguration? configuration)
     {
-        if (configuration?.GetValue<bool>("Workers:MutualTls:Enabled") != true) return null;
+        if (configuration?.GetValue<bool>("Workers:MutualTls:Enabled") != true)
+            return null;
         if (!string.Equals(endpoint.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Worker mTLS requires a secure WebSocket endpoint.");
         var certPath = configuration["Workers:MutualTls:ClientCertificatePath"];

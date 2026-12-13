@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -216,8 +216,10 @@ public sealed class MessagingCryptoAndWorkerBridgeTests
     {
         var options = new MessagingWorkerOptions
         {
-            Enabled = true, WorkerEndpoint = "https://imessaging.internal:8443/",
-            BearerToken = "token", SigningKey = new byte[32]
+            Enabled = true,
+            WorkerEndpoint = "https://imessaging.internal:8443/",
+            BearerToken = "token",
+            SigningKey = new byte[32]
         };
         using var http = new HttpClient(new StubHttpMessageHandler(async (_, cancellationToken) =>
         {

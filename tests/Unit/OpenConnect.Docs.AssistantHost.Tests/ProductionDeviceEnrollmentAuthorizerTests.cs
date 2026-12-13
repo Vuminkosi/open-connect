@@ -6,9 +6,9 @@ using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Hosting.AspNetCore.Execution;
-using OpenConnect.Privacy;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.Messaging;
+using OpenConnect.Privacy;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;

@@ -117,7 +117,8 @@ public sealed class ProductionCloudGatewayActivationTests
 
     private static void TryDeleteDirectory(string path)
     {
-        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        try
+        { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
         catch { /* SQLite file handles on Windows may linger briefly during test teardown. */ }
     }
 

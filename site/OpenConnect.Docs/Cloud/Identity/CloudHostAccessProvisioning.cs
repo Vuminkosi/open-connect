@@ -27,7 +27,8 @@ public sealed class CloudHostAccessProvisioning(
 
     public async Task ReconcileAsync(CancellationToken cancellationToken)
     {
-        if (!configuration.GetValue<bool>(EnabledKey)) return;
+        if (!configuration.GetValue<bool>(EnabledKey))
+            return;
         HostAccessIdentities.AssertReserved();
 
         var identityResult = await identity.ReconcileAsync(cancellationToken);

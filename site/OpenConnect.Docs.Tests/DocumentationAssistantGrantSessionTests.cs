@@ -1,7 +1,7 @@
-using System.Security.Claims;
 using System.Net;
-using Microsoft.AspNetCore.Components.Authorization;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -121,7 +121,8 @@ public sealed class DocumentationAssistantGrantSessionTests
         using var session = await CreateSelectedGrantSessionAsync();
         var transport = new CaptureHandler();
         using var handler = new DocumentationAssistantAuthorizationHandler(
-            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: false) { InnerHandler = transport };
+            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: false)
+        { InnerHandler = transport };
         using var client = new HttpClient(handler) { BaseAddress = new Uri("http://gateway.example/openconnect/v1/") };
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync("sessions"));
         Assert.Equal(0, transport.Calls);
@@ -133,7 +134,8 @@ public sealed class DocumentationAssistantGrantSessionTests
         using var session = await CreateSelectedGrantSessionAsync();
         var transport = new CaptureHandler();
         using var handler = new DocumentationAssistantAuthorizationHandler(
-            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: true) { InnerHandler = transport };
+            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: true)
+        { InnerHandler = transport };
         using var client = new HttpClient(handler) { BaseAddress = new Uri("http://gateway.example/openconnect/v1/") };
         using var success = await client.GetAsync("sessions");
         Assert.Equal(HttpStatusCode.OK, success.StatusCode);
@@ -147,7 +149,8 @@ public sealed class DocumentationAssistantGrantSessionTests
         using var session = await CreateSelectedGrantSessionAsync();
         var transport = new CaptureHandler();
         using var handler = new DocumentationAssistantAuthorizationHandler(
-            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: true) { InnerHandler = transport };
+            session, new Uri("http://gateway.example/openconnect/v1/"), allowInsecureHttp: true)
+        { InnerHandler = transport };
         using var client = new HttpClient(handler) { BaseAddress = new Uri("http://gateway.example/openconnect/v1/") };
         foreach (var target in new[]
         {

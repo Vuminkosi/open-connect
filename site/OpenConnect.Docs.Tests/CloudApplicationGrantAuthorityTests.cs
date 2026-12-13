@@ -1,11 +1,11 @@
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -37,10 +37,27 @@ public sealed class CloudApplicationGrantAuthorityTests
         {
             seed.Applications.Add(new CloudApplication { Id = application, TenantId = tenant, Name = "app", Environment = "Production", CreatedAt = clock.Now });
             seed.Memberships.Add(new CloudMembership { TenantId = tenant, SubjectIssuer = "issuer", SubjectId = "subject", Role = "Owner", Revision = 1, CreatedAt = clock.Now });
-            seed.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = application, PrincipalId = principal,
-                SubjectIssuer = "issuer", SubjectId = "subject", SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("issuer", "subject")) });
-            seed.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenant, ApplicationId = application, TokenId = "token",
-                PrincipalId = principal, SubjectIssuer = "issuer", SubjectId = "subject", MembershipRevision = 1, Scope = "docs.assistant", ExpiresAtUnix = expires });
+            seed.ApplicationPrincipals.Add(new CloudApplicationPrincipal
+            {
+                TenantId = tenant,
+                ApplicationId = application,
+                PrincipalId = principal,
+                SubjectIssuer = "issuer",
+                SubjectId = "subject",
+                SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("issuer", "subject"))
+            });
+            seed.ApplicationGrants.Add(new CloudApplicationGrant
+            {
+                TenantId = tenant,
+                ApplicationId = application,
+                TokenId = "token",
+                PrincipalId = principal,
+                SubjectIssuer = "issuer",
+                SubjectId = "subject",
+                MembershipRevision = 1,
+                Scope = "docs.assistant",
+                ExpiresAtUnix = expires
+            });
             await seed.SaveChangesAsync();
         }
         var authority = new CloudApplicationGrantAuthority(new Factory(options), clock);
@@ -51,11 +68,28 @@ public sealed class CloudApplicationGrantAuthorityTests
         await using (var seed = new CloudControlPlaneDbContext(options))
         {
             seed.Memberships.Add(new CloudMembership { TenantId = tenant, SubjectIssuer = "issuer", SubjectId = "recipient", Role = "Administrator", Revision = 1, CreatedAt = clock.Now });
-            seed.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = application, PrincipalId = target,
-                SubjectIssuer = "issuer", SubjectId = "recipient", SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("issuer", "recipient")) });
-            seed.ApplicationGrants.Add(new CloudApplicationGrant { TenantId = tenant, ApplicationId = application, TokenId = "device-token",
-                PrincipalId = principal, SubjectIssuer = "issuer", SubjectId = "subject", MembershipRevision = 1,
-                Scope = "messaging.device", DeviceId = device, ExpiresAtUnix = expires });
+            seed.ApplicationPrincipals.Add(new CloudApplicationPrincipal
+            {
+                TenantId = tenant,
+                ApplicationId = application,
+                PrincipalId = target,
+                SubjectIssuer = "issuer",
+                SubjectId = "recipient",
+                SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("issuer", "recipient"))
+            });
+            seed.ApplicationGrants.Add(new CloudApplicationGrant
+            {
+                TenantId = tenant,
+                ApplicationId = application,
+                TokenId = "device-token",
+                PrincipalId = principal,
+                SubjectIssuer = "issuer",
+                SubjectId = "subject",
+                MembershipRevision = 1,
+                Scope = "messaging.device",
+                DeviceId = device,
+                ExpiresAtUnix = expires
+            });
             await seed.SaveChangesAsync();
         }
         Assert.True(await authority.IsMessagingRecipientAsync(deviceCheck, target, default));
@@ -118,10 +152,20 @@ public sealed class CloudApplicationGrantAuthorityTests
             await currentWriter.SaveChangesAsync();
         }
         var delegated = new CloudDelegatedCredentialAuthority(new Factory(options), authority, clock);
-        var credential = new CloudCredential { Id = Guid.NewGuid(), TenantId = tenant, ApplicationId = application,
-            Environment = "Production", KeyHash = new byte[32], Fingerprint = "fingerprint", Scopes = "[\"inference.chat\"]",
-            IssuedAt = clock.Now, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires),
-            DelegatedGrantTokenId = "token", DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
+        var credential = new CloudCredential
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenant,
+            ApplicationId = application,
+            Environment = "Production",
+            KeyHash = new byte[32],
+            Fingerprint = "fingerprint",
+            Scopes = "[\"inference.chat\"]",
+            IssuedAt = clock.Now,
+            ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires),
+            DelegatedGrantTokenId = "token",
+            DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        };
         Assert.True(await delegated.IsAuthorizedAsync(credential, default));
         credential.DelegatedTaskId = "invalid";
         Assert.False(await delegated.IsAuthorizedAsync(credential, default));
@@ -133,8 +177,15 @@ public sealed class CloudApplicationGrantAuthorityTests
         credential.ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(expires);
         await using (var collision = new CloudControlPlaneDbContext(options))
         {
-            collision.ApplicationPrincipals.Add(new CloudApplicationPrincipal { TenantId = tenant, ApplicationId = Guid.NewGuid(), PrincipalId = principal,
-                SubjectIssuer = "other", SubjectId = "other", SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("other", "other")) });
+            collision.ApplicationPrincipals.Add(new CloudApplicationPrincipal
+            {
+                TenantId = tenant,
+                ApplicationId = Guid.NewGuid(),
+                PrincipalId = principal,
+                SubjectIssuer = "other",
+                SubjectId = "other",
+                SubjectHash = CloudIdentityFingerprint.Compute(new CloudSubject("other", "other"))
+            });
             await Assert.ThrowsAsync<DbUpdateException>(() => collision.SaveChangesAsync());
         }
         using (var key = RSA.Create(2048))

@@ -43,9 +43,12 @@ public sealed class MessagingWorkerMtlsTests
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             IConfiguration Configuration(string host) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certPath,
-                ["Workers:MutualTls:ClientKeyPath"] = keyPath, ["Workers:MutualTls:ServerCaPath"] = caPath,
-                ["Workers:IMessaging:Endpoint"] = $"https://{host}:{port}/", ["OPENCONNECT_WORKER_TOKEN"] = "worker-token",
+                ["Workers:MutualTls:Enabled"] = "true",
+                ["Workers:MutualTls:ClientCertificatePath"] = certPath,
+                ["Workers:MutualTls:ClientKeyPath"] = keyPath,
+                ["Workers:MutualTls:ServerCaPath"] = caPath,
+                ["Workers:IMessaging:Endpoint"] = $"https://{host}:{port}/",
+                ["OPENCONNECT_WORKER_TOKEN"] = "worker-token",
                 ["OPENCONNECT_WORKER_SIGNING_KEY"] = string.Concat(Enumerable.Repeat("ab", 32))
             }).Build();
             async Task<bool> ProbeAsync(string host)
@@ -78,7 +81,9 @@ public sealed class MessagingWorkerMtlsTests
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = server, ClientCertificateRequired = true, CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                ServerCertificate = server,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             });
             var buffer = new byte[4096];
             var count = await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
@@ -86,7 +91,8 @@ public sealed class MessagingWorkerMtlsTests
             var signature = MessagingWorkerClient.ComputeSignatureHex(Enumerable.Repeat((byte)0xab, 32).ToArray(), []);
             if (!headers.Contains("GET /internal/v1/capabilities", StringComparison.Ordinal) ||
                 !headers.Contains("Authorization: Bearer worker-token", StringComparison.OrdinalIgnoreCase) ||
-                !headers.Contains("X-OpenConnect-Signature: " + signature, StringComparison.OrdinalIgnoreCase)) return false;
+                !headers.Contains("X-OpenConnect-Signature: " + signature, StringComparison.OrdinalIgnoreCase))
+                return false;
             const string body = "{\"capabilities\":[{\"id\":\"messaging.inapp.send\",\"state\":\"ready\"},{\"id\":\"messaging.inapp.receive\",\"state\":\"ready\"}]}";
             await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
             return true;

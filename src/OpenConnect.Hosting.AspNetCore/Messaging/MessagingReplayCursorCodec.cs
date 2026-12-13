@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenConnect.Abstractions;
@@ -38,7 +38,8 @@ internal sealed class MessagingReplayCursorCodec
         if (!ValidPositions(positions))
             throw new ArgumentException("Invalid or oversized replay positions.", nameof(positions));
         var ordered = new SortedDictionary<string, long>(StringComparer.Ordinal);
-        foreach (var position in positions) ordered.Add(position.Key, position.Value);
+        foreach (var position in positions)
+            ordered.Add(position.Key, position.Value);
         var payload = JsonSerializer.SerializeToUtf8Bytes(new CursorPayload(1, tenant.Value.ToString(), application, principal.Value.ToString(), device?.Value.ToString(), ordered));
         var signed = $"{_keyId}.{Base64Url(payload)}";
         var result = $"{signed}.{Base64Url(HMACSHA256.HashData(_keys[_keyId], Encoding.ASCII.GetBytes(signed)))}";
@@ -79,7 +80,8 @@ internal sealed class MessagingReplayCursorCodec
 
     private static bool IsCanonicalId(string value)
     {
-        try { return Ulid.Parse(value).ToString() == value; }
+        try
+        { return Ulid.Parse(value).ToString() == value; }
         catch (FormatException) { return false; }
         catch (ArgumentException) { return false; }
     }
@@ -88,7 +90,8 @@ internal sealed class MessagingReplayCursorCodec
     private static bool TryDecodeBase64(string value, out byte[] bytes)
     {
         bytes = [];
-        if (value.Length % 4 == 1) return false;
+        if (value.Length % 4 == 1)
+            return false;
         try
         {
             bytes = Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));

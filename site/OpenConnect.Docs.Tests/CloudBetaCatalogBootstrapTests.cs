@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -209,9 +209,15 @@ public sealed class CloudBetaCatalogBootstrapTests
             modified.Revision++;
             db.AuditEvents.Add(new CloudAuditEvent
             {
-                Id = Guid.NewGuid(), SubjectIssuer = "operator", SubjectId = "operator", ActorRole = "PlatformOperator",
-                Action = "deployment.write", ResourceId = records[0].Id.ToString("D"), Outcome = "succeeded",
-                TraceId = Guid.NewGuid().ToString("N"), OccurredAt = DateTimeOffset.UtcNow
+                Id = Guid.NewGuid(),
+                SubjectIssuer = "operator",
+                SubjectId = "operator",
+                ActorRole = "PlatformOperator",
+                Action = "deployment.write",
+                ResourceId = records[0].Id.ToString("D"),
+                Outcome = "succeeded",
+                TraceId = Guid.NewGuid().ToString("N"),
+                OccurredAt = DateTimeOffset.UtcNow
             });
             await db.SaveChangesAsync();
         }
@@ -240,9 +246,17 @@ public sealed class CloudBetaCatalogBootstrapTests
     private static Dictionary<string, object?>[] Records(Dictionary<string, CloudBetaCatalogBootstrap.Expected> expected) =>
         expected.Select(pair => new Dictionary<string, object?>
         {
-            ["id"] = pair.Value.Id, ["capabilityId"] = pair.Key, ["endpointReference"] = pair.Value.Endpoint,
-            ["transport"] = "https-mtls", ["region"] = pair.Value.Region, ["contractVersion"] = pair.Value.Contract,
-            ["modelId"] = pair.Value.Model, ["modelRevision"] = pair.Value.Revision, ["modelDigest"] = pair.Value.Digest,
-            ["imageDigest"] = "sha256:" + new string('d', 64), ["concurrencyLimit"] = 1, ["enabled"] = true
+            ["id"] = pair.Value.Id,
+            ["capabilityId"] = pair.Key,
+            ["endpointReference"] = pair.Value.Endpoint,
+            ["transport"] = "https-mtls",
+            ["region"] = pair.Value.Region,
+            ["contractVersion"] = pair.Value.Contract,
+            ["modelId"] = pair.Value.Model,
+            ["modelRevision"] = pair.Value.Revision,
+            ["modelDigest"] = pair.Value.Digest,
+            ["imageDigest"] = "sha256:" + new string('d', 64),
+            ["concurrencyLimit"] = 1,
+            ["enabled"] = true
         }).ToArray();
 }

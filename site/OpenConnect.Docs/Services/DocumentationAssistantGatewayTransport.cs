@@ -22,7 +22,8 @@ internal sealed class DocumentationAssistantGatewayTransport : IDisposable
             client.SendAsync(request, cancellationToken);
         protected override void Dispose(bool disposing)
         {
-            if (disposing) client.Dispose();
+            if (disposing)
+                client.Dispose();
             base.Dispose(disposing);
         }
     }

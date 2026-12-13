@@ -40,7 +40,8 @@ public sealed class MessagingRealtimeConnectionTests
         var received = new ConcurrentQueue<string>();
         await using var service = new MessagingRealtimeConnectionService(manager, client, new MessagingRealtimeConnectionOptions
         {
-            MaxReplayPagesPerCatchUp = 1, BaseReconnectDelay = TimeSpan.FromMilliseconds(50),
+            MaxReplayPagesPerCatchUp = 1,
+            BaseReconnectDelay = TimeSpan.FromMilliseconds(50),
             SocketFactory = () => new FakeRealtimeSocket(new ConcurrentQueue<Uri>())
         });
         service.EventReceived += (_, _, ev) => { received.Enqueue(ev.EventId); if (ev.EventId == "second") complete.TrySetResult(); };

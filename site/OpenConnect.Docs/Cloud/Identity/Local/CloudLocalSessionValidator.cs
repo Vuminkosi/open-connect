@@ -34,7 +34,8 @@ public sealed class CloudLocalSessionValidator(
         try
         {
             var state = await store.FindSessionAsync(accountId, cancellationToken);
-            if (state is null) return CloudLocalSessionValidation.Invalid;
+            if (state is null)
+                return CloudLocalSessionValidation.Invalid;
             return StampEquals(state.SecurityStamp, stamp)
                 ? CloudLocalSessionValidation.Valid
                 : CloudLocalSessionValidation.Invalid;
@@ -51,7 +52,8 @@ public sealed class CloudLocalSessionValidator(
 
     private static bool StampEquals(string left, string right)
     {
-        if (left.Length != right.Length) return false;
+        if (left.Length != right.Length)
+            return false;
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
     }
 }

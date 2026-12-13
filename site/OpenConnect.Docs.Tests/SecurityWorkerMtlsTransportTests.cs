@@ -65,7 +65,8 @@ public sealed class SecurityWorkerMtlsTransportTests
             {
                 var port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 var accepted = AcceptOnceAsync(listener, serverCertificate, clientCertificate);
-                try { Assert.Equal("ok", await client.GetStringAsync($"https://localhost:{port}/")); }
+                try
+                { Assert.Equal("ok", await client.GetStringAsync($"https://localhost:{port}/")); }
                 catch { await accepted; throw; }
                 Assert.True(await accepted);
                 var wrongName = AcceptOnceAsync(listener, serverCertificate, clientCertificate);
@@ -91,7 +92,8 @@ public sealed class SecurityWorkerMtlsTransportTests
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             });
             var buffer = new byte[4096];
-            if (await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10)) == 0) return false;
+            if (await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10)) == 0)
+                return false;
             await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
             return true;
         }

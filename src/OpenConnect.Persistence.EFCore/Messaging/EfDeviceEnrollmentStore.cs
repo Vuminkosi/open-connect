@@ -1,7 +1,7 @@
-using Microsoft.EntityFrameworkCore;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 
@@ -280,7 +280,8 @@ public sealed class EfDeviceEnrollmentStore<TContext>(TContext context)
                 throw new MessagingDomainException(ErrorCodes.TokenReuseDetected, "Refresh token family is revoked or bound to another identity.", 401);
             context.Add(entity);
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            if (transaction is not null) await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (DbUpdateException ex)
         {
@@ -289,7 +290,8 @@ public sealed class EfDeviceEnrollmentStore<TContext>(TContext context)
         }
         finally
         {
-            if (transaction is not null) await transaction.DisposeAsync().ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.DisposeAsync().ConfigureAwait(false);
         }
 
         context.ChangeTracker.Clear();
@@ -370,11 +372,13 @@ public sealed class EfDeviceEnrollmentStore<TContext>(TContext context)
                     .SetProperty(g => g.Version, g => g.Version + 1),
                     cancellationToken)
                 .ConfigureAwait(false);
-            if (transaction is not null) await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (transaction is not null) await transaction.DisposeAsync().ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -447,8 +451,10 @@ public sealed class EfDeviceEnrollmentStore<TContext>(TContext context)
                 .ConfigureAwait(false);
             await RevokeAllDeviceRefreshGrantsAsync(device.TenantId, device.DeviceId, revokedAt, cancellationToken).ConfigureAwait(false);
             await RevokeDevicePushRegistrationsAsync(device.TenantId, device.DeviceId, revokedAt, cancellationToken).ConfigureAwait(false);
-            if (transaction is not null) await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            else await outerTransaction!.ReleaseSavepointAsync(savepoint!, cancellationToken).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            else
+                await outerTransaction!.ReleaseSavepointAsync(savepoint!, cancellationToken).ConfigureAwait(false);
             return revoked;
         }
         catch
@@ -459,7 +465,8 @@ public sealed class EfDeviceEnrollmentStore<TContext>(TContext context)
         }
         finally
         {
-            if (transaction is not null) await transaction.DisposeAsync().ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.DisposeAsync().ConfigureAwait(false);
         }
     }
 

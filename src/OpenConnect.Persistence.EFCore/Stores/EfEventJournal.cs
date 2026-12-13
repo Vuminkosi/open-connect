@@ -25,7 +25,8 @@ internal sealed class EfEventJournal<TContext>(TContext context) : IEventJournal
             var matched = await context.Set<TaskEntity>().Where(row => row.TaskId == task && row.SessionId == session &&
                 row.TenantScope == tenant && row.PrincipalScope == principal && row.State == nameof(AgentRunState.Running))
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, row => row.State), ct).ConfigureAwait(false);
-            if (matched == 0) return false;
+            if (matched == 0)
+                return false;
             await AppendAsync(@event, ct).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);

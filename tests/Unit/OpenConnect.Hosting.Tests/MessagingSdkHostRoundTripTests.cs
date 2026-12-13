@@ -450,7 +450,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         // Update the authoritative store directly, without invoking this process's hub revocation method.
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var buffer = new byte[1024];
@@ -477,7 +478,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var envelope = new MessagingEventEnvelope(1, "after-revocation", MessagingEventTypes.MessageCommitted, tenant, new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
         await host.RealtimeHub.PublishToPrincipalAsync(tenant, principal, envelope);
@@ -503,7 +505,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         host.DeviceStore.FailReads = true;
         var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
         Assert.Equal(WebSocketMessageType.Close, close.MessageType);
@@ -528,7 +531,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         var stalled = new TaskCompletionSource<DeviceRecord?>(TaskCreationOptions.RunContinuationsAsynchronously);
         host.DeviceStore.StalledRead = stalled;
         try
@@ -896,7 +900,8 @@ public sealed class MessagingSdkHostRoundTripTests
             builder.WebHost.ConfigureKestrel(k =>
             {
                 k.Listen(IPAddress.Loopback, 0);
-                if (maxServerBodyBytes is { } serverLimit) k.Limits.MaxRequestBodySize = serverLimit;
+                if (maxServerBodyBytes is { } serverLimit)
+                    k.Limits.MaxRequestBodySize = serverLimit;
             });
             builder.Services.AddAuthentication(FixtureScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestBearerAuthHandler>(FixtureScheme, _ => { });
@@ -913,9 +918,12 @@ public sealed class MessagingSdkHostRoundTripTests
                 o.Issuer = "https://auth.company.example";
                 o.Audience = "openconnect-messaging";
                 o.MaxKeyPackageConsumptionsPerMinute = maxKeyPackageConsumptionsPerMinute;
-                if (maxRequestBodyBytes is { } bodyLimit) o.MaxRequestBodyBytes = bodyLimit;
-                if (maxAttachmentBytes is { } attachmentLimit) o.MaxAttachmentBytes = attachmentLimit;
-                if (deviceValidationInterval is { } interval) o.WebSocketDeviceValidationInterval = interval;
+                if (maxRequestBodyBytes is { } bodyLimit)
+                    o.MaxRequestBodyBytes = bodyLimit;
+                if (maxAttachmentBytes is { } attachmentLimit)
+                    o.MaxAttachmentBytes = attachmentLimit;
+                if (deviceValidationInterval is { } interval)
+                    o.WebSocketDeviceValidationInterval = interval;
             });
 
             builder.Services.AddSingleton<IMessagingWorkerClient>(new ReadyWorkerClient());
@@ -1023,7 +1031,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public async ValueTask DisposeAsync()
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await _app.StopAsync(cts.Token); }
+            try
+            { await _app.StopAsync(cts.Token); }
             finally { await _app.DisposeAsync(); }
         }
     }
@@ -1124,7 +1133,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public void AddAgent(TenantId tenantId, string appId, OperationalAgentDiscoveryItem item)
         {
             var list = _items.GetOrAdd((tenantId, appId), _ => []);
-            lock (list) list.Add(item);
+            lock (list)
+                list.Add(item);
         }
 
         public ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> GetAuthorizedAgentsAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default) =>
@@ -1403,7 +1413,8 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<DeviceKeyPackage> PublishAsync(DeviceKeyPackage keyPackage, CancellationToken cancellationToken = default)
         {
-            lock (_packages) _packages.Add(keyPackage);
+            lock (_packages)
+                _packages.Add(keyPackage);
             return ValueTask.FromResult(keyPackage);
         }
 

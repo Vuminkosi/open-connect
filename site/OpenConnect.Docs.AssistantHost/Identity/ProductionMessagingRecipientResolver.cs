@@ -19,7 +19,8 @@ internal sealed class ProductionMessagingRecipientResolver(IHttpContextAccessor 
             user.Identity.AuthenticationType != ProductionAuthenticationHandler.SchemeName || principalId == default ||
             !Guid.TryParseExact(user.FindFirstValue("cloud_tenant_id"), "D", out var cloudId) || cloudId == Guid.Empty ||
             CloudTenantIdentity.ToHostTenantId(cloudId) != tenantId || user.FindFirstValue("application_id") != applicationId ||
-            !long.TryParse(user.FindFirstValue("exp"), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
+            !long.TryParse(user.FindFirstValue("exp"), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return null;
         try
         {
             var requester = new PrincipalId(Ulid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!));
@@ -29,7 +30,8 @@ internal sealed class ProductionMessagingRecipientResolver(IHttpContextAccessor 
                 device.Value.ToString(), user.FindFirstValue("scope")!, DateTimeOffset.FromUnixTimeSeconds(seconds));
             if (!(await authorizer.AuthorizeAsync(actor, MessagingPermission.Discover, cancellationToken: cancellationToken).ConfigureAwait(false)).Allowed ||
                 !await authority.IsMessagingRecipientAsync(grant, context, principalId, cancellationToken).ConfigureAwait(false) ||
-                !(await authorizer.AuthorizeAsync(actor, MessagingPermission.Discover, cancellationToken: cancellationToken).ConfigureAwait(false)).Allowed) return null;
+                !(await authorizer.AuthorizeAsync(actor, MessagingPermission.Discover, cancellationToken: cancellationToken).ConfigureAwait(false)).Allowed)
+                return null;
             return new MessagingActor(tenantId, applicationId, ParticipantKind.Human, principalId);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

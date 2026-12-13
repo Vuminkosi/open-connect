@@ -284,12 +284,14 @@ public sealed class OpenConnectFencedDbCommandInterceptor : DbCommandInterceptor
         }
 
         var maxTimeout = Math.Min(policy.MaxCommandTimeoutSeconds, _options.DefaultMaxCommandTimeoutSeconds);
-        if (maxTimeout <= 0) maxTimeout = 15;
+        if (maxTimeout <= 0)
+            maxTimeout = 15;
         if (command.CommandTimeout <= 0 || command.CommandTimeout > maxTimeout)
             command.CommandTimeout = maxTimeout;
 
         var maxRows = Math.Min(policy.MaxRows, _options.DefaultMaxRows);
-        if (maxRows <= 0) maxRows = 500;
+        if (maxRows <= 0)
+            maxRows = 500;
 
         // Defer recording "executed" / "failed" evidence until AFTER provider outcome.
         _pending[eventData.CommandId] = new PendingCommandExecution(
@@ -353,7 +355,8 @@ public sealed class OpenConnectFencedDbCommandInterceptor : DbCommandInterceptor
             {
                 sb.Append(' ');
                 i += 2;
-                while (i < len && sql[i] != '\n') i++;
+                while (i < len && sql[i] != '\n')
+                    i++;
                 continue;
             }
             // Block comment /* ... */
@@ -361,7 +364,8 @@ public sealed class OpenConnectFencedDbCommandInterceptor : DbCommandInterceptor
             {
                 sb.Append(' ');
                 i += 2;
-                while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/')) i++;
+                while (i + 1 < len && !(sql[i] == '*' && sql[i + 1] == '/'))
+                    i++;
                 i = Math.Min(len, i + 2);
                 continue;
             }
@@ -412,8 +416,10 @@ public sealed class OpenConnectFencedDbCommandInterceptor : DbCommandInterceptor
             {
                 sb.Append(' ');
                 i++;
-                while (i < len && sql[i] != ']') i++;
-                if (i < len) i++;
+                while (i < len && sql[i] != ']')
+                    i++;
+                if (i < len)
+                    i++;
                 continue;
             }
 
