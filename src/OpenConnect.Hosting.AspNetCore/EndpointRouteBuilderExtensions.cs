@@ -311,7 +311,8 @@ public static class EndpointRouteBuilderExtensions
             if (durableSessions is not null)
             {
                 OpenConnect.Abstractions.Persistence.SessionRecord? durable;
-                try { durable = await durableSessions.GetAsync(new SessionId(sessionId), new TenantId(tenant), new PrincipalId(principal), cancellationToken).ConfigureAwait(false); }
+                try
+                { durable = await durableSessions.GetAsync(new SessionId(sessionId), new TenantId(tenant), new PrincipalId(principal), cancellationToken).ConfigureAwait(false); }
                 catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
                 { throw new OperationCanceledException("Session lookup was canceled.", exception, cancellationToken); }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
@@ -334,8 +335,11 @@ public static class EndpointRouteBuilderExtensions
         // captured in its existing execution record or grants access to its pending work.
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{(int)origin}\n{request.ClientTaskId}\n{request.Message}\n{request.SessionId}")));
-        var boundRequest = request with { BoundConnectionId = presenceClaim?.ConnectionId,
-            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal)) };
+        var boundRequest = request with
+        {
+            BoundConnectionId = presenceClaim?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal))
+        };
         var result = await dispatcher.AcceptAsync(boundRequest, key, fingerprint, new TenantId(tenant), new PrincipalId(principal), cancellationToken, origin);
         return result.Status switch
         {
@@ -445,7 +449,8 @@ public static class EndpointRouteBuilderExtensions
                         var result = await mapping.TryAddAsync(publicId, session.Id, session.TenantId, session.PrincipalId, ct).ConfigureAwait(false);
                         if (result != SessionUuidMappingSaveOutcome.Conflict)
                             await durableSessions.UpsertAsync(new OpenConnect.Abstractions.Persistence.SessionRecord(
-                                session.Id, session.TenantId, session.PrincipalId, 1) { CreatedAt = session.CreatedAt }, ct).ConfigureAwait(false);
+                                session.Id, session.TenantId, session.PrincipalId, 1)
+                            { CreatedAt = session.CreatedAt }, ct).ConfigureAwait(false);
                         return result;
                     }, cancellationToken).ConfigureAwait(false);
                 }
@@ -498,7 +503,8 @@ public static class EndpointRouteBuilderExtensions
         var tenantId = new TenantId(tenant);
         var principalId = new PrincipalId(principal);
         OpenConnect.Abstractions.Persistence.SessionRecord? session;
-        try { session = await durable.GetAsync(sessionId, tenantId, principalId, cancellationToken).ConfigureAwait(false); }
+        try
+        { session = await durable.GetAsync(sessionId, tenantId, principalId, cancellationToken).ConfigureAwait(false); }
         catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
         {
             throw new OperationCanceledException("The status request was canceled.", exception, cancellationToken);
@@ -774,7 +780,8 @@ public static class EndpointRouteBuilderExtensions
     private static bool IsStorageUnavailable(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
-            if (current is DbException or TimeoutException or IOException) return true;
+            if (current is DbException or TimeoutException or IOException)
+                return true;
         return false;
     }
 
@@ -929,7 +936,8 @@ public sealed class InMemorySessionStore : IClientInteractionBroker
     public SessionRecord? Get(Ulid id) => _sessions.GetValueOrDefault(id);
     internal bool TryRestore(OpenConnect.Abstractions.Persistence.SessionRecord record)
     {
-        if (record.CreatedAt is not { } createdAt || createdAt == default) return false;
+        if (record.CreatedAt is not { } createdAt || createdAt == default)
+            return false;
         var restored = new SessionRecord(record.Id, record.TenantId, record.PrincipalId, createdAt);
         var current = _sessions.GetOrAdd(record.Id.Value, restored);
         return current.TenantId == record.TenantId && current.PrincipalId == record.PrincipalId;

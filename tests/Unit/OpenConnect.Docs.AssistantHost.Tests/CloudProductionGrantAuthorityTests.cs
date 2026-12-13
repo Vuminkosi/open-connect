@@ -3,17 +3,17 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Core.Messaging;
-using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
+using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
@@ -197,7 +197,8 @@ public sealed class CloudProductionGrantAuthorityTests
                 using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
                 Assert.Equal(target.Value.ToString(), body.RootElement.GetProperty("targetPrincipalId").GetString());
                 Assert.Equal(grant.TokenId, body.RootElement.GetProperty("grant").GetProperty("tokenId").GetString());
-                if (revokeAfterRecipient) state.Active = false;
+                if (revokeAfterRecipient)
+                    state.Active = false;
             }
             return Json(HttpStatusCode.OK, "{\"authorized\":true}");
         });
@@ -411,14 +412,21 @@ public sealed class CloudProductionGrantAuthorityTests
         using var authority = Client(_ => Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { secret, expiresAt = grant.ExpiresAtUtc })));
         using var gateway = Client(request =>
         {
-            if (request.Method == HttpMethod.Get) return Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[\"inference.chat\"]}");
+            if (request.Method == HttpMethod.Get)
+                return Json(HttpStatusCode.OK, "{\"status\":\"ready\",\"capabilities\":[\"inference.chat\"]}");
             Assert.Equal("/cloud/v1/inference/chat", request.RequestUri!.AbsolutePath);
             Assert.Equal(secret, request.Headers.Authorization!.Parameter);
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             var root = body.RootElement;
-            var response = Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1",
-                requestId = root.GetProperty("requestId").GetString(), modelId = root.GetProperty("modelId").GetString(), traceId = "trace",
-                output = "answer", usage = new { inputTokens = 1, outputTokens = 1 } }));
+            var response = Json(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId = root.GetProperty("requestId").GetString(),
+                modelId = root.GetProperty("modelId").GetString(),
+                traceId = "trace",
+                output = "answer",
+                usage = new { inputTokens = 1, outputTokens = 1 }
+            }));
             response.Headers.Add("x-openconnect-finish-reason", "stop");
             return response;
         });

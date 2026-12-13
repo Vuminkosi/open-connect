@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Security;
-using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Configuration;
 
 namespace OpenConnect.Docs.Cloud;
@@ -25,7 +25,8 @@ internal sealed class SecurityWorkerMtlsTransport : IDisposable
 
         using var pemCertificate = X509Certificate2.CreateFromPemFile(certificatePath, keyPath);
         var exported = pemCertificate.Export(X509ContentType.Pkcs12);
-        try { _clientCertificate = X509CertificateLoader.LoadPkcs12(exported, null); }
+        try
+        { _clientCertificate = X509CertificateLoader.LoadPkcs12(exported, null); }
         finally { CryptographicOperations.ZeroMemory(exported); }
         try
         {

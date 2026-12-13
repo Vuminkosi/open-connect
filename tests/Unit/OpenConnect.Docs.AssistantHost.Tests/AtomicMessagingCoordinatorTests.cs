@@ -1,5 +1,5 @@
-using Microsoft.Data.Sqlite;
 using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -24,7 +24,8 @@ public sealed class AtomicMessagingCoordinatorTests
         var created = false;
         try
         {
-            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin)) await create.ExecuteNonQueryAsync();
+            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin))
+                await create.ExecuteNonQueryAsync();
             created = true;
             var databaseOptions = new NpgsqlConnectionStringBuilder(adminOptions.ConnectionString) { Database = databaseName };
             var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(databaseOptions.ConnectionString).Options;
@@ -56,9 +57,13 @@ public sealed class AtomicMessagingCoordinatorTests
                 {
                     await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
                     await using var remover = new OpenConnectDbContext(options);
-                    var updated = conversation with { MembershipVersion = 2, CryptoEpoch = 2,
+                    var updated = conversation with
+                    {
+                        MembershipVersion = 2,
+                        CryptoEpoch = 2,
                         Participants = conversation.Participants.Select(item => item.PrincipalId == first
-                            ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+                            ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray()
+                    };
                     await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
                 }
                 finally { gate.Resume.TrySetResult(); }
@@ -132,9 +137,13 @@ public sealed class AtomicMessagingCoordinatorTests
         Assert.Equal(2, await db.MessagingMessages.AsNoTracking().CountAsync());
         var current = await store.GetConversationAsync(tenant, conversationId);
         Assert.NotNull(current);
-        await store.UpdateConversationAsync(current! with { MembershipVersion = 3, CryptoEpoch = 3,
+        await store.UpdateConversationAsync(current! with
+        {
+            MembershipVersion = 3,
+            CryptoEpoch = 3,
             Participants = current!.Participants.Select(item => item.PrincipalId == first
-                ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 3 } : item).ToArray() }, 2);
+                ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 3 } : item).ToArray()
+        }, 2);
         await Assert.ThrowsAsync<MessagingDomainException>(async () => await coordinator.CommitMessageAsync(firstActor, conversationId, envelope, "shared-operation"));
     }
 

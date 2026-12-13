@@ -23,8 +23,13 @@ internal sealed class ConditionalAttachmentWriter(IAmazonS3 client, string bucke
             using var stream = new MemoryStream(copy, writable: false);
             var response = await client.PutObjectAsync(new PutObjectRequest
             {
-                BucketName = bucket, Key = key, InputStream = stream, ContentType = "application/octet-stream",
-                IfNoneMatch = "*", AutoCloseStream = false, UseChunkEncoding = false
+                BucketName = bucket,
+                Key = key,
+                InputStream = stream,
+                ContentType = "application/octet-stream",
+                IfNoneMatch = "*",
+                AutoCloseStream = false,
+                UseChunkEncoding = false
             }, cancellationToken).ConfigureAwait(false);
             if (response.HttpStatusCode != HttpStatusCode.OK || string.IsNullOrWhiteSpace(response.VersionId) || response.VersionId == "null")
                 throw new InvalidOperationException("Attachment storage is unavailable.");

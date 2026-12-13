@@ -13,7 +13,8 @@ public static class CloudLocalIdentityRegistration
     {
         var options = CloudLocalIdentityConfiguration.Load(configuration);
         services.AddSingleton(options);
-        if (!options.Enabled) return options;
+        if (!options.Enabled)
+            return options;
 
         // Bind the single validated (trimmed) issuer back into configuration. Load resolves and
         // trims the issuer, but CloudIdentity.IsEnabled and IsLocalIssuer read the raw section

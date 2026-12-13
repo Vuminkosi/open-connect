@@ -208,16 +208,16 @@ public sealed class CloudLocalBootstrapCoordinatorTests
 
     private static CloudLocalIdentityOptions Options(string password = OldPassword,
         string email = "Admin@Example.com", string organization = "Example Org") => new()
-    {
-        Enabled = true,
-        Issuer = Issuer,
-        BootstrapEnabled = true,
-        BootstrapEmail = email,
-        BootstrapPassword = password,
-        BootstrapOrganizationName = organization,
-        SyncCredentials = true,
-        SessionMinutes = 60,
-    };
+        {
+            Enabled = true,
+            Issuer = Issuer,
+            BootstrapEnabled = true,
+            BootstrapEmail = email,
+            BootstrapPassword = password,
+            BootstrapOrganizationName = organization,
+            SyncCredentials = true,
+            SessionMinutes = 60,
+        };
 
     private static CloudLocalAccountAuthSnapshot Existing(string passwordHash, string email = "Admin@Example.com",
         int failed = 0, DateTimeOffset? lockoutUntil = null) =>

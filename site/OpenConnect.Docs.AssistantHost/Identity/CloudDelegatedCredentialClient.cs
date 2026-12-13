@@ -26,9 +26,20 @@ internal sealed class CloudDelegatedCredentialClient(HttpClient client, TimeProv
             binding.DeviceId is not null || binding.ExpiresAtUtc <= clock.GetUtcNow())
             throw new UnauthorizedAccessException("Task authorization is unavailable.");
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/delegated-credentials"));
-        request.Content = JsonContent.Create(new { grant = new { tenantId = binding.CloudTenantId, applicationId,
-            principalId = task.PrincipalId.Value.ToString(), tokenId = binding.TokenId, scope = binding.Scope,
-            deviceId = binding.DeviceId, expiresAtUnix = binding.ExpiresAtUtc.ToUnixTimeSeconds() }, taskId = task.TaskId.Value.ToString() });
+        request.Content = JsonContent.Create(new
+        {
+            grant = new
+            {
+                tenantId = binding.CloudTenantId,
+                applicationId,
+                principalId = task.PrincipalId.Value.ToString(),
+                tokenId = binding.TokenId,
+                scope = binding.Scope,
+                deviceId = binding.DeviceId,
+                expiresAtUnix = binding.ExpiresAtUtc.ToUnixTimeSeconds()
+            },
+            taskId = task.TaskId.Value.ToString()
+        });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
@@ -43,12 +54,15 @@ internal sealed class CloudDelegatedCredentialClient(HttpClient client, TimeProv
             while (length < bytes.Length)
             {
                 var count = await stream.ReadAsync(bytes.AsMemory(length), timeout.Token).ConfigureAwait(false);
-                if (count == 0) break;
+                if (count == 0)
+                    break;
                 length += count;
             }
-            if (length > 1024) throw new InvalidOperationException("Task credential is unavailable.");
+            if (length > 1024)
+                throw new InvalidOperationException("Task credential is unavailable.");
             using var document = JsonDocument.Parse(bytes.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
-            if (document.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("Task credential is unavailable.");
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Task credential is unavailable.");
             var fields = document.RootElement.EnumerateObject().ToArray();
             if (fields.Length != 2 || fields.Count(field => field.NameEquals("secret")) != 1 ||
                 fields.Count(field => field.NameEquals("expiresAt")) != 1 ||
@@ -57,7 +71,8 @@ internal sealed class CloudDelegatedCredentialClient(HttpClient client, TimeProv
                 !expiryValue.TryGetDateTimeOffset(out var expiry) || expiry != binding.ExpiresAtUtc || expiry <= clock.GetUtcNow())
                 throw new InvalidOperationException("Task credential is unavailable.");
             var secret = secretValue.GetString();
-            if (!ValidSecret(secret)) throw new InvalidOperationException("Task credential is unavailable.");
+            if (!ValidSecret(secret))
+                throw new InvalidOperationException("Task credential is unavailable.");
             return secret!;
         }
         catch (JsonException) { throw new InvalidOperationException("Task credential is unavailable."); }
@@ -66,7 +81,8 @@ internal sealed class CloudDelegatedCredentialClient(HttpClient client, TimeProv
 
     private static bool ValidSecret(string? value)
     {
-        if (value is null || value.Length != 83) return false;
+        if (value is null || value.Length != 83)
+            return false;
         var parts = value.Split('_', 4);
         return parts.Length == 4 && parts[0] == "oc" && parts[1] is "dev" or "stg" or "prd" &&
             Guid.TryParseExact(parts[2], "N", out var id) && id != Guid.Empty && parts[3].Length == 43 &&

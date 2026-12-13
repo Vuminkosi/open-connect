@@ -48,7 +48,8 @@ public sealed class TaskReasoningSelectionTests
         private int _calls;
         public Task AuthorizeAsync(HostTaskExecution task, CancellationToken cancellationToken)
         {
-            if (++_calls == denyCall) throw new UnauthorizedAccessException();
+            if (++_calls == denyCall)
+                throw new UnauthorizedAccessException();
             return System.Threading.Tasks.Task.CompletedTask;
         }
     }

@@ -1,6 +1,6 @@
-using Minio;
 using Amazon.Runtime;
 using Amazon.S3;
+using Minio;
 using OpenConnect.Docs.Cloud;
 using OpenConnect.Storage.Minio;
 
@@ -39,8 +39,11 @@ internal sealed class ProductionAttachmentTransport : IDisposable
             {
                 _s3 = new AmazonS3Client(new BasicAWSCredentials(access, secret), new AmazonS3Config
                 {
-                    ServiceURL = endpoint.AbsoluteUri, ForcePathStyle = true, AuthenticationRegion = "us-east-1",
-                    MaxErrorRetry = 0, HttpClientFactory = new PrivateHttpClientFactory(transport.Handler),
+                    ServiceURL = endpoint.AbsoluteUri,
+                    ForcePathStyle = true,
+                    AuthenticationRegion = "us-east-1",
+                    MaxErrorRetry = 0,
+                    HttpClientFactory = new PrivateHttpClientFactory(transport.Handler),
                     RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED
                 });
                 Writer = new ConditionalAttachmentWriter(_s3, bucket, Store);

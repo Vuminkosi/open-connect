@@ -148,7 +148,8 @@ public sealed class CloudLocalIdentityConfigurationTests
             ["OpenConnect:Cloud:Identity:Local:BootstrapOrganizationName"] = "Example Org",
             ["OpenConnect:Cloud:Identity:Local:BootstrapPassword"] = StrongPassword,
         };
-        foreach (var pair in overrides) values[pair.Key] = pair.Value;
+        foreach (var pair in overrides)
+            values[pair.Key] = pair.Value;
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 

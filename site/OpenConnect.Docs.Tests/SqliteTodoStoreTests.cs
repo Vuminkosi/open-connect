@@ -32,6 +32,10 @@ public sealed class SqliteTodoStoreTests
                     await db.GetService<IMigrator>().MigrateAsync("20261118170000_PrivacyTokenScopeUniqueness");
                     await db.Database.ExecuteSqlRawAsync("CREATE TABLE preserved_marker (value TEXT NOT NULL)");
                     await db.Database.ExecuteSqlRawAsync("INSERT INTO preserved_marker (value) VALUES ('keep')");
+                    await db.GetService<IMigrator>().MigrateAsync("20261120035234_TodoCompletionTime");
+                    Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM preserved_marker WHERE value = 'keep'").SingleAsync());
+                    await db.GetService<IMigrator>().MigrateAsync("20261118170000_PrivacyTokenScopeUniqueness");
+                    Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM preserved_marker WHERE value = 'keep'").SingleAsync());
                     await db.Database.MigrateAsync();
                     Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM preserved_marker WHERE value = 'keep'").SingleAsync());
                 }
@@ -74,7 +78,7 @@ public sealed class SqliteTodoStoreTests
                 Assert.Empty(await services.GetRequiredService<SqliteTodoStore>().GetAllAsync());
                 await using var scope = services.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<BlazorDbContext>();
-                await db.GetService<IMigrator>().MigrateAsync("20261118170000_PrivacyTokenScopeUniqueness");
+                await Assert.ThrowsAsync<NotSupportedException>(() => db.GetService<IMigrator>().MigrateAsync("20261118170000_PrivacyTokenScopeUniqueness"));
                 Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM preserved_marker WHERE value = 'keep'").SingleAsync());
             }
         }

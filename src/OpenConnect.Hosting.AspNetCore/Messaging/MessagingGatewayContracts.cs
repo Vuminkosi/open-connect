@@ -1,7 +1,7 @@
-using OpenConnect.Abstractions;
-using OpenConnect.Abstractions.Messaging;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
+using OpenConnect.Abstractions;
+using OpenConnect.Abstractions.Messaging;
 
 namespace OpenConnect.Hosting.AspNetCore.Messaging;
 

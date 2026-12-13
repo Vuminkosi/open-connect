@@ -105,7 +105,8 @@ public sealed class ProductionAuthenticationAuthorityTests
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton(exchange);
         services.AddSingleton(revocations);
-        if (authority is not null) services.AddSingleton(authority);
+        if (authority is not null)
+            services.AddSingleton(authority);
         services.AddAuthentication(ProductionAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, ProductionAuthenticationHandler>(ProductionAuthenticationHandler.SchemeName, _ => { });
         using var provider = services.BuildServiceProvider();
@@ -130,7 +131,8 @@ public sealed class ProductionAuthenticationAuthorityTests
         public Action? OnAuthorize { get; set; }
         public ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
         {
-            if (Throw) throw new InvalidOperationException("unavailable");
+            if (Throw)
+                throw new InvalidOperationException("unavailable");
             OnAuthorize?.Invoke();
             return ValueTask.FromResult(context.Request.Path == "/allowed" && grant.Scope == "docs.assistant");
         }

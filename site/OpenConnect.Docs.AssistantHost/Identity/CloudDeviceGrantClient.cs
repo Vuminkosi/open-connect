@@ -25,8 +25,13 @@ internal sealed class CloudDeviceGrantClient(HttpClient client, ProductionIdenti
             throw new InvalidOperationException("Device grant is unavailable.");
         var cloudTenant = CloudTenantIdentity.ToCloudTenantId(tenant);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/device-grants"));
-        request.Content = JsonContent.Create(new { tenantId = cloudTenant, applicationId,
-            principalId = principal.Value.ToString(), deviceId = device.Value.ToString() });
+        request.Content = JsonContent.Create(new
+        {
+            tenantId = cloudTenant,
+            applicationId,
+            principalId = principal.Value.ToString(),
+            deviceId = device.Value.ToString()
+        });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
@@ -41,17 +46,21 @@ internal sealed class CloudDeviceGrantClient(HttpClient client, ProductionIdenti
             while (length < buffer.Length)
             {
                 var count = await stream.ReadAsync(buffer.AsMemory(length), timeout.Token).ConfigureAwait(false);
-                if (count == 0) break;
+                if (count == 0)
+                    break;
                 length += count;
             }
-            if (length > 8192) throw new InvalidOperationException("Device grant is unavailable.");
+            if (length > 8192)
+                throw new InvalidOperationException("Device grant is unavailable.");
             using var json = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
-            if (json.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("Device grant is unavailable.");
+            if (json.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Device grant is unavailable.");
             var fields = json.RootElement.EnumerateObject().ToArray();
             if (fields.Length != 2 || fields.Count(x => x.NameEquals("token")) != 1 || fields.Count(x => x.NameEquals("expiresAt")) != 1 ||
                 !json.RootElement.TryGetProperty("token", out var tokenValue) || tokenValue.ValueKind != JsonValueKind.String ||
                 !json.RootElement.TryGetProperty("expiresAt", out var expiryValue) || expiryValue.ValueKind != JsonValueKind.String ||
-                !expiryValue.TryGetDateTimeOffset(out var expiry)) throw new InvalidOperationException("Device grant is unavailable.");
+                !expiryValue.TryGetDateTimeOffset(out var expiry))
+                throw new InvalidOperationException("Device grant is unavailable.");
             var token = tokenValue.GetString();
             if (token is null || !exchange.TryValidate(token, out var grant) || grant is null ||
                 grant.CloudTenantId != cloudTenant || grant.HostTenantId != tenant || grant.ApplicationId != application ||

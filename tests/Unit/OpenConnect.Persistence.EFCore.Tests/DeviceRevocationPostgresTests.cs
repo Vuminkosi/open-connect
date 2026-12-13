@@ -107,7 +107,8 @@ public sealed class DeviceRevocationPostgresTests
         async Task<bool> CreateAsync(RefreshGrantRecord grant)
         {
             await using var db = new OpenConnectDbContext(gated);
-            try { await new EfDeviceEnrollmentStore<OpenConnectDbContext>(db).CreateRefreshGrantAsync(grant); return true; }
+            try
+            { await new EfDeviceEnrollmentStore<OpenConnectDbContext>(db).CreateRefreshGrantAsync(grant); return true; }
             catch (MessagingDomainException exception) when (exception.ErrorCode == ErrorCodes.TokenReuseDetected) { return false; }
         }
         var results = await Task.WhenAll(CreateAsync(firstGrant), CreateAsync(secondGrant));
@@ -184,7 +185,8 @@ public sealed class DeviceRevocationPostgresTests
             await new EfDeviceEnrollmentStore<OpenConnectDbContext>(db).RevokeRefreshFamilyAsync(device.TenantId, first.FamilyId, now);
         }
         var pendingRevoke = RevokeAsync();
-        try { await arrival.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        try
+        { await arrival.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
         finally { gate.Resume.TrySetResult(); }
         await pending;
         await pendingRevoke;
@@ -225,7 +227,8 @@ public sealed class DeviceRevocationPostgresTests
             await store.RevokeAllDeviceRefreshGrantsAsync(device.TenantId, device.DeviceId, now.AddSeconds(1));
         }
         var pendingRevoke = RevokeAsync();
-        try { await arrival.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        try
+        { await arrival.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
         finally { lockGate.Resume.TrySetResult(); }
         await pendingGrant;
         await pendingRevoke;
@@ -390,7 +393,8 @@ public sealed class DeviceRevocationPostgresTests
         {
             if (command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal))
             {
-                if (Interlocked.Increment(ref _count) == 2) _both.TrySetResult();
+                if (Interlocked.Increment(ref _count) == 2)
+                    _both.TrySetResult();
                 await _both.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
             }
             return result;

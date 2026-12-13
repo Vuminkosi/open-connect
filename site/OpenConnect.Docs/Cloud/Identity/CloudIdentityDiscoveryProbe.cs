@@ -28,8 +28,10 @@ public sealed class CloudIdentityDiscoveryProbe(HttpClient client)
             while (true)
             {
                 var read = await stream.ReadAsync(chunk.AsMemory(), deadline.Token).ConfigureAwait(false);
-                if (read == 0) break;
-                if (buffer.Length + read > MaxMetadataBytes) return false;
+                if (read == 0)
+                    break;
+                if (buffer.Length + read > MaxMetadataBytes)
+                    return false;
                 await buffer.WriteAsync(chunk.AsMemory(0, read), deadline.Token).ConfigureAwait(false);
             }
             using var json = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
@@ -51,7 +53,8 @@ public sealed class CloudIdentityDiscoveryProbe(HttpClient client)
     {
         value = string.Empty;
         var matches = root.EnumerateObject().Where(property => property.NameEquals(name)).ToArray();
-        if (matches.Length != 1 || matches[0].Value.ValueKind != JsonValueKind.String) return false;
+        if (matches.Length != 1 || matches[0].Value.ValueKind != JsonValueKind.String)
+            return false;
         value = matches[0].Value.GetString() ?? string.Empty;
         return value.Length is > 0 and <= 2048;
     }

@@ -20,8 +20,10 @@ public sealed class CloudInferenceReconciliation(CloudOperatorAccess access, ICl
     public async Task<CloudInferenceReconciliationPage> ListUnknownAsync(ClaimsPrincipal principal,
         CloudInferenceReconciliationCursor? after, int limit, CancellationToken cancellationToken)
     {
-        if (!access.IsAllowed(principal)) return new("forbidden");
-        if (limit is < 1 or > 100 || after is { ReservationId: var id } && id == Guid.Empty) return new("invalid_request");
+        if (!access.IsAllowed(principal))
+            return new("forbidden");
+        if (limit is < 1 or > 100 || after is { ReservationId: var id } && id == Guid.Empty)
+            return new("invalid_request");
         var cursor = after is null ? null : after with { ExpiresAt = after.ExpiresAt.ToUniversalTime() };
         var rows = await reader.ReadUnknownAsync(cursor, limit + 1, clock.GetUtcNow().AddMinutes(-5), cancellationToken);
         var page = rows.Take(limit).ToArray();

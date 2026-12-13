@@ -136,7 +136,8 @@ public sealed class AuthenticatedTaskExecutionTests
             var taskId = Ulid.Parse(accepted.Location.Split('/').Last());
             var active = app.Services.GetRequiredService<ExecutionRuntimeState>().Active;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            while (active.ContainsKey(taskId)) await Task.Delay(10, timeout.Token);
+            while (active.ContainsKey(taskId))
+                await Task.Delay(10, timeout.Token);
             await app.StopAsync();
             Assert.DoesNotContain(app.Services.GetRequiredService<InMemorySessionStore>().GetEvents(session.Id.Value, 0),
                 item => item.Type is "task.completed" or "task.failed" or "task.cancelled");
@@ -331,7 +332,8 @@ public sealed class AuthenticatedTaskExecutionTests
         public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
         public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default)
         {
-            if (!failLookup) return Task.FromResult<TaskRecord?>(null);
+            if (!failLookup)
+                return Task.FromResult<TaskRecord?>(null);
             cancellation.Cancel();
             throw new IOException("wrapped cancellation");
         }
@@ -545,7 +547,8 @@ public sealed class AuthenticatedTaskExecutionTests
         {
             if (newState is AgentRunState.Completed or AgentRunState.Failed)
             {
-                if (expectedState == AgentRunState.Accepted) return Task.FromResult<TaskRecord?>(null);
+                if (expectedState == AgentRunState.Accepted)
+                    return Task.FromResult<TaskRecord?>(null);
                 attempted.TrySetResult();
                 return Task.FromResult<TaskRecord?>(returnDifferentState
                     ? new(taskId, tenantId, principalId, AgentRunState.Running) : null);

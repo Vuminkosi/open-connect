@@ -11,7 +11,8 @@ public static class WorkerSecretConfiguration
         var values = new Dictionary<string, string?>();
         void Read(string? path, string key, bool isSigning = false)
         {
-            if (path is null) return;
+            if (path is null)
+                return;
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
                 throw new InvalidOperationException("worker_secret_path_invalid");
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -20,7 +21,8 @@ public static class WorkerSecretConfiguration
             while (count < bytes.Length)
             {
                 var read = stream.Read(bytes, count, bytes.Length - count);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 count += read;
             }
             if (count is < 12 or > 1024 || bytes.AsSpan(0, count).IndexOfAnyExceptInRange((byte)33, (byte)126) >= 0)
@@ -31,11 +33,13 @@ public static class WorkerSecretConfiguration
                               value.Any(c => !char.IsAsciiHexDigitLower(c))))
                 throw new InvalidOperationException("worker_secret_invalid");
             values[key] = value;
-            if (key == "OPENCONNECT_SCAN_TOKEN") values["OpenConnect:SecurityWorker:BearerToken"] = value;
+            if (key == "OPENCONNECT_SCAN_TOKEN")
+                values["OpenConnect:SecurityWorker:BearerToken"] = value;
         }
         Read(worker, "OPENCONNECT_WORKER_TOKEN");
         Read(scanner, "OPENCONNECT_SCAN_TOKEN");
         Read(signing, "OPENCONNECT_WORKER_SIGNING_KEY", isSigning: true);
-        if (values.Count > 0) configuration.AddInMemoryCollection(values);
+        if (values.Count > 0)
+            configuration.AddInMemoryCollection(values);
     }
 }

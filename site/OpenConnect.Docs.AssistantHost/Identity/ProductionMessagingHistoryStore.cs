@@ -14,7 +14,8 @@ internal sealed class ProductionMessagingHistoryStore(OpenConnectDbContext db, I
         int limit, CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || principalId != principal) return [];
+        if (tenantId != tenant || principalId != principal)
+            return [];
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();
@@ -48,7 +49,8 @@ internal sealed class ProductionMessagingHistoryStore(OpenConnectDbContext db, I
         long afterSequence, int limit, CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || conversationId.Value == default || afterSequence < 0) return [];
+        if (tenantId != tenant || conversationId.Value == default || afterSequence < 0)
+            return [];
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();

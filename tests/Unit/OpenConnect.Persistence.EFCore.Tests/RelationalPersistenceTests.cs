@@ -220,7 +220,8 @@ public sealed class RelationalPersistenceTests
         await scope.ServiceProvider.GetRequiredService<ITaskStore>().AcceptAsync(new(siblingTask, Tenant, Principal, "sibling-task") { SessionId = siblingSession });
         await Assert.ThrowsAsync<InvalidOperationException>(() => journal.AppendAsync(taskEvent with { TaskId = siblingTask.Value.ToString() }));
         var events = new List<EventRecord>();
-        await foreach (var item in journal.ReplayAsync(session)) events.Add(item);
+        await foreach (var item in journal.ReplayAsync(session))
+            events.Add(item);
         var replayed = Assert.Single(events);
         Assert.Equal(taskEvent.TaskId, replayed.TaskId);
         Assert.NotNull(replayed.StoredEventId);

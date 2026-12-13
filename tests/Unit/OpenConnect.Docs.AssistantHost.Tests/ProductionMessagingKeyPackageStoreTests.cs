@@ -2,13 +2,13 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.Messaging;
 using OpenConnect.Privacy;
-using Npgsql;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;
@@ -25,7 +25,8 @@ public sealed class ProductionMessagingKeyPackageStoreTests
         var created = false;
         try
         {
-            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin)) await create.ExecuteNonQueryAsync();
+            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin))
+                await create.ExecuteNonQueryAsync();
             created = true;
             var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(new NpgsqlConnectionStringBuilder(adminOptions.ConnectionString)
             { Database = databaseName }.ConnectionString).Options;
@@ -35,10 +36,13 @@ public sealed class ProductionMessagingKeyPackageStoreTests
             var owner = new PrincipalId(Ulid.NewUlid());
             var device = new DeviceId(Ulid.NewUlid());
             var now = DateTimeOffset.UtcNow;
-            var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+            var context = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
                 new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, owner.Value.ToString()),
-                new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+                new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+            };
             await using (var setup = new OpenConnectDbContext(options))
             {
                 await setup.Database.EnsureCreatedAsync();

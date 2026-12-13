@@ -20,7 +20,8 @@ public static class CloudLocalSignInEndpoints
     public static void MapCloudLocalSignInEndpoints(this WebApplication app, CloudLocalIdentityOptions options,
         bool oidcEnabled, bool googleEnabled)
     {
-        if (!options.Enabled) return;
+        if (!options.Enabled)
+            return;
         app.MapPost("/cloud/sign-in/local", async (HttpContext context, IAntiforgery antiforgery,
                 CloudLocalAuthenticator authenticator, ICloudLocalPasswordHasher hasher,
                 CloudLocalSignInConcurrencyGate gate, TimeProvider timeProvider) =>
@@ -33,7 +34,8 @@ public static class CloudLocalSignInEndpoints
         TimeProvider timeProvider, CloudLocalIdentityOptions options, bool oidcEnabled, bool googleEnabled)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (!context.Request.HasFormContentType) return Results.BadRequest();
+        if (!context.Request.HasFormContentType)
+            return Results.BadRequest();
 
         IFormCollection form;
         try
@@ -54,7 +56,8 @@ public static class CloudLocalSignInEndpoints
 
         var returnUrl = CloudLocalReturnUrl.Resolve(form["returnUrl"].ToString());
 
-        if (!gate.TryEnter()) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        if (!gate.TryEnter())
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         try
         {
             var email = form["email"].ToString();

@@ -40,7 +40,8 @@ public static class CloudIdentity
 
     public static bool IsEnabled(ClaimsPrincipal? principal, IConfigurationSection identity)
     {
-        if (principal?.Identity?.IsAuthenticated != true) return false;
+        if (principal?.Identity?.IsAuthenticated != true)
+            return false;
         var issuer = GetIssuer(principal);
         if (issuer is null)
         {
@@ -63,7 +64,8 @@ public static class CloudIdentity
 
     public static bool IsLocalIssuer(string? issuer, IConfigurationSection identity)
     {
-        if (string.IsNullOrEmpty(issuer)) return false;
+        if (string.IsNullOrEmpty(issuer))
+            return false;
         var local = identity.GetSection("Local");
         return local.GetValue<bool>("Enabled") && !string.IsNullOrEmpty(local["Issuer"]) &&
             string.Equals(issuer, local["Issuer"], StringComparison.Ordinal);
