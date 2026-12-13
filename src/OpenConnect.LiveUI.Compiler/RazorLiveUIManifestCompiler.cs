@@ -277,9 +277,14 @@ public sealed class RazorLiveUIManifestCompiler
                 yield break;
             case "ul":
             case "ol":
+                if (!string.IsNullOrWhiteSpace(label))
+                    yield return new(LiveUITargetKind.List, label, "list",
+                        Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll, LiveUICapability.WaitForState));
+                yield break;
             case "mudlist":
-                yield return new(LiveUITargetKind.List, string.IsNullOrWhiteSpace(label) ? "Task list" : label, "list",
-                    Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll, LiveUICapability.WaitForState), ".mud-list");
+                if (!string.IsNullOrWhiteSpace(label))
+                    yield return new(LiveUITargetKind.List, label, "list",
+                        Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll, LiveUICapability.WaitForState), ".mud-list");
                 yield break;
             case "table":
             case "mudtable":

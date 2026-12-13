@@ -2,6 +2,9 @@
 !cloud/
 !cloud/gateway/
 !cloud/gateway/*.mjs
+!scripts/
+!scripts/beta/
+!scripts/beta/meta_defaults.py
 cloud/gateway/*.test.mjs
 !workers/
 !workers/common/
