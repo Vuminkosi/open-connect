@@ -26,9 +26,11 @@ public static partial class CloudLocalIdentityIssuer
     public static string? Resolve(string? configuredIssuer, string? publicHost)
     {
         var configured = configuredIssuer?.Trim();
-        if (!string.IsNullOrEmpty(configured)) return configured;
+        if (!string.IsNullOrEmpty(configured))
+            return configured;
         var host = publicHost?.Trim();
-        if (string.IsNullOrEmpty(host)) return null;
+        if (string.IsNullOrEmpty(host))
+            return null;
         return Prefix + host.ToLowerInvariant();
     }
 

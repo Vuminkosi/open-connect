@@ -41,7 +41,8 @@ internal static class CloudBetaCatalogBootstrap
     internal static void ValidateApplicationConnection(IConfiguration configuration)
     {
         var connection = configuration.GetConnectionString("Default");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        if (string.IsNullOrWhiteSpace(connection))
+            return;
         var expectedDatabase = configuration["POSTGRES_APP_DB"] ?? "openconnect_app";
         if (!string.Equals(new Npgsql.NpgsqlConnectionStringBuilder(connection).Database, expectedDatabase, StringComparison.Ordinal))
             throw new InvalidOperationException("Beta application database does not match the configured application database.");
@@ -107,7 +108,8 @@ internal static class CloudBetaCatalogBootstrap
                 foreach (var property in element.EnumerateObject())
                     if (!Fields.Contains(property.Name) || !names.Add(property.Name))
                         throw new InvalidOperationException("Beta catalog manifest is invalid.");
-                if (!names.SetEquals(Fields)) throw new InvalidOperationException("Beta catalog manifest is invalid.");
+                if (!names.SetEquals(Fields))
+                    throw new InvalidOperationException("Beta catalog manifest is invalid.");
                 var item = element.Deserialize<CloudWorkerDeployment>(JsonOptions);
                 if (item is null || !CloudDeploymentRegistry.ValidDeployment(item) || !item.Enabled ||
                     item.ImageDigest == "sha256:" + new string('0', 64) || item.ModelDigest == "sha256:" + new string('0', 64) ||
@@ -138,7 +140,8 @@ internal static class CloudBetaCatalogBootstrap
         var endpoints = deployments.Select(item => item.EndpointReference).ToArray();
         var capabilities = deployments.Select(item => item.CapabilityId).ToArray();
         var count = await db.Capabilities.CountAsync(item => capabilities.Contains(item.Id), cancellationToken);
-        if (count != deployments.Count) throw new InvalidOperationException("Required Cloud capabilities are unavailable.");
+        if (count != deployments.Count)
+            throw new InvalidOperationException("Required Cloud capabilities are unavailable.");
         var existing = await db.WorkerDeployments.Where(item => ids.Contains(item.Id) || endpoints.Contains(item.EndpointReference))
             .ToListAsync(cancellationToken);
         foreach (var item in deployments)
@@ -148,7 +151,8 @@ internal static class CloudBetaCatalogBootstrap
                 throw new InvalidOperationException("Existing deployment conflicts with the beta manifest.");
             if (current is not null)
             {
-                if (Same(current, item)) continue;
+                if (Same(current, item))
+                    continue;
                 if (!SameExceptImage(current, item) || current.Revision == long.MaxValue)
                     throw new InvalidOperationException("Existing deployment conflicts with the beta manifest.");
                 var resourceId = item.Id.ToString("D");
@@ -174,9 +178,15 @@ internal static class CloudBetaCatalogBootstrap
 
     private static CloudAuditEvent BootstrapAudit(Guid id, string action) => new()
     {
-        Id = Guid.NewGuid(), SubjectIssuer = "urn:openconnect:bootstrap", SubjectId = "beta-catalog",
-        ActorRole = "PlatformOperator", Action = action, ResourceId = id.ToString("D"),
-        Outcome = "succeeded", TraceId = Guid.NewGuid().ToString("N"), OccurredAt = DateTimeOffset.UtcNow
+        Id = Guid.NewGuid(),
+        SubjectIssuer = "urn:openconnect:bootstrap",
+        SubjectId = "beta-catalog",
+        ActorRole = "PlatformOperator",
+        Action = action,
+        ResourceId = id.ToString("D"),
+        Outcome = "succeeded",
+        TraceId = Guid.NewGuid().ToString("N"),
+        OccurredAt = DateTimeOffset.UtcNow
     };
 
     private static bool Same(CloudWorkerDeployment left, CloudWorkerDeployment right) =>

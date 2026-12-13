@@ -136,7 +136,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
             }
             finally
             {
-                if (reservedSlot) _queue.Slots.Release();
+                if (reservedSlot)
+                    _queue.Slots.Release();
             }
         }
     }
@@ -144,7 +145,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     private static bool IsStorageUnavailable(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
-            if (current is DbException or TimeoutException or IOException) return true;
+            if (current is DbException or TimeoutException or IOException)
+                return true;
         return false;
     }
 
@@ -237,7 +239,13 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
     private readonly CancellationTokenRegistration _shutdownRegistration;
     public HostTaskExecutionWorker(ExecutionQueue queue, InMemoryTaskStore store, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions, IHostApplicationLifetime lifetime)
     {
-        _queue = queue; _store = store; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions;
+        _queue = queue;
+        _store = store;
+        _scopeFactory = scopeFactory;
+        _options = options;
+        _logger = logger;
+        _runtime = runtime;
+        _sessions = sessions;
         _shutdownRegistration = lifetime.ApplicationStopping.Register(queue.Shutdown.Cancel);
     }
 

@@ -73,7 +73,8 @@ public sealed class CloudLocalPasswordHasher : ICloudLocalPasswordHasher
 
     public bool Verify(string passwordHash, string password)
     {
-        if (!IsVersioned(passwordHash)) return false;
+        if (!IsVersioned(passwordHash))
+            return false;
         try
         {
             var result = _hasher.VerifyHashedPassword(HasherUser, passwordHash, password);
@@ -123,9 +124,11 @@ public sealed class CloudLocalPasswordHasher : ICloudLocalPasswordHasher
     private static bool TryDecode(string? passwordHash, out byte[] decoded)
     {
         decoded = [];
-        if (string.IsNullOrEmpty(passwordHash) || passwordHash.Length > MaximumHashCharacters) return false;
+        if (string.IsNullOrEmpty(passwordHash) || passwordHash.Length > MaximumHashCharacters)
+            return false;
         var buffer = new byte[MaximumDecodedHashBytes];
-        if (!Convert.TryFromBase64String(passwordHash, buffer, out var written) || written == 0) return false;
+        if (!Convert.TryFromBase64String(passwordHash, buffer, out var written) || written == 0)
+            return false;
         decoded = buffer[..written];
         return true;
     }

@@ -117,7 +117,8 @@ public sealed class CloudProviderFailoverTelemetryService
             totalFallbacks += worker.FallbackCount;
             foreach (var (provider, count) in worker.ExecutedProviderCounts)
             {
-                if (count <= 0) continue;
+                if (count <= 0)
+                    continue;
                 executedBreakdown[provider] = executedBreakdown.TryGetValue(provider, out var existing)
                     ? existing + count
                     : count;
@@ -214,7 +215,8 @@ public sealed class CloudProviderFailoverTelemetryService
             while (totalRead < buffer.Length)
             {
                 var read = await stream.ReadAsync(buffer.AsMemory(totalRead), timeoutCts.Token).ConfigureAwait(false);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 totalRead += read;
             }
 
@@ -339,7 +341,8 @@ public sealed class CloudProviderFailoverTelemetryService
         {
             foreach (var item in providersEl.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (item.ValueKind != JsonValueKind.Object)
+                    continue;
                 var id = GetString(item, "providerId", "provider_id", "provider", "name") ?? "unknown";
                 list.Add(ParseSingleProvider(id, item));
             }
@@ -348,7 +351,8 @@ public sealed class CloudProviderFailoverTelemetryService
         {
             foreach (var prop in providersEl.EnumerateObject())
             {
-                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                if (prop.Value.ValueKind != JsonValueKind.Object)
+                    continue;
                 list.Add(ParseSingleProvider(prop.Name, prop.Value));
             }
         }
@@ -420,16 +424,20 @@ public sealed class CloudProviderFailoverTelemetryService
 
     private static string DetermineOverallStatus(IReadOnlyList<CloudWorkerProviderTelemetry> workers)
     {
-        if (workers.All(w => !w.Configured)) return "unconfigured";
+        if (workers.All(w => !w.Configured))
+            return "unconfigured";
         var configured = workers.Where(w => w.Configured).ToList();
-        if (configured.All(w => w.Status == "unavailable")) return "unavailable";
-        if (configured.Any(w => w.Status is "unavailable" or "degraded")) return "degraded";
+        if (configured.All(w => w.Status == "unavailable"))
+            return "unavailable";
+        if (configured.Any(w => w.Status is "unavailable" or "degraded"))
+            return "degraded";
         return "healthy";
     }
 
     private static string NormalizeCircuitState(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return "unknown";
+        if (string.IsNullOrWhiteSpace(raw))
+            return "unknown";
         return raw.Trim().ToLowerInvariant() switch
         {
             "closed" => "closed",
@@ -488,8 +496,10 @@ public sealed class CloudProviderFailoverTelemetryService
     {
         if (TryGetProperty(obj, out var el, names))
         {
-            if (el.ValueKind == JsonValueKind.True) return true;
-            if (el.ValueKind == JsonValueKind.False) return false;
+            if (el.ValueKind == JsonValueKind.True)
+                return true;
+            if (el.ValueKind == JsonValueKind.False)
+                return false;
         }
 
         return null;

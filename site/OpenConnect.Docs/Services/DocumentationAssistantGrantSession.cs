@@ -29,14 +29,17 @@ internal sealed class DocumentationAssistantGrantSession : IDocumentationAssista
 
     internal async Task SelectAsync(Guid tenantId, Guid applicationId)
     {
-        if (tenantId == Guid.Empty || applicationId == Guid.Empty) throw new ArgumentException("A tenant and application are required.");
+        if (tenantId == Guid.Empty || applicationId == Guid.Empty)
+            throw new ArgumentException("A tenant and application are required.");
         long generation;
-        lock (_sync) { ObjectDisposedException.ThrowIf(_disposed, this); generation = _generation; }
+        lock (_sync)
+        { ObjectDisposedException.ThrowIf(_disposed, this); generation = _generation; }
         var subject = await CurrentSubjectAsync().ConfigureAwait(false) ?? throw new UnauthorizedAccessException();
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (generation != _generation) throw new UnauthorizedAccessException();
+            if (generation != _generation)
+                throw new UnauthorizedAccessException();
             _selection = new Selection(tenantId, applicationId, subject);
             _generation++;
         }
@@ -54,9 +57,11 @@ internal sealed class DocumentationAssistantGrantSession : IDocumentationAssista
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 selection = _selection ?? throw new UnauthorizedAccessException();
-                if (selection.Subject != subject) throw new UnauthorizedAccessException();
+                if (selection.Subject != subject)
+                    throw new UnauthorizedAccessException();
                 generation = _generation;
-                if (selection.Token is not null && selection.ExpiresAt > _clock.GetUtcNow().AddSeconds(15)) return selection.Token;
+                if (selection.Token is not null && selection.ExpiresAt > _clock.GetUtcNow().AddSeconds(15))
+                    return selection.Token;
             }
 
             var result = await _issue(subject, selection.TenantId, selection.ApplicationId, cancellationToken).ConfigureAwait(false);
@@ -88,7 +93,8 @@ internal sealed class DocumentationAssistantGrantSession : IDocumentationAssista
     public void Dispose()
     {
         _authentication.AuthenticationStateChanged -= AuthenticationChanged;
-        lock (_sync) { _disposed = true; _selection = null; _generation++; }
+        lock (_sync)
+        { _disposed = true; _selection = null; _generation++; }
     }
 
     private sealed record Selection(Guid TenantId, Guid ApplicationId, CloudSubject Subject, string? Token = null, DateTimeOffset? ExpiresAt = null);

@@ -32,43 +32,54 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
             !Single(principal, "token_id", out var tokenId) || !Single(principal, "scope", out var scope) || scope != "messaging.device" ||
             !Single(principal, "exp", out var expiryClaim) || !long.TryParse(expiryClaim, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
             !Enum.IsDefined(permission) || permission == MessagingPermission.Approval ||
-            target is not null && (target.TenantId != actor.TenantId || target.ApplicationId != app)) return Denied();
+            target is not null && (target.TenantId != actor.TenantId || target.ApplicationId != app))
+            return Denied();
         DateTimeOffset expiry;
-        try { expiry = DateTimeOffset.FromUnixTimeSeconds(seconds); }
+        try
+        { expiry = DateTimeOffset.FromUnixTimeSeconds(seconds); }
         catch (ArgumentOutOfRangeException) { return Denied(); }
         var grant = new ScopedIdentityGrant(tokenId, cloudId, actor.TenantId, app, principalId, deviceClaim, scope, expiry);
         try
         {
             long? membershipVersion = null;
             if (expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, app, tokenId, deviceClaim) ||
-                !await authority.IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false)) return Denied();
+                !await authority.IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false))
+                return Denied();
             if (conversationId is null)
             {
-                if (permission is not (MessagingPermission.Discover or MessagingPermission.Initiate or MessagingPermission.Send)) return Denied();
+                if (permission is not (MessagingPermission.Discover or MessagingPermission.Initiate or MessagingPermission.Send))
+                    return Denied();
                 if (permission == MessagingPermission.Send && target is not null &&
-                    (target.Kind != ParticipantKind.Human || target.PrincipalId != principalId || target.AgentId is not null)) return Denied();
+                    (target.Kind != ParticipantKind.Human || target.PrincipalId != principalId || target.AgentId is not null))
+                    return Denied();
             }
             else
             {
                 var conversation = await conversations.GetConversationAsync(actor.TenantId, conversationId.Value, cancellationToken).ConfigureAwait(false);
                 if (conversation is null || conversation.TenantId != actor.TenantId || conversation.ApplicationId != app ||
-                    conversation.ConversationId != conversationId.Value || conversation.State != ConversationState.Active) return Denied();
+                    conversation.ConversationId != conversationId.Value || conversation.State != ConversationState.Active)
+                    return Denied();
                 var member = conversation.Participants.SingleOrDefault(item => item.Kind == ParticipantKind.Human &&
                     item.PrincipalId == principalId && item.Status == ParticipantStatus.Active);
-                if (member is null || permission == MessagingPermission.Invite && member.Role != ParticipantRole.Owner) return Denied();
-                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(conversation, target)) return Denied();
+                if (member is null || permission == MessagingPermission.Invite && member.Role != ParticipantRole.Owner)
+                    return Denied();
+                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(conversation, target))
+                    return Denied();
                 membershipVersion = conversation.MembershipVersion;
             }
             if (expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, app, tokenId, deviceClaim) ||
-                !await authority.IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false)) return Denied();
+                !await authority.IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false))
+                return Denied();
             if (conversationId is { } currentId)
             {
                 var current = await conversations.GetConversationAsync(actor.TenantId, currentId, cancellationToken).ConfigureAwait(false);
                 if (current is null || current.TenantId != actor.TenantId || current.ApplicationId != app || current.ConversationId != currentId ||
                     current.State != ConversationState.Active || current.MembershipVersion != membershipVersion ||
                     !current.Participants.Any(item => item.Kind == ParticipantKind.Human && item.PrincipalId == principalId &&
-                        item.Status == ParticipantStatus.Active && (permission != MessagingPermission.Invite || item.Role == ParticipantRole.Owner))) return Denied();
-                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(current, target)) return Denied();
+                        item.Status == ParticipantStatus.Active && (permission != MessagingPermission.Invite || item.Role == ParticipantRole.Owner)))
+                    return Denied();
+                if (permission == MessagingPermission.Send && target is not null && !IsActiveHumanTarget(current, target))
+                    return Denied();
             }
             return expiry > clock.GetUtcNow() && !revocations.IsRevoked(cloudId, app, tokenId, deviceClaim)
                 ? new MessagingAuthorizationDecision(true) : Denied();
@@ -85,7 +96,8 @@ internal sealed class ProductionMessagingAuthorizer(IHttpContextAccessor accesso
     {
         value = string.Empty;
         var claims = principal.FindAll(type).ToArray();
-        if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value) || claims[0].Value.Length > 512) return false;
+        if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value) || claims[0].Value.Length > 512)
+            return false;
         value = claims[0].Value;
         return true;
     }

@@ -14,7 +14,8 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>()
             .UseNpgsql(Environment.GetEnvironmentVariable("OPENCONNECT_CLOUD_TEST_DATABASE")).Options;
         var factory = new Factory(options);
-        await using (var setup = factory.CreateDbContext()) await setup.Database.MigrateAsync();
+        await using (var setup = factory.CreateDbContext())
+            await setup.Database.MigrateAsync();
         var subject = new CloudSubject("test-issuer", Guid.NewGuid().ToString("N"));
         var store = new EfCloudTenantStore(factory, TimeProvider.System);
         var tenant = await store.CreateTenantAsync(subject, "Delegated grant", default);
@@ -22,11 +23,22 @@ public sealed class CloudDelegatedGrantLockPostgresTests
         using var issuer = new CloudApplicationGrantIssuer(factory, TimeProvider.System, new byte[32]);
         Assert.Equal("succeeded", (await issuer.IssueAsync(subject, tenant.Id, app.Id, default, DateTimeOffset.UtcNow.ToUnixTimeSeconds())).Status);
         CloudApplicationGrant grant;
-        await using (var db = factory.CreateDbContext()) grant = await db.ApplicationGrants.SingleAsync(x => x.TenantId == tenant.Id);
-        var credential = new CloudCredential { Id = Guid.NewGuid(), TenantId = tenant.Id, ApplicationId = app.Id,
-            Environment = "Development", KeyHash = new byte[32], Fingerprint = "fingerprint", Scopes = "[\"inference.chat\"]",
-            IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(grant.ExpiresAtUnix),
-            DelegatedGrantTokenId = grant.TokenId, DelegatedTaskId = Ulid.NewUlid().ToString() };
+        await using (var db = factory.CreateDbContext())
+            grant = await db.ApplicationGrants.SingleAsync(x => x.TenantId == tenant.Id);
+        var credential = new CloudCredential
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenant.Id,
+            ApplicationId = app.Id,
+            Environment = "Development",
+            KeyHash = new byte[32],
+            Fingerprint = "fingerprint",
+            Scopes = "[\"inference.chat\"]",
+            IssuedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.FromUnixTimeSeconds(grant.ExpiresAtUnix),
+            DelegatedGrantTokenId = grant.TokenId,
+            DelegatedTaskId = Ulid.NewUlid().ToString()
+        };
         async Task<bool> Check(string capability)
         {
             await using var db = factory.CreateDbContext();

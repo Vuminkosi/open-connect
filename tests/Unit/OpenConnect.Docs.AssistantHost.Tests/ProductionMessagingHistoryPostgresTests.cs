@@ -41,10 +41,17 @@ public sealed class ProductionMessagingHistoryPostgresTests
             await setup.Database.EnsureCreatedAsync();
             setup.MessagingDevices.Add(new MessagingDeviceEntity
             {
-                TenantId = tenant.Value.ToString(), ApplicationId = app, PrincipalId = principal.Value.ToString(),
-                DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
-                PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
-                CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = app,
+                PrincipalId = principal.Value.ToString(),
+                DeviceId = device.Value.ToString(),
+                Platform = "Android",
+                DisplayName = "test device",
+                PublicKeyBase64 = "YQ==",
+                KeyFingerprint = "test-fingerprint",
+                Status = nameof(DeviceStatus.Verified),
+                CreatedAtUtc = now.UtcDateTime,
+                LastSeenAtUtc = now.UtcDateTime
             });
             await setup.SaveChangesAsync();
             var store = new EfMessagingConversationStore<OpenConnectDbContext>(setup);
@@ -65,10 +72,13 @@ public sealed class ProductionMessagingHistoryPostgresTests
         await using var reader = new OpenConnectDbContext(gated);
         await using var historyReader = new OpenConnectDbContext(historyOptions);
         await using var conversationReader = new OpenConnectDbContext(conversationOptions);
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         var replay = new ProductionMessagingCompositeReplayStore(reader, new HttpContextAccessor { HttpContext = context });
         var pending = replay.ReplayAsync(tenant, app, principal, device, new Dictionary<string, long>(), 20).AsTask();
         var history = new ProductionMessagingHistoryStore(historyReader, new HttpContextAccessor { HttpContext = context },
@@ -111,10 +121,17 @@ public sealed class ProductionMessagingHistoryPostgresTests
             await setup.Database.EnsureCreatedAsync();
             setup.MessagingDevices.Add(new MessagingDeviceEntity
             {
-                TenantId = tenant.Value.ToString(), ApplicationId = app, PrincipalId = principal.Value.ToString(),
-                DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
-                PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
-                CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = app,
+                PrincipalId = principal.Value.ToString(),
+                DeviceId = device.Value.ToString(),
+                Platform = "Android",
+                DisplayName = "test device",
+                PublicKeyBase64 = "YQ==",
+                KeyFingerprint = "test-fingerprint",
+                Status = nameof(DeviceStatus.Verified),
+                CreatedAtUtc = now.UtcDateTime,
+                LastSeenAtUtc = now.UtcDateTime
             });
             await setup.SaveChangesAsync();
             var store = new EfMessagingConversationStore<OpenConnectDbContext>(setup);
@@ -137,10 +154,13 @@ public sealed class ProductionMessagingHistoryPostgresTests
         var replayOptions = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection).AddInterceptors(replayGate).Options;
         await using var reader = new OpenConnectDbContext(gated);
         await using var replayReader = new OpenConnectDbContext(replayOptions);
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         await using (var baseline = new OpenConnectDbContext(options))
         {
             var baselineHistory = new ProductionMessagingHistoryStore(baseline, new HttpContextAccessor { HttpContext = context },

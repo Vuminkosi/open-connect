@@ -32,7 +32,8 @@ public sealed class ProductionAtomicEnrollmentTests
         var created = false;
         try
         {
-            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin)) await create.ExecuteNonQueryAsync();
+            await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin))
+                await create.ExecuteNonQueryAsync();
             created = true;
             var databaseOptions = new NpgsqlConnectionStringBuilder(adminOptions.ConnectionString) { Database = databaseName };
             var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(databaseOptions.ConnectionString).Options;
@@ -76,7 +77,8 @@ public sealed class ProductionAtomicEnrollmentTests
             var store = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db);
             var inner = new DeviceEnrollmentCoordinator(store, new Allow(), issuer, new MessagingCryptoEnvelopeService());
             var coordinator = new ProductionAtomicEnrollmentCoordinator(inner, store, db, TimeProvider.System);
-            try { await coordinator.RotateRefreshTokenAsync(initial.RefreshToken, device); return "succeeded"; }
+            try
+            { await coordinator.RotateRefreshTokenAsync(initial.RefreshToken, device); return "succeeded"; }
             catch (MessagingDomainException exception) { return exception.ErrorCode; }
         }
         var first = RotateAsync();
@@ -91,7 +93,8 @@ public sealed class ProductionAtomicEnrollmentTests
             while (true)
             {
                 await using var query = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)", observer);
-                if ((bool)(await query.ExecuteScalarAsync(timeout.Token))!) break;
+                if ((bool)(await query.ExecuteScalarAsync(timeout.Token))!)
+                    break;
                 await Task.Delay(100, timeout.Token);
             }
         }
@@ -163,13 +166,15 @@ public sealed class ProductionAtomicEnrollmentTests
         public TaskCompletionSource ResumeRotation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ValueTask<MobileTokenBundle> IssueAsync(TenantId t, string a, PrincipalId p, DeviceId d, string i, string s, string audience, CancellationToken c = default)
         {
-            if (FailIssue) throw new InvalidOperationException("issuer unavailable");
+            if (FailIssue)
+                throw new InvalidOperationException("issuer unavailable");
             var now = DateTimeOffset.UtcNow;
             return ValueTask.FromResult(new MobileTokenBundle("access", now.AddMinutes(5), _refresh, now.AddHours(1), new RefreshGrantId(Ulid.NewUlid()), _family, d));
         }
         public async ValueTask<MobileTokenBundle> RotateAsync(RefreshGrantRecord grant, CancellationToken c = default)
         {
-            if (FailRotation) throw new InvalidOperationException("issuer unavailable");
+            if (FailRotation)
+                throw new InvalidOperationException("issuer unavailable");
             if (BlockRotation)
             {
                 RotationStarted.TrySetResult();

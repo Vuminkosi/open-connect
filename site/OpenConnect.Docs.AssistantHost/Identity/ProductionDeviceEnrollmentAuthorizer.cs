@@ -43,14 +43,16 @@ internal sealed class ProductionDeviceEnrollmentAuthorizer(IHttpContextAccessor 
             !Single(principal, "exp", out var expiryClaim) || !long.TryParse(expiryClaim, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
             return Denied();
         DateTimeOffset expiry;
-        try { expiry = DateTimeOffset.FromUnixTimeSeconds(seconds); }
+        try
+        { expiry = DateTimeOffset.FromUnixTimeSeconds(seconds); }
         catch (ArgumentOutOfRangeException) { return Denied(); }
         var grant = new ScopedIdentityGrant(tokenId, cloudId, tenantId, appClaim, principalId, null, scope, expiry);
         try
         {
             if (expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, appClaim, tokenId, null) ||
                 !await authority.IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false) ||
-                expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, appClaim, tokenId, null)) return Denied();
+                expiry <= clock.GetUtcNow() || revocations.IsRevoked(cloudId, appClaim, tokenId, null))
+                return Denied();
             return new MessagingAuthorizationDecision(true);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -61,7 +63,8 @@ internal sealed class ProductionDeviceEnrollmentAuthorizer(IHttpContextAccessor 
     {
         value = string.Empty;
         var claims = principal.FindAll(type).ToArray();
-        if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value) || claims[0].Value.Length > 512) return false;
+        if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value) || claims[0].Value.Length > 512)
+            return false;
         value = claims[0].Value;
         return true;
     }

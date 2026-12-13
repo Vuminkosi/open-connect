@@ -92,8 +92,11 @@ public sealed class MessagingCommitPostgresTests
         {
             await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
             await using var remover = new OpenConnectDbContext(options);
-            var updated = initial with { MembershipVersion = 2,
-                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }] };
+            var updated = initial with
+            {
+                MembershipVersion = 2,
+                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }]
+            };
             await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
         }
         finally { gate.Resume.TrySetResult(); }
@@ -137,8 +140,11 @@ public sealed class MessagingCommitPostgresTests
         try
         {
             await creatorGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
-            var updated = initial with { MembershipVersion = 2,
-                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }] };
+            var updated = initial with
+            {
+                MembershipVersion = 2,
+                Participants = [participant with { Status = ParticipantStatus.Left, LeaveVersion = 2 }]
+            };
             removing = new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1).AsTask();
             await removerGate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
         }
@@ -191,9 +197,13 @@ public sealed class MessagingCommitPostgresTests
         {
             await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45));
             await using var remover = new OpenConnectDbContext(options);
-            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+            var updated = initial with
+            {
+                MembershipVersion = 2,
+                CryptoEpoch = 2,
                 Participants = initial.Participants.Select(item => item.PrincipalId == sender
-                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray()
+            };
             await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
         }
         finally { gate.Resume.TrySetResult(); }
@@ -247,7 +257,8 @@ public sealed class MessagingCommitPostgresTests
         }
 
         var pending = Task.WhenAll(messages.Select(CommitWithRetryAsync));
-        try { await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45)); }
+        try
+        { await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(45)); }
         finally { gate.Resume.TrySetResult(); }
         await pending;
         await using var verify = new OpenConnectDbContext(options);
@@ -291,9 +302,13 @@ public sealed class MessagingCommitPostgresTests
         {
             await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await using var remover = new OpenConnectDbContext(options);
-            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+            var updated = initial with
+            {
+                MembershipVersion = 2,
+                CryptoEpoch = 2,
                 Participants = initial.Participants.Select(item => item.PrincipalId == sender
-                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray()
+            };
             await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
         }
         finally { gate.Resume.TrySetResult(); }
@@ -339,9 +354,13 @@ public sealed class MessagingCommitPostgresTests
         {
             await gate.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(30));
             await using var remover = new OpenConnectDbContext(options);
-            var updated = initial with { MembershipVersion = 2, CryptoEpoch = 2,
+            var updated = initial with
+            {
+                MembershipVersion = 2,
+                CryptoEpoch = 2,
                 Participants = initial.Participants.Select(item => item.PrincipalId == sender
-                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray() };
+                    ? item with { Status = ParticipantStatus.Removed, LeaveVersion = 2 } : item).ToArray()
+            };
             await new EfMessagingConversationStore<OpenConnectDbContext>(remover).UpdateConversationAsync(updated, 1);
         }
         finally { gate.Resume.TrySetResult(); }
@@ -386,8 +405,10 @@ public sealed class MessagingCommitPostgresTests
         {
             if (!command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase) ||
                 !command.CommandText.Contains("MessagingConversations", StringComparison.Ordinal) ||
-                !command.CommandText.Contains("NextEventSequence", StringComparison.Ordinal)) return;
-            if (Interlocked.Increment(ref _arrivals) == 2) Arrived.TrySetResult();
+                !command.CommandText.Contains("NextEventSequence", StringComparison.Ordinal))
+                return;
+            if (Interlocked.Increment(ref _arrivals) == 2)
+                Arrived.TrySetResult();
             await Resume.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
         }
 

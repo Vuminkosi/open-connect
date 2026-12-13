@@ -19,7 +19,8 @@ public sealed class CloudLocalBootstrapCoordinator(
 
     public async Task<CloudLocalBootstrapOutcome?> ReconcileAsync(CancellationToken cancellationToken)
     {
-        if (!options.Enabled || !options.BootstrapEnabled) return null;
+        if (!options.Enabled || !options.BootstrapEnabled)
+            return null;
         if (string.IsNullOrEmpty(options.BootstrapEmail) || string.IsNullOrEmpty(options.BootstrapPassword) ||
             string.IsNullOrEmpty(options.BootstrapOrganizationName) || string.IsNullOrEmpty(options.Issuer))
             throw new CloudLocalIdentityConfigurationException(CloudLocalIdentityCodes.BootstrapPasswordMissing);
@@ -72,7 +73,8 @@ public sealed class CloudLocalBootstrapCoordinator(
                 passwordHash = hasher.Hash(options.BootstrapPassword);
                 audits.Add("local_admin.hash_upgraded");
             }
-            if (emailChanged) audits.Add("email_updated");
+            if (emailChanged)
+                audits.Add("email_updated");
             rotateStamp = passwordChanged || emailChanged;
             clearLockout = rotateStamp;
         }
@@ -84,7 +86,8 @@ public sealed class CloudLocalBootstrapCoordinator(
             planDisplay = state.Account!.EmailDisplay;
         }
 
-        if (!state.TenantExists) audits.Add("tenant.created");
+        if (!state.TenantExists)
+            audits.Add("tenant.created");
 
         var revision = Math.Max(1, Math.Max(membership?.Revision ?? 0, membership?.LastRevision ?? 0));
         var createMembership = membership is null;
@@ -133,7 +136,8 @@ public static class CloudLocalBootstrapHost
     public static async Task RunAsync(IServiceProvider services, CloudLocalIdentityOptions options,
         ILogger logger, CancellationToken cancellationToken)
     {
-        if (!options.Enabled || !options.BootstrapEnabled) return;
+        if (!options.Enabled || !options.BootstrapEnabled)
+            return;
         await using var scope = services.CreateAsyncScope();
         var hasher = scope.ServiceProvider.GetRequiredService<ICloudLocalPasswordHasher>();
         hasher.Warmup();

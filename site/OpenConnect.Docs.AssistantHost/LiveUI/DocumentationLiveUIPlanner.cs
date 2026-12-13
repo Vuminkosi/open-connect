@@ -84,7 +84,8 @@ internal sealed class DocumentationLiveUIPlanner(
         }
         if (!authorizedSession)
             return new(StatusCodes.Status404NotFound);
-        if (!firewall.Enabled) return new(StatusCodes.Status403Forbidden);
+        if (!firewall.Enabled)
+            return new(StatusCodes.Status403Forbidden);
 
         try
         {

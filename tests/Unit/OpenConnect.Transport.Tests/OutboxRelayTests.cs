@@ -76,8 +76,14 @@ public sealed class OutboxRelayTests
             var eventId = $"receipt-{message}-{device}-{kind}";
             var payload = System.Text.Json.JsonSerializer.Serialize(new
             {
-                schemaVersion = 1, eventId, type = $"messaging.message.{kind}", conversationId = "conv-1",
-                messageId = message, sequence = 1, principalId = principal, deviceId = device,
+                schemaVersion = 1,
+                eventId,
+                type = $"messaging.message.{kind}",
+                conversationId = "conv-1",
+                messageId = message,
+                sequence = 1,
+                principalId = principal,
+                deviceId = device,
                 occurredAt = "2026-01-01T00:00:00Z"
             });
             await publisher.PublishAsync(subject, eventId, payload);
@@ -102,8 +108,15 @@ public sealed class OutboxRelayTests
             var eventId = $"call-{callId}-v1";
             var payload = System.Text.Json.JsonSerializer.Serialize(new
             {
-                schemaVersion = 1, eventId, type = $"messaging.call.{kind}", conversationId = "conv-1", callId, state,
-                occurredAt = "2026-01-01T00:00:00Z", expiresAt = "2026-01-01T00:01:00Z", mediaSecurityMode = "EndpointE2EE"
+                schemaVersion = 1,
+                eventId,
+                type = $"messaging.call.{kind}",
+                conversationId = "conv-1",
+                callId,
+                state,
+                occurredAt = "2026-01-01T00:00:00Z",
+                expiresAt = "2026-01-01T00:01:00Z",
+                mediaSecurityMode = "EndpointE2EE"
             });
             await publisher.PublishAsync(subject, eventId, payload);
             await Assert.ThrowsAsync<CommittedEnvelopeValidationException>(() => publisher.PublishAsync(subject, eventId, payload.Replace($"\"state\":\"{state}\"", "\"state\":\"Ringing\"")));

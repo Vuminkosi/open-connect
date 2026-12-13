@@ -72,7 +72,8 @@ public sealed class CloudLocalAuthenticator(
                     cancellationToken))
                 return;
             var reloaded = await store.FindByNormalizedEmailAsync(current.EmailNormalized, cancellationToken);
-            if (reloaded is null) return;
+            if (reloaded is null)
+                return;
             current = reloaded;
         }
     }

@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using NATS.Client.Core;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;

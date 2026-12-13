@@ -16,7 +16,8 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     public async ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!TryOrigin(out var origin)) return false;
+        if (!TryOrigin(out var origin))
+            return false;
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(origin, "/cloud/internal/v1/application-grants/ready"));
         return await SendDecisionAsync(request, "ready", cancellationToken).ConfigureAwait(false);
     }
@@ -26,13 +27,16 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         cancellationToken.ThrowIfCancellationRequested();
         if (ValidDeviceGrant(grant))
         {
-            if (!IsMobileRoute(context.Request.Method, context.Request.Path)) return false;
+            if (!IsMobileRoute(context.Request.Method, context.Request.Path))
+                return false;
             return await IsDeviceGrantActiveAsync(grant, cancellationToken).ConfigureAwait(false);
         }
-        if (!ValidGrant(grant)) return false;
+        if (!ValidGrant(grant))
+            return false;
         if (IsEnrollmentRoute(context.Request.Method, context.Request.Path))
             return await CheckCloudAsync(grant, cancellationToken, requireStepUp: true).ConfigureAwait(false);
-        if (!IsAllowedRoute(context.Request.Method, context.Request.Path)) return false;
+        if (!IsAllowedRoute(context.Request.Method, context.Request.Path))
+            return false;
         return await CheckCloudAsync(grant, cancellationToken).ConfigureAwait(false);
     }
 
@@ -49,12 +53,23 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!ValidDeviceGrant(grant) || target == default || !TryOrigin(out var origin) ||
-            !await IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false)) return false;
+            !await IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false))
+            return false;
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, "/cloud/internal/v1/application-grants/messaging-recipient"));
-        request.Content = JsonContent.Create(new { grant = new { tenantId = grant.CloudTenantId,
-            applicationId = Guid.ParseExact(grant.ApplicationId, "D"), principalId = grant.PrincipalId.Value.ToString(),
-            tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
-            expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() }, targetPrincipalId = target.Value.ToString() });
+        request.Content = JsonContent.Create(new
+        {
+            grant = new
+            {
+                tenantId = grant.CloudTenantId,
+                applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
+                principalId = grant.PrincipalId.Value.ToString(),
+                tokenId = grant.TokenId,
+                scope = grant.Scope,
+                deviceId = grant.DeviceId,
+                expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds()
+            },
+            targetPrincipalId = target.Value.ToString()
+        });
         return await SendDecisionAsync(request, "authorized", cancellationToken).ConfigureAwait(false) &&
             await IsAuthorizedAsync(grant, context, cancellationToken).ConfigureAwait(false);
     }
@@ -66,7 +81,8 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         if (!ValidGrant(grant) || binding is null || task.TenantId != grant.HostTenantId || task.PrincipalId != grant.PrincipalId ||
             binding.CloudTenantId != grant.CloudTenantId || binding.ApplicationId != grant.ApplicationId || binding.TokenId != grant.TokenId ||
             binding.DeviceId != grant.DeviceId || binding.Scope != grant.Scope || binding.ExpiresAtUtc != grant.ExpiresAtUtc ||
-            task.SessionId == default || task.TaskId == default) return false;
+            task.SessionId == default || task.TaskId == default)
+            return false;
         var session = await sessions.GetAsync(task.SessionId, task.TenantId, task.PrincipalId, cancellationToken).ConfigureAwait(false);
         if (session is null || session.Id != task.SessionId || session.TenantId != task.TenantId || session.PrincipalId != task.PrincipalId)
             return false;
@@ -87,12 +103,20 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
 
     private async Task<bool> CheckCloudAsync(ScopedIdentityGrant grant, CancellationToken cancellationToken, bool requireStepUp = false)
     {
-        if (!TryOrigin(out var origin)) return false;
+        if (!TryOrigin(out var origin))
+            return false;
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, requireStepUp
             ? "/cloud/internal/v1/application-grants/step-up-check" : "/cloud/internal/v1/application-grants/check"));
-        request.Content = JsonContent.Create(new { tenantId = grant.CloudTenantId, applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
-            principalId = grant.PrincipalId.Value.ToString(), tokenId = grant.TokenId, scope = grant.Scope, deviceId = grant.DeviceId,
-            expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds() });
+        request.Content = JsonContent.Create(new
+        {
+            tenantId = grant.CloudTenantId,
+            applicationId = Guid.ParseExact(grant.ApplicationId, "D"),
+            principalId = grant.PrincipalId.Value.ToString(),
+            tokenId = grant.TokenId,
+            scope = grant.Scope,
+            deviceId = grant.DeviceId,
+            expiresAtUnix = grant.ExpiresAtUtc.ToUnixTimeSeconds()
+        });
         var allowed = await SendDecisionAsync(request, "authorized", cancellationToken).ConfigureAwait(false);
         return allowed && grant.ExpiresAtUtc > clock.GetUtcNow();
     }
@@ -112,19 +136,23 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > 1024 ||
-                response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json") return false;
+                response.Content.Headers.ContentEncoding.Count != 0 || response.Content.Headers.ContentType?.MediaType != "application/json")
+                return false;
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             var bytes = new byte[1025];
             var length = 0;
             while (length < bytes.Length)
             {
                 var read = await stream.ReadAsync(bytes.AsMemory(length), timeout.Token).ConfigureAwait(false);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 length += read;
             }
-            if (length > 1024) return false;
+            if (length > 1024)
+                return false;
             using var document = JsonDocument.Parse(bytes.AsMemory(0, length));
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
             var fields = document.RootElement.EnumerateObject().ToArray();
             return fields.Length == 1 && fields[0].NameEquals(property) && fields[0].Value.ValueKind == JsonValueKind.True;
         }
@@ -135,14 +163,18 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     private static bool IsAllowedRoute(string method, PathString path)
     {
         var value = path.Value;
-        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal))
+            return false;
         if (method == "GET" && value is "/openconnect/v1/capabilities" or "/openconnect/v1/capabilities/ready" or
             "/openconnect/v1/components" or "/openconnect/v1/health/ready" or "/openconnect/v1/voice/status" or
-            "/openconnect/v1/liveui/inference/worker/availability" or "/internal/docs/voice/model-ready") return true;
+            "/openconnect/v1/liveui/inference/worker/availability" or "/internal/docs/voice/model-ready")
+            return true;
         if (method == "POST" && value is "/openconnect/v1/sessions" or "/openconnect/v1/tasks" or
-            "/openconnect/v1/minicomposer/tasks" or "/openconnect/v1/speech/synthesize" or "/openconnect/v1/liveui/inference/plan") return true;
+            "/openconnect/v1/minicomposer/tasks" or "/openconnect/v1/speech/synthesize" or "/openconnect/v1/liveui/inference/plan")
+            return true;
         var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 4 || parts[0] != "openconnect" || parts[1] != "v1") return false;
+        if (parts.Length < 4 || parts[0] != "openconnect" || parts[1] != "v1")
+            return false;
         if (parts[2] == "sessions" && Identifier(parts[3]))
             return method == "GET" && (parts.Length == 4 || parts.Length == 5 && parts[4] == "events") ||
                 method == "POST" && parts.Length == 6 && parts[4] == "liveui" && parts[5] == "responses";
@@ -155,11 +187,14 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     internal static bool IsEnrollmentRoute(string method, PathString path)
     {
         var value = path.Value;
-        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
-        if (method == "POST" && value == "/openconnect/v1/devices/enrollment") return true;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal))
+            return false;
+        if (method == "POST" && value == "/openconnect/v1/devices/enrollment")
+            return true;
         var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 6 && method == "POST" && parts[0] == "openconnect" && parts[1] == "v1" &&
-            parts[2] == "devices" && parts[3] == "enrollment" && Identifier(parts[4]) && parts[5] == "confirm") return true;
+            parts[2] == "devices" && parts[3] == "enrollment" && Identifier(parts[4]) && parts[5] == "confirm")
+            return true;
         return parts.Length == 4 && method == "DELETE" && parts[0] == "openconnect" && parts[1] == "v1" &&
             parts[2] == "devices" && Identifier(parts[3]);
     }
@@ -167,31 +202,42 @@ internal sealed class CloudProductionGrantAuthority(HttpClient client, ISessionS
     private static bool IsMobileRoute(string method, PathString path)
     {
         var value = path.Value;
-        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal)) return false;
+        if (value is null || value.Contains('%') || value.Contains('\\') || value.Contains("//", StringComparison.Ordinal))
+            return false;
         if (method == "GET" && value is "/openconnect/v1/agents/discover" or "/openconnect/v1/devices" or
             "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or "/openconnect/v1/messaging/events" or "/openconnect/v1/messaging/followups" or
-            "/openconnect/v1/messaging/realtime") return true;
+            "/openconnect/v1/messaging/realtime")
+            return true;
         if (method == "POST" && value is "/openconnect/v1/messaging/conversations" or "/openconnect/v1/messaging/keys/packages" or
             "/openconnect/v1/messaging/attachments/init" or "/openconnect/v1/messaging/attachments/complete" or "/openconnect/v1/messaging/calls" or
-            "/openconnect/v1/messaging/followups" or "/openconnect/v1/messaging/realtime/ticket") return true;
+            "/openconnect/v1/messaging/followups" or "/openconnect/v1/messaging/realtime/ticket")
+            return true;
         var parts = value.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 5 || parts[0] != "openconnect" || parts[1] != "v1") return false;
-        if (parts[2] == "devices" && parts.Length == 5 && Identifier(parts[3]) && parts[4] == "push") return method is "POST" or "DELETE";
-        if (parts[2] != "messaging" || !Identifier(parts[4])) return false;
+        if (parts.Length < 5 || parts[0] != "openconnect" || parts[1] != "v1")
+            return false;
+        if (parts[2] == "devices" && parts.Length == 5 && Identifier(parts[3]) && parts[4] == "push")
+            return method is "POST" or "DELETE";
+        if (parts[2] != "messaging" || !Identifier(parts[4]))
+            return false;
         if (parts[3] == "conversations")
             return parts.Length == 5 && method == "GET" || parts.Length == 6 && parts[5] == "messages" && method is "GET" or "POST" ||
                 parts.Length == 6 && parts[5] == "participants" && method == "POST" ||
                 parts.Length == 7 && parts[5] == "participants" && Identifier(parts[6]) && method == "DELETE";
-        if (parts[3] == "messages") return parts.Length == 6 && parts[5] == "receipts" && method == "POST";
-        if (parts[3] == "attachments") return parts.Length == 5 && method == "GET";
-        if (parts[3] == "followups") return parts.Length == 5 && method == "DELETE";
+        if (parts[3] == "messages")
+            return parts.Length == 6 && parts[5] == "receipts" && method == "POST";
+        if (parts[3] == "attachments")
+            return parts.Length == 5 && method == "GET";
+        if (parts[3] == "followups")
+            return parts.Length == 5 && method == "DELETE";
         return parts[3] == "calls" && parts.Length == 6 && parts[5] is "accept" or "decline" or "end" && method == "POST";
     }
 
     private static bool Identifier(string value)
     {
-        if (Guid.TryParseExact(value, "D", out var uuid)) return uuid != Guid.Empty;
-        try { var ulid = Ulid.Parse(value); return ulid != default && ulid.ToString() == value; }
+        if (Guid.TryParseExact(value, "D", out var uuid))
+            return uuid != Guid.Empty;
+        try
+        { var ulid = Ulid.Parse(value); return ulid != default && ulid.ToString() == value; }
         catch (Exception exception) when (exception is FormatException or ArgumentException) { return false; }
     }
 }

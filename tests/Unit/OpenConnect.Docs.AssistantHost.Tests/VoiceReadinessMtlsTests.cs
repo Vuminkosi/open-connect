@@ -42,9 +42,12 @@ public sealed class VoiceReadinessMtlsTests
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             IConfiguration Configuration(string host) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certPath,
-                ["Workers:MutualTls:ClientKeyPath"] = keyPath, ["Workers:MutualTls:ServerCaPath"] = caPath,
-                ["Workers:Transcription:RealtimeLocalOnly"] = "true", ["Workers:Transcription:Endpoint"] = $"https://{host}:{port}/",
+                ["Workers:MutualTls:Enabled"] = "true",
+                ["Workers:MutualTls:ClientCertificatePath"] = certPath,
+                ["Workers:MutualTls:ClientKeyPath"] = keyPath,
+                ["Workers:MutualTls:ServerCaPath"] = caPath,
+                ["Workers:Transcription:RealtimeLocalOnly"] = "true",
+                ["Workers:Transcription:Endpoint"] = $"https://{host}:{port}/",
                 ["OPENCONNECT_WORKER_TOKEN"] = "worker-token",
             }).Build();
 
@@ -80,14 +83,18 @@ public sealed class VoiceReadinessMtlsTests
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = server, ClientCertificateRequired = true, CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                ServerCertificate = server,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             });
             var buffer = new byte[4096];
             var count = await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
-            if (count == 0) return false;
+            if (count == 0)
+                return false;
             var headers = Encoding.ASCII.GetString(buffer, 0, count);
             if (!headers.Contains("GET /internal/v1/realtime/local/model-ready", StringComparison.Ordinal) ||
-                !headers.Contains("Authorization: Bearer worker-token", StringComparison.OrdinalIgnoreCase)) return false;
+                !headers.Contains("Authorization: Bearer worker-token", StringComparison.OrdinalIgnoreCase))
+                return false;
             const string body = "{\"modelReady\":true}";
             await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"));
             return true;

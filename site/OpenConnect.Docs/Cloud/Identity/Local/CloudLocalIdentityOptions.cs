@@ -49,7 +49,8 @@ public static class CloudLocalIdentityConfiguration
             errors.Add(CloudLocalIdentityCodes.ConfigurationInvalid);
             return errors;
         }
-        if (!enabled) return errors;
+        if (!enabled)
+            return errors;
 
         // Load binds these with ReadBoolean, so readiness must reject the same malformed values
         // instead of reporting ready and then failing startup.
@@ -70,12 +71,16 @@ public static class CloudLocalIdentityConfiguration
             errors.Add(CloudLocalIdentityCodes.IssuerConflict);
 
         var email = local["BootstrapEmail"]?.Trim();
-        if (string.IsNullOrEmpty(email)) errors.Add(CloudLocalIdentityCodes.BootstrapEmailMissing);
-        else if (!CloudLocalEmail.IsValid(email)) errors.Add(CloudLocalIdentityCodes.BootstrapEmailInvalid);
+        if (string.IsNullOrEmpty(email))
+            errors.Add(CloudLocalIdentityCodes.BootstrapEmailMissing);
+        else if (!CloudLocalEmail.IsValid(email))
+            errors.Add(CloudLocalIdentityCodes.BootstrapEmailInvalid);
 
         var organization = local["BootstrapOrganizationName"]?.Trim();
-        if (string.IsNullOrEmpty(organization)) errors.Add(CloudLocalIdentityCodes.BootstrapOrganizationMissing);
-        else if (organization.Length > MaximumOrganizationNameLength) errors.Add(CloudLocalIdentityCodes.BootstrapOrganizationInvalid);
+        if (string.IsNullOrEmpty(organization))
+            errors.Add(CloudLocalIdentityCodes.BootstrapOrganizationMissing);
+        else if (organization.Length > MaximumOrganizationNameLength)
+            errors.Add(CloudLocalIdentityCodes.BootstrapOrganizationInvalid);
 
         var inlinePassword = local["BootstrapPassword"];
         var passwordFile = local["BootstrapPasswordFile"]?.Trim();
@@ -123,14 +128,16 @@ public static class CloudLocalIdentityConfiguration
         var local = configuration.GetSection(SectionPath);
         if (!TryReadBoolean(local["Enabled"], fallback: false, out var enabled))
             throw new CloudLocalIdentityConfigurationException(CloudLocalIdentityCodes.ConfigurationInvalid);
-        if (!enabled) return CloudLocalIdentityOptions.Disabled;
+        if (!enabled)
+            return CloudLocalIdentityOptions.Disabled;
 
         // BootstrapPasswordNotVerified is a readiness signal, not a configuration error: Load reads
         // and enforces the password file itself immediately below.
         var errors = Validate(configuration)
             .Where(code => code != CloudLocalIdentityCodes.BootstrapPasswordNotVerified)
             .ToList();
-        if (errors.Count > 0) throw new CloudLocalIdentityConfigurationException(errors[0]);
+        if (errors.Count > 0)
+            throw new CloudLocalIdentityConfigurationException(errors[0]);
 
         var email = local["BootstrapEmail"]!.Trim();
         var organization = local["BootstrapOrganizationName"]!.Trim();
@@ -171,7 +178,8 @@ public static class CloudLocalIdentityConfiguration
     private static int ReadSessionMinutes(IConfigurationSection local)
     {
         var raw = local["SessionMinutes"];
-        if (string.IsNullOrWhiteSpace(raw)) return DefaultSessionMinutes;
+        if (string.IsNullOrWhiteSpace(raw))
+            return DefaultSessionMinutes;
         if (int.TryParse(raw, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var minutes) &&
             minutes is >= 1 and <= MaximumSessionMinutes)
@@ -182,7 +190,8 @@ public static class CloudLocalIdentityConfiguration
     private static string ReadPassword(IConfigurationSection local)
     {
         var passwordFile = local["BootstrapPasswordFile"]?.Trim();
-        if (!string.IsNullOrEmpty(passwordFile)) return ReadPasswordFile(passwordFile);
+        if (!string.IsNullOrEmpty(passwordFile))
+            return ReadPasswordFile(passwordFile);
         var inline = local["BootstrapPassword"];
         if (string.IsNullOrEmpty(inline))
             throw new CloudLocalIdentityConfigurationException(CloudLocalIdentityCodes.BootstrapPasswordMissing);
@@ -200,7 +209,8 @@ public static class CloudLocalIdentityConfiguration
             while (length < buffer.Length)
             {
                 var read = stream.Read(buffer, length, buffer.Length - length);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 length += read;
             }
             if (length is 0 or > MaximumPasswordFileBytes)

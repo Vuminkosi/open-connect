@@ -36,8 +36,10 @@ internal static class HostAccessIdentities
 
     private static bool CanonicalPrincipal(string value)
     {
-        if (value is not { Length: 26 }) return false;
-        try { var id = Ulid.Parse(value); return id != default && id.ToString() == value; }
+        if (value is not { Length: 26 })
+            return false;
+        try
+        { var id = Ulid.Parse(value); return id != default && id.ToString() == value; }
         catch (FormatException) { return false; }
     }
 }

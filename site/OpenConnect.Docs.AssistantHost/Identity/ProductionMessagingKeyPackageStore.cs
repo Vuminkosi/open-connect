@@ -32,7 +32,8 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
         DeviceId? deviceId, CancellationToken cancellationToken = default)
     {
         var (tenant, app, _, _) = Scope(accessor);
-        if (tenantId != tenant || ownerPrincipalId is not { } owner || owner == default || ownerAgentId is not null) return null;
+        if (tenantId != tenant || ownerPrincipalId is not { } owner || owner == default || ownerAgentId is not null)
+            return null;
         var tenantText = tenant.Value.ToString();
         var ownerText = owner.Value.ToString();
         var deviceText = deviceId?.Value.ToString();
@@ -45,14 +46,16 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
         {
             var target = new DeviceId(Ulid.Parse(item.DeviceId));
             await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            if (!await LockDeviceAsync(tenant, app, owner, target, cancellationToken).ConfigureAwait(false)) continue;
+            if (!await LockDeviceAsync(tenant, app, owner, target, cancellationToken).ConfigureAwait(false))
+                continue;
             now = clock.GetUtcNow().UtcDateTime;
             var changed = await db.MessagingKeyPackages.Where(row => row.TenantId == tenantText && row.ApplicationId == app &&
                 row.KeyPackageId == item.KeyPackageId && row.OwnerPrincipalId == ownerText && row.OwnerAgentId == null &&
                 row.DeviceId == item.DeviceId && !row.Consumed && row.ExpiresAtUtc > now)
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.Consumed, true).SetProperty(row => row.ConsumedAtUtc, now), cancellationToken)
                 .ConfigureAwait(false);
-            if (changed != 1) continue;
+            if (changed != 1)
+                continue;
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return new DeviceKeyPackage(tenant, new KeyPackageId(Ulid.Parse(item.KeyPackageId)), owner, null, target,
                 item.Protocol, item.PublicPackageBase64, AsUtc(item.CreatedAtUtc), AsUtc(item.ExpiresAtUtc), true, AsUtc(now));
@@ -78,7 +81,8 @@ internal sealed class ProductionMessagingKeyPackageStore(OpenConnectDbContext db
         string Claim(string type)
         {
             var claims = user.FindAll(type).ToArray();
-            if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value)) throw new MessagingDomainException("unauthorized", "Key package authorization unavailable.", 403);
+            if (claims.Length != 1 || string.IsNullOrWhiteSpace(claims[0].Value))
+                throw new MessagingDomainException("unauthorized", "Key package authorization unavailable.", 403);
             return claims[0].Value;
         }
         try

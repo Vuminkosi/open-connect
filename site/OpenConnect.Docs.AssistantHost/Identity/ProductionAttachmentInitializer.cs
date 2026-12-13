@@ -43,11 +43,19 @@ internal sealed class ProductionAttachmentInitializer(OpenConnectDbContext db, I
         var key = MinioEncryptedAttachmentStore.CreateObjectKey(tenantText, app, attachmentId.Value.ToString());
         var row = new MessagingAttachmentEntity
         {
-            TenantId = tenantText, ApplicationId = app, ConversationId = conversationText,
-            AttachmentId = attachmentId.Value.ToString(), ObjectKey = key, ObjectVersion = "pending",
-            EncryptedSizeBytes = size, EncryptedDigestSha256 = digest.ToLowerInvariant(), State = nameof(AttachmentState.Reserved),
-            CreatedAtUtc = now.UtcDateTime, ExpiresAtUtc = expires.UtcDateTime,
-            ReservationPrincipalId = principalText, ReservationDeviceId = deviceText
+            TenantId = tenantText,
+            ApplicationId = app,
+            ConversationId = conversationText,
+            AttachmentId = attachmentId.Value.ToString(),
+            ObjectKey = key,
+            ObjectVersion = "pending",
+            EncryptedSizeBytes = size,
+            EncryptedDigestSha256 = digest.ToLowerInvariant(),
+            State = nameof(AttachmentState.Reserved),
+            CreatedAtUtc = now.UtcDateTime,
+            ExpiresAtUtc = expires.UtcDateTime,
+            ReservationPrincipalId = principalText,
+            ReservationDeviceId = deviceText
         };
         db.MessagingAttachments.Add(row);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

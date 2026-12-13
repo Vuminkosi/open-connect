@@ -569,8 +569,10 @@ public sealed class SecurityWorkerClientAndFirewallTests
         ms.Write(data);
         // Compute CRC32 over type + data
         uint crc = 0xFFFFFFFFu;
-        foreach (var b in type) crc = UpdateCrc(crc, b);
-        foreach (var b in data) crc = UpdateCrc(crc, b);
+        foreach (var b in type)
+            crc = UpdateCrc(crc, b);
+        foreach (var b in data)
+            crc = UpdateCrc(crc, b);
         Span<byte> crcBytes = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc ^ 0xFFFFFFFFu);
         ms.Write(crcBytes);
@@ -629,8 +631,10 @@ public sealed class SecurityWorkerClientAndFirewallTests
         ms.Write(type);
         ms.Write(tiff);
         uint crc = 0xFFFFFFFFu;
-        foreach (var b in type) crc = UpdateCrc(crc, b);
-        foreach (var b in tiff) crc = UpdateCrc(crc, b);
+        foreach (var b in type)
+            crc = UpdateCrc(crc, b);
+        foreach (var b in tiff)
+            crc = UpdateCrc(crc, b);
         Span<byte> crcBytes = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc ^ 0xFFFFFFFFu);
         ms.Write(crcBytes);
@@ -651,7 +655,8 @@ public sealed class SecurityWorkerClientAndFirewallTests
         while (offset < raw.Length)
         {
             var n = zlib.Read(raw, offset, raw.Length - offset);
-            if (n == 0) break;
+            if (n == 0)
+                break;
             offset += n;
         }
         for (var y = 0; y < height; y++)

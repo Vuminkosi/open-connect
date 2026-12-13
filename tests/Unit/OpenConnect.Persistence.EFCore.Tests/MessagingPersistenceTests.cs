@@ -1,8 +1,8 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
-using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Persistence.EFCore.Context;
@@ -77,8 +77,13 @@ public sealed class MessagingPersistenceTests
         var call = await calls.CreateCallAsync(new MessagingCallRecord(TenantA, AppId, new CallId(Ulid.NewUlid()),
             conversation.ConversationId, ParticipantKind.Human, caller, null, [recipient], CallState.Invited,
             CallMediaSecurityMode.EndpointE2EE, now, now.AddMinutes(1)));
-        var accepted = call with { State = CallState.Accepted, AcceptedPrincipalId = recipient,
-            AcceptedDeviceId = new DeviceId(Ulid.NewUlid()), AdmissionTokenHash = "private-token-hash" };
+        var accepted = call with
+        {
+            State = CallState.Accepted,
+            AcceptedPrincipalId = recipient,
+            AcceptedDeviceId = new DeviceId(Ulid.NewUlid()),
+            AdmissionTokenHash = "private-token-hash"
+        };
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
             Assert.True(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
@@ -89,7 +94,8 @@ public sealed class MessagingPersistenceTests
         Assert.False(await calls.TryTransitionCallAsync(accepted, CallState.Invited));
         var endedParticipants = conversation.Participants.Select(item => item with
         {
-            Status = ParticipantStatus.Left, LeaveVersion = 2
+            Status = ParticipantStatus.Left,
+            LeaveVersion = 2
         }).ToArray();
         await store.UpdateConversationAsync(conversation with { Participants = endedParticipants, MembershipVersion = 2 }, 1);
 
@@ -110,7 +116,8 @@ public sealed class MessagingPersistenceTests
                 Assert.DoesNotContain("private-token-hash", reader.GetString(3), StringComparison.Ordinal);
                 Assert.DoesNotContain(outsider.Value.ToString(), reader.GetString(2), StringComparison.Ordinal);
             }
-            else Assert.True(reader.IsDBNull(2));
+            else
+                Assert.True(reader.IsDBNull(2));
         }
         Assert.False(await reader.ReadAsync());
         await reader.DisposeAsync();
