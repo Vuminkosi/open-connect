@@ -137,7 +137,14 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
 
 
-app.include_router(create_audio_inspection_router(_settings, authenticate))
+app.include_router(
+    create_audio_inspection_router(
+        _settings,
+        authenticate,
+        cloud_transcribe=lambda cfg, audio, request: _try_cloud_real(cfg, audio, request),
+        failover=_failover,
+    )
+)
 
 
 def _get_task(task_id: str) -> dict[str, Any]:

@@ -26,14 +26,20 @@ internal static class ProductionReadiness
                 return "identity_revocation_unavailable";
             if (!await IsGrantAuthorityReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "grant_authority_unavailable";
-            if (!HasEnrollmentServices(provider))
-                return "device_enrollment_unavailable";
-            if (!HasMessagingServices(provider))
-                return "messaging_services_unavailable";
-            if (!IsMessagingDeliveryReady(provider))
-                return "messaging_delivery_unavailable";
-            if (!await IsMessagingWorkerReadyAsync(provider, cancellationToken).ConfigureAwait(false))
-                return "messaging_worker_unavailable";
+            // Enrollment, messaging, delivery, and worker gates apply only when messaging is enabled.
+            // The production host defaults messaging to disabled because the complete messaging service
+            // set (including the composite event replay store) is not registered yet.
+            if (IsMessagingEnabled(provider))
+            {
+                if (!HasEnrollmentServices(provider))
+                    return "device_enrollment_unavailable";
+                if (!HasMessagingServices(provider))
+                    return "messaging_services_unavailable";
+                if (!IsMessagingDeliveryReady(provider))
+                    return "messaging_delivery_unavailable";
+                if (!await IsMessagingWorkerReadyAsync(provider, cancellationToken).ConfigureAwait(false))
+                    return "messaging_worker_unavailable";
+            }
             if (!await IsReasoningReadyAsync(provider, cancellationToken).ConfigureAwait(false))
                 return "reasoning_unavailable";
             if (provider.GetService<INativeAgentSessionStore>() is null or LocalNativeSessionStore)

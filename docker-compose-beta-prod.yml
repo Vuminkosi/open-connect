@@ -96,7 +96,7 @@ x-cloud-gateway-environment: &cloud-gateway-environment
   CLOUD_VOICE_SCREEN_TOKEN_FILE: /run/openconnect-worker-token/value
   CLOUD_VOICE_SCREEN_MODEL_ID: ${OC_TRANSCRIPTION_MODEL:-${OpenConnect__ASR_MODEL:-muse-voice-transcribe-1.0}}
   CLOUD_VOICE_SCREEN_MODEL_REVISION: ${OC_TRANSCRIPTION_MODEL_REVISION:-muse-voice-transcribe-1.0-v1}
-  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-}
+  CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT: ${OC_TRANSCRIPTION_MODEL_FINGERPRINT:-5bfb54edd30e047c85237fd61eacb229f66694535cde59c56b47008440f792d8}
   OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
 
 services:
@@ -316,15 +316,8 @@ services:
     network_mode: none
     entrypoint: ["python3", "/app/bootstrap/bootstrap_meta_key.py"]
     environment:
-      OPENCONNECT_META_API_KEY: ${OpenConnect__ApiKey:-}
-      OPENCONNECT_META_KEY_FILE_SELECTED: ${OC_BETA_META_API_KEY_FILE:+true}
+      OPENCONNECT_META_API_KEY: ${OpenConnect__Meta__ApiKey:-}
     volumes:
-      - type: bind
-        source: ${OC_BETA_META_API_KEY_FILE:-/dev/null}
-        target: /input/api-key
-        read_only: true
-        bind:
-          create_host_path: false
       - oc_beta_meta_api_key:/bootstrap-meta-key
 
   meta-token-init:
@@ -1215,16 +1208,29 @@ services:
       OpenConnect__Cloud__WorkerTrust__Enabled: ${CLOUD_WORKER_TRUST_ENABLED:-true}
       OpenConnect__Cloud__HostPrivacyTrust__Enabled: ${CLOUD_HOST_PRIVACY_TRUST_ENABLED:-true}
       OpenConnect__Cloud__ApplicationGrantKeyFile: /run/openconnect-app-identity/identity-signing-key
-      # Identity provider (OIDC)
+      # Identity provider (OIDC). The external provider is optional: a deployment
+      # that enables the built-in local identity provider below instead can start
+      # without OIDC values, so these interpolate empty rather than failing Compose.
       OpenConnect__Cloud__Identity__Enabled: ${CLOUD_OIDC_ENABLED:-true}
-      OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:?CLOUD_OIDC_AUTHORITY is required}
-      OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:?CLOUD_OIDC_CLIENT_ID is required}
-      OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:?CLOUD_OIDC_CLIENT_SECRET is required}
+      OpenConnect__Cloud__Identity__Authority: ${CLOUD_OIDC_AUTHORITY:-}
+      OpenConnect__Cloud__Identity__ClientId: ${CLOUD_OIDC_CLIENT_ID:-}
+      OpenConnect__Cloud__Identity__ClientSecret: ${CLOUD_OIDC_CLIENT_SECRET:-}
       OpenConnect__Cloud__Identity__Google__Enabled: ${CLOUD_OIDC_GOOGLE_ENABLED:-false}
       OpenConnect__Cloud__Identity__Google__ClientId: ${CLOUD_OIDC_GOOGLE_CLIENT_ID:-${CLOUD_OIDC_CLIENT_ID:-}}
       OpenConnect__Cloud__Identity__Google__ClientSecret: ${CLOUD_OIDC_GOOGLE_CLIENT_SECRET:-${CLOUD_OIDC_CLIENT_SECRET:-}}
+      # Built-in local identity provider. Every entry is empty-safe so a deployment
+      # without local sign-in renders empty strings; preflight.sh enforces the
+      # bootstrap contract when CLOUD_LOCAL_IDENTITY_ENABLED=true.
+      OpenConnect__Cloud__Identity__Local__Enabled: ${CLOUD_LOCAL_IDENTITY_ENABLED:-false}
+      OpenConnect__Cloud__Identity__Local__Issuer: ${CLOUD_LOCAL_IDENTITY_ISSUER:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapEmail: ${CLOUD_LOCAL_ADMIN_EMAIL:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapPassword: ${CLOUD_LOCAL_ADMIN_PASSWORD:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapPasswordFile: ${CLOUD_LOCAL_ADMIN_PASSWORD_FILE:-}
+      OpenConnect__Cloud__Identity__Local__BootstrapOrganizationName: ${CLOUD_LOCAL_ORG_NAME:-}
+      OpenConnect__Cloud__Identity__Local__SyncCredentials: ${CLOUD_LOCAL_SYNC_CREDENTIALS:-true}
       OpenConnect__Cloud__Operators__0__Issuer: ${CLOUD_OPERATOR_ISSUER:-${CLOUD_OIDC_AUTHORITY:-}}
       OpenConnect__Cloud__Operators__0__Subject: ${CLOUD_OPERATOR_SUBJECT:-}
+      OpenConnect__Cloud__Bootstrap__EntitleAllCapabilities: ${CLOUD_BOOTSTRAP_ENTITLE_ALL:-false}
       OpenConnect__Cloud__Forwarding__TrustedProxyAddress: ${OC_BETA_WAF_PRIVATE_IP:-172.30.240.10}
       OpenConnect__Cloud__Forwarding__PublicHost: ${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}
       OpenConnect__Cloud__QuotaRecovery__Enabled: "true"
@@ -1232,7 +1238,9 @@ services:
       # Interactive docs assistant points to the production application-gateway via edge.
       OpenConnect__Assistant__Enabled: "true"
       OpenConnect__Assistant__EnableContinuousVoice: "true"
-      OpenConnect__Assistant__GatewayUrl: https://${OC_BETA_PUBLIC_HOST:?OC_BETA_PUBLIC_HOST is required}/openconnect/v1/
+      OpenConnect__Assistant__GatewayUrl: http://application-gateway:8098/openconnect/v1/
+      OpenConnect__Assistant__AllowInsecureHttp: ${CLOUD_ASSISTANT_ALLOW_INSECURE_HTTP:-false}
+      OpenConnect__Assistant__HostAccess__Enabled: ${CLOUD_ASSISTANT_HOST_ACCESS:-false}
       OpenConnect__SecurityWorker__Endpoint: https://worker-tls:8441
       OPENCONNECT_SCAN_TOKEN_FILE: /run/openconnect-scan-token/value
       OpenConnect__SecurityWorker__MutualTlsEnabled: "true"

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Client;
 using OpenConnect.Components.Blazor;
+using OpenConnect.Components.Blazor.Voice;
 using OpenConnect.Docs.Services;
 using OpenConnect.Docs.Services.Voice;
 using OpenConnect.LiveUI;
@@ -255,6 +256,108 @@ public sealed class DocumentationAssistantTests
             builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
         else
             Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
+    }
+
+    [Theory]
+    [InlineData("false", "http://gateway.example/")]
+    [InlineData(null, "http://localhost:8098/")]
+    public void PlainHttpGatewayIsRejectedInProductionWithoutOptIn(string? allowInsecureHttp, string gateway)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        var settings = new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = gateway
+        };
+        if (allowInsecureHttp is not null)
+            settings["OpenConnect:Assistant:AllowInsecureHttp"] = allowInsecureHttp;
+        builder.Configuration.AddInMemoryCollection(settings);
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
+    }
+
+    [Fact]
+    public void PlainHttpGatewayIsAcceptedInProductionWhenExplicitlyOptedIn()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        Assert.True(services.GetRequiredService<DocumentationAssistantAvailability>().Configured);
+        Assert.Equal("http://gateway.example/openconnect/v1/", services.GetRequiredService<OpenConnectClientOptions>().ApiBaseAddress!.ToString());
+    }
+
+    [Fact]
+    public void InsecureHttpOptInFlowsThroughToVisitorVoiceBridgeOptions()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true",
+            ["OpenConnect:Assistant:VisitorTenant"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            ["OpenConnect:Assistant:VisitorSigningKey"] = Convert.ToBase64String(new byte[32])
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        var voice = services.GetRequiredService<IOptions<OpenConnectVoiceBridgeOptions>>().Value;
+        Assert.True(voice.AllowInsecureHttp);
+        Assert.Equal("http://gateway.example/openconnect/v1/", voice.GatewayBaseAddress!.ToString());
+    }
+
+    [Fact]
+    public void InsecureHttpOptInFlowsThroughToSharedVoiceBridgeOptions()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        var voice = services.GetRequiredService<IOptions<OpenConnectVoiceBridgeOptions>>().Value;
+        Assert.True(voice.AllowInsecureHttp);
+        Assert.Equal("http://gateway.example/openconnect/v1/", voice.GatewayBaseAddress!.ToString());
+    }
+
+    [Theory]
+    [InlineData("http://user:pass@gateway.example/")]
+    [InlineData("gateway.example/relative")]
+    public void OptedInHttpGatewayStillRejectsInvalidAddresses(string gateway)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = gateway,
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("true")]
+    public void HttpsGatewayIsAcceptedRegardlessOfOptIn(string allowInsecureHttp)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = allowInsecureHttp
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        Assert.True(services.GetRequiredService<DocumentationAssistantAvailability>().Configured);
+        Assert.Equal("https://gateway.example/openconnect/v1/", services.GetRequiredService<OpenConnectClientOptions>().ApiBaseAddress!.ToString());
     }
 
     [Fact]

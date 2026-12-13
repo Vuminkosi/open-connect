@@ -55,13 +55,13 @@
     }
 
     private Func<string, CancellationToken, Task<string?>>? ProductionVoiceTicket =>
-        _requiresSelection ? IssueProductionVoiceTicketAsync : null;
+        Services.GetService<IDocumentationAssistantTokenSource>() is not null ? IssueProductionVoiceTicketAsync : null;
 
     private async Task<string?> IssueProductionVoiceTicketAsync(string sessionId, CancellationToken cancellationToken)
     {
         var tickets = Services.GetService<OpenConnectVoiceTicketStore>() ?? throw new InvalidOperationException("Voice is unavailable.");
-        var grant = Services.GetRequiredService<DocumentationAssistantGrantSession>();
-        return tickets.Issue(sessionId, await grant.GetTokenAsync(cancellationToken));
+        var tokenSource = Services.GetRequiredService<IDocumentationAssistantTokenSource>();
+        return tickets.Issue(sessionId, await tokenSource.GetTokenAsync(cancellationToken));
     }
 
     private bool _dark;
@@ -82,7 +82,8 @@
 
     protected override void OnInitialized()
     {
-        _requiresSelection = Services.GetService<DocumentationAssistantGrantSession>() is not null;
+        _requiresSelection = Services.GetService<DocumentationAssistantHostAccessSession>() is null &&
+            Services.GetService<DocumentationAssistantGrantSession>() is not null;
         _enableContinuousVoice = Services.GetService<IConfiguration>()
             ?.GetValue<bool>("OpenConnect:Assistant:EnableContinuousVoice") ?? false;
         if (Services.GetService<DocumentationVoiceAvailability>() is not null)

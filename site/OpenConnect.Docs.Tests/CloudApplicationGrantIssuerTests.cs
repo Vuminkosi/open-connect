@@ -165,7 +165,7 @@ public sealed class CloudApplicationGrantIssuerTests
     private sealed class TestAuthentication(string subject) : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject)], "test"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example.test", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class Clock : TimeProvider

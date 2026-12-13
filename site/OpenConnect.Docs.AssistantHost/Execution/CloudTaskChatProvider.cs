@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenConnect.Client.Cloud;
 using OpenConnect.Docs.AssistantHost.Identity;
@@ -32,7 +33,7 @@ internal sealed class CloudGatewayTransport : IDisposable
 }
 
 internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient> credentials, Func<HttpClient> gatewayClient,
-    MetaReasoningModelConfig model, TimeProvider clock) : IProductionTaskChatProvider
+    MetaReasoningModelConfig model, TimeProvider clock, ILogger<CloudTaskChatProvider> logger) : IProductionTaskChatProvider
 {
     public async ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
@@ -76,6 +77,12 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
                 doc.RootElement.GetProperty("capabilities").EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "inference.chat");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return false; }
+        catch (Exception exception)
+        {
+            // Readiness stays fail-closed, but activation, configuration, and transport failures
+            // must be diagnosable instead of collapsing into an unexplained "reasoning_unavailable".
+            logger.LogWarning(exception, "Cloud gateway reasoning readiness probe failed.");
+            return false;
+        }
     }
 }

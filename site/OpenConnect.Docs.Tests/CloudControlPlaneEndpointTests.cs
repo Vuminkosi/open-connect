@@ -448,7 +448,7 @@ public sealed class CloudControlPlaneEndpointTests
             if (Request.Headers.ContainsKey("X-Test-Anonymous"))
                 return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer)],
+                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer), new Claim(CloudIdentity.IssuerClaim, TestIssuer, ClaimValueTypes.String, "OpenConnect.Cloud")],
                 "Test");
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), "Test")));
         }

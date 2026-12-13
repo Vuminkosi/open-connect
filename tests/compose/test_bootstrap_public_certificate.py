@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/beta"))
 import bootstrap_public_certificate as public_certificate
 
+SYSTEM_CA_BUNDLE = Path("/etc/ssl/certs/ca-certificates.crt")
+
 
 @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "root-owned Linux volume semantics are required")
 class PublicCertificatePublicationTests(unittest.TestCase):
@@ -43,6 +45,27 @@ class PublicCertificatePublicationTests(unittest.TestCase):
 
     def publish(self):
         public_certificate.publish(self.source, self.output, self.host, ca_bundle=self.ca, group=os.getgid())
+
+    def create_ca(self, name):
+        certificate, key = self.root / f"{name}.crt", self.root / f"{name}.key"
+        self._run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={name}",
+                  "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", str(key), "-out", str(certificate))
+        return certificate
+
+    def imported(self, name="imported", ca=None):
+        directory = self.root / name
+        directory.mkdir()
+        (directory / "server.crt").write_bytes((self.live / "fullchain.pem").read_bytes())
+        (directory / "server.key").write_bytes((self.live / "privkey.pem").read_bytes())
+        if ca is not None:
+            (directory / "ca.crt").write_bytes(ca.read_bytes())
+        return directory
+
+    def publish_imported(self, directory, **options):
+        public_certificate.publish(directory, self.output, self.host, group=os.getgid(), imported=True, **options)
+
+    def publish_acme(self, **options):
+        public_certificate.publish(self.source, self.output, self.host, group=os.getgid(), **options)
 
     def test_warm_reuse_and_invalid_renewal_preserve_current(self):
         self.publish()
@@ -103,6 +126,48 @@ class PublicCertificatePublicationTests(unittest.TestCase):
         (self.live / "privkey.pem").symlink_to(self.ca_key)
         with self.assertRaisesRegex(ValueError, "public_certificate_source_invalid"):
             self.publish()
+
+    def test_imported_certificate_with_directory_ca_publishes(self):
+        directory = self.imported(ca=self.ca)
+        self.publish_imported(directory)
+        self.assertEqual(0o440, (self.output / "current/server.key").stat().st_mode & 0o777)
+
+    def test_explicit_ca_bundle_overrides_directory_ca(self):
+        directory = self.imported(ca=self.ca)
+        with self.assertRaisesRegex(ValueError, "public_certificate_validation_failed"):
+            self.publish_imported(directory, ca_bundle=SYSTEM_CA_BUNDLE)
+        self.assertFalse((self.output / "current").exists())
+
+    def test_acme_mode_ignores_directory_ca(self):
+        (self.source / "ca.crt").write_bytes(self.ca.read_bytes())
+        with self.assertRaisesRegex(ValueError, "public_certificate_validation_failed"):
+            self.publish_acme()
+        self.assertFalse((self.output / "current").exists())
+
+    def test_imported_certificate_with_wrong_directory_ca_fails_closed(self):
+        directory = self.imported(ca=self.create_ca("Wrong-CA"))
+        with self.assertRaisesRegex(ValueError, "public_certificate_validation_failed"):
+            self.publish_imported(directory)
+        self.assertFalse((self.output / "current").exists())
+
+    def test_imported_certificate_without_directory_ca_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "public_certificate_validation_failed"):
+            self.publish_imported(self.imported())
+        self.assertFalse((self.output / "current").exists())
+
+    def test_symlinked_directory_ca_is_rejected(self):
+        directory = self.imported()
+        (directory / "ca.crt").symlink_to(self.ca)
+        with self.assertRaisesRegex(ValueError, "public_certificate_source_invalid"):
+            self.publish_imported(directory)
+        self.assertFalse((self.output / "current").exists())
+
+    def test_oversized_directory_ca_is_rejected(self):
+        directory = self.imported()
+        (directory / "ca.crt").write_bytes(b"0" * 131073)
+        with self.assertRaisesRegex(ValueError, "public_certificate_source_invalid"):
+            self.publish_imported(directory)
+        self.assertFalse((self.output / "current").exists())
 
 
 if __name__ == "__main__":

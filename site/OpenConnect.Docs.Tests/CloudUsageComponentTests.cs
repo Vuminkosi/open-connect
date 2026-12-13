@@ -49,7 +49,7 @@ public sealed class CloudUsageComponentTests : BunitContext
     private sealed class TestAuthentication : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(
-            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "billing", ClaimValueTypes.String, "https://issuer.example")], "test"))));
+            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "billing", ClaimValueTypes.String, "https://issuer.example"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class SummaryReader(Guid tenant) : ICloudUsageSummaryReader

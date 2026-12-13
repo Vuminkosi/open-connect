@@ -234,6 +234,8 @@ case "$SUITE" in
     core)
         run_gate "compose_config" docker compose --env-file "$ENV_FILE" -f docker-compose-beta.yml config --quiet
         run_gate "compose_topology_tests" "$PYTHON_BIN" -m unittest tests/compose/test_beta_compose.py
+        run_gate "edge_certificate_tests" "$PYTHON_BIN" -m unittest \
+            tests/compose/test_bootstrap_public_certificate.py tests/compose/test_bootstrap_acme.py
         run_gate "cloud_gateway_tests" node --test cloud/gateway/*.test.mjs
         run_gate "edge_health_live" check_live_edge_probe "$EDGE_ORIGIN" "/health/live" "200"
         run_gate "edge_release_ready" check_live_edge_probe "$EDGE_ORIGIN" "/health/release-ready" "200"

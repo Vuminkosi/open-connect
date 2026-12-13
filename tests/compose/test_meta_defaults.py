@@ -92,6 +92,20 @@ class MetaDefaultsTests(unittest.TestCase):
         self.assertEqual(defaults.CONTRACT_REVISION.encode(), result.stdout.strip())
         self.assertNotIn(b"do-not-print-secret", result.stdout + result.stderr)
 
+    def test_cloud_voice_screen_transcription_fingerprint_defaults_match_worker(self):
+        env = {
+            "CLOUD_VOICE_SCREEN_MODEL_ID": defaults.TRANSCRIPTION_MODEL,
+            "CLOUD_VOICE_SCREEN_MODEL_REVISION": "",
+            "CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT": "",
+        }
+        result = defaults.apply(env)
+        self.assertEqual(defaults.TRANSCRIPTION_REVISION, result["CLOUD_VOICE_SCREEN_MODEL_REVISION"])
+        self.assertEqual(defaults.TRANSCRIPTION_FINGERPRINT, result["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"])
+        self.assertEqual(64, len(result["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"]))
+        explicit = dict(env, CLOUD_VOICE_SCREEN_MODEL_REVISION=defaults.TRANSCRIPTION_REVISION,
+                        CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT="b" * 64)
+        self.assertEqual("b" * 64, defaults.apply(explicit)["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"])
+
 
 if __name__ == "__main__":
     unittest.main()

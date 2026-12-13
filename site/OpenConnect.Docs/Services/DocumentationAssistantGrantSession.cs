@@ -5,7 +5,7 @@ namespace OpenConnect.Docs.Services;
 
 // Scoped to a single interactive circuit. A selection is discarded when the
 // authentication state changes; grants are never shared between circuits.
-internal sealed class DocumentationAssistantGrantSession : IDisposable
+internal sealed class DocumentationAssistantGrantSession : IDocumentationAssistantTokenSource, IDisposable
 {
     private readonly AuthenticationStateProvider _authentication;
     private readonly Func<CloudSubject, Guid, Guid, CancellationToken, Task<CloudApplicationGrantIssueResult>> _issue;
@@ -42,7 +42,7 @@ internal sealed class DocumentationAssistantGrantSession : IDisposable
         }
     }
 
-    internal async Task<string> GetTokenAsync(CancellationToken cancellationToken = default)
+    public async Task<string> GetTokenAsync(CancellationToken cancellationToken = default)
     {
         await _issuance.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
