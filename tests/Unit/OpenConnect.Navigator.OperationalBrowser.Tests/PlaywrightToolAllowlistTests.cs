@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Xunit;
 using OpenConnect.Navigator;
 using OpenConnect.Navigator.Playwright;
+using Xunit;
 
 namespace OpenConnect.Navigator.Playwright.Tests;
 

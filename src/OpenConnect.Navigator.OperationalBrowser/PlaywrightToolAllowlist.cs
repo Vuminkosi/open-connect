@@ -156,7 +156,8 @@ public static class PlaywrightToolAllowlist
         {
             if (char.IsLetterOrDigit(text[i]))
             {
-                if (start < 0) start = i;
+                if (start < 0)
+                    start = i;
             }
             else if (start >= 0)
             {
@@ -164,7 +165,8 @@ public static class PlaywrightToolAllowlist
                 start = -1;
             }
         }
-        if (start >= 0) words.Add(text[start..]);
+        if (start >= 0)
+            words.Add(text[start..]);
         return words;
     }
 }
