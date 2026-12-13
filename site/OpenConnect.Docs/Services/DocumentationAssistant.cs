@@ -123,7 +123,7 @@ public static class DocumentationAssistant
                             cancellation)));
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantHostAccessSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
-                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
                     services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
                         Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
@@ -140,7 +140,7 @@ public static class DocumentationAssistant
                             provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(subject, tenant, application, cancellation)));
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantGrantSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
-                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
                     services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
                         Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
