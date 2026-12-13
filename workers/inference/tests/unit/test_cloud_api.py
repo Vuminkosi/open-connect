@@ -173,6 +173,48 @@ def test_meta_cloud_route_probes_provider_and_settles_reported_usage(monkeypatch
     assert calls == ["consume", "provider", ("observe", 2, 1), ("settle", 2, 1)]
 
 
+def test_negotiated_tool_calls_are_returned_with_provider_metadata_only_in_headers(monkeypatch):
+    monkeypatch.setenv("OPENCONNECT_CLOUD_INFERENCE_ENABLED", "true")
+    monkeypatch.setenv("OPENCONNECT_WORKER_TOKEN", "test-worker-token")
+    monkeypatch.delenv("OPENCONNECT_WORKER_TOKEN_FILE", raising=False)
+
+    class ToolClient(Client):
+        def consume(self, reservation, claim, payload, key):
+            return {"status": "consumed", "reservedTokens": 1048580, "modelId": "muse-spark-1.3",
+                    "modelRevision": "revision-1", "modelDigest": "sha256:" + "a" * 64}
+        def observe(self, *args):
+            return True
+
+    monkeypatch.setattr(cloud_api, "configured_client", lambda: ToolClient())
+    tool_call = {"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": '{"id":"v1"}'}}
+    monkeypatch.setattr("openconnect_inference.cloud.post_json", lambda **_: {
+        "model": "muse-spark-1.3", "choices": [{"finish_reason": "tool_calls",
+            "message": {"content": None, "tool_calls": [tool_call]}}],
+        "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}})
+    app = FastAPI()
+    app.state.cloud_inference_runtime = MetaRuntime(origin="https://api.meta.ai/v1", api_key="fixture-key",
+        model_id="muse-spark-1.3", model_revision="revision-1", model_digest="sha256:" + "a" * 64,
+        input_bound=1048576, timeout_seconds=5)
+    app.include_router(cloud_api.router)
+    client = TestClient(app)
+    envelope = body()
+    payload = json.loads(base64.b64decode(envelope["payload"]))
+    payload["modelId"] = "muse-spark-1.3"
+    payload["input"]["tools"] = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    envelope["payload"] = base64.b64encode(json.dumps(payload).encode()).decode()
+    headers = {"Authorization": "Bearer test-worker-token", "x-openconnect-inference-response": "tool-calls-v1"}
+    response = client.post("/internal/cloud/v1/inference/execute", headers=headers, json=envelope)
+    assert response.status_code == 200
+    assert response.json()["toolCalls"] == [tool_call]
+    assert response.json()["finishReason"] == "tool_calls"
+    assert "executedProvider" not in response.json()
+    assert response.headers["x-openconnect-executed-provider"] == "meta-model-api"
+    legacy = client.post("/internal/cloud/v1/inference/execute",
+                         headers={**headers, "x-openconnect-inference-response": "finish-reason-v1"}, json=envelope)
+    assert legacy.status_code == 200
+    assert "toolCalls" not in legacy.json()
+
+
 def test_node_dispatcher_and_meta_worker_exchange_finish_reason_over_mtls(monkeypatch, tmp_path):
     if not shutil.which("openssl") or not shutil.which("node"):
         pytest.skip("Node and OpenSSL are required for the mTLS integration test")
@@ -194,8 +236,13 @@ def test_node_dispatcher_and_meta_worker_exchange_finish_reason_over_mtls(monkey
             calls.append(("settle", input_tokens, output_tokens))
             return True
 
-    def provider(**_kwargs):
+    tool_call = {"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": '{"id":"v1"}'}}
+    def provider(**kwargs):
         calls.append("provider")
+        if kwargs["payload"].get("tools"):
+            return {"model": "registry/model-a", "choices": [{"finish_reason": "tool_calls",
+                    "message": {"role": "assistant", "content": None, "tool_calls": [tool_call]}}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 4, "total_tokens": 6}}
         return {"model": "registry/model-a", "choices": [{"finish_reason": "length",
                 "message": {"role": "assistant", "content": "partial"}}],
                 "usage": {"prompt_tokens": 2, "completion_tokens": 4, "total_tokens": 6}}
@@ -241,7 +288,53 @@ process.stdout.write(JSON.stringify(result));
         completed = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps(args),
             text=True, capture_output=True, cwd=Path(__file__).resolve().parents[4], timeout=15, check=True)
         assert json.loads(completed.stdout) == {"status": "completed", "result": {"output": "partial",
-            "usage": {"inputTokens": 2, "outputTokens": 4}, "finishReason": "length"}}
+            "usage": {"inputTokens": 2, "outputTokens": 4}, "finishReason": "length",
+            "executedProvider": "meta-model-api", "fallbackUsed": False}}
+        assert calls == ["consume", "provider", ("observe", 2, 4), ("settle", 2, 4)]
+        calls.clear()
+        worker_payload["input"]["tools"] = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+        tool_script = """
+import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { handle } from './cloud/gateway/gateway.mjs';
+import { createInferenceDispatcher } from './cloud/gateway/inference-dispatch.mjs';
+import { createFingerprintKeyring } from './cloud/gateway/request-fingerprint.mjs';
+import { createInferenceAccessMonitor } from './cloud/gateway/inference-access-monitor.mjs';
+const config = JSON.parse(readFileSync(0, 'utf8'));
+const ca = readFileSync(config.cert), privateKey = readFileSync(config.key);
+const dispatcher = createInferenceDispatcher({ origin: `https://127.0.0.1:${config.port}/`, ca,
+  certificate: ca, privateKey, workerToken: 'test-worker-token' });
+const id = config.request.reservationId;
+const payload = { ...config.payload, schemaVersion: 'openconnect.cloud.inference/v1', capability: 'inference.chat',
+  expiresAt: new Date(Date.now() + 60000).toISOString() };
+const authorization = {
+  authorize: async () => ({ authorized: true, identity: { credentialId: id, tenantId: id, applicationId: id, environment: 'Development' } }),
+  findInferenceFingerprintKey: async () => ({ status: 'not_found' }),
+  inspectInference: async () => ({ allowed: true, code: 'allowed' }),
+  reserveInference: async () => ({ status: 'reserved', reservationId: id }),
+  claimInference: async () => ({ status: 'claimed', claimId: config.request.claimId }),
+  verifyInferenceClaim: async () => true,
+  inspectInferenceOutput: async () => ({ allowed: true, code: 'allowed' }),
+};
+const keyring = createFingerprintKeyring({ activeKeyId: 'key', keys: [{ id: 'key', key: Buffer.alloc(32, 1) }] });
+const inferenceExecution = { keyring, dispatcher, deployment: { endpointReference: 'worker' },
+  probe: { probe: async () => true }, createAccessMonitor: createInferenceAccessMonitor,
+  quote: async ({ payload, key }) => ({ requestId: config.payload.requestId, modelId: config.payload.modelId,
+    maxOutputTokens: 4, inputTokenUpperBound: 3, workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') }) };
+try {
+  const response = await handle({ url: 'http://localhost/cloud/v1/inference/chat', method: 'POST',
+    headers: new Headers({ authorization: 'Bearer fixture', 'content-type': 'application/json' }),
+    readBody: async () => ({ bytes: Buffer.from(JSON.stringify(payload)) }) }, { authorization, inferenceExecution });
+  process.stdout.write(JSON.stringify({ status: response.status, body: await response.json(), finish: response.headers.get('x-openconnect-finish-reason') }));
+} finally { keyring.dispose(); }
+"""
+        completed = subprocess.run(["node", "--input-type=module", "-e", tool_script], input=json.dumps(args),
+            text=True, capture_output=True, cwd=Path(__file__).resolve().parents[4], timeout=15, check=True)
+        result = json.loads(completed.stdout)
+        assert result["status"] == 200
+        assert result["finish"] == "tool_calls"
+        assert result["body"]["toolCalls"] == [tool_call]
+        assert result["body"]["usage"] == {"inputTokens": 2, "outputTokens": 4}
         assert calls == ["consume", "provider", ("observe", 2, 4), ("settle", 2, 4)]
     finally:
         server.should_exit = True

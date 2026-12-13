@@ -320,11 +320,16 @@ public sealed class MessagingRealtimeConnectionService : IMessagingRealtimeConne
                 return;
             }
 
-            var page = await _messagingClient.ReplayEventsAsync(profile, accessToken, _currentCursor, pageSize, ct).ConfigureAwait(false);
+            var previousCursor = _currentCursor;
+            var page = await _messagingClient.ReplayEventsAsync(profile, accessToken, previousCursor, pageSize, ct).ConfigureAwait(false);
             if (!IsActiveGeneration(generation, profileEpoch, profile.ProfileId))
             {
                 return;
             }
+
+            if (page.HasMore && (page.Events.Count == 0 || string.IsNullOrWhiteSpace(page.NextCursor) ||
+                string.Equals(page.NextCursor, previousCursor, StringComparison.Ordinal)))
+                throw new InvalidDataException("Messaging replay did not advance its cursor.");
 
             foreach (var ev in page.Events)
             {
@@ -338,6 +343,8 @@ public sealed class MessagingRealtimeConnectionService : IMessagingRealtimeConne
 
             hasMore = page.HasMore;
         }
+        if (hasMore && !ct.IsCancellationRequested && IsActiveGeneration(generation, profileEpoch, profile.ProfileId))
+            throw new InvalidOperationException("Messaging replay requires another catch-up pass.");
     }
 
     private async Task<bool> ReceiveLoopAsync(

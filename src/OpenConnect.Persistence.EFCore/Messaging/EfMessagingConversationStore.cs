@@ -7,9 +7,16 @@ using OpenConnect.Persistence.EFCore.Entities;
 namespace OpenConnect.Persistence.EFCore.Messaging;
 
 public sealed class EfMessagingConversationStore<TContext>(TContext context)
-    : IMessagingConversationStore
+    : IMessagingConversationStore, IAtomicMessagingCommitStore
     where TContext : DbContext
 {
+    async ValueTask<MessageCommitResult> IAtomicMessagingCommitStore.CommitMessageAtomicallyAsync(MessageRecord message, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var committed = await CommitMessageAsync(message, cancellationToken).ConfigureAwait(false);
+        return new MessageCommitResult(committed, committed.MessageId != message.MessageId);
+    }
+
     public async ValueTask<ConversationRecord> CreateConversationAsync(
         ConversationRecord conversation,
         CancellationToken cancellationToken = default)
@@ -66,6 +73,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         }
 
         context.Add(entity);
+        context.Entry(entity).Property<bool>("ReplayJournalStartedAtCreation").CurrentValue = true;
         try
         {
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -121,6 +129,18 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         if (existing.MembershipVersion != expectedMembershipVersion)
             throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
+
+        var locked = await context.Set<MessagingConversationEntity>()
+            .Where(c => c.TenantId == existing.TenantId && c.ApplicationId == existing.ApplicationId &&
+                c.ConversationId == existing.ConversationId && c.MembershipVersion == expectedMembershipVersion)
+            .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+            .ConfigureAwait(false);
+        if (locked != 1)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Conversation membership version conflict.", 409);
+        }
+        await context.Entry(existing).ReloadAsync(cancellationToken).ConfigureAwait(false);
 
         var existingProfile = Enum.Parse<ConversationSecurityProfile>(existing.SecurityProfile);
         if (existingProfile != conversation.SecurityProfile)
@@ -190,18 +210,23 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
 
         if (!hasActiveHuman)
         {
-            await context.Set<MessagingCallEntity>()
+            var calls = await context.Set<MessagingCallEntity>()
                 .Where(c => c.TenantId == existing.TenantId
                     && c.ApplicationId == existing.ApplicationId
                     && c.ConversationId == existing.ConversationId
                     && MessagingPersistenceHelpers.ActiveCallStates.Contains(c.State))
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(c => c.State, nameof(CallState.Ended))
-                    .SetProperty(c => c.EndedAtUtc, nowUtc)
-                    .SetProperty(c => c.EndReason, "last_human_removed")
-                    .SetProperty(c => c.Version, c => c.Version + 1),
-                    cancellationToken)
+                .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+            foreach (var call in calls)
+            {
+                if (call.Version == long.MaxValue)
+                    throw new MessagingDomainException("conflict", "Call version is unavailable.", 409);
+                call.State = nameof(CallState.Ended);
+                call.EndedAtUtc = nowUtc;
+                call.EndReason = "last_human_removed";
+                call.Version++;
+                MessagingCallReplayJournal.Append(context, existing, call, CallState.Ended, nowUtc, call.Version);
+            }
         }
 
         var membershipEventId = $"membership-{existing.ConversationId}-v{existing.MembershipVersion}";
@@ -217,6 +242,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             occurredAt = nowUtc
         });
 
+        MessagingReplayJournal.Append(context, existing, membershipEventId, MessagingEventTypes.MembershipChanged, membershipPayload, nowUtc, null);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -294,6 +320,29 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         if (conversation is null)
             throw new MessagingDomainException("not_found", "Conversation not found.", 404);
 
+        if (!string.Equals(conversation.State, nameof(ConversationState.Active), StringComparison.Ordinal))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Cannot commit a message to a non-active conversation.", 409);
+        }
+
+        var hasActiveHuman = conversation.Participants.Any(p =>
+            string.Equals(p.Kind, nameof(ParticipantKind.Human), StringComparison.Ordinal)
+            && string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal));
+        if (!hasActiveHuman)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Conversation has no active human participant.", 409);
+        }
+
+        if (!conversation.Participants.Any(p =>
+                string.Equals(p.ParticipantKey, senderKey, StringComparison.Ordinal) &&
+                string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal)))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException(ErrorCodes.Unauthorized, "Sender is not an active conversation participant.", 403);
+        }
+
         var existingByOp = await context.Set<MessagingMessageEntity>()
             .AsNoTracking()
             .SingleOrDefaultAsync(
@@ -316,6 +365,17 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                     409);
             }
 
+            // Fence a concurrent membership change before returning a prior result.
+            var guarded = await context.Set<MessagingConversationEntity>()
+                .Where(c => c.TenantId == tenant && c.ApplicationId == conversation.ApplicationId && c.ConversationId == conv &&
+                    c.MembershipVersion == conversation.MembershipVersion && c.State == nameof(ConversationState.Active))
+                .ExecuteUpdateAsync(update => update.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken)
+                .ConfigureAwait(false);
+            if (guarded != 1)
+            {
+                context.ChangeTracker.Clear();
+                throw new MessagingDomainException("conflict", "Conversation membership changed during message retrieval.", 409);
+            }
             if (tx is not null)
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -323,19 +383,10 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             return MessagingPersistenceHelpers.ToRecord(existingByOp);
         }
 
-        if (!string.Equals(conversation.State, nameof(ConversationState.Active), StringComparison.Ordinal))
+        if (message.Envelope.CryptoEpoch != conversation.CryptoEpoch)
         {
             context.ChangeTracker.Clear();
-            throw new MessagingDomainException("conflict", "Cannot commit a message to a non-active conversation.", 409);
-        }
-
-        var hasActiveHuman = conversation.Participants.Any(p =>
-            string.Equals(p.Kind, nameof(ParticipantKind.Human), StringComparison.Ordinal)
-            && string.Equals(p.Status, nameof(ParticipantStatus.Active), StringComparison.Ordinal));
-        if (!hasActiveHuman)
-        {
-            context.ChangeTracker.Clear();
-            throw new MessagingDomainException("conflict", "Conversation has no active human participant.", 409);
+            throw new MessagingDomainException(ErrorCodes.CryptoEpochMismatch, "Message encryption epoch is no longer current.", 409);
         }
 
         var assignedSequence = conversation.NextSequence <= 0 ? 1L : conversation.NextSequence;
@@ -391,6 +442,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         });
 
         context.Add(messageEntity);
+        MessagingReplayJournal.Append(context, conversation, eventId, MessagingEventTypes.MessageCommitted, outboxPayload, nowUtc, message.CorrelationId);
         context.Add(new OutboxEntity
         {
             Id = Guid.NewGuid(),
@@ -502,6 +554,9 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 cancellationToken)
             .ConfigureAwait(false);
 
+        if (existing is not null && !string.Equals(existing.PrincipalId, principal, StringComparison.Ordinal))
+            throw new MessagingDomainException("unauthorized", "Receipt device belongs to a different principal.", 403);
+
         if (existing is null)
         {
             var created = new MessagingReceiptEntity
@@ -521,7 +576,8 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 FailureReason = receipt.Kind == MessageReceiptKind.Failed ? receipt.FailureReason : null
             };
             context.Add(created);
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await AppendReceiptEventAsync(messageEntity, created, cancellationToken).ConfigureAwait(false);
+            await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
             if (tx is not null)
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             context.ChangeTracker.Clear();
@@ -536,7 +592,7 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 existing.Rank = 0;
                 existing.RecordedAtUtc = recordedAtUtc;
                 existing.FailureReason = receipt.FailureReason;
-                await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         else if (incomingRank > existing.Rank)
@@ -550,7 +606,8 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
                 existing.DeliveredAtUtc ??= recordedAtUtc;
             if (receipt.Kind == MessageReceiptKind.Read)
                 existing.ReadAtUtc ??= recordedAtUtc;
-            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await AppendReceiptEventAsync(messageEntity, existing, cancellationToken).ConfigureAwait(false);
+            await SaveReceiptAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (tx is not null)
@@ -559,6 +616,61 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         var result = MessagingPersistenceHelpers.ToRecord(existing);
         context.ChangeTracker.Clear();
         return result;
+    }
+
+    private async ValueTask AppendReceiptEventAsync(MessagingMessageEntity message, MessagingReceiptEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        var eventType = receipt.Kind switch
+        {
+            nameof(MessageReceiptKind.Delivered) => MessagingEventTypes.MessageDelivered,
+            nameof(MessageReceiptKind.Read) => MessagingEventTypes.MessageRead,
+            _ => null
+        };
+        if (eventType is null) return;
+        var conversation = await context.Set<MessagingConversationEntity>()
+            .Include(item => item.Participants)
+            .SingleOrDefaultAsync(item => item.TenantId == message.TenantId && item.ApplicationId == message.ApplicationId &&
+                item.ConversationId == message.ConversationId, cancellationToken).ConfigureAwait(false);
+        if (conversation is null || conversation.State != nameof(ConversationState.Active) ||
+            !conversation.Participants.Any(item => item.Kind == nameof(ParticipantKind.Human) &&
+                item.PrincipalId == receipt.PrincipalId && item.Status == nameof(ParticipantStatus.Active)))
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("unauthorized", "Receipt principal is not an active participant.", 403);
+        }
+
+        var eventId = $"receipt-{receipt.MessageId}-{receipt.DeviceId}-{receipt.Kind.ToLowerInvariant()}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            eventId,
+            type = eventType,
+            conversationId = message.ConversationId,
+            messageId = message.MessageId,
+            sequence = message.Sequence,
+            principalId = receipt.PrincipalId,
+            deviceId = receipt.DeviceId,
+            occurredAt = receipt.RecordedAtUtc
+        });
+        MessagingReplayJournal.Append(context, conversation, eventId, eventType, payload, receipt.RecordedAtUtc, null);
+        context.Add(new OutboxEntity
+        {
+            Id = Guid.NewGuid(), TenantScope = message.TenantId, EventId = eventId,
+            Subject = MessagingPersistenceHelpers.BuildDurableSubject(message.TenantId, message.ConversationId),
+            SanitizedPayload = payload, Status = "pending", FencingVersion = 0,
+            CreatedUtc = receipt.RecordedAtUtc, NextAttemptUtc = receipt.RecordedAtUtc, Attempts = 0
+        });
+    }
+
+    private async Task SaveReceiptAsync(CancellationToken cancellationToken)
+    {
+        try { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
+        catch (DbUpdateException ex)
+        {
+            context.ChangeTracker.Clear();
+            throw new MessagingDomainException("conflict", "Receipt changed concurrently; retry the request.", 409, ex);
+        }
     }
 
     /// <summary>

@@ -39,7 +39,7 @@ public sealed class CloudInferenceReconciliationTests
         await using var app = builder.Build(); app.UseAuthentication(); app.UseAuthorization();
         app.MapGet("/test-sign-in/{subject}", async (string subject, HttpContext context) =>
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, issuer)], CookieAuthenticationDefaults.AuthenticationScheme))));
+                [new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, issuer), new Claim(CloudIdentity.IssuerClaim, issuer, ClaimValueTypes.String, "OpenConnect.Cloud")], CookieAuthenticationDefaults.AuthenticationScheme))));
         app.MapCloudInferenceReconciliation(true);
         await app.StartAsync();
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -67,7 +67,7 @@ public sealed class CloudInferenceReconciliationTests
         var reader = new Reader();
         var service = new CloudInferenceReconciliation(new CloudOperatorAccess(configuration), reader, TimeProvider.System);
         ClaimsPrincipal Principal(string subject) => new(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, "https://issuer.example")], "test"));
+            new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, "https://issuer.example"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"));
         Assert.Equal("forbidden", (await service.ListUnknownAsync(Principal("other"), null, 20, default)).Status);
         Assert.Equal(0, reader.Calls);
         Assert.Equal("invalid_request", (await service.ListUnknownAsync(Principal("operator"), null, 101, default)).Status);

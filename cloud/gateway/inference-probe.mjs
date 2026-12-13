@@ -34,7 +34,10 @@ export function createInferenceProbe({ origin, ca, certificate, privateKey, work
                         response.on('end', () => {
                             try {
                                 const value = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-                                finish(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 8 &&
+                                const allowedKeys = new Set(['status', 'deploymentId', 'modelId', 'modelRevision', 'modelDigest', 'operations', 'activeExecutions', 'maxConcurrency', 'providers']);
+                                const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [];
+                                const validProviders = value?.providers === undefined || (value.providers !== null && typeof value.providers === 'object' && !Array.isArray(value.providers));
+                                finish(keys.length >= 8 && keys.length <= 9 && keys.every(key => allowedKeys.has(key)) && validProviders &&
                                     value.status === 'ready' && typeof value.deploymentId === 'string' && value.deploymentId.toLowerCase() === deploymentId.toLowerCase() &&
                                     value.modelId === modelId && value.modelRevision === modelRevision && value.modelDigest === modelDigest &&
                                     Array.isArray(value.operations) && value.operations.length === 1 && value.operations[0] === 'chat' &&

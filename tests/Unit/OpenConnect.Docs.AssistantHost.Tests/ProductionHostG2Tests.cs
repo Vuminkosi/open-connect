@@ -17,11 +17,16 @@ using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
+using OpenConnect.Core.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Docs.AssistantHost.Execution;
 using OpenConnect.Docs.AssistantHost.Sessions;
+using OpenConnect.Docs.Cloud;
 using OpenConnect.Hosting.AspNetCore.Messaging;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.Messaging;
 using OpenConnect.Privacy;
 using Xunit;
 
@@ -32,11 +37,121 @@ public sealed class ProductionHostG2Tests
     private const string ValidSigningKey = "K9v2mP7qR4xL8nW3zB6tY1cF9pQ2aH8s";
 
     [Fact]
+    public void ReplayCursorKeyIsOptionalUntilProvisionedAndInvalidKeysFailClosed()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "openconnect-cursor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.Null(ProductionHostRegistration.LoadReplayCursorKey(path, required: false));
+            Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.LoadReplayCursorKey(path, required: true));
+            File.WriteAllText(path, new string('A', 43));
+            Assert.Equal(System.Text.Encoding.ASCII.GetBytes(new string('A', 43)),
+                ProductionHostRegistration.LoadReplayCursorKey(path, required: true));
+            File.WriteAllText(path, "invalid");
+            Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.LoadReplayCursorKey(path, required: false));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void AttachmentTransportRequiresTlsAndASeparateScopedIdentity()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"oc-attachment-transport-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (pfx, password) = EnsureTestCertificate(directory);
+            using var certificate = X509CertificateLoader.LoadPkcs12FromFile(pfx, File.ReadAllText(password), X509KeyStorageFlags.Exportable);
+            using var key = certificate.GetRSAPrivateKey()!;
+            var certFile = Path.Combine(directory, "client.crt");
+            var keyFile = Path.Combine(directory, "client.key");
+            var caFile = Path.Combine(directory, "ca.crt");
+            File.WriteAllText(certFile, certificate.ExportCertificatePem());
+            File.WriteAllText(caFile, certificate.ExportCertificatePem());
+            File.WriteAllText(keyFile, key.ExportPkcs8PrivateKeyPem());
+            var config = new ConfigurationManager();
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certFile,
+                ["Workers:MutualTls:ClientKeyPath"] = keyFile, ["Workers:MutualTls:ServerCaPath"] = caFile,
+                ["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443",
+                ["OpenConnect:Storage:Minio:AccessKey"] = "document-access", ["OpenConnect:Storage:Minio:SecretKey"] = "document-secret",
+                ["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access",
+                ["OpenConnect:Messaging:Attachments:Minio:SecretKey"] = "attachment-secret",
+                ["OpenConnect:Messaging:Attachments:Bucket"] = "messaging-attachments"
+            });
+            using var tls = new SecurityWorkerMtlsTransport(config, "Workers:MutualTls");
+            using (var valid = new ProductionAttachmentTransport(config, tls)) Assert.NotNull(valid.Store);
+            config["OpenConnect:Storage:Minio:Endpoint"] = "http://worker-tls:9443";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+            config["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443";
+            config["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "document-access";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+            config["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access";
+            config["OpenConnect:Storage:Minio:ResultsBucket"] = "messaging-attachments";
+            Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
+        }
+        finally { TryDeleteDirectory(directory); }
+    }
+
+    [Fact]
+    public void EnrollmentReadinessRequiresApplicationBindingAuthorizerAndCrypto()
+    {
+        using var db = new OpenConnectDbContext(new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite("Data Source=:memory:").Options);
+        var values = new Dictionary<Type, object>
+        {
+            [typeof(IOptions<MessagingHostingOptions>)] = Options.Create(new MessagingHostingOptions { Enabled = true }),
+            [typeof(IDeviceEnrollmentStore)] = new EfDeviceEnrollmentStore<OpenConnectDbContext>(db),
+            [typeof(IMobileTokenIssuer)] = System.Reflection.DispatchProxy.Create<IMobileTokenIssuer, ReadinessProxy>(),
+            [typeof(IDeviceEnrollmentCoordinator)] = System.Reflection.DispatchProxy.Create<IDeviceEnrollmentCoordinator, ReadinessProxy>(),
+        };
+        var provider = new ReadinessServices(values);
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        ((IOptions<MessagingHostingOptions>)values[typeof(IOptions<MessagingHostingOptions>)]).Value.UseAuthenticatedApplicationId = true;
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        values[typeof(IDeviceEnrollmentAuthorizer)] = System.Reflection.DispatchProxy.Create<IDeviceEnrollmentAuthorizer, ReadinessProxy>();
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+        values[typeof(IMessagingCryptoProvider)] = System.Reflection.DispatchProxy.Create<IMessagingCryptoProvider, ReadinessProxy>();
+        Assert.False(ProductionReadiness.HasEnrollmentServices(provider));
+    }
+
+    public class ReadinessProxy : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
+    }
+
+    private sealed class ReadinessServices(Dictionary<Type, object> values) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => values.GetValueOrDefault(serviceType);
+    }
+
+    [Fact]
+    public async Task ProductionReadiness_ReportsMissingIdentityPrerequisitesWithoutAuthorizing()
+    {
+        using var missing = new ServiceCollection().BuildServiceProvider();
+        Assert.Equal("identity_revocation_unavailable", await ProductionReadiness.GetFailureReasonAsync(missing, CancellationToken.None));
+        Assert.False(await ProductionReadiness.IsReadyAsync(missing, CancellationToken.None));
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IIdentityRevocationStore, SharedReadinessRevocations>();
+        using var noGrantAuthority = services.BuildServiceProvider();
+        Assert.Equal("grant_authority_unavailable", await ProductionReadiness.GetFailureReasonAsync(noGrantAuthority, CancellationToken.None));
+        Assert.False(await ProductionReadiness.IsReadyAsync(noGrantAuthority, CancellationToken.None));
+    }
+
+    private sealed class SharedReadinessRevocations : ISharedIdentityRevocationStore
+    {
+        public bool IsRevoked(Guid tenantId, string applicationId, string tokenId, string? deviceId) => false;
+        public void RevokeToken(Guid tenantId, string applicationId, string tokenId) { }
+        public void RevokeDevice(Guid tenantId, string applicationId, string deviceId) { }
+    }
+
+    [Fact]
     public async Task ProductionReadiness_RequiresActualReasoningClientToReportReady()
     {
         var services = new ServiceCollection();
         var client = new ReasoningClient();
-        services.AddSingleton<IChatClient>(client);
+        services.AddSingleton<IDocumentationTaskChatProvider>(client);
         using var provider = services.BuildServiceProvider();
 
         Assert.False(await ProductionReadiness.IsReasoningReadyAsync(provider, CancellationToken.None));
@@ -48,7 +163,28 @@ public sealed class ProductionHostG2Tests
             await ProductionReadiness.IsReasoningReadyAsync(provider, canceled.Token));
     }
 
-    private sealed class ReasoningClient : IProductionReasoningClient
+    [Fact]
+    public async Task ProductionReadiness_RequiresLiveGrantAuthorityProbe()
+    {
+        var authority = new ReadinessGrantAuthority();
+        using var services = new ServiceCollection().AddSingleton<IProductionGrantAuthority>(authority).BuildServiceProvider();
+        Assert.False(await ProductionReadiness.IsGrantAuthorityReadyAsync(services, default));
+        authority.Ready = true;
+        Assert.True(await ProductionReadiness.IsGrantAuthorityReadyAsync(services, default));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ProductionReadiness.IsGrantAuthorityReadyAsync(services, canceled.Token));
+    }
+
+    private sealed class ReadinessGrantAuthority : IProductionGrantAuthority
+    {
+        public bool Ready { get; set; }
+        public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken) { cancellationToken.ThrowIfCancellationRequested(); return ValueTask.FromResult(Ready); }
+        public ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, Microsoft.AspNetCore.Http.HttpContext context, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+        public ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+    }
+
+    private sealed class ReasoningClient : IProductionTaskChatProvider
     {
         public bool Ready { get; set; }
         public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
@@ -56,12 +192,7 @@ public sealed class ProductionHostG2Tests
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(Ready);
         }
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-        public void Dispose() { }
+        public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     [Fact]
@@ -78,6 +209,7 @@ public sealed class ProductionHostG2Tests
         services.Configure<MessagingHostingOptions>(options => options.Enabled = true);
         using var enabled = services.BuildServiceProvider();
         Assert.True(ProductionReadiness.IsMessagingEnabled(enabled));
+        Assert.False(ProductionReadiness.HasMessagingServices(enabled));
     }
 
     [Fact]
@@ -139,7 +271,7 @@ public sealed class ProductionHostG2Tests
     }
 
     [Fact]
-    public void ProductionHost_ReadsReasoningKeyFromFileAndDoesNotFallBackWhenInvalid()
+    public void ProductionHost_DoesNotReadProviderKeyForCloudReasoning()
     {
         var path = Path.GetTempFileName();
         try
@@ -153,12 +285,10 @@ public sealed class ProductionHostG2Tests
                 ["OpenConnect:Assistant:Model:ApiKey"] = "valid-fallback-key-9876543210",
                 ["OpenConnect:Assistant:Model:ApiKeyFile"] = path,
             };
-            File.WriteAllText(path, "file-key-9876543210\n");
-            var valid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
-            Assert.Contains("key protection certificate", valid.Message);
             File.WriteAllText(path, "bad key\n");
-            var invalid = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
-            Assert.Contains("reasoning model", invalid.Message);
+            File.Delete(path);
+            var result = Assert.Throws<InvalidOperationException>(() => ProductionHostRegistration.ConfigureProductionServices(CreateProductionBuilder(settings)));
+            Assert.Contains("key protection certificate", result.Message);
         }
         finally { File.Delete(path); }
     }
@@ -186,10 +316,16 @@ public sealed class ProductionHostG2Tests
                 npgsql => npgsql.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName))
             .Options;
         using var db = new OpenConnectDbContext(options);
-        Assert.Equal(3, db.Database.GetMigrations().Count());
+        var migrations = db.Database.GetMigrations().ToArray();
+        Assert.Equal(7, migrations.Length);
+        Assert.Contains("20261130222044_BindMessagingAttachmentReservation", migrations);
+        Assert.Contains("20261130235535_AddMessagingReplayJournal", migrations);
+        Assert.Contains("20261201013444_AddMessagingReplayAudience", migrations);
+        Assert.Contains("20261201024831_MarkReplayJournalCoverage", migrations);
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
+        Assert.Contains("\"ReservationPrincipalId\"", sql);
         Assert.Contains("__EFMigrationsHistory", sql);
     }
 
@@ -225,6 +361,21 @@ public sealed class ProductionHostG2Tests
             var dbPath = Path.Combine(tempDir, "app.db");
             var keysPath = Path.Combine(tempDir, "keys");
             var (certificatePath, passwordPath) = EnsureTestCertificate(tempDir);
+            var authorityPath = Path.Combine(tempDir, "authority.pem");
+            var workerCertificatePath = Path.Combine(tempDir, "worker-client.crt");
+            var workerKeyPath = Path.Combine(tempDir, "worker-client.key");
+            var replayKeyPath = Path.Combine(tempDir, "replay-cursor-key");
+            File.WriteAllText(replayKeyPath, new string('B', 43));
+            var certificatePassword = File.ReadAllText(passwordPath);
+            using (var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+                certificatePath, certificatePassword, X509KeyStorageFlags.Exportable))
+            {
+                var pem = certificate.ExportCertificatePem();
+                File.WriteAllText(authorityPath, pem);
+                File.WriteAllText(workerCertificatePath, pem);
+                using var key = certificate.GetRSAPrivateKey()!;
+                File.WriteAllText(workerKeyPath, key.ExportPkcs8PrivateKeyPem());
+            }
             var validBuilder = CreateProductionBuilder(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = $"Data Source={dbPath}",
@@ -232,16 +383,49 @@ public sealed class ProductionHostG2Tests
                 ["OpenConnect:Assistant:DataProtectionCertificatePath"] = certificatePath,
                 ["OpenConnect:Assistant:DataProtectionCertificatePasswordFile"] = passwordPath,
                 ["OpenConnect:Assistant:Identity:SigningKey"] = ValidSigningKey,
+                ["OpenConnect:Messaging:ReplayCursorKeyFile"] = replayKeyPath,
+                ["OpenConnect:Cloud:AuthorityOrigin"] = "https://cloud.example.test/",
+                ["OpenConnect:Cloud:AuthorityServerCaPath"] = authorityPath,
+                ["OpenConnect:CloudPrivacy:CertificatePath"] = certificatePath,
+                ["OpenConnect:CloudPrivacy:CertificatePassword"] = certificatePassword,
                 ["OpenConnect:Assistant:Forwarding:TrustedProxyAddress"] = "172.30.41.10",
                 ["OpenConnect:Assistant:Forwarding:PublicHost"] = "beta.example.test",
                 ["OpenConnect:Assistant:Model:Endpoint"] = "https://models.openconnect.internal/v1",
                 ["OpenConnect:Assistant:Model:ModelId"] = "tool-model-v1",
                 ["OpenConnect:Assistant:Model:ApiKey"] = "sk-prod-valid-key-9876543210",
+                // Messaging is opt-in; this test exercises the full messaging readiness path.
+                ["OpenConnect:Messaging:Enabled"] = "true",
+                ["OPENCONNECT_WORKER_TOKEN"] = "messaging-worker-token",
+                ["OPENCONNECT_WORKER_SIGNING_KEY"] = new string('a', 64),
+                ["Workers:MutualTls:Enabled"] = "true",
+                ["Workers:MutualTls:ClientCertificatePath"] = workerCertificatePath,
+                ["Workers:MutualTls:ClientKeyPath"] = workerKeyPath,
+                ["Workers:MutualTls:ServerCaPath"] = authorityPath,
+                ["Workers:IMessaging:Endpoint"] = "https://worker.example.test/",
+                ["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443",
+                ["OpenConnect:Storage:Minio:AccessKey"] = "document-access",
+                ["OpenConnect:Storage:Minio:SecretKey"] = "document-secret",
+                ["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access",
+                ["OpenConnect:Messaging:Attachments:Minio:SecretKey"] = "attachment-secret",
+                ["OpenConnect:Messaging:Attachments:Bucket"] = "messaging-attachments",
             });
 
             ProductionHostRegistration.ConfigureProductionServices(
                 validBuilder,
                 options => options.UseSqlite($"Data Source={dbPath}"));
+            // Program.cs registers the worker mTLS transport before configuring the production host;
+            // mirror that so full messaging readiness can be evaluated.
+            validBuilder.Services.AddSingleton(_ =>
+                new SecurityWorkerMtlsTransport(validBuilder.Configuration, "Workers:MutualTls"));
+
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IMobileTokenIssuer) &&
+                descriptor.ImplementationType == typeof(ProductionMobileTokenIssuer) && descriptor.Lifetime == ServiceLifetime.Scoped);
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IDeviceEnrollmentCoordinator) &&
+                descriptor.ImplementationType == typeof(ProductionAtomicEnrollmentCoordinator) && descriptor.Lifetime == ServiceLifetime.Scoped);
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IMessagingWorkerClient) &&
+                descriptor.ImplementationFactory is not null && descriptor.Lifetime == ServiceLifetime.Singleton);
+            Assert.Contains(validBuilder.Services, descriptor => descriptor.ServiceType == typeof(IMessagingAttachmentStore) &&
+                descriptor.ImplementationFactory is not null && descriptor.Lifetime == ServiceLifetime.Scoped);
 
             using var app = validBuilder.Build();
             using var scope = app.Services.CreateScope();
@@ -252,10 +436,33 @@ public sealed class ProductionHostG2Tests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ITaskLifecycleStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISessionStore>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ILiveUIHostExecutionInputsFactory>());
+            Assert.IsType<ProductionTaskAuthorizer>(scope.ServiceProvider.GetRequiredService<IHostTaskExecutionAuthorizer>());
             Assert.False(await ProductionReadiness.IsReasoningReadyAsync(scope.ServiceProvider, CancellationToken.None));
-            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>());
+            var revocations = scope.ServiceProvider.GetRequiredService<IIdentityRevocationStore>();
+            Assert.IsType<EfIdentityRevocationStore>(revocations);
+            Assert.True(scope.ServiceProvider.GetRequiredService<ProductionIdentityExchange>().UsesRevocationStore(revocations));
+            Assert.Equal("grant_authority_unavailable", await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
             Assert.IsAssignableFrom<IAtomicDeviceRevocationStore>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentStore>());
-            Assert.False(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
+            Assert.IsType<ProductionMobileTokenIssuer>(scope.ServiceProvider.GetRequiredService<IMobileTokenIssuer>());
+            Assert.IsType<ProductionAtomicEnrollmentCoordinator>(scope.ServiceProvider.GetRequiredService<IDeviceEnrollmentCoordinator>());
+            Assert.IsType<ProductionMessagingAuthorizer>(scope.ServiceProvider.GetRequiredService<IMessagingAuthorizer>());
+            Assert.IsType<ProductionMessagingRecipientResolver>(scope.ServiceProvider.GetRequiredService<IMessagingRecipientResolver>());
+            Assert.IsType<ConversationCoordinator>(scope.ServiceProvider.GetRequiredService<IMessagingCoordinator>());
+            Assert.IsType<ProductionMessagingRealtimeCredentialValidator>(scope.ServiceProvider.GetRequiredService<IMessagingRealtimeCredentialValidator>());
+            Assert.IsType<ProductionMessagingKeyPackageStore>(scope.ServiceProvider.GetRequiredService<IMessagingKeyPackageStore>());
+            Assert.IsType<ProductionMessagingPushRegistrationStore>(scope.ServiceProvider.GetRequiredService<IMessagingPushRegistrationStore>());
+            Assert.IsType<ProductionMessagingHistoryStore>(scope.ServiceProvider.GetRequiredService<IMessagingEventReplayStore>());
+            Assert.IsType<MessagingRealtimeHub>(scope.ServiceProvider.GetRequiredService<IMessagingRealtimeHub>());
+            Assert.False(ProductionReadiness.IsMessagingDeliveryReady(scope.ServiceProvider));
+            Assert.IsType<ProductionAttachmentReservationStore>(scope.ServiceProvider.GetRequiredService<IMessagingAttachmentReservationStore>());
+            Assert.True(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.RequireRealtimeCredentialValidation);
+            Assert.Equal(System.Text.Encoding.ASCII.GetBytes(new string('B', 43)),
+                scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.CursorSigningKey);
+            Assert.Same(scope.ServiceProvider.GetRequiredService<CloudProductionGrantAuthority>(),
+                scope.ServiceProvider.GetRequiredService<IProductionGrantAuthority>());
+            Assert.True(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
+            // Full messaging readiness is still false without a registered composite replay store.
+            Assert.False(ProductionReadiness.HasMessagingServices(scope.ServiceProvider));
             var forwarded = scope.ServiceProvider.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
             Assert.Contains(IPAddress.Parse("172.30.41.10"), forwarded.KnownProxies);
             Assert.Contains("beta.example.test", forwarded.AllowedHosts);
@@ -265,6 +472,118 @@ public sealed class ProductionHostG2Tests
         {
             TryDeleteDirectory(tempDir);
         }
+    }
+
+    [Fact]
+    public async Task ProductionHost_DisablesMessagingHostingByDefaultSoGatewayIsReady()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oc-g2-messaging-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var builder = CreateValidSqliteBuilder(
+                Path.Combine(tempDir, "app.db"), Path.Combine(tempDir, "keys"));
+            // Satisfy the unconditional gates so readiness reaches the conditional messaging block;
+            // the reasoning stub is deliberately not ready to prove execution continued past messaging.
+            builder.Services.AddScoped<IProductionGrantAuthority>(_ => new ReadinessGrantAuthority { Ready = true });
+            builder.Services.AddScoped<IDocumentationTaskChatProvider>(_ => new ReasoningClient());
+
+            using var app = builder.Build();
+            using var scope = app.Services.CreateScope();
+
+            var options = scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value;
+            Assert.False(options.Enabled);
+            // Existing production messaging settings remain intact and are not relaxed by configuration.
+            Assert.True(options.UseAuthenticatedApplicationId);
+            Assert.True(options.RequireRealtimeCredentialValidation);
+            Assert.False(ProductionReadiness.IsMessagingEnabled(scope.ServiceProvider));
+
+            // Reaching the reasoning gate proves the enrollment and messaging gates were skipped
+            // instead of reporting device_enrollment_unavailable or messaging_services_unavailable.
+            Assert.Equal("reasoning_unavailable",
+                await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
+        }
+        finally { TryDeleteDirectory(tempDir); }
+    }
+
+    [Fact]
+    public async Task ProductionReadiness_IsReadyWhenMessagingIsDisabled()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oc-g2-ready-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dbPath = Path.Combine(tempDir, "app.db");
+            var builder = CreateValidSqliteBuilder(
+                dbPath, Path.Combine(tempDir, "keys"),
+                configureDatabase: options => options.UseSqlite(
+                    $"Data Source={dbPath}",
+                    sqlite => sqlite.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)));
+            // Stub the non-messaging gates; messaging stays at its disabled default.
+            builder.Services.AddScoped<IProductionGrantAuthority>(_ => new ReadinessGrantAuthority { Ready = true });
+            builder.Services.AddScoped<IDocumentationTaskChatProvider>(_ => new ReasoningClient { Ready = true });
+
+            using var app = builder.Build();
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<OpenConnectDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            await RecordModelMigrationsAsync(db);
+
+            Assert.False(ProductionReadiness.IsMessagingEnabled(scope.ServiceProvider));
+            Assert.Null(await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
+            Assert.True(await ProductionReadiness.IsReadyAsync(scope.ServiceProvider, CancellationToken.None));
+        }
+        finally { TryDeleteDirectory(tempDir); }
+    }
+
+    [Fact]
+    public async Task ProductionReadiness_RequiresCompleteMessagingServicesWhenMessagingIsEnabled()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oc-g2-enabled-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var (certificatePath, passwordPath) = EnsureTestCertificate(tempDir);
+            var certificatePassword = File.ReadAllText(passwordPath);
+            var builder = CreateValidSqliteBuilder(
+                Path.Combine(tempDir, "app.db"), Path.Combine(tempDir, "keys"),
+                certificatePath, passwordPath);
+            builder.Configuration["OpenConnect:Messaging:Enabled"] = "true";
+            ConfigureCloudEnrollmentAuthority(builder, tempDir, certificatePath, certificatePassword);
+            ConfigureMessagingWorker(builder, certificatePath, certificatePassword);
+            builder.Services.AddScoped<IProductionGrantAuthority>(_ => new ReadinessGrantAuthority { Ready = true });
+
+            using var app = builder.Build();
+            using var scope = app.Services.CreateScope();
+
+            Assert.True(ProductionReadiness.IsMessagingEnabled(scope.ServiceProvider));
+            Assert.True(ProductionReadiness.HasEnrollmentServices(scope.ServiceProvider));
+            // The composite event replay store is intentionally not registered yet, so the enabled
+            // path must still fail the full messaging service set.
+            Assert.False(ProductionReadiness.HasMessagingServices(scope.ServiceProvider));
+            Assert.Equal("messaging_services_unavailable",
+                await ProductionReadiness.GetFailureReasonAsync(scope.ServiceProvider, CancellationToken.None));
+        }
+        finally { TryDeleteDirectory(tempDir); }
+    }
+
+    [Fact]
+    public void ProductionHost_AllowsMessagingHostingToBeDisabledByConfiguration()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"oc-g2-messaging-off-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var builder = CreateValidSqliteBuilder(
+                Path.Combine(tempDir, "app.db"), Path.Combine(tempDir, "keys"));
+            builder.Configuration["OpenConnect:Messaging:Enabled"] = "false";
+
+            using var app = builder.Build();
+            using var scope = app.Services.CreateScope();
+
+            Assert.False(scope.ServiceProvider.GetRequiredService<IOptions<MessagingHostingOptions>>().Value.Enabled);
+        }
+        finally { TryDeleteDirectory(tempDir); }
     }
 
     [Fact]
@@ -482,7 +801,9 @@ public sealed class ProductionHostG2Tests
         return builder;
     }
 
-    private static WebApplicationBuilder CreateValidSqliteBuilder(string dbPath, string keysPath, string? certificatePath = null, string? passwordPath = null, string? previousDirectory = null)
+    private static WebApplicationBuilder CreateValidSqliteBuilder(
+        string dbPath, string keysPath, string? certificatePath = null, string? passwordPath = null,
+        string? previousDirectory = null, Action<DbContextOptionsBuilder>? configureDatabase = null)
     {
         if (certificatePath is null || passwordPath is null)
             (certificatePath, passwordPath) = EnsureTestCertificate(Path.GetDirectoryName(keysPath)!);
@@ -500,8 +821,65 @@ public sealed class ProductionHostG2Tests
         });
         ProductionHostRegistration.ConfigureProductionServices(
             builder,
-            options => options.UseSqlite($"Data Source={dbPath}"));
+            configureDatabase ?? (options => options.UseSqlite($"Data Source={dbPath}")));
         return builder;
+    }
+
+    // Enrollment readiness constructs the cloud-bound authorizer and token issuer, so supply the
+    // same authority and privacy certificate settings the real production host requires.
+    private static void ConfigureCloudEnrollmentAuthority(
+        WebApplicationBuilder builder, string directory, string certificatePath, string certificatePassword)
+    {
+        var authorityPath = Path.Combine(directory, "authority.pem");
+        using (var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+            certificatePath, certificatePassword, X509KeyStorageFlags.Exportable))
+            File.WriteAllText(authorityPath, certificate.ExportCertificatePem());
+        builder.Configuration["OpenConnect:Cloud:AuthorityOrigin"] = "https://cloud.example.test/";
+        builder.Configuration["OpenConnect:Cloud:AuthorityServerCaPath"] = authorityPath;
+        builder.Configuration["OpenConnect:CloudPrivacy:CertificatePath"] = certificatePath;
+        builder.Configuration["OpenConnect:CloudPrivacy:CertificatePassword"] = certificatePassword;
+    }
+
+    // Mirrors Program.cs, which configures the messaging worker transport (and its mutual-TLS
+    // client) before the production host so the full messaging service set can be resolved.
+    private static void ConfigureMessagingWorker(
+        WebApplicationBuilder builder, string certificatePath, string certificatePassword)
+    {
+        var directory = Path.GetDirectoryName(certificatePath)!;
+        var authorityPath = Path.Combine(directory, "worker-authority.pem");
+        var workerCertificatePath = Path.Combine(directory, "worker-client.crt");
+        var workerKeyPath = Path.Combine(directory, "worker-client.key");
+        using (var certificate = X509CertificateLoader.LoadPkcs12FromFile(
+            certificatePath, certificatePassword, X509KeyStorageFlags.Exportable))
+        {
+            var pem = certificate.ExportCertificatePem();
+            File.WriteAllText(authorityPath, pem);
+            File.WriteAllText(workerCertificatePath, pem);
+            using var key = certificate.GetRSAPrivateKey()!;
+            File.WriteAllText(workerKeyPath, key.ExportPkcs8PrivateKeyPem());
+        }
+        builder.Configuration["OPENCONNECT_WORKER_TOKEN"] = "messaging-worker-token";
+        builder.Configuration["OPENCONNECT_WORKER_SIGNING_KEY"] = new string('a', 64);
+        builder.Configuration["Workers:MutualTls:Enabled"] = "true";
+        builder.Configuration["Workers:MutualTls:ClientCertificatePath"] = workerCertificatePath;
+        builder.Configuration["Workers:MutualTls:ClientKeyPath"] = workerKeyPath;
+        builder.Configuration["Workers:MutualTls:ServerCaPath"] = authorityPath;
+        builder.Configuration["Workers:IMessaging:Endpoint"] = "https://worker.example.test/";
+        builder.Services.AddSingleton(_ => new SecurityWorkerMtlsTransport(builder.Configuration, "Workers:MutualTls"));
+    }
+
+    // EnsureCreated builds the model schema without an EF migrations history. Record the model's
+    // migrations so the production migration gate can be evaluated without a PostgreSQL server.
+    private static async Task RecordModelMigrationsAsync(OpenConnectDbContext db)
+    {
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE TABLE IF NOT EXISTS \"__EFMigrationsHistory\" (" +
+            "\"MigrationId\" TEXT NOT NULL CONSTRAINT \"PK___EFMigrationsHistory\" PRIMARY KEY, " +
+            "\"ProductVersion\" TEXT NOT NULL)");
+        foreach (var migration in db.Database.GetMigrations())
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\", \"ProductVersion\") VALUES ({0}, {1})",
+                migration, "10.0.0");
     }
 
     private static (string CertificatePath, string PasswordPath) EnsureTestCertificate(string directory)

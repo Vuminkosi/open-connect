@@ -885,6 +885,7 @@ public sealed class ApplicationSessionHttpPostgresTests
             builder.Services.AddOpenConnectNativeAgentSessionProtection();
             builder.Services.AddSingleton<INativeSessionTurnGate, LocalNativeTurnGate>();
             builder.Services.AddScoped<ILiveUIHostExecutionInputsFactory, DocumentationExecutionInputsFactory>();
+            builder.Services.AddSingleton<IDocumentationTaskChatProvider, DevelopmentTaskChatProvider>();
             builder.Services.AddSingleton(chat);
             builder.Services.AddOpenConnectLiveUIHostExecution();
         }

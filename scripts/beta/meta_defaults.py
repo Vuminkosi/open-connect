@@ -13,6 +13,22 @@ MODEL = "muse-spark-1.3-contributor"
 KOKORO_MODEL = "hexgrad/Kokoro-82M"
 KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 KOKORO_DIGEST = "sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4"
+TRANSCRIPTION_PROVIDER = "meta-model-api"
+TRANSCRIPTION_MODEL = "muse-voice-transcribe-1.0"
+TRANSCRIPTION_REVISION = "muse-voice-transcribe-1.0-v1"
+TRANSCRIPTION_FILE_URL = "https://api.meta.ai/v1/asr/transcribe"
+TRANSCRIPTION_FINGERPRINT = hashlib.sha256(
+    json.dumps(
+        {
+            "modelId": TRANSCRIPTION_MODEL,
+            "modelRevision": TRANSCRIPTION_REVISION,
+            "provider": TRANSCRIPTION_PROVIDER,
+            "url": TRANSCRIPTION_FILE_URL,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+).hexdigest()
 
 
 def _unique(pairs):
@@ -40,6 +56,14 @@ def apply(environment: dict[str, str]) -> dict[str, str]:
             result[digest_key] = KOKORO_DIGEST
         if result[revision_key] != KOKORO_REVISION or result[digest_key] != KOKORO_DIGEST:
             raise ValueError("provider_metadata_invalid")
+    if result.get("CLOUD_VOICE_SCREEN_MODEL_ID") == TRANSCRIPTION_MODEL:
+        if result.get("CLOUD_VOICE_SCREEN_MODEL_REVISION") in (None, ""):
+            result["CLOUD_VOICE_SCREEN_MODEL_REVISION"] = TRANSCRIPTION_REVISION
+        if (
+            result.get("CLOUD_VOICE_SCREEN_MODEL_REVISION") == TRANSCRIPTION_REVISION
+            and result.get("CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT") in (None, "")
+        ):
+            result["CLOUD_VOICE_SCREEN_MODEL_FINGERPRINT"] = TRANSCRIPTION_FINGERPRINT
     worker = "OPENCONNECT_CLOUD_INFERENCE_PROVIDER" in result
     provider = result.get("OPENCONNECT_CLOUD_INFERENCE_PROVIDER" if worker else "CLOUD_INFERENCE_PROVIDER", "")
     model_key = "OPENCONNECT_CLOUD_MODEL_ID" if worker else "CLOUD_INFERENCE_MODEL_ID"

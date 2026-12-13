@@ -56,6 +56,23 @@ test('output never leaves when inspection, access or dispatch fails', async () =
     }
 });
 
+test('tool-call arguments are independently screened before returning them', async () => {
+    const f = fixture();
+    const call = { id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{"value":"\\u0070rivate"}' } };
+    f.dispatcher.executeClaimed = async () => ({ status: 'completed', result: { output: '', toolCalls: [call] } });
+    let screened;
+    f.controlPlane.inspectInferenceOutput = async (_, __, ___, ____, output) => {
+        screened = output;
+        return { allowed: false, code: 'privacy_blocked' };
+    };
+    try {
+        assert.deepEqual(await f.run(), { status: 'privacy_blocked' });
+        assert.ok(screened.includes('private'));
+        f.controlPlane.inspectInferenceOutput = async () => ({ allowed: true, code: 'allowed' });
+        assert.deepEqual((await f.run()).result.toolCalls, [call]);
+    } finally { f.dispose(); }
+});
+
 test('real claim monitor prevents output when access is revoked during execution', async () => {
     const f = fixture();
     const keyring = createFingerprintKeyring({ activeKeyId: 'key', keys: [{ id: 'key', key: Buffer.alloc(32, 7) }] });

@@ -213,6 +213,11 @@ async def execute(request: Request) -> JSONResponse:
             result.pop("executedProvider", None)
             result.pop("fallbackUsed", None)
             result.pop("toolCalls", None)
+        elif response_modes == ["tool-calls-v1"]:
+            # Provider metadata travels in headers; tool calls remain in the
+            # screened result for gateways that explicitly negotiated them.
+            result.pop("executedProvider", None)
+            result.pop("fallbackUsed", None)
         elif response_modes != ["provider-meta-v1"]:
             result.pop("finishReason", None)
         return JSONResponse(result, headers=response_headers)

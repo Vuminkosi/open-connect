@@ -14,6 +14,46 @@ public sealed class MessagingRealtimeConnectionTests
     private static readonly JsonSerializerOptions WireJson = OpenConnectMessagingJson.CreateOptions();
 
     [Fact]
+    public async Task ReplayBeyondPageLimitContinuesFromCursorOnNextConnection()
+    {
+        var storage = new InMemoryMessagingProfileStorage();
+        await using var manager = new MessagingProfileManager(storage);
+        var (record, credentials) = CreateProfile("https://gateway.alpha.example/");
+        await manager.AddOrUpdateProfileAsync(record, credentials, activate: true);
+        var conversation = new ConversationId(Ulid.NewUlid());
+        var first = new MessagingEventEnvelope(1, "first", MessagingEventTypes.MessageCommitted,
+            record.Identity.TenantId, conversation, 1, "cursor-1", DateTimeOffset.UtcNow, "{}");
+        var second = first with { EventId = "second", Sequence = 2, Cursor = "cursor-2" };
+        var ticketCount = 0;
+        var observedCursors = new ConcurrentQueue<string?>();
+        var client = new StubMessagingClient(
+            issueTicket: (_, _) => ValueTask.FromResult(new MessagingWebSocketTicketResponse(
+                $"ticket-{Interlocked.Increment(ref ticketCount)}", DateTimeOffset.UtcNow.AddSeconds(30))),
+            replay: (cursor, _) =>
+            {
+                observedCursors.Enqueue(cursor);
+                return ValueTask.FromResult(cursor is null
+                    ? new MessagingEventReplayResponse([first], "cursor-1", HasMore: true)
+                    : new MessagingEventReplayResponse([second], "cursor-2", HasMore: false));
+            });
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new ConcurrentQueue<string>();
+        await using var service = new MessagingRealtimeConnectionService(manager, client, new MessagingRealtimeConnectionOptions
+        {
+            MaxReplayPagesPerCatchUp = 1, BaseReconnectDelay = TimeSpan.FromMilliseconds(50),
+            SocketFactory = () => new FakeRealtimeSocket(new ConcurrentQueue<Uri>())
+        });
+        service.EventReceived += (_, _, ev) => { received.Enqueue(ev.EventId); if (ev.EventId == "second") complete.TrySetResult(); };
+        await service.ConnectAsync(record.Identity, manager.CurrentEpoch, _ => ValueTask.FromResult("access-token"));
+        await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.DisconnectAsync();
+        Assert.Equal(new[] { "first", "second" }, received);
+        Assert.Equal(new string?[] { null, "cursor-1" }, observedCursors);
+        Assert.Equal(2, ticketCount);
+        Assert.Equal("cursor-2", service.CurrentCursor);
+    }
+
+    [Fact]
     public async Task ConnectAndReconnect_AcquiresFreshSingleUseTicketEachTime_AndMergesReplayWithLiveEvents()
     {
         var storage = new InMemoryMessagingProfileStorage();

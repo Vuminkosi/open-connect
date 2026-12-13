@@ -6,6 +6,12 @@ namespace OpenConnect.Bootstrap;
 public static class MinioSecretConfiguration
 {
     public static void Add(IConfigurationManager configuration, string? accessPath, string? secretPath)
+        => Load(configuration, accessPath, secretPath, "OpenConnect:Storage:Minio");
+
+    public static void AddMessaging(IConfigurationManager configuration, string? accessPath, string? secretPath)
+        => Load(configuration, accessPath, secretPath, "OpenConnect:Messaging:Attachments:Minio");
+
+    private static void Load(IConfigurationManager configuration, string? accessPath, string? secretPath, string prefix)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         if (accessPath is null && secretPath is null) return;
@@ -33,8 +39,8 @@ public static class MinioSecretConfiguration
         if (access == secret) throw new InvalidOperationException("minio_secret_invalid");
         configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["OpenConnect:Storage:Minio:AccessKey"] = access,
-            ["OpenConnect:Storage:Minio:SecretKey"] = secret
+            [$"{prefix}:AccessKey"] = access,
+            [$"{prefix}:SecretKey"] = secret
         });
     }
 }

@@ -334,7 +334,8 @@ public static class EndpointRouteBuilderExtensions
         // captured in its existing execution record or grants access to its pending work.
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{(int)origin}\n{request.ClientTaskId}\n{request.Message}\n{request.SessionId}")));
-        var boundRequest = request with { BoundConnectionId = presenceClaim?.ConnectionId };
+        var boundRequest = request with { BoundConnectionId = presenceClaim?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal)) };
         var result = await dispatcher.AcceptAsync(boundRequest, key, fingerprint, new TenantId(tenant), new PrincipalId(principal), cancellationToken, origin);
         return result.Status switch
         {
@@ -855,6 +856,7 @@ public sealed record TaskRequest(string ClientTaskId, string? Message = null, st
     /// <summary>Untrusted connection identifier checked against the authenticated session.</summary>
     public string? ClientConnectionId { get; init; }
     internal string? BoundConnectionId { get; init; }
+    internal HostTaskAuthorization? BoundAuthorization { get; init; }
 }
 public sealed record SessionRequest(string? Name = null);
 public sealed record SessionRecord(SessionId Id, TenantId TenantId, PrincipalId PrincipalId, DateTimeOffset CreatedAt);

@@ -363,7 +363,8 @@ public sealed class OpenConnectCloudClientTests
 
         var chat = await client.ChatAsync(new CloudChatRequest(
             "qwen3-4b",
-            new CloudChatInput([new CloudChatMessage("user", "Hi")], MaxTokens: 128, Stream: false)));
+            new CloudChatInput([new CloudChatMessage("user", "Hi")], MaxTokens: 128, Stream: false),
+            RequestId: "11111111-1111-1111-1111-111111111111"));
         Assert.Equal("Hello from cloud", chat.Output);
         Assert.Equal(12, chat.Usage.InputTokens);
 

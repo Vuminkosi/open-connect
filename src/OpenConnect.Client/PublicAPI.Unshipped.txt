@@ -74,6 +74,26 @@ OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Status.get -> string!
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Status.init -> void
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.StreamingSupported.get -> bool
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.StreamingSupported.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction
+OpenConnect.Client.Cloud.CloudChatFunction.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatFunction!
+OpenConnect.Client.Cloud.CloudChatFunction.CloudChatFunction(string! Name, System.Text.Json.JsonElement Parameters, string? Description = null) -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Deconstruct(out string! Name, out System.Text.Json.JsonElement Parameters, out string? Description) -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Description.get -> string?
+OpenConnect.Client.Cloud.CloudChatFunction.Description.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Equals(OpenConnect.Client.Cloud.CloudChatFunction? other) -> bool
+OpenConnect.Client.Cloud.CloudChatFunction.Name.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunction.Name.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Parameters.get -> System.Text.Json.JsonElement
+OpenConnect.Client.Cloud.CloudChatFunction.Parameters.init -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall
+OpenConnect.Client.Cloud.CloudChatFunctionCall.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatFunctionCall!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Arguments.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Arguments.init -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.CloudChatFunctionCall(string! Name, string! Arguments) -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Deconstruct(out string! Name, out string! Arguments) -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Equals(OpenConnect.Client.Cloud.CloudChatFunctionCall? other) -> bool
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Name.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Name.init -> void
 OpenConnect.Client.Cloud.CloudChatInput
 OpenConnect.Client.Cloud.CloudChatInput.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatInput!
 OpenConnect.Client.Cloud.CloudChatInput.CloudChatInput(System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatMessage!>! Messages, int MaxTokens = 1024, bool Stream = false) -> void
@@ -85,6 +105,10 @@ OpenConnect.Client.Cloud.CloudChatInput.Messages.get -> System.Collections.Gener
 OpenConnect.Client.Cloud.CloudChatInput.Messages.init -> void
 OpenConnect.Client.Cloud.CloudChatInput.Stream.get -> bool
 OpenConnect.Client.Cloud.CloudChatInput.Stream.init -> void
+OpenConnect.Client.Cloud.CloudChatInput.ToolChoice.get -> string?
+OpenConnect.Client.Cloud.CloudChatInput.ToolChoice.init -> void
+OpenConnect.Client.Cloud.CloudChatInput.Tools.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatTool!>?
+OpenConnect.Client.Cloud.CloudChatInput.Tools.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage
 OpenConnect.Client.Cloud.CloudChatMessage.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatMessage!
 OpenConnect.Client.Cloud.CloudChatMessage.CloudChatMessage(string! Role, string! Content) -> void
@@ -92,8 +116,14 @@ OpenConnect.Client.Cloud.CloudChatMessage.Content.get -> string!
 OpenConnect.Client.Cloud.CloudChatMessage.Content.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Deconstruct(out string! Role, out string! Content) -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Equals(OpenConnect.Client.Cloud.CloudChatMessage? other) -> bool
+OpenConnect.Client.Cloud.CloudChatMessage.Name.get -> string?
+OpenConnect.Client.Cloud.CloudChatMessage.Name.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Role.get -> string!
 OpenConnect.Client.Cloud.CloudChatMessage.Role.init -> void
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCallId.get -> string?
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCallId.init -> void
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatRequest
 OpenConnect.Client.Cloud.CloudChatRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatRequest!
 OpenConnect.Client.Cloud.CloudChatRequest.CloudChatRequest(string! ModelId, OpenConnect.Client.Cloud.CloudChatInput! Input, string? RequestId = null, System.DateTimeOffset? ExpiresAtUtc = null) -> void
@@ -122,6 +152,8 @@ OpenConnect.Client.Cloud.CloudChatResponse.RequestId.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.RequestId.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.SchemaVersion.init -> void
+OpenConnect.Client.Cloud.CloudChatResponse.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatResponse.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.TraceId.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.TraceId.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage!
@@ -153,6 +185,8 @@ OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.get -> int
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.get -> string?
 OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage?
@@ -163,6 +197,26 @@ OpenConnect.Client.Cloud.CloudChatStreamEventKind.Completed = 2 -> OpenConnect.C
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Delta = 1 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Error = 3 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Started = 0 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatTool
+OpenConnect.Client.Cloud.CloudChatTool.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatTool!
+OpenConnect.Client.Cloud.CloudChatTool.CloudChatTool(string! Type, OpenConnect.Client.Cloud.CloudChatFunction! Function) -> void
+OpenConnect.Client.Cloud.CloudChatTool.Deconstruct(out string! Type, out OpenConnect.Client.Cloud.CloudChatFunction! Function) -> void
+OpenConnect.Client.Cloud.CloudChatTool.Equals(OpenConnect.Client.Cloud.CloudChatTool? other) -> bool
+OpenConnect.Client.Cloud.CloudChatTool.Function.get -> OpenConnect.Client.Cloud.CloudChatFunction!
+OpenConnect.Client.Cloud.CloudChatTool.Function.init -> void
+OpenConnect.Client.Cloud.CloudChatTool.Type.get -> string!
+OpenConnect.Client.Cloud.CloudChatTool.Type.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall
+OpenConnect.Client.Cloud.CloudChatToolCall.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatToolCall!
+OpenConnect.Client.Cloud.CloudChatToolCall.CloudChatToolCall(string! Id, string! Type, OpenConnect.Client.Cloud.CloudChatFunctionCall! Function) -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Deconstruct(out string! Id, out string! Type, out OpenConnect.Client.Cloud.CloudChatFunctionCall! Function) -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Equals(OpenConnect.Client.Cloud.CloudChatToolCall? other) -> bool
+OpenConnect.Client.Cloud.CloudChatToolCall.Function.get -> OpenConnect.Client.Cloud.CloudChatFunctionCall!
+OpenConnect.Client.Cloud.CloudChatToolCall.Function.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Id.get -> string!
+OpenConnect.Client.Cloud.CloudChatToolCall.Id.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Type.get -> string!
+OpenConnect.Client.Cloud.CloudChatToolCall.Type.init -> void
 OpenConnect.Client.Cloud.CloudClassificationConfiguration
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.<Clone>$() -> OpenConnect.Client.Cloud.CloudClassificationConfiguration!
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.CloudClassificationConfiguration(string? LabelSetVersion = null, string? LocaleHint = null, double? Threshold = null, int? MaxLabels = null) -> void
@@ -1024,6 +1078,12 @@ override OpenConnect.Client.Cloud.CloudCapabilitiesResult.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatFunction.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatFunction.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatFunction.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudChatInput.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudChatInput.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudChatInput.ToString() -> string!
@@ -1039,6 +1099,12 @@ override OpenConnect.Client.Cloud.CloudChatResponse.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatTool.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatTool.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatTool.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatToolCall.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatToolCall.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatToolCall.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.ToString() -> string!
@@ -1133,6 +1199,10 @@ static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator !=(OpenConnect.
 static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator ==(OpenConnect.Client.Cloud.CloudCapabilitiesResult? left, OpenConnect.Client.Cloud.CloudCapabilitiesResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilityDescriptor.operator !=(OpenConnect.Client.Cloud.CloudCapabilityDescriptor? left, OpenConnect.Client.Cloud.CloudCapabilityDescriptor? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilityDescriptor.operator ==(OpenConnect.Client.Cloud.CloudCapabilityDescriptor? left, OpenConnect.Client.Cloud.CloudCapabilityDescriptor? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunction.operator !=(OpenConnect.Client.Cloud.CloudChatFunction? left, OpenConnect.Client.Cloud.CloudChatFunction? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunction.operator ==(OpenConnect.Client.Cloud.CloudChatFunction? left, OpenConnect.Client.Cloud.CloudChatFunction? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunctionCall.operator !=(OpenConnect.Client.Cloud.CloudChatFunctionCall? left, OpenConnect.Client.Cloud.CloudChatFunctionCall? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunctionCall.operator ==(OpenConnect.Client.Cloud.CloudChatFunctionCall? left, OpenConnect.Client.Cloud.CloudChatFunctionCall? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatInput.operator !=(OpenConnect.Client.Cloud.CloudChatInput? left, OpenConnect.Client.Cloud.CloudChatInput? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatInput.operator ==(OpenConnect.Client.Cloud.CloudChatInput? left, OpenConnect.Client.Cloud.CloudChatInput? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatMessage.operator !=(OpenConnect.Client.Cloud.CloudChatMessage? left, OpenConnect.Client.Cloud.CloudChatMessage? right) -> bool
@@ -1143,6 +1213,10 @@ static OpenConnect.Client.Cloud.CloudChatResponse.operator !=(OpenConnect.Client
 static OpenConnect.Client.Cloud.CloudChatResponse.operator ==(OpenConnect.Client.Cloud.CloudChatResponse? left, OpenConnect.Client.Cloud.CloudChatResponse? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatStreamEvent.operator !=(OpenConnect.Client.Cloud.CloudChatStreamEvent? left, OpenConnect.Client.Cloud.CloudChatStreamEvent? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatStreamEvent.operator ==(OpenConnect.Client.Cloud.CloudChatStreamEvent? left, OpenConnect.Client.Cloud.CloudChatStreamEvent? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatTool.operator !=(OpenConnect.Client.Cloud.CloudChatTool? left, OpenConnect.Client.Cloud.CloudChatTool? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatTool.operator ==(OpenConnect.Client.Cloud.CloudChatTool? left, OpenConnect.Client.Cloud.CloudChatTool? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatToolCall.operator !=(OpenConnect.Client.Cloud.CloudChatToolCall? left, OpenConnect.Client.Cloud.CloudChatToolCall? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatToolCall.operator ==(OpenConnect.Client.Cloud.CloudChatToolCall? left, OpenConnect.Client.Cloud.CloudChatToolCall? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationConfiguration.operator !=(OpenConnect.Client.Cloud.CloudClassificationConfiguration? left, OpenConnect.Client.Cloud.CloudClassificationConfiguration? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationConfiguration.operator ==(OpenConnect.Client.Cloud.CloudClassificationConfiguration? left, OpenConnect.Client.Cloud.CloudClassificationConfiguration? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationInput.operator !=(OpenConnect.Client.Cloud.CloudClassificationInput? left, OpenConnect.Client.Cloud.CloudClassificationInput? right) -> bool

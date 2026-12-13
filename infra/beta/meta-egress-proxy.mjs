@@ -1,10 +1,20 @@
 import http from 'node:http';
 import net from 'node:net';
+import dns from 'node:dns';
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const allowedHosts = Object.freeze({ meta: 'api.meta.ai', clamav: 'database.clamav.net' });
+
+// Prefer IPv6 for Meta while allowing Node to fall back when IPv6 is unreachable.
+export function createEgressLookup(target, lookup = dns.lookup) {
+    if (!Object.hasOwn(allowedHosts, target) || typeof lookup !== 'function')
+        throw new TypeError('Invalid egress resolver configuration.');
+    return (hostname, options, callback) => lookup(hostname, {
+        ...options, order: target === 'meta' ? 'ipv6first' : 'verbatim',
+    }, callback);
+}
 
 // Each instance has one fixed destination; clients must establish and verify TLS through CONNECT.
 export function createMetaEgressProxy({ token, target = 'meta', dial, maxConnections = 64 }) {
@@ -15,7 +25,7 @@ export function createMetaEgressProxy({ token, target = 'meta', dial, maxConnect
         throw new TypeError('Invalid egress relay configuration.');
     const host = allowedHosts[target];
     const destination = `${host}:443`;
-    dial ??= () => net.connect({ host, port: 443 });
+    dial ??= () => net.connect({ host, port: 443, autoSelectFamily: true, lookup: createEgressLookup(target) });
     const expected = Buffer.from('Basic ' + Buffer.from(`openconnect:${token}`).toString('base64'));
     let active = 0;
     const server = http.createServer((_request, response) => {

@@ -20,6 +20,7 @@ public sealed class EfCloudExecutionClaimStore(IDbContextFactory<CloudControlPla
         var application = await db.Applications.FromSqlInterpolated($"SELECT * FROM cloud.applications WHERE \"Id\" = {applicationId} AND \"TenantId\" = {tenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (application is null || application.Environment != credential.Environment) return new("unavailable");
+        if (!await EfCloudDelegatedGrantLock.IsAllowedAsync(db, credential, capabilityId, timeProvider, cancellationToken)) return new("unavailable");
         var capabilities = await EfCloudClaimCapabilitySnapshot.LockAsync(db, tenantId, applicationId, cancellationToken);
         CloudWorkerDeployment? selectedDeployment = null;
         if (capabilityId is "classification.classify" or "analytics.analyze" or "knowledge.embed")

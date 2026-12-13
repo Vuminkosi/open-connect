@@ -1,5 +1,6 @@
 import { parseUniqueJson } from './classification-request.mjs';
 import { withInferenceAdmission } from './inference-admission.mjs';
+import { flattenToolMetadata } from './inference-tools.mjs';
 
 const unavailable = () => ({ status: 'unavailable' });
 
@@ -118,8 +119,15 @@ export async function executeInference(request, { controlPlane, keyring, quote, 
                 claimId: claim.claimId, requestId: value.requestId, modelId: claim.modelId,
                 reservedTokens: claim.reservedTokens, maxOutputTokens: value.input.maxTokens }, monitor.signal, claim.traceparent);
             if (monitor.signal.aborted || response?.status !== 'completed' || !response.result || !await monitor.recheck()) return unavailable();
+            // Tool arguments are model output and must pass the same privacy gate
+            // before the host can see or execute them.
+            const toolMetadata = response.result.toolCalls ? flattenToolMetadata(response.result.toolCalls) : '';
+            const screenedOutput = toolMetadata
+                ? response.result.output + '\n' + toolMetadata + '\n' + response.result.output + toolMetadata
+                : response.result.output;
+            if (Buffer.byteLength(screenedOutput, 'utf8') > 131072) return unavailable();
             const decision = await controlPlane.inspectInferenceOutput(request.credential, value.requestId, claim.reservationId,
-                claim.claimId, response.result.output, monitor.signal, claim.traceparent);
+                claim.claimId, screenedOutput, monitor.signal, claim.traceparent);
             if (monitor.signal.aborted || !await monitor.recheck()) return unavailable();
             if (decision?.allowed !== true || decision.code !== 'allowed')
                 return { status: decision?.code === 'privacy_blocked' ? 'privacy_blocked' : 'unavailable' };
