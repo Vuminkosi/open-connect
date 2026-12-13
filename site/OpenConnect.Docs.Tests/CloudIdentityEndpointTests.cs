@@ -1,13 +1,13 @@
 using System.Net;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.Extensions.Configuration;
-using Microsoft.IdentityModel.Protocols;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenConnect.Docs.Cloud;
 using Xunit;
 
@@ -63,6 +63,7 @@ public sealed class CloudIdentityEndpointTests
         Assert.Contains("response_type=code", location.Query);
         Assert.Contains("code_challenge=", location.Query);
         Assert.Contains("code_challenge_method=S256", location.Query);
+        Assert.DoesNotContain("claims=", location.Query, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("state=", location.Query);
         Assert.Contains("nonce=", location.Query);
         Assert.Contains("signin-google", Uri.UnescapeDataString(location.Query));
@@ -88,6 +89,8 @@ public sealed class CloudIdentityEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/cloud/sign-in/google")).StatusCode);
         var signOut = await client.PostAsync("/cloud/sign-out", null);
         Assert.Equal(HttpStatusCode.Unauthorized, signOut.StatusCode);
+        var stepUp = await client.PostAsync("/cloud/step-up/google", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, stepUp.StatusCode);
     }
 
     private static WebApplication CreateApp(bool oidc, bool google)

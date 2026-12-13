@@ -8,9 +8,16 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from openconnect_worker_common.idempotency import (
+    IDEMPOTENCY_CONFLICT,
+    IdempotencyCache,
+    IdempotencyConflict,
+    IdempotencyPendingTimeout,
+    request_fingerprint,
+)
 
 from openconnect_inference.config import (
     CONTRIBUTOR_CODE,
@@ -69,16 +76,53 @@ engine = FakeInferenceEngine()
 WORKER_VERSION = "0.1.0"
 
 # In-memory broker state. Bounded; entries hold metadata only.
+_MAX_TERMINAL_TASKS = 512
 _tasks: dict[str, dict[str, Any]] = {}
-_idempotency: dict[str, dict[str, Any]] = {}
+_idempotency: IdempotencyCache[ExecuteResponse] = IdempotencyCache()
 
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _reap_tasks(now_ms: int) -> None:
+    """Transition expired claims to 'expired' so admission capacity is reclaimed and bound terminal retention."""
+    terminal_ids: list[str] = []
+    for task_id, entry in _tasks.items():
+        if entry["state"] == "claimed" and entry["lease_expires_at_ms"] <= now_ms:
+            entry["state"] = "expired"
+            entry["expired_at_ms"] = now_ms
+        if entry["state"] in ("completed", "failed", "expired"):
+            terminal_ids.append(task_id)
+    overflow = len(terminal_ids) - _MAX_TERMINAL_TASKS
+    if overflow > 0:
+        for task_id in terminal_ids[:overflow]:
+            _tasks.pop(task_id, None)
+
+
 def _settings() -> Settings:
     return settings
+
+
+def _execute_idempotently(
+    request: ExecuteRequest, operation: Callable[[], ExecuteResponse]
+) -> ExecuteResponse:
+    key = str(request.idempotencyKey) if request.idempotencyKey else None
+    if key is None:
+        return operation()
+    fingerprint = request_fingerprint(
+        request.model_dump(mode="json", exclude={"requestId", "idempotencyKey"})
+    )
+    try:
+        return _idempotency.execute(key, fingerprint, operation)
+    except IdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=IDEMPOTENCY_CONFLICT
+        ) from exc
+    except IdempotencyPendingTimeout as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="idempotency_in_progress"
+        ) from exc
 
 
 def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -97,12 +141,16 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
 
 
 def _capabilities(cfg: Settings) -> list[str]:
-    capabilities = advertised_capabilities(
-        model_id=cfg.model_id,
-        enable_tools=cfg.enable_tools,
-        enable_structured_output=cfg.enable_structured_output,
-        enable_embeddings=cfg.enable_embeddings,
-    )
+    if cfg.fake_engine or _real_legs_available(cfg):
+        capabilities = advertised_capabilities(
+            model_id=cfg.model_id,
+            enable_tools=cfg.enable_tools,
+            enable_structured_output=cfg.enable_structured_output,
+            enable_embeddings=cfg.enable_embeddings,
+            fake_engine=cfg.fake_engine,
+        )
+    else:
+        capabilities = []
     if cfg.worker_token and extraction_ready(app):
         capabilities.append("documents.extract")
     return capabilities
@@ -120,10 +168,11 @@ def _get_task(task_id: str) -> dict[str, Any]:
 def _require_live_lease(entry: dict[str, Any], lease_id: str) -> None:
     if entry["state"] in ("completed", "failed"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
+    if entry["state"] == "expired" or entry["lease_expires_at_ms"] <= _now_ms():
+        entry["state"] = "expired"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="lease_expired")
     if not hmac.compare_digest(str(entry["lease_id"]), lease_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
-    if entry["lease_expires_at_ms"] <= _now_ms():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="lease_expired")
 
 
 @app.get("/health/live")
@@ -172,10 +221,15 @@ def ready() -> dict[str, object]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="model_unavailable",
         )
+    if cfg.inference_provider == "meta-model-api" and not cloud_module.meta_model_visible(
+        origin=cfg.cloud_url or "", api_key=cfg.cloud_api_key or "", model_id=cfg.model_id or "",
+        timeout_s=cfg.cloud_timeout_ms / 1000.0,
+    ):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="model_unavailable")
     return {
         "status": "ready",
         "backend": cfg.backend,
-        "modelLoaded": cfg.model_id is not None,
+        "modelLoaded": False,
         "capabilities": _capabilities(cfg),
         "device": info.effective,
         "deviceRequested": info.requested,
@@ -236,13 +290,35 @@ def _try_cloud_real(cfg: Settings, messages: list, max_tokens: int | None, strea
         "messages": [{"role": m.role, "content": m.content} for m in messages],
         "maxTokens": max_tokens,
     }
+    url = cfg.cloud_url
+    if cfg.inference_provider == "meta-model-api":
+        if not cfg.model_id:
+            raise cloud_module.CloudLegFailed("invalid Meta inference configuration")
+        try:
+            url = cloud_module.validate_meta_origin(url)
+        except cloud_module.CloudConfigError:
+            raise cloud_module.CloudLegFailed("invalid Meta inference configuration") from None
+        url = url.rstrip("/")
+        if not url.endswith("/chat/completions"):
+            url += "/chat/completions"
+        payload = {
+            "model": cfg.model_id,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "store": False,
+        }
+        payload["max_completion_tokens"] = max_tokens if max_tokens is not None else cfg.max_output_tokens
     response = cloud_module.post_json(
-        url=cfg.cloud_url,
+        url=url,
         payload=payload,
         api_key=cfg.cloud_api_key,
         timeout_s=cfg.cloud_timeout_ms / 1000.0,
+        max_attempts=1 if cfg.inference_provider == "meta-model-api" else cloud_module.CLOUD_MAX_ATTEMPTS,
+        expected_status=200 if cfg.inference_provider == "meta-model-api" else None,
     )
-    output = response.get("output")
+    if cfg.inference_provider == "meta-model-api":
+        output, _, _ = cloud_module.parse_meta_chat_response(response, payload["max_completion_tokens"])
+    else:
+        output = response.get("output")
     if not isinstance(output, str) or not output:
         raise cloud_module.CloudLegFailed("cloud leg returned no output")
     return output
@@ -291,9 +367,9 @@ def capabilities() -> CapabilityResponse:
         engine="fake-bounded" if cfg.fake_engine else "real",
         modelId=cfg.model_id,
         modelRevision=cfg.model_revision,
-        modelLoaded=cfg.model_id is not None,
+        modelLoaded=cfg.fake_engine and cfg.model_id is not None,
         capabilities=_capabilities(cfg),
-        privacyMode="strict-local",
+        privacyMode="external-unverified" if not cfg.fake_engine and _cloud_leg_available(cfg) else "strict-local",
     )
 
 
@@ -334,46 +410,39 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
     if total_input_chars > cfg.max_input_chars:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request")
 
-    idem_key = str(request.idempotencyKey) if request.idempotencyKey else None
-    if idem_key and idem_key in _idempotency:
-        cached = _idempotency[idem_key]
-        return ExecuteResponse(**cached)
+    def run_execution() -> ExecuteResponse:
+        output, input_chars = engine.complete(request.input.messages, request.input.maxTokens)
+        chunks: list[StreamChunk] | None = None
+        capabilities_used = ["chat"]
+        if request.input.stream:
+            if "stream" not in advertised:  # pragma: no cover - defensive
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="capability_unavailable",
+                )
+            chunks = engine.stream(request.input.messages, request.input.maxTokens)
+            capabilities_used.append("stream")
+        # Log metadata only: never message content.
+        logger.info(
+            "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
+            request.requestId,
+            cfg.backend,
+            len(request.input.messages),
+            input_chars,
+            request.input.stream,
+        )
+        return ExecuteResponse(
+            schemaVersion="openconnect.v1",
+            requestId=request.requestId,
+            backend=cfg.backend,
+            modelId=cfg.model_id,
+            output=output,
+            usage=Usage(inputChars=input_chars, outputChars=len(output)),
+            capabilitiesUsed=capabilities_used,
+            chunks=chunks,
+        )
 
-    output, input_chars = engine.complete(request.input.messages, request.input.maxTokens)
-    chunks: list[StreamChunk] | None = None
-    capabilities_used = ["chat"]
-    if request.input.stream:
-        if "stream" not in advertised:  # pragma: no cover - defensive
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="capability_unavailable",
-            )
-        chunks = engine.stream(request.input.messages, request.input.maxTokens)
-        capabilities_used.append("stream")
-    # Log metadata only: never message content.
-    logger.info(
-        "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
-        request.requestId,
-        cfg.backend,
-        len(request.input.messages),
-        input_chars,
-        request.input.stream,
-    )
-    response = ExecuteResponse(
-        schemaVersion="openconnect.v1",
-        requestId=request.requestId,
-        backend=cfg.backend,
-        modelId=cfg.model_id,
-        output=output,
-        usage=Usage(inputChars=input_chars, outputChars=len(output)),
-        capabilitiesUsed=capabilities_used,
-        chunks=chunks,
-    )
-    if idem_key:
-        if len(_idempotency) >= 500:
-            _idempotency.pop(next(iter(_idempotency)))
-        _idempotency[idem_key] = response.model_dump(mode="json")
-    return response
+    return _execute_idempotently(request, run_execution)
 
 
 def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResponse:
@@ -389,38 +458,31 @@ def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResp
     if total_input_chars > cfg.max_input_chars:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request")
 
-    idem_key = str(request.idempotencyKey) if request.idempotencyKey else None
-    if idem_key and idem_key in _idempotency:
-        cached = _idempotency[idem_key]
-        return ExecuteResponse(**cached)
+    def run_execution() -> ExecuteResponse:
+        output = _execute_real_routed(
+            cfg, request.input.messages, request.input.maxTokens, request.input.stream
+        )
+        # Log metadata only: never message content, never cloud secrets.
+        logger.info(
+            "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
+            request.requestId,
+            cfg.backend,
+            len(request.input.messages),
+            total_input_chars,
+            request.input.stream,
+        )
+        return ExecuteResponse(
+            schemaVersion="openconnect.v1",
+            requestId=request.requestId,
+            backend=cfg.backend,
+            modelId=cfg.model_id,
+            output=output,
+            usage=Usage(inputChars=total_input_chars, outputChars=len(output)),
+            capabilitiesUsed=["chat"],
+            chunks=None,
+        )
 
-    output = _execute_real_routed(
-        cfg, request.input.messages, request.input.maxTokens, request.input.stream
-    )
-    # Log metadata only: never message content, never cloud secrets.
-    logger.info(
-        "Inference execute request_id=%s backend=%s messages=%d input_chars=%d stream=%s",
-        request.requestId,
-        cfg.backend,
-        len(request.input.messages),
-        total_input_chars,
-        request.input.stream,
-    )
-    response = ExecuteResponse(
-        schemaVersion="openconnect.v1",
-        requestId=request.requestId,
-        backend=cfg.backend,
-        modelId=cfg.model_id,
-        output=output,
-        usage=Usage(inputChars=total_input_chars, outputChars=len(output)),
-        capabilitiesUsed=["chat"],
-        chunks=None,
-    )
-    if idem_key:
-        if len(_idempotency) >= 500:
-            _idempotency.pop(next(iter(_idempotency)))
-        _idempotency[idem_key] = response.model_dump(mode="json")
-    return response
+    return _execute_idempotently(request, run_execution)
 
 
 @app.post(
@@ -430,6 +492,8 @@ def _execute_real_request(cfg: Settings, request: ExecuteRequest) -> ExecuteResp
 )
 def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     cfg = _settings()
+    now = _now_ms()
+    _reap_tasks(now)
     live_tasks = [t for t in _tasks.values() if t["state"] == "claimed"]
     if len(live_tasks) >= cfg.max_tasks:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate_limited")
@@ -438,7 +502,7 @@ def claim_task(request: TaskClaimRequest) -> TaskClaimResponse:
     if existing is not None and existing["state"] == "claimed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
     lease_id = str(uuid.uuid4())
-    expires_at = _now_ms() + request.leaseMs
+    expires_at = now + request.leaseMs
     _tasks[task_id] = {
         "lease_id": lease_id,
         "lease_expires_at_ms": expires_at,

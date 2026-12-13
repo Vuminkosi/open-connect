@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "agentId": {
+        "value": "claims-triage-agent"
+      },
+      "displayName": "Claims Triage",
+      "description": "Operational claims assistant",
+      "avatarUrl": null,
+      "allowedCapabilities": [
+        "messaging.inapp.send"
+      ],
+      "isReady": true
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

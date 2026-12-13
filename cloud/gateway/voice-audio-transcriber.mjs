@@ -8,13 +8,18 @@ const only = (v, keys) => v && typeof v === 'object' && !Array.isArray(v) && Obj
 const maxPcm = 24000 * 2 * 120;
 
 // This client obtains a transcript; it does not make an output privacy decision.
-export function createVoiceAudioTranscriber({ origin, ca, certificate, privateKey, workerToken, modelId, modelRevision, modelFingerprint, timeoutMs = 30000 }) {
+export function createVoiceAudioTranscriber({ origin, ca, certificate, privateKey, workerToken, modelId, modelRevision, modelFingerprint, fallback = null, timeoutMs = 30000 }) {
     const url = new URL(origin);
+    const validIdentity = candidate =>
+        candidate && typeof candidate === 'object' &&
+        typeof candidate.modelId === 'string' && candidate.modelId.length >= 1 && candidate.modelId.length <= 256 &&
+        typeof candidate.modelRevision === 'string' && candidate.modelRevision.length >= 1 && candidate.modelRevision.length <= 128 &&
+        /^[0-9a-f]{64}$/.test(candidate.modelFingerprint ?? '');
     if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
         !ca || !certificate || !privateKey || typeof workerToken !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(workerToken) ||
-        typeof modelId !== 'string' || modelId.length < 1 || modelId.length > 256 ||
-        typeof modelRevision !== 'string' || modelRevision.length < 1 || modelRevision.length > 128 ||
-        !/^[0-9a-f]{64}$/.test(modelFingerprint ?? '') || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
+        !validIdentity({ modelId, modelRevision, modelFingerprint }) ||
+        (fallback !== null && !validIdentity(fallback)) ||
+        !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
         throw new TypeError('Invalid audio transcriber configuration.');
 
     async function call(method, path, body, signal, traceparent) {
@@ -44,7 +49,9 @@ export function createVoiceAudioTranscriber({ origin, ca, certificate, privateKe
         });
     }
 
-    const identityMatches = value => value?.modelId === modelId && value?.modelRevision === modelRevision && value?.modelFingerprint === modelFingerprint;
+    const matches = (value, expected) => value?.modelId === expected.modelId && value?.modelRevision === expected.modelRevision && value?.modelFingerprint === expected.modelFingerprint;
+    const primary = { modelId, modelRevision, modelFingerprint };
+    const identityMatches = value => matches(value, primary) || (fallback !== null && matches(value, fallback));
     return Object.freeze({
         async isReady(signal, traceparent) {
             const v = await call('GET', '/internal/v1/audio-inspection/ready', null, signal, traceparent);
@@ -69,7 +76,7 @@ export function createVoiceAudioTranscriber({ origin, ca, certificate, privateKe
                     v.schemaVersion !== 'openconnect.audio-inspection.transcript/v1' || v.requestId !== requestId || !identityMatches(v) ||
                     v.audioSha256 !== digest || v.locale !== locale || v.durationMs !== durationMs ||
                     typeof v.transcript !== 'string' || !v.transcript.isWellFormed() || v.transcript.length < 1 || v.transcript.length > 8192) return null;
-                return { transcript: v.transcript, modelFingerprint };
+                return { transcript: v.transcript, modelFingerprint: v.modelFingerprint };
             } finally { body.fill(0); }
         },
     });

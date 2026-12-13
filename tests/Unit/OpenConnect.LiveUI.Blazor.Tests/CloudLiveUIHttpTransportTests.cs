@@ -30,7 +30,7 @@ public sealed class CloudLiveUIHttpTransportTests
         {
             if (request.Method == HttpMethod.Get)
             {
-                Assert.Equal("/health/ready", request.RequestUri!.PathAndQuery);
+                Assert.Equal("/cloud/v1/health/ready", request.RequestUri!.PathAndQuery);
                 return new(HttpStatusCode.OK) { Content = new StringContent("{\"status\":\"ready\",\"capabilities\":[\"inference.liveui\"]}") };
             }
             Assert.Equal("/cloud/v1/liveui/plan", request.RequestUri!.PathAndQuery);
@@ -53,7 +53,7 @@ public sealed class CloudLiveUIHttpTransportTests
         using var redirect = WithHandler(new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TemporaryRedirect))));
         Assert.Equal(307, (await redirect.SendAsync(Encoding.UTF8.GetBytes("{}"))).StatusCode);
         using var large = WithHandler(new Handler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new ByteArrayContent(new byte[262145]) })));
+        { Content = new ByteArrayContent(new byte[262145]) })));
         Assert.Equal(503, (await large.SendAsync(Encoding.UTF8.GetBytes("{}"))).StatusCode);
         using var encoded = WithHandler(new Handler(_ =>
         {
@@ -65,6 +65,20 @@ public sealed class CloudLiveUIHttpTransportTests
     }
 
     [Fact]
+    public async Task ReadinessAcceptsGatewayResponseAfterTenSeconds()
+    {
+        using var transport = WithHandler(new Handler(async (_, token) =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(10200), token);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"status\":\"ready\",\"capabilities\":[\"inference.liveui\"]}")
+            };
+        }));
+        Assert.True(await transport.IsReadyAsync());
+    }
+
+    [Fact]
     public async Task CallerCancellationIsNotReportedAsReadinessFailure()
     {
         using var transport = WithHandler(new Handler(async (_, token) =>
@@ -73,7 +87,8 @@ public sealed class CloudLiveUIHttpTransportTests
             throw new InvalidOperationException("unreachable");
         }));
         using var cancellation = new CancellationTokenSource();
-        var pending = transport.IsReadyAsync(cancellation.Token); cancellation.Cancel();
+        var pending = transport.IsReadyAsync(cancellation.Token);
+        cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
     }
 

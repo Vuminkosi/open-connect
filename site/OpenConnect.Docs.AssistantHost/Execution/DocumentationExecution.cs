@@ -21,24 +21,55 @@ internal sealed class DocumentationTaskAuthorizer : IHostTaskExecutionAuthorizer
     }
 }
 
+internal interface IDocumentationTaskChatProvider
+{
+    ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken);
+}
+
+internal sealed class DevelopmentTaskChatProvider(IChatClient chat) : IDocumentationTaskChatProvider
+{
+    public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(chat);
+    }
+}
+
+// Production must never fall back to a shared, unmetered direct-provider client.
+internal sealed class UnavailableProductionTaskChatProvider : IDocumentationTaskChatProvider
+{
+    public ValueTask<IChatClient> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("Task-scoped cloud reasoning is unavailable.");
+    }
+}
+
 internal sealed class DocumentationExecutionInputsFactory(
     IAgentDefinitionRegistry registry,
-    IChatClient chat,
+    IDocumentationTaskChatProvider chatProvider,
     IEgressGate gate,
     INativeAgentSessionStore store,
     INativeAgentSessionProtector protector,
-    INativeSessionTurnGate turnGate) : ILiveUIHostExecutionInputsFactory
+    INativeSessionTurnGate turnGate,
+    IHostTaskExecutionAuthorizer authorizer) : ILiveUIHostExecutionInputsFactory
 {
     private const string Instructions =
         "You are the interactive assistant for OpenConnect, an open-source .NET-first, privacy-first AI application framework " +
         "(SDKs, privacy firewall, LiveUI, workers, and Microsoft Agent Framework integration; not the VPN client). " +
+        "Respond naturally and briefly to greetings, conversational follow-ups, and ordinary small talk. " +
+        "For these exchanges, do not advertise OpenConnect, list capabilities, suggest next steps, read documentation, " +
+        "or navigate or highlight the page unless the user asks or the conversation calls for it. " +
+        "The documentation guidance below applies when the user asks about OpenConnect or requests documentation. " +
         "STRICT RESPONSE & NAVIGATION RULES: " +
         "(1) NEVER narrate your internal planning, thinking, tool calls, or navigation steps. Do NOT emit status filler like " +
         "'On it', 'Got it', 'Let me check', 'I'll pull together', 'I've got the details', or 'You're on the guide now'. " +
         "Emit NO text between tool calls — call your tools silently and only speak/write the final useful answer for the user. " +
         "(2) Navigate to AT MOST ONE documentation page per turn (the single best starting page for the user's question) so " +
         "voice playback starts within seconds. Never chain multi-page tours across 2 or 3 pages in one turn. " +
-        "(3) Call read_openconnect_doc(slug) to verify exact package names and DI calls before answering, and ALWAYS " +
+        "(3) When documentation is needed, call read_openconnect_doc(slug) to verify exact package names and DI calls, and " +
         "navigate the user's browser to '/docs/v1/{slug}' (route id 'documentation-v1-{slug}') and highlight the primary section " +
         "before your final answer. " +
         "(4) INTERACTIVE, CONCISE GUIDANCE (NEVER DUMP A WHOLE PAGE): Because you are already opening and highlighting the " +
@@ -47,8 +78,7 @@ internal sealed class DocumentationExecutionInputsFactory(
         "Instead, keep every response short, clear, and conversational (2 to 4 short sentences, under 90 words): tell the user " +
         "what the highlighted sample on the page does (for example: 'Use the highlighted sample in **Speech input and output** to " +
         "register the voice client and Silero VAD on your host'), mention the exact section heading title so LiveUI spotlights it " +
-        "in sync with your voice, and end with a short question offering 2 or 3 next steps (e.g. 'Want me to walk through " +
-        "Host Speech-to-Text next, or open LiveUI interaction and inference?').";
+        "in sync with your voice. Offer a next step only when it is relevant to the user's request.";
 
     private static readonly IReadOnlyList<AITool> DocumentationTools =
     [
@@ -58,30 +88,49 @@ internal sealed class DocumentationExecutionInputsFactory(
             "Reads the verified Markdown content and code examples for an OpenConnect v1 documentation page by slug (e.g. 'persistence', 'privacy', 'liveui', 'voice-and-translation', 'getting-started').")
     ];
 
-    public Task<LiveUIHostExecutionInputs> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
+    public async Task<LiveUIHostExecutionInputs> CreateAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(task);
         cancellationToken.ThrowIfCancellationRequested();
+        await authorizer.AuthorizeAsync(task, cancellationToken).ConfigureAwait(false);
+        var chat = await chatProvider.CreateAsync(task, cancellationToken).ConfigureAwait(false);
+        await authorizer.AuthorizeAsync(task, cancellationToken).ConfigureAwait(false);
         var binding = new NativeAgentSessionBinding(task.SessionId, task.TenantId, task.PrincipalId,
             "documentation-assistant", "documentation-v1", "maf", "v1", "configured-provider");
         var context = new AgentExecutionContext
         {
-            TenantScope = task.TenantId.Value.ToString(), PrincipalOrWorkloadScope = task.PrincipalId.Value.ToString(),
-            IdentityKind = AgentIdentityMode.ActiveUser, SessionId = task.SessionId, TaskId = task.TaskId,
-            AgentExecutionId = new ExecutionId(Ulid.NewUlid()), Depth = 0, CatalogRevision = 1, PolicyRevision = 1,
-            AuthRevision = 1, Deadline = DateTimeOffset.UtcNow.AddMinutes(3), RemainingBudgets = ImmutableDictionary<string, long>.Empty,
+            TenantScope = task.TenantId.Value.ToString(),
+            PrincipalOrWorkloadScope = task.PrincipalId.Value.ToString(),
+            IdentityKind = AgentIdentityMode.ActiveUser,
+            SessionId = task.SessionId,
+            TaskId = task.TaskId,
+            AgentExecutionId = new ExecutionId(Ulid.NewUlid()),
+            Depth = 0,
+            CatalogRevision = 1,
+            PolicyRevision = 1,
+            AuthRevision = 1,
+            Deadline = DateTimeOffset.UtcNow.AddMinutes(3),
+            RemainingBudgets = ImmutableDictionary<string, long>.Empty,
             CancellationToken = cancellationToken
         };
         var egress = new EgressContext(task.TenantId, task.PrincipalId, task.SessionId, EgressDestination.ExternalModel);
         var factory = new MafRealAgentFactory(registry, chat, gate, new FixedEgressContextProvider(egress));
         var persistence = new NativeSessionTurnPersistenceContext(new NativeAgentSessionPersistence(store, protector), binding, turnGate);
-        return Task.FromResult(new LiveUIHostExecutionInputs(factory, new AgentId("documentation-assistant"), context,
-            (_, ct) => { ct.ThrowIfCancellationRequested(); return ValueTask.FromResult(false); }, persistence, Instructions, DocumentationTools));
+        return new LiveUIHostExecutionInputs(factory, new AgentId("documentation-assistant"), context,
+            async (_, ct) =>
+            {
+                try
+                { await authorizer.AuthorizeAsync(task, ct).ConfigureAwait(false); return false; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { return true; }
+            }, persistence, Instructions, DocumentationTools);
     }
 
     private static string ListOpenConnectDocs()
     {
         var directory = ResolveDocsDirectory();
-        if (directory is null) return "No documentation files are packaged in this host.";
+        if (directory is null)
+            return "No documentation files are packaged in this host.";
         var slugs = Directory.EnumerateFiles(directory, "*.md", SearchOption.TopDirectoryOnly)
             .Select(path => Path.GetFileNameWithoutExtension(path))
             .OrderBy(slug => slug, StringComparer.Ordinal)
@@ -91,14 +140,16 @@ internal sealed class DocumentationExecutionInputsFactory(
 
     private static string ReadOpenConnectDoc(string slug)
     {
-        if (string.IsNullOrWhiteSpace(slug)) return "A documentation slug is required.";
+        if (string.IsNullOrWhiteSpace(slug))
+            return "A documentation slug is required.";
         var normalized = slug.Trim().Trim('/').ToLowerInvariant();
         if (normalized.StartsWith("docs/v1/", StringComparison.Ordinal))
             normalized = normalized["docs/v1/".Length..];
         if (normalized.Length is < 1 or > 80 || !normalized.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
             return "Invalid documentation slug.";
         var directory = ResolveDocsDirectory();
-        if (directory is null) return "Documentation content directory is unavailable.";
+        if (directory is null)
+            return "Documentation content directory is unavailable.";
         var fullPath = Path.GetFullPath(Path.Combine(directory, $"{normalized}.md"));
         if (!fullPath.StartsWith(directory, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
             return $"Documentation page '{normalized}' was not found.";

@@ -29,6 +29,7 @@ internal static class VoiceDuplexSessionHandler
     private const int MaxControlMessageBytes = 256 * 1024;
     private const int SampleRateHz = 24_000;
     private const int BytesPerSample = 2;
+    private const int DefaultSttFinalizationTimeoutMs = 15_000;
     private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
 
     public static async Task HandleSocketAsync(
@@ -112,6 +113,9 @@ internal static class VoiceDuplexSessionHandler
         private long _rollingAudioBytes;
         private long _currentUtteranceBytes;
         private bool _sessionOpened;
+        private CancellationTokenSource? _sessionCts;
+        private Task? _writerTask;
+        private volatile bool _writerFaulted;
 
         // Active capture / STT state
         private string? _activeCaptureId;
@@ -123,11 +127,16 @@ internal static class VoiceDuplexSessionHandler
         private long _silenceStartTimestamp;
         private long _partialStableTimestamp;
         private bool _speechDetectedInCapture;
+        private long _expectedMicSequence = -1;
+        private long _expectedMicSampleOffset = -1;
+        private bool _captureHasAudioGap;
+        private readonly HashSet<string> _incompleteCaptures = new(StringComparer.Ordinal);
 
         // Per-utterance SDK STT pipe (when IRealtimeSpeechToTextClient is primary)
         private Pipe? _sdkUtterancePipe;
         private CancellationTokenSource? _sdkUtteranceCts;
         private Task? _sdkUtteranceTask;
+        private readonly List<(CancellationTokenSource Cts, Task Task)> _pendingFinalizations = [];
 
         // Persistent worker v2 STT socket (when Workers:Transcription:Endpoint is used)
         private ClientWebSocket? _workerSttSocket;
@@ -180,11 +189,13 @@ internal static class VoiceDuplexSessionHandler
         public async Task RunAsync(CancellationToken cancellationToken)
         {
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _context.RequestAborted);
+            _sessionCts = sessionCts;
             var ct = sessionCts.Token;
 
             var vadDetector = _context.RequestServices.GetService<IVoiceActivityDetector>();
             using var vadStream = vadDetector is not null ? new SileroVoiceActivityAudioStream(vadDetector) : null;
             var writerTask = Task.Run(() => RunWriterLoopAsync(ct), CancellationToken.None);
+            _writerTask = writerTask;
 
             var receiveBuffer = new byte[VoiceBinaryFrameCodec.MaxFrameBytes];
             try
@@ -271,28 +282,33 @@ internal static class VoiceDuplexSessionHandler
             finally
             {
                 Array.Clear(receiveBuffer);
-                await CancelActiveResponseAsync(cancelAdmittedTask: true).ConfigureAwait(false);
-                await CloseSttResourcesAsync().ConfigureAwait(false);
-
-                if (_sessionOpened)
-                {
-                    _coordinator.FenceConnection(_tenant, _principal, _sessionId, _voiceConnectionId, markReconnecting: false);
-                }
-
                 _controlChannel.Writer.TryComplete();
                 _audioChannel.Writer.TryComplete();
                 await sessionCts.CancelAsync().ConfigureAwait(false);
                 _writeSignal.Release();
 
+                await CancelActiveResponseAsync(cancelAdmittedTask: true).ConfigureAwait(false);
+                await CloseSttResourcesAsync().ConfigureAwait(false);
+
+                if (_sessionOpened)
+                {
+                    var fenced = _coordinator.FenceConnection(_tenant, _principal, _sessionId, _voiceConnectionId, markReconnecting: false);
+                    if (fenced.Fenced && fenced.Reconciliation is not null)
+                    {
+                        await PersistDeliveryReconciliationAsync(fenced.Reconciliation, "connection_closed").ConfigureAwait(false);
+                    }
+                }
+
                 try
                 {
-                    await writerTask.ConfigureAwait(false);
+                    await writerTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
                 catch
                 {
-                    // Ignore writer shutdown races.
+                    // Ignore writer shutdown races or timeout.
                 }
 
+                _sessionCts = null;
                 _writeSignal.Dispose();
                 _workerSttSendGate.Dispose();
             }
@@ -344,7 +360,16 @@ internal static class VoiceDuplexSessionHandler
                         return true;
 
                     case "session.close":
-                        await DrainPendingControlMessagesAsync(ct).ConfigureAwait(false);
+                        await WaitBrieflyForPendingFinalizationsAsync(ct).ConfigureAwait(false);
+                        _controlChannel.Writer.TryComplete();
+                        _audioChannel.Writer.TryComplete();
+                        _writeSignal.Release();
+                        if (_writerTask is not null)
+                        {
+                            try
+                            { await _writerTask.WaitAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false); }
+                            catch (TimeoutException) { }
+                        }
                         await VoiceRealtimeWebSocketHandler.CloseAsync(_browser, WebSocketCloseStatus.NormalClosure, "session_closed", ct).ConfigureAwait(false);
                         return false;
                 }
@@ -361,7 +386,7 @@ internal static class VoiceDuplexSessionHandler
                         return true;
 
                     case "speech.ended":
-                        await EndActiveUtteranceAsync(ct).ConfigureAwait(false);
+                        await EndActiveUtteranceAsync(ct, clientReportedIncomplete: ReadBool(root, "incomplete") ?? false).ConfigureAwait(false);
                         return true;
 
                     case "session.mute":
@@ -582,6 +607,41 @@ internal static class VoiceDuplexSessionHandler
                 await StartCaptureAsync(null, vadStream, ct).ConfigureAwait(false);
             }
 
+            // Validate per-capture sequence and sample-offset continuity.
+            var sampleCount = pcmCopy.Length / BytesPerSample;
+            if (_expectedMicSequence >= 0
+                && (header.Sequence != _expectedMicSequence || header.SampleOffset != _expectedMicSampleOffset))
+            {
+                _captureHasAudioGap = true;
+                if (_activeCaptureId is not null)
+                {
+                    lock (_activeStateLock)
+                    {
+                        _incompleteCaptures.Add(_activeCaptureId);
+                    }
+                }
+
+                await TryEnqueueControlBestEffortAsync(new
+                {
+                    version = VoiceBinaryFrameCodec.ProtocolVersion,
+                    type = "session.error",
+                    voiceConnectionId = _voiceConnectionId,
+                    captureId = _activeCaptureId,
+                    speechEpoch = snapshot.SpeechEpoch,
+                    sequence = Interlocked.Increment(ref _outboundControlSeq),
+                    errorCode = ErrorCodes.InvalidRequest,
+                    reason = "audio_continuity_gap",
+                    expectedSequence = _expectedMicSequence,
+                    actualSequence = header.Sequence,
+                    expectedSampleOffset = _expectedMicSampleOffset,
+                    actualSampleOffset = header.SampleOffset,
+                    recoverable = true
+                }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+            }
+
+            _expectedMicSequence = header.Sequence + 1;
+            _expectedMicSampleOffset = header.SampleOffset + sampleCount;
+
             // Enforce per-utterance byte limit.
             _currentUtteranceBytes += pcmCopy.Length;
             if (_currentUtteranceBytes > _options.MaxUtteranceAudioBytes)
@@ -607,6 +667,8 @@ internal static class VoiceDuplexSessionHandler
 
         private async Task StartCaptureAsync(string? requestedCaptureId, SileroVoiceActivityAudioStream? vadStream, CancellationToken ct)
         {
+            await WaitBrieflyForPendingFinalizationsAsync(ct).ConfigureAwait(false);
+
             var captureId = string.IsNullOrWhiteSpace(requestedCaptureId)
                 ? Guid.NewGuid().ToString("D")
                 : requestedCaptureId.Trim();
@@ -627,6 +689,9 @@ internal static class VoiceDuplexSessionHandler
             _silenceStartTimestamp = 0;
             _partialStableTimestamp = 0;
             _speechDetectedInCapture = false;
+            _expectedMicSequence = -1;
+            _expectedMicSampleOffset = -1;
+            _captureHasAudioGap = false;
 
             if (vadStream is not null)
             {
@@ -636,37 +701,75 @@ internal static class VoiceDuplexSessionHandler
             await StartSttUtteranceAsync(captureResult.CaptureId!, captureResult.SpeechEpoch, ct).ConfigureAwait(false);
         }
 
-        private async Task EndActiveUtteranceAsync(CancellationToken ct)
+        private async Task EndActiveUtteranceAsync(CancellationToken ct, bool clientReportedIncomplete = false)
         {
-            if (_activeCaptureId is null)
+            var captureId = _activeCaptureId;
+            var speechEpoch = _activeCaptureEpoch;
+            if (captureId is null)
             {
+                return;
+            }
+
+            if (clientReportedIncomplete || _captureHasAudioGap)
+            {
+                lock (_activeStateLock)
+                {
+                    _incompleteCaptures.Add(captureId);
+                }
+
+                _activeCaptureId = null;
+                _currentUtteranceBytes = 0;
+                _expectedMicSequence = -1;
+                _expectedMicSampleOffset = -1;
+                _captureHasAudioGap = false;
+
+                await CancelSdkUtteranceAsync().ConfigureAwait(false);
+                if (_workerSttSocket is { State: WebSocketState.Open })
+                {
+                    try
+                    {
+                        await SendWorkerSttControlAsync(new { type = "cancelUtterance" }, ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort worker cancel on incomplete utterance.
+                    }
+                }
+
+                await TryEnqueueControlBestEffortAsync(new
+                {
+                    version = VoiceBinaryFrameCodec.ProtocolVersion,
+                    type = "session.error",
+                    voiceConnectionId = _voiceConnectionId,
+                    captureId,
+                    speechEpoch,
+                    sequence = Interlocked.Increment(ref _outboundControlSeq),
+                    errorCode = ErrorCodes.InvalidRequest,
+                    reason = "incomplete_utterance_audio_gap",
+                    recoverable = true
+                }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
                 return;
             }
 
             if (_sdkUtterancePipe is not null)
             {
-                await _sdkUtterancePipe.Writer.CompleteAsync().ConfigureAwait(false);
+                var pipe = _sdkUtterancePipe;
                 var task = _sdkUtteranceTask;
+                var utteranceCts = _sdkUtteranceCts;
                 _sdkUtterancePipe = null;
                 _sdkUtteranceTask = null;
-                if (task is not null)
+                _sdkUtteranceCts = null;
+
+                await pipe.Writer.CompleteAsync().ConfigureAwait(false);
+                if (task is not null && utteranceCts is not null)
                 {
-                    try
-                    {
-                        await task.ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch
-                    {
-                        // Errors are already emitted to client.
-                    }
+                    TrackPendingFinalization(task, utteranceCts, captureId, speechEpoch);
+                }
+                else
+                {
+                    utteranceCts?.Dispose();
                 }
 
-                _sdkUtteranceCts?.Dispose();
-                _sdkUtteranceCts = null;
                 return;
             }
 
@@ -675,9 +778,117 @@ internal static class VoiceDuplexSessionHandler
                 await SendWorkerSttControlAsync(new
                 {
                     type = "endUtterance",
-                    captureId = _activeCaptureId,
-                    speechEpoch = _activeCaptureEpoch
+                    captureId,
+                    speechEpoch
                 }, ct).ConfigureAwait(false);
+            }
+        }
+
+        private TimeSpan GetSttFinalizationTimeout()
+        {
+            var configuration = _context.RequestServices.GetService<IConfiguration>();
+            var configuredMs = configuration?.GetValue<int?>("Voice:SttFinalizationTimeoutMs");
+            var effectiveMs = configuredMs is > 0 ? Math.Max(100, configuredMs.Value) : DefaultSttFinalizationTimeoutMs;
+            return TimeSpan.FromMilliseconds(effectiveMs);
+        }
+
+        private void TrackPendingFinalization(Task sttTask, CancellationTokenSource utteranceCts, string captureId, long speechEpoch)
+        {
+            var timeout = GetSttFinalizationTimeout();
+            var watchdog = Task.Run(async () =>
+            {
+                try
+                {
+                    await sttTask.WaitAsync(timeout).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    try
+                    { await utteranceCts.CancelAsync().ConfigureAwait(false); }
+                    catch { }
+                    await TryEnqueueControlBestEffortAsync(new
+                    {
+                        version = VoiceBinaryFrameCodec.ProtocolVersion,
+                        type = "session.error",
+                        voiceConnectionId = _voiceConnectionId,
+                        captureId,
+                        speechEpoch,
+                        sequence = Interlocked.Increment(ref _outboundControlSeq),
+                        errorCode = ErrorCodes.CapabilityUnavailable,
+                        reason = "Voice transcription finalization timed out.",
+                        recoverable = true
+                    }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Cancellation or provider errors are handled inside RunSdkUtteranceAsync.
+                }
+                finally
+                {
+                    lock (_activeStateLock)
+                    {
+                        _pendingFinalizations.RemoveAll(entry => ReferenceEquals(entry.Cts, utteranceCts));
+                    }
+
+                    utteranceCts.Dispose();
+                }
+            }, CancellationToken.None);
+
+            lock (_activeStateLock)
+            {
+                _pendingFinalizations.Add((utteranceCts, watchdog));
+            }
+        }
+
+        private async Task WaitBrieflyForPendingFinalizationsAsync(CancellationToken ct)
+        {
+            Task[] pending;
+            lock (_activeStateLock)
+            {
+                pending = _pendingFinalizations.Select(static e => e.Task).ToArray();
+            }
+
+            if (pending.Length == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Bounded grace wait only; slow finalizations remain tracked with their own deadline.
+            }
+        }
+
+        private async Task CancelPendingFinalizationsAsync()
+        {
+            (CancellationTokenSource Cts, Task Task)[] pending;
+            lock (_activeStateLock)
+            {
+                pending = _pendingFinalizations.ToArray();
+                _pendingFinalizations.Clear();
+            }
+
+            foreach (var (cts, _) in pending)
+            {
+                try
+                { await cts.CancelAsync().ConfigureAwait(false); }
+                catch { }
+            }
+
+            if (pending.Length > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(pending.Select(static e => e.Task)).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Bounded teardown wait.
+                }
             }
         }
 
@@ -726,6 +937,8 @@ internal static class VoiceDuplexSessionHandler
             if (!result.WasIdempotentReplay)
             {
                 await CancelActiveResponseAsync(cancelAdmittedTask: true).ConfigureAwait(false);
+                await CancelPendingFinalizationsAsync().ConfigureAwait(false);
+                await PersistDeliveryReconciliationAsync(result.Reconciliation, reason).ConfigureAwait(false);
                 VoiceDuplexMetrics.RecordBargeInStop(Stopwatch.GetElapsedTime(startTs).TotalMilliseconds);
             }
 
@@ -828,8 +1041,14 @@ internal static class VoiceDuplexSessionHandler
 
         private async Task<string> EnsureSttReadyAsync(CancellationToken ct)
         {
+            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices, _tenant);
+            if (!egressDecision.LiveTranscriptionAllowed)
+            {
+                return "disabled";
+            }
+
             var configuration = _context.RequestServices.GetService<IConfiguration>();
-            var localOnly = configuration?.GetValue<bool>("Workers:Transcription:RealtimeLocalOnly") ?? false;
+            var localOnly = !egressDecision.ExternalAudioAllowed;
             var sdkStt = _context.RequestServices.GetService<IRealtimeSpeechToTextClient>();
 
             if (!localOnly && sdkStt is { IsConfigured: true })
@@ -848,6 +1067,7 @@ internal static class VoiceDuplexSessionHandler
                     socket.Options.SetRequestHeader("Authorization", $"Bearer {workerToken}");
                     try
                     {
+                        using var tls = WorkerWebSocketTls.Configure(socket, workerUri!, configuration);
                         await socket.ConnectAsync(workerUri!, ct).ConfigureAwait(false);
                         _workerSttSocket = socket;
                         _workerSttReaderTask = Task.Run(() => ReadWorkerSttEventsAsync(socket, ct), CancellationToken.None);
@@ -866,8 +1086,13 @@ internal static class VoiceDuplexSessionHandler
 
         private async Task StartSttUtteranceAsync(string captureId, long speechEpoch, CancellationToken ct)
         {
-            var configuration = _context.RequestServices.GetService<IConfiguration>();
-            var localOnly = configuration?.GetValue<bool>("Workers:Transcription:RealtimeLocalOnly") ?? false;
+            var egressDecision = VoiceAudioEgressPolicy.Evaluate(_context.RequestServices, _tenant);
+            if (!egressDecision.LiveTranscriptionAllowed)
+            {
+                return;
+            }
+
+            var localOnly = !egressDecision.ExternalAudioAllowed;
             var sdkStt = _context.RequestServices.GetService<IRealtimeSpeechToTextClient>();
 
             if (!localOnly && sdkStt is { IsConfigured: true })
@@ -899,10 +1124,33 @@ internal static class VoiceDuplexSessionHandler
         {
             if (_sdkUtterancePipe is not null)
             {
-                var flush = await _sdkUtterancePipe.Writer.WriteAsync(pcmCopy, ct).ConfigureAwait(false);
-                if (flush.IsCompleted || flush.IsCanceled)
+                using var writeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                writeTimeoutCts.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(GetSttFinalizationTimeout().TotalMilliseconds, 2000)));
+                try
                 {
-                    _sdkUtterancePipe = null;
+                    var flush = await _sdkUtterancePipe.Writer.WriteAsync(pcmCopy, writeTimeoutCts.Token).ConfigureAwait(false);
+                    if (flush.IsCompleted || flush.IsCanceled)
+                    {
+                        _sdkUtterancePipe = null;
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    var captureId = _activeCaptureId;
+                    var speechEpoch = _activeCaptureEpoch;
+                    await CancelSdkUtteranceAsync().ConfigureAwait(false);
+                    await TryEnqueueControlBestEffortAsync(new
+                    {
+                        version = VoiceBinaryFrameCodec.ProtocolVersion,
+                        type = "session.error",
+                        voiceConnectionId = _voiceConnectionId,
+                        captureId,
+                        speechEpoch,
+                        sequence = Interlocked.Increment(ref _outboundControlSeq),
+                        errorCode = ErrorCodes.RateLimited,
+                        reason = "Voice transcription input backpressure exceeded.",
+                        recoverable = true
+                    }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
                 }
 
                 return;
@@ -983,7 +1231,7 @@ internal static class VoiceDuplexSessionHandler
                 catch (Exception ex)
                 {
                     _logger.LogWarning("Duplex SDK STT utterance failed with {ExceptionType}.", ex.GetType().Name);
-                    await EnqueueControlAsync(new
+                    await TryEnqueueControlBestEffortAsync(new
                     {
                         version = VoiceBinaryFrameCodec.ProtocolVersion,
                         type = "session.error",
@@ -992,7 +1240,7 @@ internal static class VoiceDuplexSessionHandler
                         speechEpoch,
                         errorCode = ErrorCodes.CapabilityUnavailable,
                         reason = "Voice transcription provider unavailable."
-                    }, CancellationToken.None).ConfigureAwait(false);
+                    }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
                 }
             }
         }
@@ -1116,6 +1364,19 @@ internal static class VoiceDuplexSessionHandler
             string finalText,
             CancellationToken ct)
         {
+            bool isIncomplete;
+            lock (_activeStateLock)
+            {
+                isIncomplete = _incompleteCaptures.Remove(captureId);
+            }
+
+            if (isIncomplete)
+            {
+                _activeCaptureId = null;
+                _currentUtteranceBytes = 0;
+                return;
+            }
+
             var admission = _coordinator.TryAdmitFinal(_tenant, _principal, _sessionId, captureId, speechEpoch, finalText);
             if (!admission.Admitted)
             {
@@ -1184,7 +1445,8 @@ internal static class VoiceDuplexSessionHandler
 
             var request = new TaskRequest(idempotencyKey, transcript, _sessionIdText)
             {
-                BoundConnectionId = presence?.ConnectionId
+                BoundConnectionId = presence?.ConnectionId,
+                BoundAuthorization = HostTaskAuthorizationCapture.Capture(_context.User, _tenant, _principal)
             };
             var fingerprint = Convert.ToHexString(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{_sessionIdText}")));
@@ -1247,6 +1509,7 @@ internal static class VoiceDuplexSessionHandler
             long sampleOffset = 0;
             var sawDelta = false;
             var taskIdText = taskId.Value.ToString();
+            string? previousSegmentTail = null;
 
             await EnqueueControlAsync(new
             {
@@ -1309,13 +1572,14 @@ internal static class VoiceDuplexSessionHandler
                                         VoiceDuplexMetrics.RecordFirstSpeakablePhrase(Stopwatch.GetElapsedTime(turnStartTs).TotalMilliseconds);
                                     }
 
-                                    sampleOffset = await SynthesizeAndEmitSegmentAsync(
+                                    (sampleOffset, previousSegmentTail) = await SynthesizeAndEmitSegmentAsync(
                                         synthesizer!,
                                         egressGate,
                                         responseId,
                                         speechEpoch,
                                         streamId,
                                         segment,
+                                        previousSegmentTail,
                                         sampleOffset,
                                         turnStartTs,
                                         () =>
@@ -1357,13 +1621,14 @@ internal static class VoiceDuplexSessionHandler
                                             VoiceDuplexMetrics.RecordFirstSpeakablePhrase(Stopwatch.GetElapsedTime(turnStartTs).TotalMilliseconds);
                                         }
 
-                                        sampleOffset = await SynthesizeAndEmitSegmentAsync(
+                                        (sampleOffset, previousSegmentTail) = await SynthesizeAndEmitSegmentAsync(
                                             synthesizer!,
                                             egressGate,
                                             responseId,
                                             speechEpoch,
                                             streamId,
                                             segment,
+                                            previousSegmentTail,
                                             sampleOffset,
                                             turnStartTs,
                                             () =>
@@ -1388,13 +1653,14 @@ internal static class VoiceDuplexSessionHandler
                                             VoiceDuplexMetrics.RecordFirstSpeakablePhrase(Stopwatch.GetElapsedTime(turnStartTs).TotalMilliseconds);
                                         }
 
-                                        sampleOffset = await SynthesizeAndEmitSegmentAsync(
+                                        (sampleOffset, previousSegmentTail) = await SynthesizeAndEmitSegmentAsync(
                                             synthesizer!,
                                             egressGate,
                                             responseId,
                                             speechEpoch,
                                             streamId,
                                             tail,
+                                            previousSegmentTail,
                                             sampleOffset,
                                             turnStartTs,
                                             () =>
@@ -1410,6 +1676,40 @@ internal static class VoiceDuplexSessionHandler
                                 }
                             }
                         }
+                        else if (string.Equals(ev.Type, "tool.started", StringComparison.Ordinal)
+                            || string.Equals(ev.Type, "tool.completed", StringComparison.Ordinal))
+                        {
+                            var (toolName, callId, status) = ParseToolEventSummary(ev.Data);
+                            await EnqueueControlAsync(new
+                            {
+                                version = VoiceBinaryFrameCodec.ProtocolVersion,
+                                type = ev.Type,
+                                voiceConnectionId = _voiceConnectionId,
+                                responseId,
+                                speechEpoch,
+                                sequence = Interlocked.Increment(ref _outboundControlSeq),
+                                toolName,
+                                callId,
+                                status
+                            }, ct).ConfigureAwait(false);
+                        }
+                        else if (string.Equals(ev.Type, "confirmation.required", StringComparison.Ordinal)
+                            || string.Equals(ev.Type, "approval.required", StringComparison.Ordinal))
+                        {
+                            var (toolName, actionId, summary) = ParseConfirmationEventSummary(ev.Data);
+                            await EnqueueControlAsync(new
+                            {
+                                version = VoiceBinaryFrameCodec.ProtocolVersion,
+                                type = "confirmation.required",
+                                voiceConnectionId = _voiceConnectionId,
+                                responseId,
+                                speechEpoch,
+                                sequence = Interlocked.Increment(ref _outboundControlSeq),
+                                toolName,
+                                actionId,
+                                summary
+                            }, ct).ConfigureAwait(false);
+                        }
                         else if (string.Equals(ev.Type, "task.completed", StringComparison.Ordinal))
                         {
                             if (canSynthesize)
@@ -1417,13 +1717,14 @@ internal static class VoiceDuplexSessionHandler
                                 var tail = formatter.Flush();
                                 if (tail is not null)
                                 {
-                                    sampleOffset = await SynthesizeAndEmitSegmentAsync(
+                                    (sampleOffset, previousSegmentTail) = await SynthesizeAndEmitSegmentAsync(
                                         synthesizer!,
                                         egressGate,
                                         responseId,
                                         speechEpoch,
                                         streamId,
                                         tail,
+                                        previousSegmentTail,
                                         sampleOffset,
                                         turnStartTs,
                                         () =>
@@ -1487,12 +1788,17 @@ internal static class VoiceDuplexSessionHandler
             {
                 // Expected on barge-in interrupt or disconnect.
             }
-            catch (Exception ex)
+            catch (PrivacyBlockedException)
             {
-                _logger.LogWarning("Duplex response stream failed with {ExceptionType}.", ex.GetType().Name);
+                DrainPendingAudioFrames();
+                _coordinator.HandleInterrupt(
+                    _tenant,
+                    _principal,
+                    _sessionId,
+                    new VoiceInterruptRequest($"privacy-{responseId}-{speechEpoch}", responseId, speechEpoch, 0, "privacy_blocked"));
                 try
                 {
-                    await EnqueueControlAsync(new
+                    await TryEnqueueControlBestEffortAsync(new
                     {
                         version = VoiceBinaryFrameCodec.ProtocolVersion,
                         type = "response.error",
@@ -1500,9 +1806,42 @@ internal static class VoiceDuplexSessionHandler
                         responseId,
                         speechEpoch,
                         sequence = Interlocked.Increment(ref _outboundControlSeq),
-                        errorCode = ErrorCodes.CapabilityUnavailable,
-                        reason = "Voice response synthesis failed."
-                    }, CancellationToken.None).ConfigureAwait(false);
+                        errorCode = ErrorCodes.PrivacyBlocked,
+                        reason = "Voice response blocked by privacy policy.",
+                        recoverable = true
+                    }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Ignore transport failure while reporting policy block.
+                }
+            }
+            catch (Exception ex)
+            {
+                DrainPendingAudioFrames();
+                _logger.LogWarning("Duplex response stream failed with {ExceptionType}.", ex.GetType().Name);
+                var isOverloaded = ex is InvalidOperationException
+                    && ex.Message.Contains("overloaded", StringComparison.OrdinalIgnoreCase);
+                var errorCode = isOverloaded ? ErrorCodes.RateLimited : ErrorCodes.CapabilityUnavailable;
+                var reason = isOverloaded
+                    ? "Voice synthesis or output buffer overloaded."
+                    : ex is TimeoutException
+                        ? "Voice worker timed out."
+                        : "Voice response synthesis failed.";
+                try
+                {
+                    await TryEnqueueControlBestEffortAsync(new
+                    {
+                        version = VoiceBinaryFrameCodec.ProtocolVersion,
+                        type = "response.error",
+                        voiceConnectionId = _voiceConnectionId,
+                        responseId,
+                        speechEpoch,
+                        sequence = Interlocked.Increment(ref _outboundControlSeq),
+                        errorCode,
+                        reason,
+                        recoverable = true
+                    }, TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -1511,13 +1850,14 @@ internal static class VoiceDuplexSessionHandler
             }
         }
 
-        private async Task<long> SynthesizeAndEmitSegmentAsync(
+        private async Task<(long SampleOffset, string? SegmentTail)> SynthesizeAndEmitSegmentAsync(
             IStreamingSpeechSynthesizer synthesizer,
             IEgressGate? egressGate,
             string responseId,
             long speechEpoch,
             uint streamId,
             SpeakablePhraseSegment segment,
+            string? previousSegmentTail,
             long currentSampleOffset,
             long turnStartTs,
             Action onFirstChunk,
@@ -1526,10 +1866,10 @@ internal static class VoiceDuplexSessionHandler
             var spokenText = segment.SpokenText;
             if (string.IsNullOrWhiteSpace(spokenText))
             {
-                return currentSampleOffset;
+                return (currentSampleOffset, previousSegmentTail);
             }
 
-            // Screen complete speakable segment fail-closed before synthesis when privacy gate is registered.
+            // Screen complete speakable segment (and cross-segment boundary) fail-closed before synthesis when privacy gate is registered.
             if (egressGate is not null)
             {
                 var egressContext = new EgressContext(
@@ -1537,17 +1877,46 @@ internal static class VoiceDuplexSessionHandler
                     _principal,
                     _sessionId,
                     EgressDestination.Output);
+
+                if (!string.IsNullOrWhiteSpace(previousSegmentTail))
+                {
+                    var boundaryWindow = $"{previousSegmentTail} {spokenText}";
+                    var boundaryDecision = await egressGate.EvaluateAsync(boundaryWindow, egressContext, ct).ConfigureAwait(false);
+                    if (boundaryDecision is null
+                        || !boundaryDecision.Allowed
+                        || boundaryDecision.Action is SecurityPolicyAction.Block or SecurityPolicyAction.Review
+                        || string.IsNullOrWhiteSpace(boundaryDecision.SanitizedContent))
+                    {
+                        throw new PrivacyBlockedException("Voice segment blocked across phrase boundary by privacy policy.");
+                    }
+
+                    if (boundaryDecision.DetectedEntities.Count > 0)
+                    {
+                        var prefix = previousSegmentTail + " ";
+                        if (boundaryDecision.SanitizedContent.StartsWith(prefix, StringComparison.Ordinal))
+                        {
+                            spokenText = boundaryDecision.SanitizedContent[prefix.Length..].Trim();
+                        }
+                        else
+                        {
+                            throw new PrivacyBlockedException("Cross-segment sensitive entity could not be safely isolated for speech.");
+                        }
+                    }
+                }
+
                 var decision = await egressGate.EvaluateAsync(spokenText, egressContext, ct).ConfigureAwait(false);
                 if (decision is null
                     || !decision.Allowed
                     || decision.Action is SecurityPolicyAction.Block or SecurityPolicyAction.Review
                     || string.IsNullOrWhiteSpace(decision.SanitizedContent))
                 {
-                    return currentSampleOffset;
+                    throw new PrivacyBlockedException("Voice segment blocked by privacy policy.");
                 }
 
                 spokenText = decision.SanitizedContent;
             }
+
+            var nextTail = spokenText.Length <= 64 ? spokenText : spokenText[^64..];
 
             var segmentId = $"seg-{segment.SegmentIndex}";
             var segmentStartSample = currentSampleOffset;
@@ -1581,7 +1950,7 @@ internal static class VoiceDuplexSessionHandler
                 var snapshot = _coordinator.GetSnapshot(_tenant, _principal, _sessionId);
                 if (snapshot is null || snapshot.SpeechEpoch != speechEpoch)
                 {
-                    return currentSampleOffset;
+                    return (currentSampleOffset, nextTail);
                 }
 
                 onFirstChunk();
@@ -1649,7 +2018,120 @@ internal static class VoiceDuplexSessionHandler
                 }, ct).ConfigureAwait(false);
             }
 
-            return currentSampleOffset;
+            return (currentSampleOffset, nextTail);
+        }
+
+        private void DrainPendingAudioFrames()
+        {
+            while (_audioChannel.Reader.TryRead(out _))
+            {
+            }
+        }
+
+        private async Task PersistDeliveryReconciliationAsync(VoiceDeliveryReconciliation? reconciliation, string reason)
+        {
+            if (reconciliation is null)
+            {
+                return;
+            }
+
+            var sessions = _context.RequestServices.GetService<InMemorySessionStore>();
+            if (sessions is null)
+            {
+                return;
+            }
+
+            var payload = JsonSerializer.Serialize(new
+            {
+                responseId = reconciliation.ResponseId,
+                speechEpoch = reconciliation.SpeechEpoch,
+                reason,
+                transmittedSamples = reconciliation.TransmittedSamples,
+                reportedPlayedSamples = reconciliation.ReportedPlayedSamples,
+                receiptReceived = reconciliation.ReceiptReceived,
+                confirmedText = reconciliation.ConfirmedText,
+                uncertainText = reconciliation.UncertainText,
+                confirmedSegments = reconciliation.ConfirmedPlayedSegments.Select(static s => s.SegmentId).ToArray(),
+                uncertainSegment = reconciliation.UncertainPartiallyPlayedSegment?.SegmentId,
+                unheardSegments = reconciliation.UnheardSegments.Select(static s => s.SegmentId).ToArray()
+            }, JsonOptions);
+
+            try
+            {
+                await sessions.AppendEventAsync(_sessionId.Value, "voice.delivery.reconciled", payload, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Failed to persist voice delivery reconciliation ({ExceptionType}).", ex.GetType().Name);
+            }
+        }
+
+        private static (string ToolName, string? CallId, string Status) ParseToolEventSummary(string? data)
+        {
+            if (string.IsNullOrWhiteSpace(data))
+            {
+                return ("tool", null, "running");
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(data);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    var toolName = ReadString(doc.RootElement, "toolName")
+                        ?? ReadString(doc.RootElement, "tool")
+                        ?? ReadString(doc.RootElement, "name")
+                        ?? "tool";
+                    var callId = ReadString(doc.RootElement, "callId")
+                        ?? ReadString(doc.RootElement, "invocationId")
+                        ?? ReadString(doc.RootElement, "id");
+                    var status = ReadString(doc.RootElement, "status")
+                        ?? ReadString(doc.RootElement, "state")
+                        ?? "ok";
+                    return (toolName, callId, status);
+                }
+            }
+            catch (JsonException)
+            {
+                // Non-JSON payload; return safe generic metadata without leaking raw data.
+            }
+
+            return ("tool", null, "ok");
+        }
+
+        private static (string ToolName, string? ActionId, string Summary) ParseConfirmationEventSummary(string? data)
+        {
+            if (string.IsNullOrWhiteSpace(data))
+            {
+                return ("action", null, "Confirmation required.");
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(data);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    var toolName = ReadString(doc.RootElement, "toolName")
+                        ?? ReadString(doc.RootElement, "tool")
+                        ?? ReadString(doc.RootElement, "name")
+                        ?? "action";
+                    var actionId = ReadString(doc.RootElement, "actionId")
+                        ?? ReadString(doc.RootElement, "approvalId")
+                        ?? ReadString(doc.RootElement, "requestId")
+                        ?? ReadString(doc.RootElement, "id");
+                    var summary = ReadString(doc.RootElement, "summary")
+                        ?? ReadString(doc.RootElement, "prompt")
+                        ?? ReadString(doc.RootElement, "reason")
+                        ?? "Confirmation required.";
+                    return (toolName, actionId, summary);
+                }
+            }
+            catch (JsonException)
+            {
+                // Non-JSON payload; return safe generic summary.
+            }
+
+            return ("action", null, "Confirmation required.");
         }
 
         private async Task CancelActiveResponseAsync(bool cancelAdmittedTask)
@@ -1694,7 +2176,7 @@ internal static class VoiceDuplexSessionHandler
             {
                 try
                 {
-                    await responseTask.ConfigureAwait(false);
+                    await responseTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
                 catch { }
             }
@@ -1713,17 +2195,23 @@ internal static class VoiceDuplexSessionHandler
 
             if (cts is not null)
             {
-                try { await cts.CancelAsync().ConfigureAwait(false); } catch { }
+                try
+                { await cts.CancelAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             if (pipe is not null)
             {
-                try { await pipe.Writer.CompleteAsync().ConfigureAwait(false); } catch { }
+                try
+                { await pipe.Writer.CompleteAsync().ConfigureAwait(false); }
+                catch { }
             }
 
             if (task is not null)
             {
-                try { await task.ConfigureAwait(false); } catch { }
+                try
+                { await task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch { }
             }
 
             cts?.Dispose();
@@ -1732,6 +2220,7 @@ internal static class VoiceDuplexSessionHandler
         private async Task CloseSttResourcesAsync()
         {
             await CancelSdkUtteranceAsync().ConfigureAwait(false);
+            await CancelPendingFinalizationsAsync().ConfigureAwait(false);
 
             var socket = _workerSttSocket;
             var reader = _workerSttReaderTask;
@@ -1764,7 +2253,9 @@ internal static class VoiceDuplexSessionHandler
 
             if (reader is not null)
             {
-                try { await reader.ConfigureAwait(false); } catch { }
+                try
+                { await reader.ConfigureAwait(false); }
+                catch { }
             }
         }
 
@@ -1831,9 +2322,65 @@ internal static class VoiceDuplexSessionHandler
 
         private async ValueTask EnqueueControlAsync<T>(T payload, CancellationToken ct)
         {
+            if (_writerFaulted)
+            {
+                return;
+            }
+
             var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-            await _controlChannel.Writer.WriteAsync(bytes, ct).ConfigureAwait(false);
-            _writeSignal.Release();
+            try
+            {
+                await _controlChannel.Writer.WriteAsync(bytes, ct).ConfigureAwait(false);
+                _writeSignal.Release();
+            }
+            catch (ChannelClosedException)
+            {
+                // Transport is closing or faulted.
+            }
+        }
+
+        private async ValueTask TryEnqueueControlBestEffortAsync<T>(T payload, TimeSpan timeout)
+        {
+            if (_writerFaulted || _browser.State != WebSocketState.Open)
+            {
+                return;
+            }
+
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+            if (_controlChannel.Writer.TryWrite(bytes))
+            {
+                _writeSignal.Release();
+                return;
+            }
+
+            using var boundedCts = new CancellationTokenSource(timeout);
+            try
+            {
+                await _controlChannel.Writer.WriteAsync(bytes, boundedCts.Token).ConfigureAwait(false);
+                _writeSignal.Release();
+            }
+            catch (OperationCanceledException)
+            {
+                // Bounded teardown/error reporting must never block indefinitely.
+            }
+            catch (ChannelClosedException)
+            {
+                // Transport is closing or faulted.
+            }
+        }
+
+        private void FailWriterTransport()
+        {
+            _writerFaulted = true;
+            _controlChannel.Writer.TryComplete();
+            _audioChannel.Writer.TryComplete();
+            try
+            {
+                _sessionCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         private async Task SendErrorAndCloseAsync(string errorCode, string reason, WebSocketCloseStatus status, CancellationToken ct)
@@ -1864,13 +2411,15 @@ internal static class VoiceDuplexSessionHandler
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    await _writeSignal.WaitAsync(ct).ConfigureAwait(false);
+                    var didWork = false;
 
                     // Always drain all control frames before sending any audio frame.
                     while (_controlChannel.Reader.TryRead(out var controlBytes))
                     {
+                        didWork = true;
                         if (_browser.State != WebSocketState.Open)
                         {
+                            FailWriterTransport();
                             return;
                         }
 
@@ -1879,17 +2428,32 @@ internal static class VoiceDuplexSessionHandler
 
                     if (_audioChannel.Reader.TryRead(out var audioBytes))
                     {
+                        didWork = true;
                         if (_browser.State != WebSocketState.Open)
                         {
+                            FailWriterTransport();
                             return;
                         }
 
                         await _browser.SendAsync(audioBytes, WebSocketMessageType.Binary, endOfMessage: true, ct).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (!didWork)
+                    {
+                        if (_controlChannel.Reader.Completion.IsCompleted && _audioChannel.Reader.Completion.IsCompleted)
+                        {
+                            return;
+                        }
+                        await _writeSignal.WaitAsync(ct).ConfigureAwait(false);
                     }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (WebSocketException) { }
+            catch (Exception)
+            {
+                FailWriterTransport();
+            }
         }
 
         private static bool EventDataContainsTaskId(string? data, string taskId)
