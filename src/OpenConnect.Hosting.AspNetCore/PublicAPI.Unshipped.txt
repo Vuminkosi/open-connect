@@ -1,6 +1,20 @@
-﻿#nullable enable
+#nullable enable
 OpenConnect.Hosting.AspNetCore.CanonicalEventEndpointAdapter
+OpenConnect.Hosting.AspNetCore.DocumentEndpointRouteBuilderExtensions
 OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.<Clone>$() -> OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest!
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.CreateDocumentJobRequest(string! OperationKind, int? MaxPages = null, string? IdempotencyKey = null, string? SchemaJson = null) -> void
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.Deconstruct(out string! OperationKind, out int? MaxPages, out string? IdempotencyKey, out string? SchemaJson) -> void
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.Equals(OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest? other) -> bool
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.IdempotencyKey.get -> string?
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.IdempotencyKey.init -> void
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.MaxPages.get -> int?
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.MaxPages.init -> void
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.OperationKind.get -> string!
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.OperationKind.init -> void
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.SchemaJson.get -> string?
+OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.SchemaJson.init -> void
 OpenConnect.Hosting.AspNetCore.Execution.DurableToolExecutionTracker
 OpenConnect.Hosting.AspNetCore.Execution.DurableToolExecutionTracker.AcceptInvocation(OpenConnect.Abstractions.TaskId taskId, OpenConnect.Abstractions.SessionId sessionId, OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, string! toolId, string! toolRevision, OpenConnect.Abstractions.ToolExecutionMode executionMode, string! canonicalArgumentsJson, bool requiresApproval) -> OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord!
 OpenConnect.Hosting.AspNetCore.Execution.DurableToolExecutionTracker.Approve(OpenConnect.Abstractions.Ulid invocationId) -> OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord!
@@ -58,8 +72,27 @@ OpenConnect.Hosting.AspNetCore.Execution.HostTaskAgentExecution.HostTaskAgentExe
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskAgentExecution.IsExecutionRevoked.get -> OpenConnect.Agents.Execution.IsExecutionRevoked!
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskAgentExecution.PersistenceContext.get -> OpenConnect.Agents.Execution.NativeSessionTurnPersistenceContext!
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskAgentExecution.Runner.get -> OpenConnect.Agents.Execution.MafConversationRunner!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.<Clone>$() -> OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.ApplicationId.get -> string!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.ApplicationId.init -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.CloudTenantId.get -> System.Guid
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.CloudTenantId.init -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.Deconstruct(out System.Guid CloudTenantId, out string! ApplicationId, out string! TokenId, out string? DeviceId, out string! Scope, out System.DateTimeOffset ExpiresAtUtc) -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.DeviceId.get -> string?
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.DeviceId.init -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.Equals(OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization? other) -> bool
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.ExpiresAtUtc.get -> System.DateTimeOffset
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.ExpiresAtUtc.init -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.HostTaskAuthorization(System.Guid CloudTenantId, string! ApplicationId, string! TokenId, string? DeviceId, string! Scope, System.DateTimeOffset ExpiresAtUtc) -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.Scope.get -> string!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.Scope.init -> void
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.TokenId.get -> string!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.TokenId.init -> void
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.<Clone>$() -> OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution!
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.Authorization.get -> OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization?
+OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.Authorization.init -> void
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.ClientConnectionId.get -> string?
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.ClientConnectionId.init -> void
 OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.Deconstruct(out OpenConnect.Abstractions.TaskId TaskId, out OpenConnect.Abstractions.TenantId TenantId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.SessionId SessionId, out string! Message, out string! IdempotencyKey) -> void
@@ -298,22 +331,36 @@ OpenConnect.Hosting.AspNetCore.InMemoryTaskStore.TransitionAsync(OpenConnect.Abs
 OpenConnect.Hosting.AspNetCore.Messaging.DefaultMessagingVoiceAdmissionBroker
 OpenConnect.Hosting.AspNetCore.Messaging.DefaultMessagingVoiceAdmissionBroker.DefaultMessagingVoiceAdmissionBroker(OpenConnect.Hosting.AspNetCore.InMemorySessionStore! sessionStore, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Hosting.AspNetCore.Messaging.DefaultMessagingVoiceAdmissionBroker.IssueAdmissionAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingVoiceAdmission!>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentReservationStore
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentReservationStore.GetAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation?>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentReservationStore.RemoveAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentReservationStore.SaveAsync(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation! reservation, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentStore
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentStore.CompleteUploadAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.ReadOnlyMemory<byte> encryptedBytes, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.AttachmentRecord!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentStore.DownloadAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload?>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAttachmentStore.InitUploadAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.ConversationId conversationId, long encryptedSizeBytes, string! encryptedDigestSha256, System.TimeSpan expiry, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.AttachmentRecord!>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAuthenticatedWebSocketTicketService
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingAuthenticatedWebSocketTicketService.IssueAuthenticatedAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.DateTimeOffset? credentialExpiresAtUtc, System.Security.Claims.ClaimsPrincipal! principal, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingBoundWebSocketTicketService
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingBoundWebSocketTicketService.IssueBoundAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.DateTimeOffset? credentialExpiresAtUtc, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingCompositeEventReplayStore
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingCompositeEventReplayStore.ReplayAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, System.Collections.Generic.IReadOnlyDictionary<string!, long>! positions, int limit, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingEventEnvelope!>!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingEventReplayStore
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingEventReplayStore.ListConversationsAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, int limit, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.ConversationRecord!>!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingEventReplayStore.ListMessagesAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.ConversationId conversationId, long afterSequence, int limit, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessageRecord!>!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingEventReplayStore.ReplayEventsAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, long afterSequence, int limit, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.MessagingEventEnvelope!>!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingFollowUpDispatcher
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingFollowUpDispatcher.DispatchAsync(OpenConnect.Abstractions.Messaging.FollowUpRecord! followUp, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingKeyPackageRateLimiter
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingKeyPackageRateLimiter.TryConsume(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId) -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingKeyPackageStore
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingKeyPackageStore.ConsumeOneAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId? ownerPrincipalId, OpenConnect.Abstractions.AgentId? ownerAgentId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceKeyPackage?>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingKeyPackageStore.PublishAsync(OpenConnect.Abstractions.Messaging.DeviceKeyPackage! keyPackage, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.DeviceKeyPackage!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingPushRegistrationStore
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingPushRegistrationStore.RegisterAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Abstractions.Messaging.PushProviderKind provider, string! protectedTokenHandle, bool consentGranted, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.PushRegistrationRecord!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingPushRegistrationStore.RevokeAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, OpenConnect.Abstractions.Messaging.PushProviderKind? provider = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingRealtimeCredentialValidator
+OpenConnect.Hosting.AspNetCore.Messaging.IMessagingRealtimeCredentialValidator.IsAuthorizedAsync(System.Security.Claims.ClaimsPrincipal! principal, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingRealtimeHub
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingRealtimeHub.ActiveConnectionCount.get -> int
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingRealtimeHub.CloseDeviceConnectionsAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, string! reason, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<int>
@@ -323,9 +370,19 @@ OpenConnect.Hosting.AspNetCore.Messaging.IMessagingVoiceAdmissionBroker.IssueAdm
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingWebSocketTicketService
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingWebSocketTicketService.IssueAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
 OpenConnect.Hosting.AspNetCore.Messaging.IMessagingWebSocketTicketService.TryConsumeAsync(string! ticket, string? requestOrigin, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket?>
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingAttachmentReservationStore
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingAttachmentReservationStore.GetAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation?>
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingAttachmentReservationStore.InMemoryMessagingAttachmentReservationStore(System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingAttachmentReservationStore.RemoveAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.AttachmentId attachmentId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingAttachmentReservationStore.SaveAsync(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation! reservation, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingKeyPackageRateLimiter
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingKeyPackageRateLimiter.InMemoryMessagingKeyPackageRateLimiter(Microsoft.Extensions.Options.IOptions<OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions!>! options, System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingKeyPackageRateLimiter.TryConsume(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId) -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService
 OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService.InMemoryMessagingWebSocketTicketService(Microsoft.Extensions.Options.IOptions<OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions!>! options, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService.IssueAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService.IssueAuthenticatedAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.DateTimeOffset? credentialExpiresAtUtc, System.Security.Claims.ClaimsPrincipal! principal, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
+OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService.IssueBoundAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string? allowedOrigin, System.DateTimeOffset? credentialExpiresAtUtc, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket!>
 OpenConnect.Hosting.AspNetCore.Messaging.InMemoryMessagingWebSocketTicketService.TryConsumeAsync(string! ticket, string? requestOrigin, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket?>
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.<Clone>$() -> OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload!
@@ -336,6 +393,25 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.Equals(Open
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.MessagingAttachmentDownload(OpenConnect.Abstractions.Messaging.AttachmentRecord! Metadata, System.ReadOnlyMemory<byte> EncryptedBytes) -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.Metadata.get -> OpenConnect.Abstractions.Messaging.AttachmentRecord!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.Metadata.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.<Clone>$() -> OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation!
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ApplicationId.get -> string!
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ApplicationId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.AttachmentId.get -> OpenConnect.Abstractions.Messaging.AttachmentId
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.AttachmentId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ConversationId.get -> OpenConnect.Abstractions.Messaging.ConversationId
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ConversationId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.Deconstruct(out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.Messaging.AttachmentId AttachmentId, out OpenConnect.Abstractions.Messaging.ConversationId ConversationId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.Messaging.DeviceId? DeviceId, out System.DateTimeOffset ExpiresAtUtc) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.DeviceId.get -> OpenConnect.Abstractions.Messaging.DeviceId?
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.DeviceId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.Equals(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation? other) -> bool
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ExpiresAtUtc.get -> System.DateTimeOffset
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ExpiresAtUtc.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.MessagingAttachmentReservation(OpenConnect.Abstractions.TenantId TenantId, string! ApplicationId, OpenConnect.Abstractions.Messaging.AttachmentId AttachmentId, OpenConnect.Abstractions.Messaging.ConversationId ConversationId, OpenConnect.Abstractions.PrincipalId PrincipalId, OpenConnect.Abstractions.Messaging.DeviceId? DeviceId, System.DateTimeOffset ExpiresAtUtc) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.PrincipalId.get -> OpenConnect.Abstractions.PrincipalId
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.PrincipalId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.TenantId.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.TenantId.init -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingCursorCodec
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingCursorCodec.Encode(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.DeviceId? deviceId, string! scope, long sequence) -> string!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingCursorCodec.MessagingCursorCodec(Microsoft.Extensions.Options.IOptions<OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions!>? options = null) -> void
@@ -358,6 +434,8 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.AllowUnencryptedFallback.get -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.AllowUnencryptedFallback.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.AllowedWebSocketOrigins.get -> System.Collections.Generic.ISet<string!>!
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.ApplicationDisplayName.get -> string!
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.ApplicationDisplayName.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.ApplicationId.get -> string!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.ApplicationId.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.Audience.get -> string!
@@ -366,6 +444,8 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CompanyDisplayN
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CompanyDisplayName.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CursorSigningKey.get -> byte[]?
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CursorSigningKey.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CursorSigningKeyId.get -> string!
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.CursorSigningKeyId.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.Enabled.get -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.Enabled.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.FollowUpBatchSize.get -> int
@@ -380,6 +460,8 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.Issuer.get -> s
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.Issuer.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxAttachmentBytes.get -> long
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxAttachmentBytes.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxKeyPackageConsumptionsPerMinute.get -> int
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxKeyPackageConsumptionsPerMinute.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxReplayPageSize.get -> int
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxReplayPageSize.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxRequestBodyBytes.get -> long
@@ -387,8 +469,15 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxRequestBodyB
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxWebSocketQueueDepth.get -> int
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MaxWebSocketQueueDepth.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.MessagingHostingOptions() -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.PreviousCursorSigningKeys.get -> System.Collections.Generic.IDictionary<string!, byte[]!>!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireEncryption.get -> bool
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireEncryption.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireRealtimeCredentialValidation.get -> bool
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.RequireRealtimeCredentialValidation.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.UseAuthenticatedApplicationId.get -> bool
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.UseAuthenticatedApplicationId.set -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketDeviceValidationInterval.get -> System.TimeSpan
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketDeviceValidationInterval.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketHeartbeatInterval.get -> System.TimeSpan
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketHeartbeatInterval.set -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions.WebSocketTicketLifetime.get -> System.TimeSpan
@@ -398,6 +487,7 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.ActiveConnectionCount.get -> int
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.CloseDeviceConnectionsAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.DeviceId deviceId, string! reason, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<int>
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.MessagingRealtimeHub(Microsoft.Extensions.Options.IOptions<OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingOptions!>! options) -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.PublishToApplicationPrincipalAsync(OpenConnect.Abstractions.TenantId tenantId, string! applicationId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeHub.PublishToPrincipalAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, OpenConnect.Abstractions.Messaging.MessagingEventEnvelope! envelope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeWebSocketHandler
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingVoiceAdmission
@@ -419,6 +509,10 @@ OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.AllowedOrigin.
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.AllowedOrigin.init -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.ApplicationId.get -> string!
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.ApplicationId.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.AuthorizationPrincipal.get -> System.Security.Claims.ClaimsPrincipal?
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.AuthorizationPrincipal.init -> void
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.CredentialExpiresAtUtc.get -> System.DateTimeOffset?
+OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.CredentialExpiresAtUtc.init -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.Deconstruct(out string! Ticket, out OpenConnect.Abstractions.TenantId TenantId, out string! ApplicationId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.Messaging.DeviceId? DeviceId, out string? AllowedOrigin, out System.DateTimeOffset ExpiresAtUtc) -> void
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.DeviceId.get -> OpenConnect.Abstractions.Messaging.DeviceId?
 OpenConnect.Hosting.AspNetCore.Messaging.MessagingWebSocketTicket.DeviceId.init -> void
@@ -512,9 +606,15 @@ const OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingReasonCodes.ServiceNo
 const OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingReasonCodes.TenantMismatch = "tenant_mismatch" -> string!
 const OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingReasonCodes.UserInfoRejected = "userinfo_rejected" -> string!
 const OpenConnect.Hosting.AspNetCore.Messaging.MessagingRealtimeWebSocketHandler.SubProtocol = "openconnect.messaging.v1" -> string!
+override OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.Equals(object? obj) -> bool
+override OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.GetHashCode() -> int
+override OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.ToString() -> string!
 override OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord.Equals(object? obj) -> bool
 override OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord.GetHashCode() -> int
 override OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord.ToString() -> string!
+override OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.Equals(object? obj) -> bool
+override OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.GetHashCode() -> int
+override OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.ToString() -> string!
 override OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.Equals(object? obj) -> bool
 override OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.GetHashCode() -> int
 override OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.ToString() -> string!
@@ -533,6 +633,9 @@ override OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingExecutionContext.T
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.Equals(object? obj) -> bool
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.GetHashCode() -> int
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.ToString() -> string!
+override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.Equals(object? obj) -> bool
+override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.GetHashCode() -> int
+override OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.ToString() -> string!
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage.Equals(object? obj) -> bool
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage.GetHashCode() -> int
 override OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage.ToString() -> string!
@@ -553,13 +656,18 @@ override OpenConnect.Hosting.AspNetCore.TaskRequest.GetHashCode() -> int
 override OpenConnect.Hosting.AspNetCore.TaskRequest.ToString() -> string!
 override OpenConnect.Hosting.AspNetCore.WorkerCapabilityMonitor.Dispose() -> void
 static OpenConnect.Hosting.AspNetCore.CanonicalEventEndpointAdapter.TryToCanonical(OpenConnect.Abstractions.EventRecord! record, System.Guid sessionUuid, out OpenConnect.Abstractions.CanonicalAgentEvent? canonical) -> bool
+static OpenConnect.Hosting.AspNetCore.DocumentEndpointRouteBuilderExtensions.MapOpenConnectDocuments(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.MapOpenConnect(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.MapOpenConnectMcp(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.MapOpenConnectMessaging(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.MapOpenConnectNavigator(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.MapOpenConnectVoice(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+static OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.operator !=(OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest? left, OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest? right) -> bool
+static OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest.operator ==(OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest? left, OpenConnect.Hosting.AspNetCore.Endpoints.CreateDocumentJobRequest? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord.operator !=(OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord? left, OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord.operator ==(OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord? left, OpenConnect.Hosting.AspNetCore.Execution.DurableToolInvocationRecord? right) -> bool
+static OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.operator !=(OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization? left, OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization? right) -> bool
+static OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization.operator ==(OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization? left, OpenConnect.Hosting.AspNetCore.Execution.HostTaskAuthorization? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.operator !=(OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution? left, OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution.operator ==(OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution? left, OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecution? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Execution.HostTaskExecutionServiceCollectionExtensions.AddOpenConnectTaskExecution(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Hosting.AspNetCore.Execution.OpenConnectTaskExecutionOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
@@ -579,6 +687,8 @@ static OpenConnect.Hosting.AspNetCore.Fencing.ServiceFencingServiceCollectionExt
 static OpenConnect.Hosting.AspNetCore.Fencing.SystemFencedHostAddressResolver.Instance.get -> OpenConnect.Hosting.AspNetCore.Fencing.SystemFencedHostAddressResolver!
 static OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.operator !=(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload.operator ==(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentDownload? right) -> bool
+static OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.operator !=(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation? right) -> bool
+static OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation.operator ==(OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingAttachmentReservation? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage.operator !=(OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage.operator ==(OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage? left, OpenConnect.Hosting.AspNetCore.Messaging.MessagingEventPage? right) -> bool
 static OpenConnect.Hosting.AspNetCore.Messaging.MessagingHostingServiceCollectionExtensions.AddOpenConnectMessagingFollowUpSupervisor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

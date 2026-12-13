@@ -171,7 +171,111 @@ public sealed class MessagingToolSuiteTests
         return convId;
     }
 
-    private (ToolBroker Broker, HarnessState State) CreateHarness(MessagingToolPolicyOptions options)
+    [Fact]
+    public async Task RecipientResolution_RejectsWrongApplicationOrPrincipal()
+    {
+        var options = new MessagingToolPolicyOptions { Enabled = true };
+        options.GrantPermissions(_agent, MessagingPermission.Discover, MessagingPermission.Send);
+        var (broker, state) = CreateHarness(options);
+        var conversation = AddValidAgentConversation(state);
+        var resolve = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.ResolveRecipient), _human, _tenant, _task);
+        var resolveArguments = JsonSerializer.SerializeToElement(new { principal_id = _human.Value.ToString() });
+        var escalate = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.Escalate), _human, _tenant, _task);
+        var escalationArguments = JsonSerializer.SerializeToElement(new
+        {
+            conversation_id = conversation.Value.ToString(), target_human_principal_id = _human.Value.ToString(), reason = "test"
+        });
+
+        foreach (var invalid in new[]
+        {
+            new MessagingActor(_tenant, "other-app", ParticipantKind.Human, _human),
+            new MessagingActor(_tenant, "openconnect", ParticipantKind.Human, new PrincipalId(Ulid.NewUlid())),
+            new MessagingActor(_tenant, "openconnect", ParticipantKind.Human)
+        })
+        {
+            state.RecipientOverride = invalid;
+            var result = await broker.InvokeAsync(resolve, resolveArguments);
+            Assert.False(result.GetProperty("resolved").GetBoolean());
+            var denied = await Assert.ThrowsAsync<ToolAuthorizationException>(async () => await broker.InvokeAsync(escalate, escalationArguments));
+            Assert.Equal(ErrorCodes.Unauthorized, denied.ErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task MessagingStatus_RejectsConversationFromAnotherApplication()
+    {
+        var options = new MessagingToolPolicyOptions { Enabled = true, ApplicationId = "openconnect" };
+        options.GrantPermissions(_agent, MessagingPermission.Receive, MessagingPermission.Send);
+        var (broker, state) = CreateHarness(options);
+        var conversationId = AddValidAgentConversation(state);
+        state.Conversations[conversationId] = state.Conversations[conversationId] with { ApplicationId = "other-app" };
+        var request = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.GetStatus), _human, _tenant, _task);
+        var arguments = JsonSerializer.SerializeToElement(new { conversation_id = conversationId.Value.ToString() });
+
+        var denied = await Assert.ThrowsAsync<ToolAuthorizationException>(async () => await broker.InvokeAsync(request, arguments));
+        Assert.Equal(ErrorCodes.ConversationNotFound, denied.ErrorCode);
+
+        var escalation = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.Escalate), _human, _tenant, _task);
+        var escalationArguments = JsonSerializer.SerializeToElement(new
+        {
+            conversation_id = conversationId.Value.ToString(), target_human_principal_id = _human.Value.ToString(), reason = "test"
+        });
+        var escalationDenied = await Assert.ThrowsAsync<ToolAuthorizationException>(async () => await broker.InvokeAsync(escalation, escalationArguments));
+        Assert.Equal(ErrorCodes.ConversationNotFound, escalationDenied.ErrorCode);
+        Assert.Equal(0, state.RecipientResolutions);
+
+        state.Conversations[conversationId] = state.Conversations[conversationId] with { ApplicationId = "openconnect" };
+        var result = await broker.InvokeAsync(request, arguments);
+        Assert.Equal(1, result.GetProperty("active_human_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task MessagingTool_DeniesAmbientPrincipalMismatchBeforeResolvingRecipient()
+    {
+        var options = new MessagingToolPolicyOptions { Enabled = true };
+        options.GrantPermissions(_agent, MessagingPermission.Discover);
+        var (broker, state) = CreateHarness(options);
+        var request = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.ResolveRecipient), _human, _tenant, _task);
+        var arguments = JsonSerializer.SerializeToElement(new { principal_id = _human.Value.ToString() });
+
+        using (MessagingToolExecutionContextScope.Push(new MessagingToolExecutionContext(_tenant, new PrincipalId(Ulid.NewUlid()), _agent, _task)))
+        {
+            var denied = await Assert.ThrowsAsync<ToolAuthorizationException>(async () => await broker.InvokeAsync(request, arguments));
+            Assert.Equal(ErrorCodes.Unauthorized, denied.ErrorCode);
+            Assert.Equal(0, state.RecipientResolutions);
+        }
+
+        using (MessagingToolExecutionContextScope.Push(new MessagingToolExecutionContext(_tenant, _human, _agent, _task)))
+        {
+            var result = await broker.InvokeAsync(request, arguments);
+            Assert.True(result.GetProperty("resolved").GetBoolean());
+            Assert.Equal(1, state.RecipientResolutions);
+        }
+    }
+
+    [Fact]
+    public async Task CancelFollowUp_PassesTrustedAgentToCoordinatorWithoutOptionalStore()
+    {
+        var options = new MessagingToolPolicyOptions { Enabled = true };
+        options.GrantPermissions(_agent, MessagingPermission.FollowUp);
+        var followUp = new FollowUpRecord(_tenant, "openconnect", new FollowUpId(Ulid.NewUlid()),
+            new ConversationId(Ulid.NewUlid()), null, _agent, _human, DateTimeOffset.UtcNow,
+            0, 1, FollowUpState.Scheduled, "key", "event");
+        var coordinator = new ActorBoundFollowUpCoordinator(followUp);
+        var (broker, _) = CreateHarness(options, coordinator);
+        var request = new ToolAccessRequest(_agent, new ToolId(MessagingToolIds.CancelFollowUp), _human, _tenant, _task);
+
+        var result = await broker.InvokeAsync(request, JsonSerializer.SerializeToElement(new { followup_id = followUp.FollowUpId.Value.ToString() }));
+
+        Assert.Equal("cancelled", result.GetProperty("state").GetString());
+        Assert.NotNull(coordinator.Actor);
+        Assert.Equal(_tenant, coordinator.Actor.TenantId);
+        Assert.Equal("openconnect", coordinator.Actor.ApplicationId);
+        Assert.Equal(_agent, coordinator.Actor.AgentId);
+        Assert.Equal(ParticipantKind.Agent, coordinator.Actor.Kind);
+    }
+
+    private (ToolBroker Broker, HarnessState State) CreateHarness(MessagingToolPolicyOptions options, IFollowUpSchedulerCoordinator? followUpCoordinator = null)
     {
         var state = new HarnessState(_tenant, _human);
         var policy = new MessagingToolAccessPolicy(new AllowAllPolicy(), options);
@@ -186,9 +290,26 @@ public sealed class MessagingToolSuiteTests
             state,
             cryptoProvider: state,
             callCoordinator: state,
+            followUpCoordinator: followUpCoordinator,
             approvalStore: state);
         suite.RegisterAll(catalog, _agent);
         return (new ToolBroker(catalog, auth), state);
+    }
+
+    private sealed class ActorBoundFollowUpCoordinator(FollowUpRecord record) : IFollowUpSchedulerCoordinator
+    {
+        public MessagingActor? Actor { get; private set; }
+        public ValueTask<FollowUpRecord> CancelFollowUpForActorAsync(MessagingActor actor, FollowUpId id, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(record.FollowUpId, id);
+            Actor = actor;
+            return ValueTask.FromResult(record with { State = FollowUpState.Cancelled });
+        }
+        public ValueTask<FollowUpRecord> CancelFollowUpAsync(TenantId tenantId, FollowUpId id, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Tenant-only cancellation must not be used by tools.");
+        public ValueTask<FollowUpRecord> ScheduleFollowUpAsync(MessagingActor actor, ConversationId conversationId, PrincipalId recipientPrincipalId, DateTimeOffset dueAtUtc, int maxAttempts, string idempotencyKey, string causalEventId, TaskId? taskId = null, TimeOnly? quietHoursStartUtc = null, TimeOnly? quietHoursEndUtc = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public ValueTask<IReadOnlyList<FollowUpRecord>> ClaimDueBatchAsync(string leaseOwner, TimeSpan leaseDuration, int maxBatchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public ValueTask<FollowUpRecord> AuthorizeAndDispatchAsync(TenantId tenantId, FollowUpId id, string leaseOwner, long leaseFence, Func<FollowUpRecord, CancellationToken, ValueTask<bool>> dispatchCallback, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public ValueTask<FollowUpRaceResolution> RecordHumanReplyAsync(TenantId tenantId, ConversationId conversationId, PrincipalId humanPrincipalId, string triggeringEventId, SessionId? sessionId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class AllowAllPolicy : IToolAccessPolicy
@@ -208,10 +329,15 @@ public sealed class MessagingToolSuiteTests
         public ToolAuthorizationService AuthService { get; set; } = null!;
         public Dictionary<ConversationId, ConversationRecord> Conversations { get; } = [];
         public TypedApprovalDescriptor? LastSavedApproval { get; private set; }
+        public int RecipientResolutions { get; private set; }
+        public MessagingActor? RecipientOverride { get; set; }
         public string ProtocolName => "test-e2ee-v1";
 
-        public ValueTask<MessagingActor?> ResolveHumanAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<MessagingActor?>(tenantId == tenant && principalId == human ? new MessagingActor(tenantId, applicationId, ParticipantKind.Human, principalId) : null);
+        public ValueTask<MessagingActor?> ResolveHumanAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default)
+        {
+            RecipientResolutions++;
+            return ValueTask.FromResult<MessagingActor?>(RecipientOverride ?? (tenantId == tenant && principalId == human ? new MessagingActor(tenantId, applicationId, ParticipantKind.Human, principalId) : null));
+        }
 
         public ValueTask<MessagingActor?> ResolveAgentAsync(TenantId tenantId, string applicationId, AgentId agentId, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<MessagingActor?>(null);

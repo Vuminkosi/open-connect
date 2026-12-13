@@ -75,6 +75,22 @@ public sealed class CloudWorkerExpansionCatalogTests
         }
     }
 
+    [Fact]
+    public async Task DelegatedCredentialFailsClosedWithoutItsGrantAuthority()
+    {
+        var material = CloudCredentialSecrets.Create("Development");
+        var credential = new CloudCredential { Id = material.Id, TenantId = Guid.NewGuid(), ApplicationId = Guid.NewGuid(),
+            Environment = "Development", KeyHash = material.Hash, Fingerprint = material.Fingerprint,
+            Scopes = "[\"inference.chat\"]", IssuedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+            DelegatedGrantTokenId = "grant", DelegatedTaskId = "01ARZ3NDEKTSV4RRFFQ69G5FAV" };
+        var service = new CloudCredentialService(new CredentialStore(credential), TimeProvider.System);
+        Assert.Null(await service.ValidateAsync(material.Secret, default));
+        credential.DelegatedGrantTokenId = null;
+        Assert.Null(await service.ValidateAsync(material.Secret, default));
+        credential.DelegatedTaskId = null;
+        Assert.NotNull(await service.ValidateAsync(material.Secret, default));
+    }
+
     private sealed class CapabilityReader(CloudCapabilitySnapshot snapshot) : ICloudMachineCapabilityReader
     {
         public Task<CloudCapabilitySnapshot?> GetCurrentAsync(CloudCredentialIdentity identity, CancellationToken cancellationToken) =>

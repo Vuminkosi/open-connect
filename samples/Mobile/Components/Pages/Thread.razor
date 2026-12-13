@@ -1,23 +1,277 @@
 @page "/thread/{ConversationIdValue}"
+@implements IDisposable
 @inject IMessagingProfileManager ProfileManager
+@inject IMobileWorkspaceService Workspace
+@inject NavigationManager Navigation
 
-<section aria-label="Conversation thread" style="max-width: 760px; margin: 0 auto;">
-    @if (ProfileManager.ActiveProfile is null)
+<section aria-label="Conversation thread" class="oc-mobile-page">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+        <MudButton Variant="Variant.Text"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Style="min-height: 44px;"
+                   OnClick="@(() => Navigation.NavigateTo("/inbox"))">
+            Back to inbox
+        </MudButton>
+        @if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            <MudButton Variant="Variant.Outlined"
+                       Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.Refresh"
+                       Style="min-height: 44px;"
+                       Disabled="@_isLoading"
+                       OnClick="LoadThreadAsync">
+                Refresh
+            </MudButton>
+        }
+    </div>
+
+    @if (ProfileManager.ActiveProfile is not { State: MessagingProfileState.Active })
     {
-        <div role="status" style="padding: 24px 16px; border: 1px dashed var(--oc-mobile-border); border-radius: 8px; text-align: center;">
+        <div role="status" class="oc-mobile-empty">
             Activate a company profile to view this conversation.
         </div>
     }
     else
     {
-        <MessagingThread Title="@($"Conversation {ConversationIdValue}")"
-                         SecurityProfile="MessagingSecurityProfileKind.PrivateE2EE"
-                         Messages="_messages" />
+        @if (_fromEncryptedCache)
+        {
+            <div role="status" class="oc-mobile-alert oc-mobile-alert--warning">
+                @(_warningMessage ?? "Offline mode: showing encrypted local cache. Sending requires connectivity.")
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <div role="alert" class="oc-mobile-alert oc-mobile-alert--error">
+                <div>@_errorMessage</div>
+                <div style="display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
+                    @if (!string.IsNullOrWhiteSpace(_failedDraftText))
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small" Style="min-height: 44px;" OnClick="RetryFailedSendAsync">
+                            Retry failed message
+                        </MudButton>
+                    }
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Style="min-height: 44px;" OnClick="LoadThreadAsync">
+                        Reload thread
+                    </MudButton>
+                </div>
+            </div>
+        }
+
+        <MessagingThread Title="@_title"
+                         SecurityProfile="@_securityProfile"
+                         ConversationState="@_lifecycleState"
+                         PresenceLabel="@(_fromEncryptedCache ? "Offline (encrypted cache)" : "Connected")"
+                         Messages="@_messages"
+                         IsLoading="@_isLoading"
+                         IsSending="@_isSending"
+                         OnSendMessage="SendMessageAsync" />
     }
 </section>
 
 @code {
     [Parameter] public string ConversationIdValue { get; set; } = string.Empty;
 
-    private IReadOnlyList<MessagingThreadMessage> _messages = Array.Empty<MessagingThreadMessage>();
+    private ConversationRecord? _conversation;
+    private string _title = "Conversation";
+    // Fail closed / truthful default: never label an unverified or unloaded thread PrivateE2EE.
+    private MessagingSecurityProfileKind _securityProfile = MessagingSecurityProfileKind.Governed;
+    private MessagingConversationLifecycleState _lifecycleState = MessagingConversationLifecycleState.Active;
+    private List<MessagingThreadMessage> _messages = [];
+    private bool _isLoading;
+    private bool _isSending;
+    private bool _fromEncryptedCache;
+    private string? _warningMessage;
+    private string? _errorMessage;
+    private string? _failedDraftText;
+    private string? _failedOperationId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        ProfileManager.ActiveProfileChanged -= OnActiveProfileChanged;
+        ProfileManager.ActiveProfileChanged += OnActiveProfileChanged;
+        if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            await LoadThreadAsync();
+        }
+    }
+
+    private void OnActiveProfileChanged(MessagingProfileRecord? profile, long epoch)
+    {
+        _ = InvokeAsync(() =>
+        {
+            _conversation = null;
+            _messages.Clear();
+            _securityProfile = MessagingSecurityProfileKind.Governed;
+            _errorMessage = null;
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadThreadAsync()
+    {
+        if (!TryParseUlid(ConversationIdValue, out var convUlid))
+        {
+            _errorMessage = "Invalid conversation identifier.";
+            return;
+        }
+
+        var active = ProfileManager.ActiveProfile;
+        if (active is not { State: MessagingProfileState.Active })
+        {
+            return;
+        }
+
+        var epoch = ProfileManager.CurrentEpoch;
+        _isLoading = true;
+        _errorMessage = null;
+        _warningMessage = null;
+
+        try
+        {
+            var conversationId = new ConversationId(convUlid);
+            var loaded = await Workspace.LoadThreadAsync(conversationId);
+            if (!ProfileManager.IsCurrentEpoch(epoch, active.Identity.ProfileId))
+            {
+                return;
+            }
+
+            _conversation = loaded.Conversation;
+            _title = loaded.Title;
+            _securityProfile = loaded.SecurityProfile;
+            _lifecycleState = loaded.LifecycleState;
+            _messages = loaded.Messages.ToList();
+            _fromEncryptedCache = loaded.FromEncryptedCache;
+            _warningMessage = loaded.WarningMessage;
+
+            // Record a read receipt for the latest remote message when online.
+            if (!loaded.FromEncryptedCache && _messages.LastOrDefault(m => !m.IsOwnMessage) is { } latestPeer
+                && TryParseUlid(latestPeer.MessageId, out var latestMsgUlid))
+            {
+                _ = Workspace.RecordReadReceiptAsync(conversationId, new MessageId(latestMsgUlid));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Profile switched or navigation cancelled.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to load conversation: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private Task SendMessageAsync(string bodyText) =>
+        SendMessageInternalAsync(bodyText, clientOperationId: Ulid.NewUlid().ToString());
+
+    private async Task RetryFailedSendAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_failedDraftText))
+        {
+            return;
+        }
+
+        var draft = _failedDraftText;
+        var opId = _failedOperationId ?? Ulid.NewUlid().ToString();
+        _messages.RemoveAll(m => m.ReceiptKind == MessagingReceiptStatus.Failed && string.Equals(m.BodyText, draft, StringComparison.Ordinal));
+        await SendMessageInternalAsync(draft, opId);
+    }
+
+    private async Task SendMessageInternalAsync(string bodyText, string clientOperationId)
+    {
+        if (_conversation is null)
+        {
+            _errorMessage = "Cannot send while offline or before conversation metadata is verified.";
+            return;
+        }
+
+        var active = ProfileManager.ActiveProfile;
+        if (active is not { State: MessagingProfileState.Active })
+        {
+            return;
+        }
+
+        var epoch = ProfileManager.CurrentEpoch;
+        _isSending = true;
+        _errorMessage = null;
+        _failedDraftText = null;
+        _failedOperationId = null;
+
+        var optimisticId = "pending-" + clientOperationId;
+        var optimistic = new MessagingThreadMessage(
+            MessageId: optimisticId,
+            Sequence: (_messages.LastOrDefault()?.Sequence ?? 0) + 1,
+            SenderDisplayName: "You",
+            IsAgentSender: false,
+            IsOwnMessage: true,
+            BodyText: bodyText,
+            IsDecrypted: true,
+            CryptoEpoch: _conversation.CryptoEpoch,
+            SentAtUtc: DateTimeOffset.UtcNow,
+            ReceiptKind: MessagingReceiptStatus.Queued);
+        _messages.Add(optimistic);
+        StateHasChanged();
+
+        try
+        {
+            var committed = await Workspace.SendMessageAsync(_conversation, bodyText, clientOperationId);
+            if (!ProfileManager.IsCurrentEpoch(epoch, active.Identity.ProfileId))
+            {
+                return;
+            }
+
+            var idx = _messages.FindIndex(m => string.Equals(m.MessageId, optimisticId, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                _messages[idx] = committed;
+            }
+            else
+            {
+                _messages.Add(committed);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _messages.RemoveAll(m => string.Equals(m.MessageId, optimisticId, StringComparison.Ordinal));
+        }
+        catch (Exception ex)
+        {
+            var idx = _messages.FindIndex(m => string.Equals(m.MessageId, optimisticId, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                _messages[idx] = optimistic with { ReceiptKind = MessagingReceiptStatus.Failed };
+            }
+
+            _failedDraftText = bodyText;
+            _failedOperationId = clientOperationId;
+            _errorMessage = $"Message send failed: {ex.Message}";
+        }
+        finally
+        {
+            _isSending = false;
+        }
+    }
+
+    private static bool TryParseUlid(string value, out Ulid result)
+    {
+        try
+        {
+            result = Ulid.Parse(value);
+            return true;
+        }
+        catch
+        {
+            result = default;
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnActiveProfileChanged;
+    }
 }

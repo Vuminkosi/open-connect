@@ -41,7 +41,7 @@ public sealed class CloudLiveUIReconciliationComponentTests : BunitContext
     private sealed class TestAuthentication(string subject) : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, "https://issuer.example")], "test"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, "https://issuer.example"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class Reader : ICloudLiveUIReconciliationReader

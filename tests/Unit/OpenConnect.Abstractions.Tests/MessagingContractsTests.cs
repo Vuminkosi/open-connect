@@ -8,8 +8,8 @@ namespace OpenConnect.Abstractions.Tests;
 public sealed class MessagingContractsTests
 {
     [Theory]
-    [InlineData(ConversationSecurityProfile.PrivateE2EE, "\"private-e2-ee\"")]
-    [InlineData(ConversationSecurityProfile.AgentE2EE, "\"agent-e2-ee\"")]
+    [InlineData(ConversationSecurityProfile.PrivateE2EE, "\"private-e2ee\"")]
+    [InlineData(ConversationSecurityProfile.AgentE2EE, "\"agent-e2ee\"")]
     [InlineData(ConversationSecurityProfile.Governed, "\"governed\"")]
     public void ConversationSecurityProfile_SerializesAsKebabCase(ConversationSecurityProfile profile, string expectedJson)
     {

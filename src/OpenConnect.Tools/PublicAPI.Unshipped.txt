@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 OpenConnect.Tools.IToolAccessPolicy
 OpenConnect.Tools.IToolAccessPolicy.IsAllowedAsync(OpenConnect.Tools.ToolAccessRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Tools.Messaging.IMessagingApprovalStore

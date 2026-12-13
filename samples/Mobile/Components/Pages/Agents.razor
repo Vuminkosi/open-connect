@@ -1,23 +1,138 @@
 @page "/agents"
+@implements IDisposable
 @inject IMessagingProfileManager ProfileManager
+@inject IMobileWorkspaceService Workspace
+@inject NavigationManager Navigation
 
-<section aria-label="Operational agents" style="max-width: 720px; margin: 0 auto;">
-    @if (ProfileManager.ActiveProfile is null)
+<section aria-label="Operational agents" class="oc-mobile-page">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Operational agents</h1>
+            <p class="oc-mobile-subtitle">
+                Authorized company agents discovered from your active gateway profile.
+            </p>
+        </div>
+        @if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            <MudButton Variant="Variant.Outlined"
+                       StartIcon="@Icons.Material.Outlined.Refresh"
+                       Style="min-height: 44px;"
+                       Disabled="@_isLoading"
+                       OnClick="LoadAgentsAsync">
+                @(_isLoading ? "Loading…" : "Refresh")
+            </MudButton>
+        }
+    </header>
+
+    @if (ProfileManager.ActiveProfile is not { State: MessagingProfileState.Active })
     {
-        <div role="status" style="padding: 24px 16px; border: 1px dashed var(--oc-mobile-border); border-radius: 8px; text-align: center;">
+        <div role="status" class="oc-mobile-empty">
             Activate a company profile to discover authorized operational agents.
         </div>
     }
     else
     {
-        <AgentDirectory Agents="_agents"
-                        IsLoading="_isLoading"
-                        ErrorMessage="@_errorMessage" />
+        @if (!string.IsNullOrWhiteSpace(_actionError))
+        {
+            <div role="alert" class="oc-mobile-alert oc-mobile-alert--error">@_actionError</div>
+        }
+
+        <AgentDirectory Agents="@_agents"
+                        IsLoading="@_isLoading"
+                        ErrorMessage="@_errorMessage"
+                        OnStartConversation="StartConversationAsync"
+                        OnStartCall="StartCallAsync" />
     }
 </section>
 
 @code {
-    private readonly IReadOnlyList<OperationalAgentDiscoveryItem> _agents = Array.Empty<OperationalAgentDiscoveryItem>();
-    private readonly bool _isLoading = false;
-    private readonly string? _errorMessage = null;
+    private IReadOnlyList<OperationalAgentDiscoveryItem> _agents = Array.Empty<OperationalAgentDiscoveryItem>();
+    private bool _isLoading;
+    private string? _errorMessage;
+    private string? _actionError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ProfileManager.ActiveProfileChanged += OnActiveProfileChanged;
+        if (ProfileManager.ActiveProfile is { State: MessagingProfileState.Active })
+        {
+            await LoadAgentsAsync();
+        }
+    }
+
+    private void OnActiveProfileChanged(MessagingProfileRecord? profile, long epoch)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            _agents = Array.Empty<OperationalAgentDiscoveryItem>();
+            _errorMessage = null;
+            _actionError = null;
+            if (profile is { State: MessagingProfileState.Active })
+            {
+                await LoadAgentsAsync();
+            }
+            StateHasChanged();
+        });
+    }
+
+    private async Task LoadAgentsAsync()
+    {
+        var active = ProfileManager.ActiveProfile;
+        if (active is not { State: MessagingProfileState.Active })
+        {
+            return;
+        }
+
+        var epoch = ProfileManager.CurrentEpoch;
+        _isLoading = true;
+        _errorMessage = null;
+        _actionError = null;
+        try
+        {
+            var discovered = await Workspace.DiscoverAgentsAsync();
+            if (!ProfileManager.IsCurrentEpoch(epoch, active.Identity.ProfileId))
+            {
+                return;
+            }
+
+            _agents = discovered;
+        }
+        catch (OperationCanceledException)
+        {
+            // Profile switched.
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to discover agents: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task StartConversationAsync(OperationalAgentDiscoveryItem agent)
+    {
+        _actionError = null;
+        try
+        {
+            var conversation = await Workspace.StartAgentConversationAsync(agent);
+            Navigation.NavigateTo($"/thread/{Uri.EscapeDataString(conversation.ConversationId.Value.ToString())}");
+        }
+        catch (Exception ex)
+        {
+            _actionError = $"Unable to start conversation with {agent.DisplayName}: {ex.Message}";
+        }
+    }
+
+    private Task StartCallAsync(OperationalAgentDiscoveryItem agent)
+    {
+        Navigation.NavigateTo($"/calls?agent={Uri.EscapeDataString(agent.DisplayName)}");
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnActiveProfileChanged;
+    }
 }

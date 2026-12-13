@@ -128,7 +128,9 @@ public sealed class EfCloudTenantStore(
         }
 
         return await db.Applications.AsNoTracking()
-            .Where(application => application.TenantId == tenantId)
+            .Where(application => application.TenantId == tenantId &&
+                db.Memberships.Any(member => member.TenantId == tenantId &&
+                    member.SubjectIssuer == subject.Issuer && member.SubjectId == subject.SubjectId))
             .OrderBy(application => application.Name)
             .Select(application => new CloudApplicationSummary(
                 application.Id, application.TenantId, application.Name, application.Environment, application.CreatedAt))

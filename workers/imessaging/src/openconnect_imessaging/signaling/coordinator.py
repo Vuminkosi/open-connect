@@ -24,7 +24,7 @@ class CallSignalingRouter:
         self._transport = transport
         self._dedup = dedup_cache
 
-    def dispatch(self, tenant_id: str, payload: SignalPayload) -> tuple[str, ExecuteResult]:
+    async def dispatch(self, tenant_id: str, payload: SignalPayload) -> tuple[str, ExecuteResult]:
         now = datetime.now(UTC)
         if payload.expiresAt is not None and now >= payload.expiresAt:
             return (
@@ -38,18 +38,7 @@ class CallSignalingRouter:
                 ),
             )
 
-        if not self._dedup.is_first_seen(tenant_id, payload.eventId):
-            return (
-                "deduplicated",
-                ExecuteResult(
-                    eventId=payload.eventId,
-                    dispatchedCount=0,
-                    failedTargets=[],
-                    providerStatus="deduplicated",
-                    processedAt=now,
-                ),
-            )
-
+        targets = list(dict.fromkeys(payload.targetGateways))
         wire_signal = {
             "eventId": payload.eventId,
             "tenantId": tenant_id,
@@ -62,21 +51,55 @@ class CallSignalingRouter:
         }
 
         dispatched = 0
+        deduplicated = 0
         failed: list[str] = []
         reason_code: str | None = None
-        for gateway_id in dict.fromkeys(payload.targetGateways):
+
+        for gateway_id in targets:
+            claim = self._dedup.try_claim_target(tenant_id, payload.eventId, gateway_id)
+            if claim == "duplicate":
+                deduplicated += 1
+                continue
+            if claim == "in_flight":
+                failed.append(gateway_id)
+                reason_code = reason_code or "delivery_in_flight"
+                continue
+            if claim == "capacity":
+                failed.append(gateway_id)
+                reason_code = reason_code or "delivery_capacity"
+                continue
+
             try:
-                self._transport.publish_live(tenant_id, gateway_id, wire_signal)
+                await self._transport.publish_live_async(tenant_id, gateway_id, wire_signal)
+                self._dedup.mark_completed(tenant_id, payload.eventId, gateway_id)
                 dispatched += 1
             except QueueFullError:
+                self._dedup.mark_failed(tenant_id, payload.eventId, gateway_id)
                 failed.append(gateway_id)
                 reason_code = "queue_overflow"
             except BrokerUnavailableError:
+                self._dedup.mark_failed(tenant_id, payload.eventId, gateway_id)
                 failed.append(gateway_id)
                 reason_code = "broker_unavailable"
             except ValueError:
+                self._dedup.mark_failed(tenant_id, payload.eventId, gateway_id)
                 failed.append(gateway_id)
                 reason_code = "invalid_target"
+            except BaseException:
+                self._dedup.mark_failed(tenant_id, payload.eventId, gateway_id)
+                raise
+
+        if not failed and dispatched == 0 and deduplicated == len(targets):
+            return (
+                "deduplicated",
+                ExecuteResult(
+                    eventId=payload.eventId,
+                    dispatchedCount=0,
+                    failedTargets=[],
+                    providerStatus="deduplicated",
+                    processedAt=now,
+                ),
+            )
 
         if failed:
             return (

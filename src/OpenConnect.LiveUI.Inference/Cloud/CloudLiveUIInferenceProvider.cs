@@ -50,6 +50,11 @@ public sealed class CloudLiveUIInferenceProvider(
         try
         {
             if (body.Length > 131072) return new(Kind, null, "invalid_request");
+            EgressContext? currentContext;
+            try { currentContext = await authorizer.AuthorizeAsync(snapshot, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch { throw new UnauthorizedAccessException("The LiveUI session is unavailable."); }
+            if (currentContext != context) throw new UnauthorizedAccessException("The LiveUI session is unavailable.");
             var response = await transport.SendAsync(body, cancellationToken).ConfigureAwait(false);
             output = response.Body;
             if (response.StatusCode is 401 or 403) throw new UnauthorizedAccessException("Cloud LiveUI access was denied.");

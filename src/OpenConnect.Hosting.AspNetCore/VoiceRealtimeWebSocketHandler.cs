@@ -62,8 +62,14 @@ internal static class VoiceRealtimeWebSocketHandler
         }
 
         using var browser = await context.WebSockets.AcceptWebSocketAsync("openconnect.voice.v1").ConfigureAwait(false);
-        var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
-        var localOnly = configuration.GetValue<bool>("Workers:Transcription:RealtimeLocalOnly");
+        var egressDecision = VoiceAudioEgressPolicy.Evaluate(context.RequestServices, new TenantId(tenant));
+        if (!egressDecision.LiveTranscriptionAllowed)
+        {
+            await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, egressDecision.ErrorCode ?? ErrorCodes.CapabilityUnavailable, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var localOnly = !egressDecision.ExternalAudioAllowed;
         var realtimeSpeechToText = context.RequestServices.GetService<IRealtimeSpeechToTextClient>();
         if (!localOnly && realtimeSpeechToText is { IsConfigured: true })
         {
@@ -71,19 +77,24 @@ internal static class VoiceRealtimeWebSocketHandler
             return;
         }
 
+        var configuration = context.RequestServices.GetService<IConfiguration>();
         using var upstream = new ClientWebSocket();
-        var workerToken = configuration["OPENCONNECT_WORKER_TOKEN"];
-        var workerEndpoint = configuration["Workers:Transcription:Endpoint"];
+        var workerToken = configuration?["OPENCONNECT_WORKER_TOKEN"];
+        var workerEndpoint = configuration?["Workers:Transcription:Endpoint"];
         if (string.IsNullOrWhiteSpace(workerToken) || !TryCreateWorkerUri(workerEndpoint,
                 localOnly, out var realtimeUri))
         {
-            await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, "voice_unavailable", cancellationToken).ConfigureAwait(false);
+            var closeReason = localOnly && !string.IsNullOrWhiteSpace(egressDecision.ErrorCode)
+                ? egressDecision.ErrorCode!
+                : "voice_unavailable";
+            await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, closeReason, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         upstream.Options.SetRequestHeader("Authorization", $"Bearer {workerToken}");
         try
         {
+            using var tls = WorkerWebSocketTls.Configure(upstream, realtimeUri!, configuration);
             await upstream.ConnectAsync(realtimeUri!, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
@@ -503,7 +514,8 @@ internal static class VoiceRealtimeWebSocketHandler
         if (connectionId is not null && (presence is null || !string.Equals(presence.ConnectionId, connectionId, StringComparison.Ordinal)))
             return false;
         var idempotency = $"voice:{captureId}:{speechEpoch}";
-        var request = new TaskRequest(idempotency, transcript, sessionId) { BoundConnectionId = presence?.ConnectionId };
+        var request = new TaskRequest(idempotency, transcript, sessionId) { BoundConnectionId = presence?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal)) };
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{sessionId}")));
         var result = await dispatcher.AcceptAsync(request, idempotency, fingerprint,
             new TenantId(tenant), new PrincipalId(principal), token, origin).ConfigureAwait(false);

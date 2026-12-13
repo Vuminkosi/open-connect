@@ -66,6 +66,8 @@ public sealed class CloudInferenceConsumptionEndpointTests
         Assert.Equal("sha256:" + new string('a', 64), result.ModelDigest);
         Assert.Equal(1, store.Calls);
         var completionPath = path[..path.LastIndexOf('/')] + "/completion";
+        var observationPath = path[..path.LastIndexOf('/')] + "/observation";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthorized.PostAsJsonAsync(observationPath, new CloudInferenceTokenUsage(2, 1))).StatusCode);
         async Task<HttpResponseMessage> Complete(HttpClient client, string body) =>
             await client.PostAsync(completionPath, new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.Unauthorized, (await Complete(unauthorized, "{\"inputTokens\":2,\"outputTokens\":1}")).StatusCode);

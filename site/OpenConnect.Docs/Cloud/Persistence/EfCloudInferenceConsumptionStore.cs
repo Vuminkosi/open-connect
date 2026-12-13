@@ -25,9 +25,11 @@ public sealed class EfCloudInferenceConsumptionStore(IDbContextFactory<CloudCont
         var application = await db.Applications.FromSqlInterpolated($"SELECT * FROM cloud.applications WHERE \"Id\" = {claim.ApplicationId} AND \"TenantId\" = {claim.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (application is null || application.Environment != credential.Environment) return new("unavailable");
+        if (!await EfCloudDelegatedGrantLock.IsAllowedAsync(db, credential, "inference.chat", timeProvider, cancellationToken)) return new("unavailable");
         var capabilities = await EfCloudClaimCapabilitySnapshot.LockAsync(db, claim.TenantId, claim.ApplicationId, cancellationToken);
         var modelId = await db.Database.SqlQuery<string>($"SELECT \"ModelId\" AS \"Value\" FROM cloud.execution_claim_inference_models WHERE \"ReservationId\" = {reservationId}").SingleOrDefaultAsync(cancellationToken);
         if (!await EfCloudInferenceModelAdmission.LockAllowedAsync(db, claim.TenantId, modelId, cancellationToken)) return new("unavailable");
+        if (!await CloudExternalInferenceApprovals.LockModelApprovalAsync(db, claim.TenantId, claim.ApplicationId, modelId, cancellationToken)) return new("unavailable");
         var policy = await db.RegionPolicies.FromSqlInterpolated($"SELECT * FROM cloud.region_policies WHERE \"TenantId\" = {claim.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         var catalog = capabilities.Capabilities.SingleOrDefault(x => x.Id == "inference.chat");
@@ -56,6 +58,8 @@ public sealed class EfCloudInferenceConsumptionStore(IDbContextFactory<CloudCont
         if (!CloudRequestFingerprint.IsValidKeyId(reservation.FingerprintKeyId) || reservation.RequestFingerprint is not { Length: 32 } ||
             !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db, claim.TenantId, claim.ApplicationId, reservation.RequestId,
                 reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return new("unavailable");
+        if (CloudExternalInferenceApprovals.IsMetaModel(modelId) && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
+                claim.TenantId, claim.ApplicationId, reservation.RequestId, modelId, reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return new("unavailable");
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cloud.execution_consumptions (\"ReservationId\", \"ClaimId\", \"DeploymentId\", \"ConsumedAt\") VALUES ({reservationId}, {claimId}, {deploymentId}, {now}) ON CONFLICT (\"ReservationId\") DO NOTHING", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return inserted == 1 ? new("consumed", reservation.Amount, modelId, deployment.ModelRevision, deployment.ModelDigest) : new("already_consumed");

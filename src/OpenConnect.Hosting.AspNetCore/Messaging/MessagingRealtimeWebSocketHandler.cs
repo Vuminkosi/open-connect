@@ -20,7 +20,7 @@ public static class MessagingRealtimeWebSocketHandler
 {
     public const string SubProtocol = "openconnect.messaging.v1";
     private const int MaxInboundFrameBytes = 32 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
 
     public static async Task HandleAsync(HttpContext context, CancellationToken cancellationToken)
     {
@@ -58,6 +58,9 @@ public static class MessagingRealtimeWebSocketHandler
         TenantId tenantId;
         PrincipalId principalId;
         DeviceId? deviceId = null;
+        DateTimeOffset? credentialExpiry = null;
+        ClaimsPrincipal? authorizationPrincipal = null;
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
 
         var ticketParam = context.Request.Query["ticket"].FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(ticketParam))
@@ -70,7 +73,10 @@ public static class MessagingRealtimeWebSocketHandler
             }
 
             var ticket = await ticketService.TryConsumeAsync(ticketParam, origin, cancellationToken).ConfigureAwait(false);
-            if (ticket is null)
+            if (ticket is null || !MessagingIdentityBinding.ValidApplication(ticket.ApplicationId) ||
+                (!options.UseAuthenticatedApplicationId && !string.Equals(ticket.ApplicationId, options.ApplicationId, StringComparison.Ordinal)) ||
+                ticket.TenantId.Value == default || ticket.PrincipalId.Value == default ||
+                ticket.ExpiresAtUtc <= timeProvider.GetUtcNow() || ticket.CredentialExpiresAtUtc <= timeProvider.GetUtcNow())
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
@@ -79,33 +85,92 @@ public static class MessagingRealtimeWebSocketHandler
             tenantId = ticket.TenantId;
             principalId = ticket.PrincipalId;
             deviceId = ticket.DeviceId;
+            credentialExpiry = ticket.CredentialExpiresAtUtc;
+            authorizationPrincipal = ticket.AuthorizationPrincipal;
+            if (options.UseAuthenticatedApplicationId) options = options.ForApplication(ticket.ApplicationId);
         }
         else
         {
-            if (context.User.Identity?.IsAuthenticated != true ||
-                !TryExtractIdentity(context.User, out tenantId, out principalId, out deviceId))
+            authorizationPrincipal = context.User;
+            if (options.UseAuthenticatedApplicationId)
+            {
+                if (!MessagingIdentityBinding.TryGetApplication(context.User, out var applicationId))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return;
+                }
+                options = options.ForApplication(applicationId);
+            }
+            if (!MessagingIdentityBinding.HasApplication(context.User, options.ApplicationId) ||
+                !TryExtractIdentity(context.User, out tenantId, out principalId, out deviceId) ||
+                !MessagingIdentityBinding.TryGetCredentialExpiry(context.User, out credentialExpiry) ||
+                credentialExpiry <= timeProvider.GetUtcNow())
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
             }
         }
 
-        // Verify device is not revoked before accepting the WebSocket upgrade.
-        if (deviceId.HasValue)
+        if (options.RequireRealtimeCredentialValidation)
         {
-            var deviceStore = context.RequestServices.GetService<IDeviceEnrollmentStore>();
-            if (deviceStore is not null)
+            var validator = context.RequestServices.GetService<IMessagingRealtimeCredentialValidator>();
+            if (validator is null || authorizationPrincipal is null ||
+                !MessagingIdentityBinding.HasApplication(authorizationPrincipal, options.ApplicationId) ||
+                !TryExtractIdentity(authorizationPrincipal, out var boundTenant, out var boundPrincipal, out var boundDevice) ||
+                boundTenant != tenantId || boundPrincipal != principalId || boundDevice != deviceId ||
+                !MessagingIdentityBinding.TryGetCredentialExpiry(authorizationPrincipal, out var boundExpiry) || boundExpiry != credentialExpiry)
             {
-                var device = await deviceStore.GetDeviceAsync(tenantId, deviceId.Value, cancellationToken).ConfigureAwait(false);
-                if (device is null || device.PrincipalId != principalId || device.Status == DeviceStatus.Revoked)
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            try
+            {
+                if (!await CheckAuthorizationAsync(context.RequestServices.GetRequiredService<IServiceScopeFactory>(), authorizationPrincipal, cancellationToken).ConfigureAwait(false))
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     return;
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch { context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
         }
 
+        // Verify device is enrolled, owned by the authenticated principal, and not revoked before accepting the WebSocket upgrade.
+        // Fail closed if the device enrollment store is missing when a device-bound session connects.
+        if (deviceId.HasValue)
+        {
+            var deviceStore = context.RequestServices.GetService<IDeviceEnrollmentStore>();
+            if (deviceStore is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+
+            var device = await deviceStore.GetDeviceAsync(tenantId, deviceId.Value, cancellationToken).ConfigureAwait(false);
+            if (device is null ||
+                device.TenantId != tenantId ||
+                !string.Equals(device.ApplicationId, options.ApplicationId, StringComparison.Ordinal) ||
+                device.PrincipalId != principalId ||
+                device.Status != DeviceStatus.Verified)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+        }
+
+        // Ticket-authenticated upgrades have no bearer header. Make the verified ticket
+        // identity available to request-scoped authorization checks during the socket lifetime.
+        if (!string.IsNullOrWhiteSpace(ticketParam) && options.RequireRealtimeCredentialValidation && authorizationPrincipal is not null)
+            context.User = authorizationPrincipal;
+
+        // Fail closed if the realtime hub is missing rather than admitting a heartbeat-only session.
         var hub = context.RequestServices.GetService<IMessagingRealtimeHub>() as MessagingRealtimeHub;
+        if (hub is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
         var acceptedProtocol = context.WebSockets.WebSocketRequestedProtocols.Contains(SubProtocol, StringComparer.Ordinal)
             ? SubProtocol
             : null;
@@ -114,37 +179,62 @@ public static class MessagingRealtimeWebSocketHandler
             ? await context.WebSockets.AcceptWebSocketAsync(acceptedProtocol).ConfigureAwait(false)
             : await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
 
-        await PumpConnectionAsync(socket, hub, tenantId, principalId, deviceId, options, context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System, cancellationToken).ConfigureAwait(false);
+        var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
+        await PumpConnectionAsync(socket, hub, tenantId, principalId, deviceId, options, timeProvider, cancellationToken, scopeFactory, credentialExpiry, authorizationPrincipal).ConfigureAwait(false);
     }
 
     internal static async Task PumpConnectionAsync(
         WebSocket socket,
-        MessagingRealtimeHub? hub,
+        MessagingRealtimeHub hub,
         TenantId tenantId,
         PrincipalId principalId,
         DeviceId? deviceId,
         MessagingHostingOptions options,
         TimeProvider timeProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IServiceScopeFactory? scopeFactory = null,
+        DateTimeOffset? credentialExpiry = null,
+        ClaimsPrincipal? authorizationPrincipal = null)
     {
-        var registration = hub?.RegisterConnection(tenantId, principalId, deviceId, cancellationToken);
-        var connToken = registration?.Token ?? cancellationToken;
+        ArgumentNullException.ThrowIfNull(hub);
+        if (options.RequireRealtimeCredentialValidation && (scopeFactory is null || authorizationPrincipal is null))
+        {
+            await SafeCloseAsync(socket, WebSocketCloseStatus.PolicyViolation, "authorization_unavailable").ConfigureAwait(false);
+            return;
+        }
+        var registration = hub.TryRegisterConnection(tenantId, principalId, deviceId, cancellationToken, options.ApplicationId);
+        if (registration is null)
+        {
+            await SafeCloseAsync(socket, WebSocketCloseStatus.EndpointUnavailable, "delivery_unavailable_replay_required").ConfigureAwait(false);
+            return;
+        }
+        var connToken = registration.Token;
 
         try
         {
-            var sendTask = registration is not null
-                ? SendLoopAsync(socket, registration, options.WebSocketHeartbeatInterval, timeProvider, connToken)
-                : HeartbeatOnlyLoopAsync(socket, options.WebSocketHeartbeatInterval, timeProvider, connToken);
-            var receiveTask = ReceiveLoopAsync(socket, connToken);
+            var sendTask = SendLoopAsync(socket, registration, options.WebSocketHeartbeatInterval, timeProvider, connToken, scopeFactory, options.ApplicationId,
+                options.RequireRealtimeCredentialValidation ? authorizationPrincipal : null, options.UseAuthenticatedApplicationId);
+            // Device revocation cancels the send/monitor loops but must not abort the socket's
+            // pending receive before the close frame is sent.
+            var receiveTask = ReceiveLoopAsync(socket, cancellationToken);
+            var validationTask = deviceId.HasValue && scopeFactory is not null
+                ? MonitorDeviceAsync(registration, options, scopeFactory, timeProvider, connToken)
+                : Task.Delay(Timeout.InfiniteTimeSpan, connToken);
 
-            await Task.WhenAny(sendTask, receiveTask).ConfigureAwait(false);
+            var expiryTask = credentialExpiry.HasValue
+                ? MonitorCredentialExpiryAsync(registration, credentialExpiry.Value, timeProvider, connToken)
+                : Task.Delay(Timeout.InfiniteTimeSpan, connToken);
+            var credentialTask = options.RequireRealtimeCredentialValidation && scopeFactory is not null && authorizationPrincipal is not null
+                ? MonitorAuthorizationAsync(registration, options, scopeFactory, authorizationPrincipal, timeProvider, connToken)
+                : Task.Delay(Timeout.InfiniteTimeSpan, connToken);
+            await Task.WhenAny(sendTask, receiveTask, validationTask, expiryTask, credentialTask).ConfigureAwait(false);
 
-            if (registration?.CloseReason is { } closeReason && socket.State == WebSocketState.Open)
+            if (registration.CloseReason is { } closeReason && socket.State == WebSocketState.Open)
             {
-                var status = string.Equals(closeReason, "device_revoked", StringComparison.Ordinal)
-                    ? WebSocketCloseStatus.PolicyViolation
-                    : WebSocketCloseStatus.PolicyViolation;
-                await SafeCloseAsync(socket, status, closeReason).ConfigureAwait(false);
+                var closeStatus = closeReason == "credential_expired" ? (WebSocketCloseStatus)4401 :
+                    closeReason == "device_revoked" ? (WebSocketCloseStatus)4403 :
+                    closeReason == "authorization_unavailable" ? WebSocketCloseStatus.InternalServerError : WebSocketCloseStatus.PolicyViolation;
+                await SafeCloseAsync(socket, closeStatus, closeReason).ConfigureAwait(false);
             }
             else if (socket.State == WebSocketState.Open)
             {
@@ -153,8 +243,8 @@ public static class MessagingRealtimeWebSocketHandler
         }
         finally
         {
-            if (registration is not null && hub is not null)
-                hub.UnregisterConnection(registration.ConnectionId);
+            registration.RequestClose("connection_closed");
+            hub.UnregisterConnection(registration.ConnectionId);
         }
     }
 
@@ -163,7 +253,11 @@ public static class MessagingRealtimeWebSocketHandler
         MessagingRealtimeHub.RealtimeConnection connection,
         TimeSpan heartbeatInterval,
         TimeProvider timeProvider,
-        CancellationToken token)
+        CancellationToken token,
+        IServiceScopeFactory? scopeFactory,
+        string applicationId,
+        ClaimsPrincipal? authorizationPrincipal,
+        bool enforceRecipientAuthorization)
     {
         var interval = heartbeatInterval <= TimeSpan.Zero ? TimeSpan.FromSeconds(30) : heartbeatInterval;
         while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
@@ -188,6 +282,28 @@ public static class MessagingRealtimeWebSocketHandler
                     if (socket.State != WebSocketState.Open || token.IsCancellationRequested)
                         return;
 
+                    if (authorizationPrincipal is not null && scopeFactory is not null &&
+                        !await CheckAuthorizationAsync(scopeFactory, authorizationPrincipal, token).ConfigureAwait(false))
+                    {
+                        connection.RequestClose("authorization_unavailable");
+                        return;
+                    }
+
+                    if (connection.DeviceId.HasValue && scopeFactory is not null)
+                    {
+                        var reason = await CheckDeviceAsync(connection, applicationId, scopeFactory, token).ConfigureAwait(false);
+                        if (reason is not null)
+                        {
+                            connection.RequestClose(reason);
+                            return;
+                        }
+                    }
+                    if (enforceRecipientAuthorization && (authorizationPrincipal is null || scopeFactory is null ||
+                        !await CheckEventAuthorizationAsync(scopeFactory, connection, applicationId, envelope, token).ConfigureAwait(false)))
+                    {
+                        connection.RequestClose("authorization_unavailable");
+                        return;
+                    }
                     var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
                     await socket.SendAsync(bytes, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
                 }
@@ -205,24 +321,152 @@ public static class MessagingRealtimeWebSocketHandler
         }
     }
 
-    private static async Task HeartbeatOnlyLoopAsync(
-        WebSocket socket,
-        TimeSpan heartbeatInterval,
-        TimeProvider timeProvider,
-        CancellationToken token)
+    private static async Task MonitorAuthorizationAsync(MessagingRealtimeHub.RealtimeConnection connection,
+        MessagingHostingOptions options, IServiceScopeFactory scopeFactory, ClaimsPrincipal principal, TimeProvider clock, CancellationToken token)
     {
-        var interval = heartbeatInterval <= TimeSpan.Zero ? TimeSpan.FromSeconds(30) : heartbeatInterval;
-        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+        var interval = options.WebSocketDeviceValidationInterval;
+        if (interval < TimeSpan.FromMilliseconds(100) || interval > TimeSpan.FromSeconds(30)) interval = TimeSpan.FromSeconds(5);
+        try
         {
-            await Task.Delay(interval, timeProvider, token).ConfigureAwait(false);
-            var heartbeat = JsonSerializer.SerializeToUtf8Bytes(new
+            while (!token.IsCancellationRequested)
             {
-                schemaVersion = 1,
-                type = "messaging.heartbeat",
-                occurredAt = timeProvider.GetUtcNow()
-            }, JsonOptions);
-            await socket.SendAsync(heartbeat, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                await Task.Delay(interval, clock, token).ConfigureAwait(false);
+                if (!await CheckAuthorizationAsync(scopeFactory, principal, token).ConfigureAwait(false))
+                {
+                    connection.RequestClose("authorization_unavailable");
+                    return;
+                }
+            }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private static async ValueTask<bool> CheckAuthorizationAsync(IServiceScopeFactory scopeFactory, ClaimsPrincipal principal, CancellationToken token)
+    {
+        var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
+        if (permit is null) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var check = ReadAuthorizationAsync(scopeFactory, principal, timeout.Token, permit);
+        try { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { ObserveFailure(check); throw; }
+        catch { ObserveFailure(check); return false; }
+    }
+
+    private static async Task<bool> ReadAuthorizationAsync(IServiceScopeFactory scopeFactory, ClaimsPrincipal principal, CancellationToken token, IDisposable permit)
+    {
+        using var lease = permit;
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var validator = scope.ServiceProvider.GetService<IMessagingRealtimeCredentialValidator>();
+        return validator is not null && await validator.IsAuthorizedAsync(principal, token).ConfigureAwait(false);
+    }
+
+    private static async Task MonitorCredentialExpiryAsync(
+        MessagingRealtimeHub.RealtimeConnection connection, DateTimeOffset expiry, TimeProvider timeProvider, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var remaining = expiry - timeProvider.GetUtcNow();
+                if (remaining <= TimeSpan.Zero)
+                {
+                    connection.RequestClose("credential_expired");
+                    return;
+                }
+                await Task.Delay(remaining > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : remaining, timeProvider, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private static async Task MonitorDeviceAsync(
+        MessagingRealtimeHub.RealtimeConnection connection, MessagingHostingOptions options,
+        IServiceScopeFactory scopeFactory, TimeProvider timeProvider, CancellationToken token)
+    {
+        var interval = options.WebSocketDeviceValidationInterval;
+        if (interval < TimeSpan.FromMilliseconds(100) || interval > TimeSpan.FromSeconds(30))
+            interval = TimeSpan.FromSeconds(5);
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(interval, timeProvider, token).ConfigureAwait(false);
+                var reason = await CheckDeviceAsync(connection, options.ApplicationId, scopeFactory, token).ConfigureAwait(false);
+                if (reason is not null)
+                {
+                    connection.RequestClose(reason);
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private static async ValueTask<string?> CheckDeviceAsync(
+        MessagingRealtimeHub.RealtimeConnection connection, string applicationId, IServiceScopeFactory scopeFactory, CancellationToken token)
+    {
+        if (connection.DeviceId is not { } deviceId) return null;
+        var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
+        if (permit is null) return "authorization_unavailable";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var check = ReadDeviceAsync(connection.TenantId, deviceId, connection.PrincipalId, applicationId, scopeFactory, timeout.Token, permit);
+        try
+        {
+            return await check.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            ObserveFailure(check);
+            throw;
+        }
+        catch (Exception)
+        {
+            // A non-cooperative store may continue after the deadline. Its own scope stays alive
+            // until it finishes; observe any eventual failure without blocking the socket closure.
+            ObserveFailure(check);
+            return "authorization_unavailable";
+        }
+    }
+
+    private static void ObserveFailure(Task task) =>
+        _ = task.ContinueWith(static result => { _ = result.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    private static async ValueTask<bool> CheckEventAuthorizationAsync(IServiceScopeFactory scopes,
+        MessagingRealtimeHub.RealtimeConnection connection, string applicationId, MessagingEventEnvelope envelope, CancellationToken token)
+    {
+        var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
+        if (permit is null) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var actor = new MessagingActor(connection.TenantId, applicationId, ParticipantKind.Human,
+            connection.PrincipalId, null, connection.DeviceId);
+        var check = CheckEventWithPermitAsync(scopes, actor, envelope, timeout.Token, permit);
+        try { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { ObserveFailure(check); throw; }
+        catch { ObserveFailure(check); return false; }
+    }
+
+    private static async Task<bool> CheckEventWithPermitAsync(IServiceScopeFactory scopes, MessagingActor actor,
+        MessagingEventEnvelope envelope, CancellationToken token, IDisposable permit)
+    {
+        using var lease = permit;
+        return await MessagingRealtimeEventAuthorization.IsAllowedAsync(scopes, actor, envelope, token).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> ReadDeviceAsync(
+        TenantId tenantId, DeviceId deviceId, PrincipalId principalId, string applicationId,
+        IServiceScopeFactory scopeFactory, CancellationToken token, IDisposable permit)
+    {
+        using var lease = permit;
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetService<IDeviceEnrollmentStore>();
+        if (store is null) return "authorization_unavailable";
+        var device = await store.GetDeviceAsync(tenantId, deviceId, token).ConfigureAwait(false);
+        return device is not null && device.TenantId == tenantId && device.ApplicationId == applicationId &&
+            device.PrincipalId == principalId && device.Status == DeviceStatus.Verified ? null : "device_revoked";
     }
 
     private static async Task ReceiveLoopAsync(WebSocket socket, CancellationToken token)

@@ -10,7 +10,10 @@ internal sealed class EfSessionStore<TContext>(TContext context) : ISessionStore
     public async Task<SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default)
     {
         var entity = await context.Set<SessionEntity>().AsNoTracking().SingleOrDefaultAsync(x => x.SessionId == UlidGuidMapper.ToGuid(sessionId.Value) && x.TenantScope == UlidGuidMapper.Scope(tenantId.Value) && x.PrincipalScope == UlidGuidMapper.Scope(principalId.Value), ct).ConfigureAwait(false);
-        return entity is null ? null : new(new(UlidGuidMapper.FromGuid(entity.SessionId)), tenantId, principalId, entity.Version);
+        return entity is null ? null : new(new(UlidGuidMapper.FromGuid(entity.SessionId)), tenantId, principalId, entity.Version)
+        {
+            CreatedAt = new DateTimeOffset(DateTime.SpecifyKind(entity.CreatedUtc, DateTimeKind.Utc)),
+        };
     }
 
     public async Task<SessionRecord> UpsertAsync(SessionRecord record, CancellationToken ct = default)
@@ -22,7 +25,7 @@ internal sealed class EfSessionStore<TContext>(TContext context) : ISessionStore
         // DateTime.UtcNow is the approved interim clock; no IClock dependency is introduced.
         var now = DateTime.UtcNow;
         if (entity is null)
-            context.Add(new SessionEntity { SessionId = id, TenantScope = tenant, PrincipalScope = principal, Version = record.Version, CreatedUtc = now, UpdatedUtc = now });
+            context.Add(new SessionEntity { SessionId = id, TenantScope = tenant, PrincipalScope = principal, Version = record.Version, CreatedUtc = record.CreatedAt?.UtcDateTime ?? now, UpdatedUtc = now });
         else
         { entity.Version = record.Version; entity.UpdatedUtc = now; }
         await context.SaveChangesAsync(ct).ConfigureAwait(false);

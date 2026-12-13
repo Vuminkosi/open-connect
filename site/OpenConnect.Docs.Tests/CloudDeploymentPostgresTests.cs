@@ -21,6 +21,21 @@ namespace OpenConnect.Docs.Tests;
 [Collection("Cloud PostgreSQL")]
 public sealed class CloudDeploymentPostgresTests
 {
+    [Fact]
+    public void MetaDeploymentRequiresDistinctProviderContractVersion()
+    {
+        var deployment = new CloudWorkerDeployment { Id = Guid.NewGuid(), CapabilityId = "inference.chat", EndpointReference = "meta-worker",
+            Transport = "https-mtls", Region = "region-a", ContractVersion = CloudExternalInferenceApprovals.MetaContract,
+            ModelId = CloudExternalInferenceApprovals.MetaModel, ModelRevision = "contract-1", ModelDigest = "sha256:" + new string('a', 64),
+            ImageDigest = "sha256:" + new string('b', 64), ConcurrencyLimit = 1 };
+        Assert.True(CloudDeploymentRegistry.ValidDeployment(deployment));
+        deployment.ContractVersion = "v1";
+        Assert.False(CloudDeploymentRegistry.ValidDeployment(deployment));
+        deployment.ContractVersion = CloudExternalInferenceApprovals.MetaContract;
+        deployment.ModelId = "other";
+        Assert.False(CloudDeploymentRegistry.ValidDeployment(deployment));
+    }
+
     [CloudPostgresFact]
     public async Task InventorySupportsMultipleDeploymentsAndRevisionConflicts()
     {

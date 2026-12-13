@@ -31,23 +31,30 @@ internal sealed class EfOutboxDispatcher
                 if (await dialect.CompleteClaimAsync(db, claim, ct).ConfigureAwait(false))
                     delivered++;
             }
-            catch (Exception)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                var row = await db.Set<OutboxEntity>().FindAsync([Guid.Parse(claim.EntryId)], ct).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                var id = Guid.Parse(claim.EntryId);
+                var row = await db.Set<OutboxEntity>().FindAsync([id], ct).ConfigureAwait(false);
                 if (row is null)
                     continue;
-                row.Attempts++;
-                row.NextAttemptUtc = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, Math.Min(row.Attempts, 8))));
-                if (row.Attempts >= maxAttempts)
-                    row.Status = "quarantined";
-                try
-                {
-                    await db.SaveChangesAsync(ct).ConfigureAwait(false);
-                }
-                catch (DbUpdateConcurrencyException)
-                {
-                    db.Entry(row).State = EntityState.Detached;
-                }
+
+                var nextAttempt = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, Math.Min(row.Attempts + (row.Attempts == int.MaxValue ? 0 : 1), 8))));
+                var permanentFailure = exception is OutboxPermanentFailureException;
+                await db.Set<OutboxEntity>()
+                    .Where(x => x.Id == id && x.Status == "pending" && x.LeaseOwner == claim.LeaseOwner &&
+                        x.FencingVersion == claim.FencingVersion && x.LeaseExpiresUtc > DateTime.UtcNow)
+                    .ExecuteUpdateAsync(updates => updates
+                        .SetProperty(x => x.Attempts, x => x.Attempts == int.MaxValue ? int.MaxValue : x.Attempts + 1)
+                        .SetProperty(x => x.NextAttemptUtc, nextAttempt)
+                        .SetProperty(x => x.LeaseOwner, (string?)null)
+                        .SetProperty(x => x.LeaseExpiresUtc, (DateTime?)null)
+                        .SetProperty(x => x.Status, x => permanentFailure && x.Attempts >= maxAttempts - 1 ? "quarantined" : x.Status), ct)
+                    .ConfigureAwait(false);
+                db.Entry(row).State = EntityState.Detached;
             }
         }
         // Claims, publication completion, and retry updates use short SaveChanges transactions;

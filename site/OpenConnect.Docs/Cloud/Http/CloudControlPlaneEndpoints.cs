@@ -58,6 +58,8 @@ public static class CloudControlPlaneEndpoints
         group.MapCloudUsageEndpoints(identityIssuer);
         group.MapCloudRegionPolicyEndpoints(identityIssuer);
         group.MapCloudInferenceModelPolicyEndpoints(identityIssuer);
+        group.MapCloudExternalInferenceApprovalEndpoints(identityIssuer);
+        group.MapCloudApplicationGrantIssuance(identityIssuer);
         group.MapCloudCatalogRegionsEndpoints();
         group.MapCloudCapabilityAvailabilityEndpoints();
         group.MapCloudQuotaAdministrationEndpoints();

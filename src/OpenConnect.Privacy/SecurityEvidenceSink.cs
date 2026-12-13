@@ -32,6 +32,11 @@ public sealed class InMemorySecurityEvidenceSink : ISecurityEvidenceSink
         var key = (evidence.TenantId, evidence.ApplicationId, evidence.EventId);
         if (!_index.TryAdd(key, evidence))
         {
+            if (_index.TryGetValue(key, out var existing) &&
+                !string.Equals(existing.IntegrityDigest, evidence.IntegrityDigest, StringComparison.OrdinalIgnoreCase))
+            {
+                return ValueTask.FromResult(new SecurityEvidenceRecordResult(Recorded: false, Deduplicated: false, ReasonCode: "digest_conflict"));
+            }
             return ValueTask.FromResult(new SecurityEvidenceRecordResult(Recorded: true, Deduplicated: true, ReasonCode: "duplicate_event"));
         }
 

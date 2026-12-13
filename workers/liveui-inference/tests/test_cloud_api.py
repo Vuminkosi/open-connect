@@ -14,6 +14,42 @@ from app.main import generate_plan
 from app.settings import Settings
 
 
+@pytest.mark.asyncio
+async def test_model_identity_is_recorded_only_after_loading(monkeypatch, tmp_path):
+    from app import main
+
+    app = FastAPI()
+    app.state.settings = SETTINGS
+    app.state.ready = False
+    app.state.model_identity = None
+    app.state.engine = None
+    app.state.executor = ThreadPoolExecutor(max_workers=1)
+
+    async def ensure(_settings):
+        return tmp_path / "model.gguf"
+
+    monkeypatch.setattr(main, "ensure_model", ensure)
+    monkeypatch.setattr(main, "load_model", lambda *_: Engine())
+    try:
+        await main.initialize_model(app)
+        assert app.state.ready is True
+        assert app.state.model_identity == (
+            SETTINGS.model_id, SETTINGS.model_revision, "sha256:" + SETTINGS.model_sha256
+        )
+        app.state.ready = False
+        app.state.model_identity = None
+
+        def fail(*_args):
+            raise RuntimeError("model unavailable")
+
+        monkeypatch.setattr(main, "load_model", fail)
+        await main.initialize_model(app)
+        assert app.state.ready is False
+        assert app.state.model_identity is None
+    finally:
+        app.state.executor.shutdown(wait=True)
+
+
 def test_cloud_route_requires_token_and_consumes_before_return(monkeypatch):
     monkeypatch.setenv("OPENCONNECT_CLOUD_LIVEUI_ENABLED", "true")
     backend = Client()
@@ -25,6 +61,7 @@ def test_cloud_route_requires_token_and_consumes_before_return(monkeypatch):
     app.state.settings.request_timeout_seconds = 5
     app.state.engine = Engine()
     app.state.ready = True
+    app.state.model_identity = (SETTINGS.model_id, SETTINGS.model_revision, "sha256:" + SETTINGS.model_sha256)
     app.state.slots = asyncio.Semaphore(1)
     app.state.executor = ThreadPoolExecutor(max_workers=1)
     app.include_router(cloud_api.router)
@@ -32,7 +69,15 @@ def test_cloud_route_requires_token_and_consumes_before_return(monkeypatch):
         client = TestClient(app)
         headers = {"Authorization": "Bearer fixture-token"}
         assert client.get("/internal/cloud/v1/liveui/ready").status_code == 401
-        assert client.get("/internal/cloud/v1/liveui/ready", headers=headers).json()["status"] == "ready"
+        identity = app.state.model_identity
+        app.state.model_identity = None
+        assert client.get("/internal/cloud/v1/liveui/ready", headers=headers).status_code == 503
+        app.state.model_identity = identity
+        assert client.get("/internal/cloud/v1/liveui/ready", headers=headers).json() == {
+            "status": "ready", "deploymentId": "11111111-1111-1111-1111-111111111111",
+            "modelId": SETTINGS.model_id, "modelRevision": SETTINGS.model_revision,
+            "modelDigest": "sha256:" + SETTINGS.model_sha256,
+        }
         assert (
             client.post(
                 "/internal/cloud/v1/liveui/execute", headers={"Authorization": "Bearer wrong"}, json=envelope()

@@ -1,9 +1,13 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.Context;
+using OpenConnect.Persistence.EFCore.DependencyInjection;
 using OpenConnect.Persistence.EFCore.Entities;
 using OpenConnect.Persistence.EFCore.Outbox;
 using OpenConnect.Persistence.EFCore.Providers;
@@ -20,6 +24,247 @@ namespace OpenConnect.Persistence.EFCore.Tests;
 public sealed class OutboxCrashRecoveryTests
 {
     private static readonly TenantId Tenant = new(Ulid.NewUlid());
+
+    [Fact]
+    public async Task Registered_dispatcher_publishes_the_committed_subject_and_event_id()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-registered-{Guid.NewGuid():N}.db");
+        try
+        {
+            var deliveries = new List<(string Subject, string EventId, string Payload)>();
+            var services = new ServiceCollection();
+            services.AddDbContext<OpenConnectDbContext>(options => options.UseSqlite($"Data Source={file};Pooling=False"));
+            services.AddSingleton<ICommittedOutboxPublisher>(new DelegatePublisher((subject, eventId, payload) =>
+            {
+                deliveries.Add((subject, eventId, payload));
+                return Task.CompletedTask;
+            }));
+            services.AddOpenConnectEntityFramework<OpenConnectDbContext>();
+            using var provider = services.BuildServiceProvider();
+            var id = Guid.NewGuid();
+            using (var scope = provider.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<OpenConnectDbContext>();
+                await db.Database.EnsureCreatedAsync();
+                await new EfOutboxStore<OpenConnectDbContext>(db).EnqueueAsync(new(id, "oc.v1.test.event", "payload"));
+            }
+            using (var scope = provider.CreateScope())
+            {
+                var dispatcher = scope.ServiceProvider.GetRequiredService<IClaimedOutboxDispatcher>();
+                Assert.Equal(1, await dispatcher.DispatchAsync("dispatcher", 10, TimeSpan.FromMinutes(1), 3));
+            }
+            Assert.Equal(("oc.v1.test.event", id.ToString("D"), "payload"), Assert.Single(deliveries));
+        }
+        finally { if (File.Exists(file)) File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task Expired_claim_cannot_increment_attempts_or_quarantine_after_publish_failure()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-expired-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options;
+            var id = Guid.NewGuid();
+            await using (var seed = new OpenConnectDbContext(options))
+            {
+                await seed.Database.EnsureCreatedAsync();
+                await new EfOutboxStore<OpenConnectDbContext>(seed).EnqueueAsync(new(id, "event", "payload"));
+            }
+            await using (var db = new OpenConnectDbContext(options))
+            {
+                var publisher = new DelegatePublisher(async (_, _, _) =>
+                {
+                    await Task.Delay(100);
+                    throw new InvalidOperationException("publication failed");
+                });
+                var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMilliseconds(20));
+                Assert.Equal(0, await new EfOutboxDispatcher().ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 1, CancellationToken.None));
+            }
+            await using var verify = new OpenConnectDbContext(options);
+            var row = await verify.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+            Assert.Equal("pending", row.Status);
+            Assert.Equal(0, row.Attempts);
+        }
+        finally { if (File.Exists(file)) File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task Same_owner_cannot_reclaim_an_unexpired_inflight_entry()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-inflight-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options;
+            await using var first = new OpenConnectDbContext(options);
+            await first.Database.EnsureCreatedAsync();
+            await new EfOutboxStore<OpenConnectDbContext>(first).EnqueueAsync(new(Guid.NewGuid(), "event", "payload"));
+            var dialect = new OptimisticConcurrencyClaimDialect();
+            var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "same-owner", TimeSpan.FromMinutes(1));
+            Assert.Single(await dialect.ClaimBatchAsync(first, request, CancellationToken.None));
+            await using var second = new OpenConnectDbContext(options);
+            Assert.Empty(await dialect.ClaimBatchAsync(second, request, CancellationToken.None));
+        }
+        finally
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Completion_does_not_succeed_if_lease_expires_before_database_update()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-expiry-update-{Guid.NewGuid():N}.db");
+        try
+        {
+            var delay = new DelayOutboxUpdateInterceptor();
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>()
+                .UseSqlite($"Data Source={file};Pooling=False")
+                .AddInterceptors(delay)
+                .Options;
+            var id = Guid.NewGuid();
+            await using var db = new OpenConnectDbContext(options);
+            await db.Database.EnsureCreatedAsync();
+            await new EfOutboxStore<OpenConnectDbContext>(db).EnqueueAsync(new(id, "event", "payload"));
+            var dialect = new OptimisticConcurrencyClaimDialect();
+            var claims = await dialect.ClaimBatchAsync(db, new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMilliseconds(200)), CancellationToken.None);
+            var claim = Assert.Single(claims);
+            delay.Enabled = true;
+            Assert.False(await dialect.CompleteClaimAsync(db, claim, CancellationToken.None));
+            Assert.True(delay.Delayed);
+            await using var verify = new OpenConnectDbContext(options);
+            Assert.Equal("pending", (await verify.Set<OutboxEntity>().SingleAsync(x => x.Id == id)).Status);
+        }
+        finally
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Failure_does_not_update_retry_state_if_lease_expires_before_database_update()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-failure-expiry-{Guid.NewGuid():N}.db");
+        try
+        {
+            var delay = new DelayOutboxUpdateInterceptor();
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>()
+                .UseSqlite($"Data Source={file};Pooling=False")
+                .AddInterceptors(delay)
+                .Options;
+            var id = Guid.NewGuid();
+            await using var db = new OpenConnectDbContext(options);
+            await db.Database.EnsureCreatedAsync();
+            await new EfOutboxStore<OpenConnectDbContext>(db).EnqueueAsync(new(id, "event", "payload"));
+            var publisher = new DelegatePublisher((_, _, _) =>
+            {
+                delay.Enabled = true;
+                throw new OutboxPermanentFailureException("Invalid envelope", new InvalidDataException());
+            });
+            var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMilliseconds(200));
+            Assert.Equal(0, await new EfOutboxDispatcher().ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 1, CancellationToken.None));
+            Assert.True(delay.Delayed);
+            await using var verify = new OpenConnectDbContext(options);
+            var row = await verify.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+            Assert.Equal("pending", row.Status);
+            Assert.Equal(0, row.Attempts);
+        }
+        finally
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+    }
+
+    private sealed class DelayOutboxUpdateInterceptor : DbCommandInterceptor
+    {
+        public bool Enabled { get; set; }
+        public bool Delayed { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase))
+            {
+                Enabled = false;
+                Delayed = true;
+                await Task.Delay(500, cancellationToken);
+            }
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_cancellation_does_not_quarantine_claimed_work()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-cancel-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options;
+            var id = Guid.NewGuid();
+            await using (var seed = new OpenConnectDbContext(options))
+            {
+                await seed.Database.EnsureCreatedAsync();
+                await new EfOutboxStore<OpenConnectDbContext>(seed).EnqueueAsync(new(id, "event", "payload"));
+            }
+            using var cancellation = new CancellationTokenSource();
+            await using (var db = new OpenConnectDbContext(options))
+            {
+                var publisher = new DelegatePublisher((_, _, _) =>
+                {
+                    cancellation.Cancel();
+                    throw new OperationCanceledException(cancellation.Token);
+                });
+                var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMinutes(1));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new EfOutboxDispatcher().ExecuteBatchAsync(
+                    db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 1, cancellation.Token));
+            }
+            await using var verify = new OpenConnectDbContext(options);
+            var row = await verify.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+            Assert.Equal("pending", row.Status);
+            Assert.Equal(0, row.Attempts);
+        }
+        finally { if (File.Exists(file)) File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task Stale_publisher_failure_does_not_modify_a_taken_over_claim()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-fenced-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseSqlite($"Data Source={file};Pooling=False").Options;
+            var id = Guid.NewGuid();
+            await using (var seed = new OpenConnectDbContext(options))
+            {
+                await seed.Database.EnsureCreatedAsync();
+                await new EfOutboxStore<OpenConnectDbContext>(seed).EnqueueAsync(new(id, "event", "payload"));
+            }
+            await using (var db = new OpenConnectDbContext(options))
+            {
+                var publisher = new DelegatePublisher(async (_, _, _) =>
+                {
+                    await using var other = new OpenConnectDbContext(options);
+                    var row = await other.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+                    row.LeaseOwner = "new-owner";
+                    row.FencingVersion++;
+                    row.LeaseExpiresUtc = DateTime.UtcNow.AddMinutes(1);
+                    await other.SaveChangesAsync();
+                    throw new InvalidOperationException("publication failed after takeover");
+                });
+                var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "old-owner", TimeSpan.FromMinutes(1));
+                Assert.Equal(0, await new EfOutboxDispatcher().ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 1, CancellationToken.None));
+            }
+            await using var verify = new OpenConnectDbContext(options);
+            var result = await verify.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+            Assert.Equal("new-owner", result.LeaseOwner);
+            Assert.Equal("pending", result.Status);
+            Assert.Equal(0, result.Attempts);
+        }
+        finally { if (File.Exists(file)) File.Delete(file); }
+    }
 
     [Fact]
     public async Task Outbox_crash_after_publish_leads_to_safe_reclaim_and_duplicate_delivery()
@@ -161,7 +406,7 @@ public sealed class OutboxCrashRecoveryTests
                 await store.EnqueueAsync(new(outboxId, "failing.event", "payload"));
             }
 
-            var failingPublisher = new DelegatePublisher((_, _, _) => throw new InvalidOperationException("Broker offline"));
+            var failingPublisher = new DelegatePublisher((_, _, _) => throw new OutboxPermanentFailureException("Invalid envelope", new InvalidDataException()));
             var dispatcher = new EfOutboxDispatcher();
             const int maxAttempts = 3;
 
@@ -201,6 +446,55 @@ public sealed class OutboxCrashRecoveryTests
                 var store = new EfOutboxStore<OpenConnectDbContext>(dbVerify);
                 var pending = await store.GetPendingAsync(10);
                 Assert.Empty(pending);
+            }
+        }
+        finally
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Transient_broker_outage_does_not_quarantine_and_delivery_recovers()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"openconnect-outbox-retry-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<OpenConnectDbContext>()
+                .UseSqlite($"Data Source={file};Pooling=False")
+                .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, OpenConnectModelCacheKeyFactory>()
+                .Options;
+            var id = Guid.NewGuid();
+            await using (var db = new OpenConnectDbContext(options))
+            {
+                await db.Database.EnsureCreatedAsync();
+                await new EfOutboxStore<OpenConnectDbContext>(db).EnqueueAsync(new(id, "event", "payload"));
+            }
+
+            var dispatcher = new EfOutboxDispatcher();
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                await using var db = new OpenConnectDbContext(options);
+                var row = await db.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+                row.NextAttemptUtc = DateTime.UtcNow.AddSeconds(-1);
+                row.LeaseExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+                await db.SaveChangesAsync();
+                var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), $"retry-{attempt}", TimeSpan.FromSeconds(10));
+                var publisher = new DelegatePublisher((_, _, _) => throw new InvalidOperationException("Broker offline"));
+                Assert.Equal(0, await dispatcher.ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 2, CancellationToken.None));
+            }
+
+            await using (var db = new OpenConnectDbContext(options))
+            {
+                var row = await db.Set<OutboxEntity>().SingleAsync(x => x.Id == id);
+                Assert.Equal("pending", row.Status);
+                Assert.Equal(4, row.Attempts);
+                row.NextAttemptUtc = DateTime.UtcNow.AddSeconds(-1);
+                row.LeaseExpiresUtc = DateTime.UtcNow.AddSeconds(-1);
+                await db.SaveChangesAsync();
+                var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "recovered", TimeSpan.FromSeconds(10));
+                Assert.Equal(1, await dispatcher.ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, new DelegatePublisher((_, _, _) => Task.CompletedTask), 2, CancellationToken.None));
             }
         }
         finally

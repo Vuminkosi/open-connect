@@ -45,11 +45,10 @@ internal static class OutboxClaimOperations
             throw new ArgumentOutOfRangeException(nameof(request.LeaseDuration));
 
         var now = DateTime.UtcNow;
-        // The same owner may always redrive its rows (retry loop); a different owner may only take
-        // rows never leased or whose lease expired (fenced handoff). The fencing token and
-        // CompleteClaimAsync checks remain the second line of defense.
+        // A live claim cannot be reclaimed, including by another loop using the same owner.
+        // Failed attempts release the claim atomically when scheduling their retry.
         var candidates = await context.Set<OutboxEntity>()
-            .Where(x => x.Status == "pending" && x.NextAttemptUtc <= request.DueBeforeUtc && (x.LeaseOwner == null || x.LeaseOwner == request.LeaseOwner || x.LeaseExpiresUtc == null || x.LeaseExpiresUtc <= now))
+            .Where(x => x.Status == "pending" && x.NextAttemptUtc <= request.DueBeforeUtc && (x.LeaseOwner == null || x.LeaseExpiresUtc == null || x.LeaseExpiresUtc <= now))
             .OrderBy(x => x.NextAttemptUtc).ThenBy(x => x.Id).Take(request.BatchSize)
             .ToListAsync(ct).ConfigureAwait(false);
         var winners = new List<OutboxClaim>();
@@ -74,21 +73,18 @@ internal static class OutboxClaimOperations
     internal static async Task<bool> CompleteClaimAsync(DbContext context, OutboxClaim claim, CancellationToken ct)
     {
         var id = Guid.Parse(claim.EntryId);
-        var row = await context.Set<OutboxEntity>().FindAsync([id], ct).ConfigureAwait(false);
-        if (row is null || row.Status != "pending" || row.LeaseOwner != claim.LeaseOwner || row.FencingVersion != claim.FencingVersion || row.LeaseExpiresUtc is null || row.LeaseExpiresUtc <= DateTime.UtcNow)
-            return false;
-        row.Status = "delivered";
-        row.PublishedUtc = DateTime.UtcNow;
-        try
-        {
-            await context.SaveChangesAsync(ct).ConfigureAwait(false);
-            return true;
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            context.Entry(row).State = EntityState.Detached;
-            return false;
-        }
+        var publishedUtc = DateTime.UtcNow;
+        var updated = await context.Set<OutboxEntity>()
+            .Where(x => x.Id == id && x.Status == "pending" && x.LeaseOwner == claim.LeaseOwner &&
+                x.FencingVersion == claim.FencingVersion && x.LeaseExpiresUtc > DateTime.UtcNow)
+            .ExecuteUpdateAsync(updates => updates
+                .SetProperty(x => x.Status, "delivered")
+                .SetProperty(x => x.PublishedUtc, publishedUtc), ct)
+            .ConfigureAwait(false);
+        var tracked = context.ChangeTracker.Entries<OutboxEntity>().FirstOrDefault(entry => entry.Entity.Id == id);
+        if (tracked is not null)
+            tracked.State = EntityState.Detached;
+        return updated == 1;
     }
 }
 internal static class EfOutboxClaimDialectSelector

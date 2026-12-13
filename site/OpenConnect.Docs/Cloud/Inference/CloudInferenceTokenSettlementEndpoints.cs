@@ -13,8 +13,16 @@ public static class CloudInferenceTokenSettlementEndpoints
 
     public static void MapCloudInferenceTokenSettlement(this WebApplication app, CloudWorkerClientTrust trust, bool databaseConfigured)
     {
-        app.MapPost("/cloud/internal/v1/inference/quota/reservations/{reservationId:guid}/claims/{claimId:guid}/completion", async (
-            Guid reservationId, Guid claimId, HttpContext context, CancellationToken cancellationToken) =>
+        app.MapPost("/cloud/internal/v1/inference/quota/reservations/{reservationId:guid}/claims/{claimId:guid}/completion",
+            (Guid reservationId, Guid claimId, HttpContext context, CancellationToken cancellationToken) =>
+                HandleAsync(reservationId, claimId, context, cancellationToken, trust, databaseConfigured, false));
+        app.MapPost("/cloud/internal/v1/inference/quota/reservations/{reservationId:guid}/claims/{claimId:guid}/observation",
+            (Guid reservationId, Guid claimId, HttpContext context, CancellationToken cancellationToken) =>
+                HandleAsync(reservationId, claimId, context, cancellationToken, trust, databaseConfigured, true));
+    }
+
+    private static async Task<IResult> HandleAsync(Guid reservationId, Guid claimId, HttpContext context,
+        CancellationToken cancellationToken, CloudWorkerClientTrust trust, bool databaseConfigured, bool observation)
         {
             context.Response.Headers.CacheControl = "no-store";
             var deploymentId = context.Request.IsHttps ? trust.ResolveDeployment(context.Connection.ClientCertificate, DateTimeOffset.UtcNow) : null;
@@ -39,16 +47,18 @@ public static class CloudInferenceTokenSettlementEndpoints
                 foreach (var property in document.RootElement.EnumerateObject()) if (!names.Add(property.Name)) return Results.BadRequest();
                 var usage = document.RootElement.Deserialize<CloudInferenceTokenUsage>(Options);
                 if (usage is null) return Results.BadRequest();
-                var status = await context.RequestServices.GetRequiredService<CloudInferenceTokenSettlement>()
-                    .SettleAsync(reservationId, claimId, deploymentId.Value, usage, cancellationToken);
+                var status = observation
+                    ? await context.RequestServices.GetRequiredService<CloudInferenceTokenObservation>()
+                        .ObserveAsync(reservationId, claimId, deploymentId.Value, usage, cancellationToken)
+                    : await context.RequestServices.GetRequiredService<CloudInferenceTokenSettlement>()
+                        .SettleAsync(reservationId, claimId, deploymentId.Value, usage, cancellationToken);
                 return Results.Json(new { status }, statusCode: status switch
                 {
-                    "completed" or "already_completed" => 200, "conflict" or "overage_requires_reconciliation" => 409, "invalid_request" => 400, _ => 503,
+                    "completed" or "already_completed" or "observed" or "already_observed" => 200, "conflict" or "overage_requires_reconciliation" => 409, "invalid_request" => 400, _ => 503,
                 });
             }
             catch (JsonException) { return Results.BadRequest(); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch { return Results.StatusCode(503); }
-        });
-    }
+        }
 }

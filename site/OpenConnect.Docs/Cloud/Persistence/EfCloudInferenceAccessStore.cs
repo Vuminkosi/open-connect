@@ -26,11 +26,13 @@ public sealed class EfCloudInferenceAccessStore(IDbContextFactory<CloudControlPl
         var application = await db.Applications.FromSqlInterpolated($"SELECT * FROM cloud.applications WHERE \"Id\" = {identity.ApplicationId} AND \"TenantId\" = {identity.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         if (application is null || application.Environment != credential.Environment || application.Environment != identity.Environment) return false;
+        if (!await EfCloudDelegatedGrantLock.IsAllowedAsync(db, credential, "inference.chat", timeProvider, cancellationToken)) return false;
         var snapshot = await EfCloudClaimCapabilitySnapshot.LockAsync(db, identity.TenantId, identity.ApplicationId, cancellationToken);
         if (CloudCapabilityProjection.Application(snapshot, now).FirstOrDefault(x => x.Id == "inference.chat") is not { ReasonCode: null }) return false;
         var modelId = await db.Database.SqlQuery<string>($"SELECT \"ModelId\" AS \"Value\" FROM cloud.execution_claim_inference_models WHERE \"ReservationId\" = {reservationId}")
             .SingleOrDefaultAsync(cancellationToken);
         if (!await EfCloudInferenceModelAdmission.LockAllowedAsync(db, identity.TenantId, modelId, cancellationToken)) return false;
+        if (!await CloudExternalInferenceApprovals.LockModelApprovalAsync(db, identity.TenantId, identity.ApplicationId, modelId, cancellationToken)) return false;
         var region = await db.RegionPolicies.FromSqlInterpolated($"SELECT * FROM cloud.region_policies WHERE \"TenantId\" = {identity.TenantId} FOR SHARE")
             .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
         var capability = snapshot.Capabilities.SingleOrDefault(x => x.Id == "inference.chat");
@@ -55,6 +57,9 @@ public sealed class EfCloudInferenceAccessStore(IDbContextFactory<CloudControlPl
         if (!CloudRequestFingerprint.IsValidKeyId(reservation.FingerprintKeyId) || reservation.RequestFingerprint is not { Length: 32 } ||
             !await EfCloudInferencePrivacyAdmission.IsAllowedAsync(db, identity.TenantId, identity.ApplicationId, reservation.RequestId,
                 reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return false;
+        if (CloudExternalInferenceApprovals.IsMetaModel(modelId) && !await CloudExternalInferencePrivacyEvidence.IsAllowedAsync(db,
+                identity.TenantId, identity.ApplicationId, reservation.RequestId, modelId, reservation.FingerprintKeyId!, reservation.RequestFingerprint, cancellationToken)) return false;
+        if (credential.ExpiresAt <= timeProvider.GetUtcNow()) return false;
         await transaction.CommitAsync(cancellationToken);
         return true;
     }

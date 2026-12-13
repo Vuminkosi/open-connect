@@ -120,7 +120,8 @@ public sealed class SameHostDevelopmentAuthenticationHandler(
             new("tenant_id", tenantIdText),
             new(ClaimTypes.NameIdentifier, principalIdText),
             new("sub", principalIdText),
-            new("identity_mode", "interactive")
+            new("identity_mode", "interactive"),
+            new("application_id", Models.TodoDirectorySeed.ApplicationId)
         };
         if (!string.IsNullOrWhiteSpace(role))
             claims.Add(new Claim(ClaimTypes.Role, role));

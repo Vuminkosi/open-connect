@@ -14,9 +14,9 @@ namespace OpenConnect.Samples.Blazor.Messaging;
 /// EF Core-backed event replay, conversation listing, and message history store using <see cref="BlazorDbContext"/>.
 /// Strictly scoped by tenant and active participant membership.
 /// </summary>
-public sealed class TodoMessagingEventReplayStore(BlazorDbContext db) : IMessagingEventReplayStore
+public sealed class TodoMessagingEventReplayStore(BlazorDbContext db) : IMessagingEventReplayStore, IMessagingCompositeEventReplayStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
 
     public async ValueTask<IReadOnlyList<ConversationRecord>> ListConversationsAsync(
         TenantId tenantId,
@@ -120,6 +120,45 @@ public sealed class TodoMessagingEventReplayStore(BlazorDbContext db) : IMessagi
                 PayloadJson: JsonSerializer.Serialize(record, JsonOptions),
                 CorrelationId: m.CorrelationId);
         }).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyList<MessagingEventEnvelope>> ReplayAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        IReadOnlyDictionary<string, long> positions, int limit, CancellationToken cancellationToken = default)
+    {
+        var tenant = tenantId.Value.ToString();
+        var principal = principalId.Value.ToString();
+        var active = ParticipantStatus.Active.ToString();
+        var conversationIds = await db.Set<MessagingParticipantEntity>().AsNoTracking()
+            .Where(p => p.TenantId == tenant && p.ApplicationId == applicationId && p.PrincipalId == principal && p.Kind == nameof(ParticipantKind.Human) && p.Status == active)
+            .Select(p => p.ConversationId).Distinct().OrderBy(id => id).Take(101).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (conversationIds.Count > 100)
+            throw new MessagingDomainException(ErrorCodes.CapabilityUnavailable, "Replay exceeds the supported number of conversations.", 503);
+        var pageSize = Math.Clamp(limit, 1, 100);
+        var queues = new List<Queue<MessagingMessageEntity>>();
+        foreach (var conversationId in conversationIds)
+        {
+            var after = positions.TryGetValue(conversationId, out var value) ? value : 0;
+            var rows = await db.Set<MessagingMessageEntity>().AsNoTracking()
+                .Where(m => m.TenantId == tenant && m.ApplicationId == applicationId && m.ConversationId == conversationId && m.Sequence > after &&
+                    db.Set<MessagingParticipantEntity>().Any(p => p.TenantId == tenant && p.ApplicationId == applicationId &&
+                        p.ConversationId == m.ConversationId && p.PrincipalId == principal && p.Kind == nameof(ParticipantKind.Human) && p.Status == active))
+                .OrderBy(m => m.Sequence).Take(pageSize).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (rows.Count > 0) queues.Add(new Queue<MessagingMessageEntity>(rows));
+        }
+
+        var result = new List<MessagingEventEnvelope>(pageSize);
+        while (queues.Count > 0 && result.Count < pageSize)
+        {
+            var queue = queues.OrderBy(q => q.Peek().CreatedAtUtc).ThenBy(q => q.Peek().ConversationId, StringComparer.Ordinal).First();
+            var message = queue.Dequeue();
+            if (queue.Count == 0) queues.Remove(queue);
+            result.Add(new MessagingEventEnvelope(1, $"msg-{message.MessageId}", "messaging.message.committed", tenantId,
+                new ConversationId(Ulid.Parse(message.ConversationId)), message.Sequence, string.Empty,
+                new DateTimeOffset(DateTime.SpecifyKind(message.CreatedAtUtc, DateTimeKind.Utc)),
+                JsonSerializer.Serialize(ToMessageRecord(message), JsonOptions), message.CorrelationId));
+        }
+        return result;
     }
 
     private static ConversationRecord ToConversationRecord(MessagingConversationEntity entity) =>
