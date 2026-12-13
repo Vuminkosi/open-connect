@@ -6,16 +6,18 @@ import { liveUIExecutionFromEnvironment } from './liveui-execution-configuration
 import { analyticsExecutionFromEnvironment } from './analytics-execution-configuration.mjs';
 import { voiceSynthesisFromEnvironment } from './voice-synthesis-configuration.mjs';
 import { knowledgeEmbeddingExecutionFromEnvironment } from './knowledge-embedding-execution-configuration.mjs';
+import { deploymentBindingsFromEnvironment } from './deployment-bindings.mjs';
 
-const authorization = authorizationFromEnvironment(process.env);
-const classificationProbe = classificationProbeFromEnvironment(process.env);
-const classificationExecution = classificationExecutionFromEnvironment(process.env, authorization, classificationProbe);
-const inferenceTokenizer = inferenceTokenizerFromEnvironment(process.env);
-const inferenceExecution = inferenceExecutionFromEnvironment(process.env, authorization, inferenceTokenizer);
-const liveUIExecution = liveUIExecutionFromEnvironment(process.env, authorization);
-const analyticsExecution = analyticsExecutionFromEnvironment(process.env, authorization);
-const voiceExecution = voiceSynthesisFromEnvironment(process.env, authorization);
-const knowledgeEmbeddingExecution = knowledgeEmbeddingExecutionFromEnvironment(process.env, authorization);
+const environment = deploymentBindingsFromEnvironment(process.env);
+const authorization = authorizationFromEnvironment(environment);
+const classificationProbe = classificationProbeFromEnvironment(environment);
+const classificationExecution = classificationExecutionFromEnvironment(environment, authorization, classificationProbe);
+const inferenceTokenizer = inferenceTokenizerFromEnvironment(environment);
+const inferenceExecution = inferenceExecutionFromEnvironment(environment, authorization, inferenceTokenizer);
+const liveUIExecution = liveUIExecutionFromEnvironment(environment, authorization);
+const analyticsExecution = analyticsExecutionFromEnvironment(environment, authorization);
+const voiceExecution = voiceSynthesisFromEnvironment(environment, authorization);
+const knowledgeEmbeddingExecution = knowledgeEmbeddingExecutionFromEnvironment(environment, authorization);
 const server = createLocalServer(authorization, classificationProbe, classificationExecution, inferenceExecution, liveUIExecution, voiceExecution, knowledgeEmbeddingExecution, analyticsExecution);
 server.on('close', () => { classificationExecution?.keyring.dispose(); inferenceExecution?.keyring.dispose(); inferenceTokenizer?.dispose(); liveUIExecution?.keyring.dispose(); analyticsExecution?.keyring.dispose(); voiceExecution?.keyring.dispose(); knowledgeEmbeddingExecution?.keyring.dispose(); });
-server.listen(Number(process.env.CLOUD_GATEWAY_PORT || process.env.PORT || 8091), '0.0.0.0');
+server.listen(Number(environment.CLOUD_GATEWAY_PORT || environment.PORT || 8091), '0.0.0.0');

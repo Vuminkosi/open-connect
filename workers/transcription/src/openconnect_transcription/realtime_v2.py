@@ -248,6 +248,7 @@ async def _bridge_muse_session(
     utterance_bytes = 0
     cancelled_generations: set[int] = set()
     finalized_generations: set[int] = set()
+    ended_input_generations: set[int] = set()
     provider_failure: BaseException | None = None
     provider_failed_event = asyncio.Event()
 
@@ -305,6 +306,8 @@ async def _bridge_muse_session(
 
         if gen is not None and mark_cancelled:
             cancelled_generations.add(gen.generation_id)
+        if gen is not None:
+            ended_input_generations.discard(gen.generation_id)
         _release_generation_pin(gen)
 
         active_generation = None
@@ -394,6 +397,9 @@ async def _bridge_muse_session(
                                 "executedProvider": gen.executed_provider,
                             }
                         )
+            if (active_generation is gen and gen.generation_id not in cancelled_generations
+                    and gen.generation_id not in finalized_generations):
+                raise ConnectionError("provider_closed_before_final")
         except asyncio.CancelledError:
             return
         except Exception as exc:
@@ -416,6 +422,7 @@ async def _bridge_muse_session(
         if active_generation is not None:
             if (
                 active_generation.generation_id in finalized_generations
+                and active_generation.generation_id not in ended_input_generations
                 and active_generation.generation_id not in cancelled_generations
                 and active_upstream is not None
             ):
@@ -439,7 +446,9 @@ async def _bridge_muse_session(
                     except Exception:
                         pass
             else:
-                await _teardown_active(mark_cancelled=True)
+                await _teardown_active(
+                    mark_cancelled=active_generation.generation_id not in finalized_generations
+                )
 
         if reusable_sock is not None:
             sock = reusable_sock
@@ -498,6 +507,9 @@ async def _bridge_muse_session(
 
             payload = message.get("bytes")
             if payload is not None:
+                if active_generation is not None and active_generation.generation_id in ended_input_generations:
+                    # The provider stream is half-closed; wait for a new capture epoch.
+                    continue
                 if (
                     active_generation is None
                     or active_generation.generation_id in finalized_generations
@@ -554,7 +566,9 @@ async def _bridge_muse_session(
                     continue
                 if req_epoch is not None and req_epoch != active_generation.speech_epoch:
                     continue
-                await active_upstream.send(json.dumps({"type": "endUtterance"}))
+                if active_generation.generation_id not in ended_input_generations:
+                    ended_input_generations.add(active_generation.generation_id)
+                    await active_upstream.send(json.dumps({"type": "endStream"}))
                 continue
 
             if msg_type == "closeSession":

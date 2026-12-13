@@ -15,4 +15,4 @@ fi
 
 umask 077
 printf '%s 1;\n' "$host" > /tmp/openconnect-public-host.map
-exec nginx -c /etc/nginx/nginx.conf -g 'daemon off;'
+exec nginx -c "${OC_BETA_EDGE_CONFIG:-/etc/nginx/nginx.conf}" -g 'daemon off;'

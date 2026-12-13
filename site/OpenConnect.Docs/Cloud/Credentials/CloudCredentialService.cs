@@ -14,7 +14,8 @@ public sealed record CloudCredentialIdentity(
 
 public sealed class CloudCredentialService(
     ICloudCredentialStore store,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    CloudDelegatedCredentialAuthority? delegatedAuthority = null)
 {
     private static readonly string[] Administrators = ["Owner", "Administrator"];
 
@@ -62,6 +63,7 @@ public sealed class CloudCredentialService(
         if (!Administrators.Contains(role, StringComparer.Ordinal)) return new("forbidden");
         var oldCredential = await session.FindAsync(credentialId, tenantId, applicationId, cancellationToken);
         if (oldCredential is null) return new("not_found");
+        if (oldCredential.DelegatedGrantTokenId is not null || oldCredential.DelegatedTaskId is not null) return new("forbidden");
         if (oldCredential.RevokedAt is not null) return new("credential_revoked");
         if (expiresAt is null || expiresAt <= timeProvider.GetUtcNow()) return new("invalid_expiration");
 
@@ -112,11 +114,19 @@ public sealed class CloudCredentialService(
         }
 
         if (!CloudCredentialSecrets.Matches(presentedSecret!, credential.KeyHash)) return null;
+        if (!await DelegationAllowedAsync(credential, cancellationToken)) return null;
         var now = timeProvider.GetUtcNow();
         if (!await session.TouchIfActiveAsync(credential.Id, now, cancellationToken)) return null;
+        if (!await DelegationAllowedAsync(credential, cancellationToken)) return null;
         var scopes = JsonSerializer.Deserialize<string[]>(credential.Scopes) ?? [];
         return new CloudCredentialIdentity(credential.Id, credential.TenantId, credential.ApplicationId, credential.Environment,
             new HashSet<string>(scopes, StringComparer.Ordinal));
+    }
+
+    private async Task<bool> DelegationAllowedAsync(CloudCredential credential, CancellationToken cancellationToken)
+    {
+        if (credential.DelegatedGrantTokenId is null && credential.DelegatedTaskId is null) return true;
+        return delegatedAuthority is not null && await delegatedAuthority.IsAuthorizedAsync(credential, cancellationToken);
     }
 
     private async Task<(string Status, string[]? Scopes)> ValidateScopesAsync(

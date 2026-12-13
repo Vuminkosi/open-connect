@@ -51,7 +51,10 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
                 <MudTabPanel Text="Completed" />
             </MudTabs>
             <MudTextField Placeholder="Search tasks..." />
-            <MudList T="Task"><MudListItem>Report ready</MudListItem></MudList>
+            <MudList T="Task" Label="Todo tasks"><MudListItem>Report ready</MudListItem></MudList>
+            <MudList T="Task"><MudListItem>Unlabelled Mud list</MudListItem></MudList>
+            <ul aria-label="Native tasks"><li>Report ready</li></ul>
+            <ol><li>Unlabelled native list</li></ol>
             <MudPaper data-oc-target="results" aria-label="Results"><MudButton>Save results</MudButton></MudPaper>
             <input type="password" aria-label="Secret" />
             """);
@@ -69,18 +72,61 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
                                                 target.Capabilities.Contains(LiveUICapability.WaitForState));
         Assert.Contains(route.Targets, target => target.Kind == LiveUITargetKind.Input && target.Label == "Search tasks..." &&
                                                 target.Capabilities.Contains(LiveUICapability.Filter));
-        Assert.Contains(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Task list" &&
-                                                target.Selector == ".mud-list" && target.Capabilities.Contains(LiveUICapability.WaitForState));
+        var mudList = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Todo tasks");
+        Assert.Equal(".mud-list", mudList.Selector);
+        Assert.Contains(LiveUICapability.WaitForState, mudList.Capabilities);
+        var nativeList = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Native tasks");
+        Assert.Null(nativeList.Selector);
+        Assert.Contains(LiveUICapability.WaitForState, nativeList.Capabilities);
+        Assert.DoesNotContain(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Task list");
         var resultRegion = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.Region && target.Label == "Results");
         Assert.False(resultRegion.RequiresConfirmation);
         Assert.Equal("[data-oc-target=\"results\"]", resultRegion.Selector);
         Assert.Contains(LiveUICapability.WaitForState, resultRegion.Capabilities);
-        Assert.False(Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List).RequiresConfirmation);
+        Assert.False(mudList.RequiresConfirmation);
+        Assert.False(nativeList.RequiresConfirmation);
         var saveButton = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.Button && target.Label == "Save results");
         Assert.Equal(resultRegion.Id, saveButton.ParentId);
         Assert.DoesNotContain(route.Targets, target => target.Label == "Secret");
         Assert.Empty(new LiveUIManifestValidator().Validate(manifest));
         Assert.True(File.Exists(output));
+    }
+
+    [Fact]
+    public void Compile_UsesExplicitLabelsForNativeListsInStaticAndConditionalMarkup()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <ul aria-label="Static tasks"><li>One</li></ul>
+            <ol><li>Unlabelled list</li></ol>
+            """);
+        Write("Conditional.razor", """
+            @page "/conditional"
+            @if (true)
+            {
+                <ul aria-label="Conditional tasks">
+                    @foreach (var item in new[] { "One" })
+                    {
+                        <li>@item</li>
+                    }
+                </ul>
+                <ol><li>Unlabelled list</li></ol>
+            }
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var routes = Assert.IsType<LiveUIManifest>(result.Manifest).Routes;
+        foreach (var (path, label) in new[] { ("/static", "Static tasks"), ("/conditional", "Conditional tasks") })
+        {
+            var targets = routes.Single(route => route.Path == path).Targets;
+            var list = Assert.Single(targets, target => target.Kind == LiveUITargetKind.List);
+            Assert.Equal(label, list.Label);
+            Assert.Null(list.Selector);
+            Assert.Contains(LiveUICapability.WaitForState, list.Capabilities);
+            Assert.DoesNotContain(targets, target => target.Label == "Task list");
+        }
     }
 
     [Fact]

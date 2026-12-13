@@ -15,6 +15,12 @@ assets = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(assets)
 
 
+class PackagedShellScriptTests(unittest.TestCase):
+    def test_freshclam_entrypoint_has_a_valid_shebang(self):
+        script = ROOT / "scripts/beta/freshclam-entrypoint.sh"
+        self.assertTrue(script.read_bytes().startswith(b"#!/bin/sh\n"))
+
+
 @unittest.skipUnless(os.name == "posix", "Linux filesystem semantics are required")
 class BootstrapAssetsTests(unittest.TestCase):
     def make_source(self, root):
@@ -22,6 +28,8 @@ class BootstrapAssetsTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
+            if name == "bin/busybox":
+                path.chmod(0o755)
 
     def test_reuses_valid_release_and_publishes_changed_release(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -37,6 +45,18 @@ class BootstrapAssetsTests(unittest.TestCase):
             self.assertNotEqual(first, os.readlink(target / "current"))
             self.assertTrue((target / first).is_dir())
             self.assertEqual(b"updated", (target / "current" / assets.ASSETS[0]).read_bytes())
+
+    def test_publishes_health_probe_as_executable_and_rejects_mode_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source", root / "target"
+            self.make_source(source)
+            assets.publish(source, target)
+            probe = target / "current" / "bin" / "busybox"
+            self.assertEqual(0o755, probe.stat().st_mode & 0o777)
+            probe.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "bootstrap_asset_unavailable"):
+                assets.publish(source, target)
 
     def test_rejects_corrupted_existing_revision(self):
         with tempfile.TemporaryDirectory() as directory:

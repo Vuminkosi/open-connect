@@ -15,6 +15,21 @@ public sealed class MessagingConversationEntity
     public ICollection<MessagingParticipantEntity> Participants { get; set; } = new List<MessagingParticipantEntity>();
 }
 
+internal sealed class MessagingReplayEventEntity
+{
+    public string TenantId { get; set; } = null!;
+    public string ApplicationId { get; set; } = null!;
+    public string ConversationId { get; set; } = null!;
+    public long Sequence { get; set; }
+    public string EventId { get; set; } = null!;
+    public string Type { get; set; } = null!;
+    public string PayloadJson { get; set; } = null!;
+    public string? AudienceJson { get; set; }
+    public DateTime OccurredAtUtc { get; set; }
+    public string? CorrelationId { get; set; }
+    public MessagingConversationEntity Conversation { get; set; } = null!;
+}
+
 public sealed class MessagingParticipantEntity
 {
     public Guid Id { get; set; }
@@ -125,6 +140,8 @@ public sealed class MessagingAttachmentEntity
     public string State { get; set; } = null!;
     public DateTime CreatedAtUtc { get; set; }
     public DateTime ExpiresAtUtc { get; set; }
+    public string? ReservationPrincipalId { get; set; }
+    public string? ReservationDeviceId { get; set; }
 
     public MessagingConversationEntity Conversation { get; set; } = null!;
 }

@@ -35,7 +35,8 @@ def secret(data: bytes) -> bytes:
     return data
 
 
-def validate(contract_path: str, key_path: str, token_path: str, revision: str, digest: str) -> None:
+def validate(contract_path: str, key_path: str, token_path: str, revision: str, digest: str,
+             model_id: str = "muse-spark-1.3") -> None:
     contract = read_input(contract_path, 4096)
     if digest != "sha256:" + hashlib.sha256(contract).hexdigest():
         raise ValueError("contract digest mismatch")
@@ -44,11 +45,13 @@ def validate(contract_path: str, key_path: str, token_path: str, revision: str, 
         "schemaVersion": "openconnect.cloud.meta-contract/v1",
         "provider": "meta-model-api",
         "origin": "https://api.meta.ai/v1",
-        "modelId": "muse-spark-1.3",
+        "modelId": model_id,
         "modelRevision": revision,
         "contextWindow": 1048576,
     }
-    if not isinstance(parsed, dict) or not revision or parsed != expected or type(parsed.get("contextWindow")) is not int:
+    if (model_id not in {"muse-spark-1.3", "muse-spark-1.3-contributor"} or
+            not isinstance(parsed, dict) or not revision or parsed != expected or
+            type(parsed.get("contextWindow")) is not int):
         raise ValueError("invalid contract")
     key = secret(read_input(key_path, 4096))
     token = secret(read_input(token_path, 130))
@@ -61,7 +64,7 @@ def validate(contract_path: str, key_path: str, token_path: str, revision: str, 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 6:
+        if len(sys.argv) not in (6, 7):
             raise ValueError("invalid arguments")
         validate(*sys.argv[1:])
     except (ValueError, OSError, UnicodeError, json.JSONDecodeError):

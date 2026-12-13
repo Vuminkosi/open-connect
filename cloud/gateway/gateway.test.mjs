@@ -218,15 +218,19 @@ test('inference route gates execution on admission, claim access and output priv
         probe: { probe: async () => { calls.push('probe'); return true; } }, createAccessMonitor: createInferenceAccessMonitor,
         quote: async ({ payload, key }) => ({ requestId: id, modelId: 'model', maxOutputTokens: 5, inputTokenUpperBound: 3,
             workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64') }),
-        dispatcher: { executeClaimed: async ({ payload }) => { calls.push('dispatch'); workerStream = JSON.parse(Buffer.from(payload).toString()).input.stream; return { status: 'completed', result: { output: 'safe', usage: { inputTokens: 3, outputTokens: 1 }, finishReason: 'length' } }; } } };
+        dispatcher: { executeClaimed: async ({ payload }) => { calls.push('dispatch'); workerStream = JSON.parse(Buffer.from(payload).toString()).input.stream; return { status: 'completed', result: { output: 'safe', usage: { inputTokens: 3, outputTokens: 1 }, finishReason: 'length', executedProvider: 'meta-model-api', fallbackUsed: false } }; } } };
     try {
         const response = await handle(request, { authorization, inferenceExecution });
         assert.equal(response.status, 200); assert.equal((await response.json()).output, 'safe');
         assert.equal(response.headers.get('x-openconnect-finish-reason'), 'length');
+        assert.equal(response.headers.get('x-openconnect-executed-provider'), 'meta-model-api');
+        assert.equal(response.headers.get('x-openconnect-fallback-used'), 'false');
         assert.deepEqual(calls, ['authorize', 'probe', 'body', 'lookup', 'input', 'reserve', 'claim', 'access', 'dispatch', 'access', 'output', 'access']);
         assert.ok(raw.every(byte => byte === 0));
         calls.length = 0; blockOutput = true;
-        assert.equal((await handle(request, { authorization, inferenceExecution })).status, 403);
+        const blocked = await handle(request, { authorization, inferenceExecution });
+        assert.equal(blocked.status, 403);
+        assert.equal(blocked.headers.get('x-openconnect-executed-provider'), null);
         assert.ok(calls.includes('output'));
         calls.length = 0; blockOutput = false; denyInput = true;
         assert.equal((await handle(request, { authorization, inferenceExecution })).status, 403);

@@ -5,16 +5,27 @@
     <NoWarn>$(NoWarn);1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
     <Compile Include="../OpenConnect.Docs/Services/DocumentationGatewayVisitorTokens.cs" Link="Identity/DocumentationGatewayVisitorTokens.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Identity/CloudForwardedHeaders.cs" Link="Identity/CloudForwardedHeaders.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/Identity/ApplicationGrantToken.cs" Link="Identity/ApplicationGrantToken.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/GeneratedBootstrapConfiguration.cs" Link="Configuration/GeneratedBootstrapConfiguration.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Configuration/PostgresSecretConfiguration.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Configuration/NatsSecretConfiguration.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/MinioSecretConfiguration.cs" Link="Configuration/MinioSecretConfiguration.cs" />
+    <Compile Include="../OpenConnect.Docs/Cloud/WorkerSecretConfiguration.cs" Link="Configuration/WorkerSecretConfiguration.cs" />
     <Compile Include="../OpenConnect.Docs/Cloud/Privacy/SecurityWorkerMtlsTransport.cs" Link="Voice/SecurityWorkerMtlsTransport.cs" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="NATS.Net" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="OpenAI" />
     <ProjectReference Include="../../src/OpenConnect.LiveUI.Hosting/OpenConnect.LiveUI.Hosting.csproj" />
     <ProjectReference Include="../../src/OpenConnect.LiveUI.Inference/OpenConnect.LiveUI.Inference.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Client/OpenConnect.Client.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.IMessaging/OpenConnect.IMessaging.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Persistence.EFCore/OpenConnect.Persistence.EFCore.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Storage.Minio/OpenConnect.Storage.Minio.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../OpenConnect.Docs/Content/**/*.md" Link="Content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

@@ -13,10 +13,12 @@ import tempfile
 from bootstrap_state import _lock, _sync_directory
 
 ASSETS = (
-    "scripts/bootstrap.sh", "scripts/edge-entrypoint.sh", "scripts/provision_clamav.py",
-    "infra/edge.conf", "infra/waf.conf", "infra/waf-crs-exclusions.conf",
-    "infra/worker-tls.conf", "infra/nats.conf", "infra/nats-entrypoint.sh",
-    "infra/otel-collector.yaml", "document/clamd.conf", "document/beta.json",
+    "scripts/bootstrap.sh", "scripts/edge-entrypoint.sh", "scripts/provision_clamav.py", "scripts/worker_secrets_exec.py",
+    "scripts/freshclam-entrypoint.sh", "scripts/edge-acme-entrypoint.sh",
+    "infra/edge.conf", "infra/edge-production.conf", "infra/acme-http.conf", "infra/waf.conf", "infra/waf-crs-exclusions.conf",
+    "infra/worker-tls.conf", "infra/worker-tls-production.conf", "infra/nats.conf", "infra/nats-entrypoint.sh",
+    "infra/otel-collector.yaml", "infra/meta-provider-contract.json", "document/clamd.conf", "document/beta.json",
+    "bin/busybox",
 )
 
 
@@ -26,7 +28,10 @@ def _read_sources(source: Path) -> tuple[dict[str, bytes], bytes, str]:
     files = {}
     for relative in ASSETS:
         path = source / relative
-        if any(p.is_symlink() for p in (path, *path.parents)) or not path.is_file() or path.stat().st_size > 1048576:
+        max_size = 4 * 1024 * 1024 if relative == "bin/busybox" else 1048576
+        if (any(p.is_symlink() for p in (path, *path.parents)) or not path.is_file()
+                or path.stat().st_size > max_size
+                or (relative == "bin/busybox" and path.stat().st_mode & 0o111 != 0o111)):
             raise ValueError("bootstrap_asset_unavailable")
         files[relative] = path.read_bytes()
     manifest = json.dumps({name: hashlib.sha256(value).hexdigest() for name, value in files.items()},
@@ -63,10 +68,10 @@ def publish(source: Path, root: Path) -> None:
                     path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
                     with path.open("xb") as stream:
                         stream.write(content)
-                        os.fchmod(stream.fileno(), 0o644)
+                        os.fchmod(stream.fileno(), 0o755 if name == "bin/busybox" else 0o644)
                         stream.flush()
                         os.fsync(stream.fileno())
-                for name in ("scripts", "infra", "document"):
+                for name in ("scripts", "infra", "document", "bin"):
                     _sync_directory(staging / name)
                 _sync_directory(staging)
                 os.rename(staging, destination)

@@ -117,6 +117,8 @@ OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseExpiresAtUtc.get
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseExpiresAtUtc.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseOwner.get -> string?
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.LeaseOwner.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.MaxPages.get -> int
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.MaxPages.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OperationKind.get -> string!
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OperationKind.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.OwnerPrincipalId.get -> string!
@@ -127,6 +129,8 @@ OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.RequestFingerprint.ge
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.RequestFingerprint.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ResultId.get -> string?
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.ResultId.set -> void
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.SchemaJson.get -> string?
+OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.SchemaJson.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.State.get -> int
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.State.set -> void
 OpenConnect.Persistence.EFCore.Documents.DocumentJobEntity.TenantId.get -> string!
@@ -349,6 +353,10 @@ OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectKey.get
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectKey.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectVersion.get -> string!
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ObjectVersion.set -> void
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationDeviceId.get -> string?
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationDeviceId.set -> void
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationPrincipalId.get -> string?
+OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.ReservationPrincipalId.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.State.get -> string!
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.State.set -> void
 OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity.TenantId.get -> string!

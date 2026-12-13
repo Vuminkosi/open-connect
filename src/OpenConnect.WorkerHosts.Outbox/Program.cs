@@ -11,6 +11,26 @@ using OpenConnect.Transport.Nats;
 using OpenConnect.WorkerHosts.Outbox;
 
 var builder = Host.CreateApplicationBuilder(args);
+OpenConnect.Bootstrap.PostgresSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_POSTGRES_PASSWORD_FILE"), "WorkerHosts:Outbox:ConnectionString");
+OpenConnect.Bootstrap.NatsSecretConfiguration.Add(builder.Configuration,
+    Environment.GetEnvironmentVariable("OPENCONNECT_NATS_PASSWORD_FILE"), "WorkerHosts:Outbox:NatsUrl",
+    builder.Configuration["OPENCONNECT_NATS_USER"] ?? "openconnect_app");
+
+var outboxTenantFile = Environment.GetEnvironmentVariable("OPENCONNECT_OUTBOX_TENANT_FILE");
+if (outboxTenantFile is not null)
+{
+    if (!Path.IsPathFullyQualified(outboxTenantFile) || new FileInfo(outboxTenantFile).Length != 26)
+        throw new InvalidOperationException("outbox_identity_file_invalid");
+    var tenant = File.ReadAllText(outboxTenantFile);
+    if (tenant.Length != 26 || !string.Equals(OpenConnect.Abstractions.Ulid.Parse(tenant).ToString(), tenant, StringComparison.Ordinal) ||
+        tenant == "00000000000000000000000000")
+        throw new InvalidOperationException("outbox_identity_file_invalid");
+    var configuredTenant = builder.Configuration["WorkerHosts:Outbox:TenantUlid"];
+    if (!string.IsNullOrEmpty(configuredTenant) && !string.Equals(configuredTenant, tenant, StringComparison.Ordinal))
+        throw new InvalidOperationException("outbox_identity_conflict");
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["WorkerHosts:Outbox:TenantUlid"] = tenant });
+}
 
 builder.Services.AddOpenConnect();
 builder.Services.AddOptions<OutboxWorkerOptions>()

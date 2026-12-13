@@ -22,6 +22,28 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Context.IdentityRevocationEntity", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApplicationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Id")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("TenantId", "ApplicationId", "Kind", "Id");
+
+                    b.ToTable("IdentityRevocations", "openconnect");
+                });
+
             modelBuilder.Entity("OpenConnect.Persistence.EFCore.Entities.ApprovalEntity", b =>
                 {
                     b.Property<Guid>("ApprovalId")
@@ -683,6 +705,14 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ReservationDeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReservationPrincipalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -885,9 +915,20 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
+                    b.Property<long>("NextEventSequence")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L);
+
                     b.Property<long>("NextSequence")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
+
+                    b.Property<bool>("ReplayJournalStartedAtCreation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("SecurityProfile")
                         .IsRequired()
@@ -1604,6 +1645,55 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                     b.ToTable("MessagingRefreshGrants", "openconnect");
                 });
 
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingReplayEventEntity", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ApplicationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ConversationId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("AudienceJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("TenantId", "ApplicationId", "ConversationId", "Sequence");
+
+                    b.HasIndex("TenantId", "ApplicationId", "EventId")
+                        .IsUnique();
+
+                    b.ToTable("MessagingReplayEvents", "openconnect");
+                });
+
             modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity", b =>
                 {
                     b.HasOne("OpenConnect.Persistence.EFCore.Messaging.MessagingConversationEntity", "Conversation")
@@ -1679,6 +1769,17 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                         .IsRequired();
 
                     b.Navigation("Message");
+                });
+
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingReplayEventEntity", b =>
+                {
+                    b.HasOne("OpenConnect.Persistence.EFCore.Messaging.MessagingConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId", "ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
                 });
 
             modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingConversationEntity", b =>

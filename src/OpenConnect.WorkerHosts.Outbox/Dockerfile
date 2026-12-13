@@ -9,6 +9,7 @@ COPY src/OpenConnect.Core/ src/OpenConnect.Core/
 COPY src/OpenConnect.Persistence.EFCore/ src/OpenConnect.Persistence.EFCore/
 COPY src/OpenConnect.Transport.Nats/ src/OpenConnect.Transport.Nats/
 COPY src/OpenConnect.WorkerHosts.Outbox/ src/OpenConnect.WorkerHosts.Outbox/
+COPY site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs site/OpenConnect.Docs/Cloud/
 RUN dotnet restore src/OpenConnect.WorkerHosts.Outbox/OpenConnect.WorkerHosts.Outbox.csproj --locked-mode \
     && dotnet publish src/OpenConnect.WorkerHosts.Outbox/OpenConnect.WorkerHosts.Outbox.csproj \
     -c Release --no-restore -o /app/publish /p:ContinuousIntegrationBuild=true

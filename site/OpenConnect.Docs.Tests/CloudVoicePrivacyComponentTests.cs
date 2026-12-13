@@ -49,7 +49,7 @@ public sealed class CloudVoicePrivacyComponentTests : BunitContext
         private bool _signedIn = true;
         public void SignOut() { _signedIn = false; NotifyAuthenticationStateChanged(GetAuthenticationStateAsync()); }
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(new AuthenticationState(_signedIn
-            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "analyst", ClaimValueTypes.String, "https://issuer.example")], "test"))
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "analyst", ClaimValueTypes.String, "https://issuer.example"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))
             : new ClaimsPrincipal(new ClaimsIdentity())));
     }
 }

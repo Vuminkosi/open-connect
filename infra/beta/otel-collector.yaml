@@ -11,8 +11,8 @@ receivers:
 processors:
   memory_limiter:
     check_interval: 5s
-    limit_mib: 256
-    spike_limit_mib: 64
+    limit_mib: 128
+    spike_limit_mib: 32
   batch:
     timeout: 5s
     send_batch_size: 512

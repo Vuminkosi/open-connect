@@ -144,6 +144,11 @@ def initialize(root: Path) -> None:
                 json.dump(identity, stream, sort_keys=True)
                 stream.flush()
                 os.fsync(stream.fileno())
+            fd = os.open(staging / "outbox-generation-allowed", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(b"openconnect-outbox-generation-v1\n")
+                stream.flush()
+                os.fsync(stream.fileno())
             _validate(staging)
             _sync_directory(secret_dir)
             _sync_directory(staging)

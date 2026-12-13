@@ -30,7 +30,7 @@
         @foreach (var component in _releaseReadiness.Components)
         {
             <span class="fw-component-chip @(component.Ready ? "fw-chip-ok" : "fw-chip-warn")">
-                @component.Component: <strong>@component.Status</strong>
+                @ComponentLabel(component.Component): <strong>@ComponentStatusLabel(component.Status)</strong>
             </span>
         }
     </div>
@@ -710,6 +710,28 @@ else if (_page is not null)
         "full_host_coverage" => "fw-cov-full",
         "partial" => "fw-cov-partial",
         _ => "fw-cov-unknown",
+    };
+
+    private static string ComponentLabel(string component) => component switch
+    {
+        "cloudDatabase" => "Cloud Database",
+        "trustBindings" => "Service Trust Bindings",
+        "identityDiscovery" => "Identity Discovery",
+        "identityProvider" => "Identity Provider",
+        "localIdentity" => "Local sign-in",
+        _ => "Platform component",
+    };
+
+    private static string ComponentStatusLabel(string status) => status switch
+    {
+        "ready" => "Ready",
+        "unconfigured" => "Unconfigured",
+        "unavailable" => "Unavailable",
+        "misconfigured" => "Misconfigured",
+        "not_verified" => "Not verified",
+        // Stable local_* reason codes are implementation language and stay off the surface.
+        _ when status.StartsWith("local_", StringComparison.Ordinal) => "Needs attention",
+        _ => "Unknown",
     };
 
     private static string DecisionClass(OpenConnect.Abstractions.SecurityEvidenceDecision decision) => decision switch

@@ -1,5 +1,7 @@
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
+using System.Security.Claims;
+using System.Text.Json.Serialization;
 
 namespace OpenConnect.Hosting.AspNetCore.Messaging;
 
@@ -21,6 +23,9 @@ public sealed record MessagingWebSocketTicket(
 {
     /// <summary>Expiry of the credential that authorized this ticket, when applicable.</summary>
     public DateTimeOffset? CredentialExpiresAtUtc { get; init; }
+    /// <summary>The server-side identity bound to this ticket, when continuous authorization is required.</summary>
+    [JsonIgnore]
+    public ClaimsPrincipal? AuthorizationPrincipal { get; init; }
 }
 
 /// <summary>Short-lived single-use voice admission credential issued upon call acceptance.</summary>
@@ -185,6 +190,20 @@ public interface IMessagingBoundWebSocketTicketService : IMessagingWebSocketTick
     /// <summary>Issues a single-use ticket bound to credential expiry.</summary>
     ValueTask<MessagingWebSocketTicket> IssueBoundAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
         DeviceId? deviceId, string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Issues tickets retaining the authenticated identity for continuous authorization.</summary>
+public interface IMessagingAuthenticatedWebSocketTicketService : IMessagingBoundWebSocketTicketService
+{
+    ValueTask<MessagingWebSocketTicket> IssueAuthenticatedAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        DeviceId? deviceId, string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Revalidates a realtime connection's authenticated identity against current authorization state.</summary>
+public interface IMessagingRealtimeCredentialValidator
+{
+    ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Manages user/device-scoped realtime WebSocket connections with bounded queues and immediate revocation teardown.</summary>

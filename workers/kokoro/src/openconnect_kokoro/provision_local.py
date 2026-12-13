@@ -160,6 +160,8 @@ def main() -> None:
     parser.add_argument("--model-digest", required=True)
     parser.add_argument("--mode", choices=("operator-import", "first-start-if-missing", "verify-existing-only"), default="operator-import")
     args = parser.parse_args()
+    if args.model_id == MODEL_ID and args.model_digest == "REQUIRED_KOKORO_ASSET_SHA256":
+        args.model_digest = f"sha256:{MODEL_SHA256}"
     if args.mode == "operator-import":
         if args.source is None:
             parser.error("--source is required for operator-import")

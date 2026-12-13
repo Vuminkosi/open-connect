@@ -291,7 +291,7 @@ public sealed class CloudPortalUiFixesTests : BunitContext
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() =>
             Task.FromResult(new AuthenticationState(new ClaimsPrincipal(
-                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subjectId, ClaimValueTypes.String, issuer)], "test"))));
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, subjectId, ClaimValueTypes.String, issuer), new Claim(CloudIdentity.IssuerClaim, issuer, ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class PendingHostPrivacyReader(Task<CloudHostPrivacyObservationPage?> task) : ICloudHostPrivacyObservationReader

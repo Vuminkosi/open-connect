@@ -22,6 +22,27 @@ public sealed class CloudControlPlaneEndpointTests
 {
     private const string TestIssuer = "https://issuer.example";
 
+    [Fact]
+    public async Task AssistantGrantIssuanceRequiresAuthenticationAntiforgeryAndIssuer()
+    {
+        var store = new StubTenantStore((_, _, _, _) => (null, false));
+        await using var app = CreateApp(store, databaseConfigured: true);
+        await app.StartAsync();
+        using var handler = new HttpClientHandler { UseCookies = true, CookieContainer = new CookieContainer() };
+        using var client = CreateClient(app, handler);
+        var path = $"/cloud/api/v1/tenants/{Guid.NewGuid():D}/applications/{Guid.NewGuid():D}/assistant-grants";
+        using var anonymous = new HttpRequestMessage(HttpMethod.Post, path);
+        anonymous.Headers.Add("X-Test-Anonymous", "true");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(anonymous)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync(path, null)).StatusCode);
+        var token = await GetAntiforgeryTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Add("X-CSRF-TOKEN", token);
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+    }
+
     [CloudPostgresFact]
     public async Task ExternalProviderApprovalRequiresMembershipAntiforgeryAndRevision()
     {
@@ -427,7 +448,7 @@ public sealed class CloudControlPlaneEndpointTests
             if (Request.Headers.ContainsKey("X-Test-Anonymous"))
                 return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer)],
+                [new Claim(ClaimTypes.NameIdentifier, "user-1", ClaimValueTypes.String, TestIssuer), new Claim(CloudIdentity.IssuerClaim, TestIssuer, ClaimValueTypes.String, "OpenConnect.Cloud")],
                 "Test");
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), "Test")));
         }

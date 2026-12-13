@@ -100,6 +100,18 @@ public sealed class MafHostTaskExecutorTests
     }
 
     [Fact]
+    public async Task RevocationDuringModelCallPreventsLiveUiToolEffect()
+    {
+        var revoked = false;
+        var fixture = new Fixture { UseLiveUI = true, ClientCall = _ => revoked = true };
+        fixture.Revocation = () => revoked;
+        var factory = new LiveUIHostTaskAgentExecutionFactory(fixture, fixture.Broker);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new MafHostTaskExecutor(factory).ExecuteAsync(fixture.Input, default));
+        Assert.Null(fixture.Broker.Request);
+    }
+
+    [Fact]
     public async Task Publishes_completed_response_to_owning_task_session()
     {
         var fixture = new Fixture { UseLiveUI = true };
