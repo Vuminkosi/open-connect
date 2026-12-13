@@ -17,5 +17,6 @@
     <ProjectReference Include="../OpenConnect.Abstractions/OpenConnect.Abstractions.csproj" />
     <ProjectReference Include="../OpenConnect.Privacy/OpenConnect.Privacy.csproj" />
     <PackageReference Include="Microsoft.Agents.AI" />
+    <PackageReference Include="System.Text.Json" Condition="'$(TargetFramework)' != 'net10.0'" />
   </ItemGroup>
 </Project>
