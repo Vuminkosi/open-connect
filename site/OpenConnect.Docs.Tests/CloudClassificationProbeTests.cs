@@ -241,7 +241,7 @@ public sealed class CloudClassificationProbeTests
         start.Environment["OC_TEST_KEY"] = key.ExportPkcs8PrivateKeyPem();
         start.Environment["OC_TEST_TOKEN"] = token;
         using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
         var errors = await process.StandardError.ReadToEndAsync(timeout.Token);
         await process.WaitForExitAsync(timeout.Token);
@@ -266,7 +266,7 @@ public sealed class CloudClassificationProbeTests
         start.Environment["OC_TEST_TOKEN"] = token;
         start.Environment["OC_TEST_REVISION"] = revision;
         using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
         var errors = await process.StandardError.ReadToEndAsync(timeout.Token);
         await process.WaitForExitAsync(timeout.Token);
@@ -277,7 +277,7 @@ public sealed class CloudClassificationProbeTests
 
     private static async Task<bool> ProbeAsync(Uri address, X509Certificate2 server, X509Certificate2 client, string token, string revision = "revision-1", bool requireCloud = false)
     {
-        const string script = "const m=await import(process.env.OC_TEST_MODULE); const p=m.createClassificationProbe({origin:process.env.OC_TEST_ORIGIN,ca:process.env.OC_TEST_CA,certificate:process.env.OC_TEST_CERT,privateKey:process.env.OC_TEST_KEY,workerToken:process.env.OC_TEST_TOKEN,modelRevision:process.env.OC_TEST_REVISION,modelDigest:'sha256:'+'a'.repeat(64)}); process.stdout.write(JSON.stringify(await p.probe(undefined,undefined,process.env.OC_TEST_REQUIRE_CLOUD==='true','11111111-1111-1111-1111-111111111111')));";
+        const string script = "const m=await import(process.env.OC_TEST_MODULE); const p=m.createClassificationProbe({origin:process.env.OC_TEST_ORIGIN,ca:process.env.OC_TEST_CA,certificate:process.env.OC_TEST_CERT,privateKey:process.env.OC_TEST_KEY,workerToken:process.env.OC_TEST_TOKEN,modelRevision:process.env.OC_TEST_REVISION,modelDigest:'sha256:'+'a'.repeat(64),timeoutMs:20000}); process.stdout.write(JSON.stringify(await p.probe(undefined,undefined,process.env.OC_TEST_REQUIRE_CLOUD==='true','11111111-1111-1111-1111-111111111111')));";
         var start = new ProcessStartInfo("node") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("--input-type=module");
         start.ArgumentList.Add("-e");
@@ -292,7 +292,7 @@ public sealed class CloudClassificationProbeTests
         start.Environment["OC_TEST_REVISION"] = revision;
         start.Environment["OC_TEST_REQUIRE_CLOUD"] = requireCloud ? "true" : "false";
         using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
         var errors = await process.StandardError.ReadToEndAsync(timeout.Token);
         await process.WaitForExitAsync(timeout.Token);

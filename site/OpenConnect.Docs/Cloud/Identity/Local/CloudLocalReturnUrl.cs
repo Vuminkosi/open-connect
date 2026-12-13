@@ -23,7 +23,7 @@ public static class CloudLocalReturnUrl
             return Default;
         if (value.Contains("://", StringComparison.Ordinal))
             return Default;
-        if (Uri.TryCreate(value, UriKind.Absolute, out _))
+        if (Uri.TryCreate(value, UriKind.Absolute, out var absolute) && !absolute.IsFile)
             return Default;
         if (value.Length > "/cloud".Length && value["/cloud".Length] is not ('/' or '?' or '#'))
             return Default;

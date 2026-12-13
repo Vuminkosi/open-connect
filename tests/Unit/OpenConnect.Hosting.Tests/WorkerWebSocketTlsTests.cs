@@ -24,7 +24,11 @@ public sealed class WorkerWebSocketTlsTests
         serverRequest.CertificateExtensions.Add(names.Build());
         serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         using var generatedServer = serverRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+#if NET8_0
+        using var server = new X509Certificate2(generatedServer.Export(X509ContentType.Pkcs12));
+#else
         using var server = X509CertificateLoader.LoadPkcs12(generatedServer.Export(X509ContentType.Pkcs12), null);
+#endif
         using var clientKey = RSA.Create(2048);
         var request = new CertificateRequest("CN=app-client", clientKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var client = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));

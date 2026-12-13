@@ -147,7 +147,8 @@ public sealed class CloudPortalUiFixesTests : BunitContext
         cut.Render(p => p.Add(x => x.TenantId, tenantB));
         cut.WaitForAssertion(() => Assert.Contains("Beta App", cut.Markup));
         Assert.Contains("Organization role: Developer", cut.Markup);
-        Assert.DoesNotContain("Register application", cut.Markup);
+        Assert.DoesNotContain("Register a new application", cut.Markup);
+        Assert.DoesNotContain("Create application", cut.Markup);
 
         // Complete the stale Tenant A load; it must not overwrite Tenant B.
         slowTenantA.SetResult([new CloudApplicationSummary(Guid.NewGuid(), tenantA, "Alpha App", "Production", DateTimeOffset.UtcNow)]);
@@ -281,9 +282,10 @@ public sealed class CloudPortalUiFixesTests : BunitContext
         var cut = Render<ApplicationCredentials>(p => p.Add(x => x.TenantId, tenantId).Add(x => x.ApplicationId, appId));
         cut.WaitForAssertion(() => Assert.Contains("Connect your application", cut.Markup));
 
-        Assert.Contains("<h3>.NET</h3>", cut.Markup);
-        Assert.Contains("<h3>REST</h3>", cut.Markup);
-        Assert.Contains("<h3>TypeScript</h3>", cut.Markup);
+        var snippetHeadings = cut.FindAll("h3").Select(h => h.TextContent.Trim()).ToArray();
+        Assert.Contains(".NET", snippetHeadings);
+        Assert.Contains("REST", snippetHeadings);
+        Assert.Contains("TypeScript", snippetHeadings);
         Assert.Contains("&lt;YOUR_API_KEY&gt;", cut.Markup);
         Assert.DoesNotContain("<YOUR_API_KEY>", cut.Markup);
         Assert.DoesNotContain("oc_dev_", cut.Markup);
