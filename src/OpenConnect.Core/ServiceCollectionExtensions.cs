@@ -47,6 +47,16 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Registers and validates <see cref="OpenConnectObservabilityOptions"/> (rejecting
+    /// <see cref="OpenConnectObservabilityOptions.RecordSensitiveContent"/> = <see langword="true"/> on start)
+    /// and publishes a validated <see cref="OpenConnectObservabilityConfiguration"/> snapshot in DI for host-layer wiring.
+    /// </summary>
+    /// <remarks>
+    /// Because <c>OpenConnect.Core</c> does not reference <c>OpenConnect.Observability</c> or <c>OpenConnect.Metering</c>,
+    /// this method does not instantiate <c>SafeActivityListener</c>, OpenTelemetry exporters, or usage ledgers.
+    /// Hosts enabling tracing should create and dispose <c>SafeActivityListener</c> before registering exporters.
+    /// </remarks>
     public static IServiceCollection AddOpenConnectObservability(this IServiceCollection services, Action<OpenConnectObservabilityOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -54,6 +64,15 @@ public static class ServiceCollectionExtensions
             .Configure(options => configure?.Invoke(options))
             .Validate(options => !options.RecordSensitiveContent, "Observability must not record raw sensitive content by default.")
             .ValidateOnStart();
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<OpenConnectObservabilityOptions>>().Value;
+            return new OpenConnectObservabilityConfiguration(
+                options.EnableTracing,
+                options.EnableMetrics,
+                options.EnableModelUsageMetering,
+                options.RecordSensitiveContent);
+        });
         return services;
     }
 

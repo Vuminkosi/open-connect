@@ -64,8 +64,13 @@ public sealed class QdrantVactorIndexer(
                 }
                 stage = "embedding";
                 var vector = await embeddings.GenerateAsync(content, cancellationToken).ConfigureAwait(false);
+                if (vector.Length != configured.VectorSize)
+                    throw new InvalidOperationException($"Embedding vector dimension ({vector.Length}) does not match configured VectorSize ({configured.VectorSize}).");
                 var idSource = $"{committedEvent.EventId:N}:{committedEvent.Sequence}:deterministic-stub-v1";
-                var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(idSource))).ToLowerInvariant();
+                var logicalId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(idSource))).ToLowerInvariant();
+                var id = !string.IsNullOrWhiteSpace(committedEvent.AgentId)
+                    ? ScopedMemoryId.Wrap(logicalId, committedEvent.TenantId, committedEvent.AgentId)
+                    : logicalId;
                 stage = "vector_store";
                 await store.UpsertAsync(new VectorPoint(
                     id,

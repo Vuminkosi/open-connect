@@ -55,6 +55,7 @@ public sealed class QdrantOutageAndIsolationTests
             o.SubscribeToAgentEvents = false;
             o.Endpoint = new Uri("http://localhost:6333");
             o.ApiKey = "test-api-key";
+            o.AllowDeterministicEmbeddingStubWithRestStore = true;
         });
         services.UseQdrantRestVectorStore();
 
