@@ -17,6 +17,37 @@ duplicate root provider: its context carries only the navigator handle.
   `aria-live="polite"` region. No speech-synthesis dependency: when speech is
   absent, the same text remains visible in the overlay card.
 
+## Install
+
+> **Not yet published to npm:** `@openconnect/*` packages are currently
+> source-only and are not yet published to the public npm registry (`npmjs.org`
+> returns 404). Consume them from a local checkout of this repository via
+> `file:` dependencies or locally packed tarballs.
+
+- **Runtime:** Node.js `>=24` (or any modern ESM browser bundler).
+- **Peer dependencies:** `react` (`^18 || ^19`, required). Typically composed
+  alongside `@openconnect/composer` (`@openconnect/composer/react`) and
+  `@openconnect/navigator`.
+
+Build and pack from this repository:
+
+```bash
+npm --prefix packages/navigator-react ci
+npm --prefix packages/navigator-react run build
+npm --prefix packages/navigator-react pack
+```
+
+Or reference directly from another local project's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "@openconnect/composer": "file:../open-connect/packages/composer",
+    "@openconnect/navigator-react": "file:../open-connect/packages/navigator-react"
+  }
+}
+```
+
 ## Composition (required pattern)
 
 ```tsx

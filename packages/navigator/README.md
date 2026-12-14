@@ -6,16 +6,33 @@ static text-only fallback that works on the server.
 
 ## Install
 
+> **Not yet published to npm:** `@openconnect/*` packages are currently
+> source-only and are not yet published to the public npm registry (`npmjs.org`
+> returns 404). Consume them from a local checkout of this repository via
+> `file:` dependencies or locally packed tarballs.
+
+- **Runtime:** Node.js `>=24` (or any modern ESM browser bundler).
+- **Peer dependencies:** `@openconnect/client` (`>=0.1.0`, optional — used when
+  sharing an authenticated client/fetch wrapper).
+
+Build and pack from this repository (build `@openconnect/client` first so
+`file:../client-ts` resolves its `dist/` outputs):
+
 ```bash
-npm install @openconnect/navigator
+npm --prefix packages/client-ts ci && npm --prefix packages/client-ts run build
+npm --prefix packages/navigator ci && npm --prefix packages/navigator run build
+npm --prefix packages/navigator pack
 ```
 
-For local development inside this repo the package resolves
-`@openconnect/client` via `file:../client-ts`:
+Or reference directly from another local project's `package.json`:
 
-```bash
-cd packages/navigator
-npm install
+```json
+{
+  "dependencies": {
+    "@openconnect/client": "file:../open-connect/packages/client-ts",
+    "@openconnect/navigator": "file:../open-connect/packages/navigator"
+  }
+}
 ```
 
 ## Quickstart
