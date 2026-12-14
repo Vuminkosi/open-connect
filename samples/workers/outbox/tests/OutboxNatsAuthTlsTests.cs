@@ -8,7 +8,7 @@ namespace OpenConnect.Samples.Workers.Outbox.Tests;
 public sealed class OutboxNatsAuthTlsTests
 {
     private const string TenantUlid = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-    private const string SecretPassword = "canary-nats-password-987654";
+    private const string TestSecret = "do-not-use-in-prod-canary-nats-password-987654";
     private const string SecretToken = "canary-nats-token-abcdef";
     private const string SecretCredsPath = "/run/secrets/canary-nats.creds";
 
@@ -35,7 +35,7 @@ public sealed class OutboxNatsAuthTlsTests
     {
         var options = ValidBaseOptions();
         options.NatsUsername = "openconnect";
-        options.NatsPassword = SecretPassword;
+        options.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
 
         var result = new OutboxWorkerOptionsValidator().Validate(null, options);
         Assert.True(result.Succeeded, result.FailureMessage);
@@ -116,12 +116,12 @@ public sealed class OutboxNatsAuthTlsTests
     public void Validator_rejects_password_without_username_without_leaking_secret()
     {
         var options = ValidBaseOptions();
-        options.NatsPassword = SecretPassword;
+        options.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
 
         var result = new OutboxWorkerOptionsValidator().Validate(null, options);
         Assert.True(result.Failed);
         Assert.Contains(result.Failures, message => message.StartsWith("outbox_nats_auth_incomplete:", StringComparison.Ordinal));
-        Assert.DoesNotContain(SecretPassword, result.FailureMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSecret, result.FailureMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -129,13 +129,13 @@ public sealed class OutboxNatsAuthTlsTests
     {
         var userPassAndToken = ValidBaseOptions();
         userPassAndToken.NatsUsername = "openconnect";
-        userPassAndToken.NatsPassword = SecretPassword;
+        userPassAndToken.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
         userPassAndToken.NatsToken = SecretToken;
 
         var r1 = new OutboxWorkerOptionsValidator().Validate(null, userPassAndToken);
         Assert.True(r1.Failed);
         Assert.Contains(r1.Failures, message => message.StartsWith("outbox_nats_auth_conflict:", StringComparison.Ordinal));
-        Assert.DoesNotContain(SecretPassword, r1.FailureMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSecret, r1.FailureMessage, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretToken, r1.FailureMessage, StringComparison.Ordinal);
 
         var tokenAndCreds = ValidBaseOptions();
@@ -149,13 +149,13 @@ public sealed class OutboxNatsAuthTlsTests
         Assert.DoesNotContain(SecretCredsPath, r2.FailureMessage, StringComparison.Ordinal);
 
         var urlUserInfoAndExplicit = ValidBaseOptions();
-        urlUserInfoAndExplicit.NatsUrl = $"nats://openconnect:{SecretPassword}@127.0.0.1:4222/";
+        urlUserInfoAndExplicit.NatsUrl = $"nats://openconnect:{TestSecret}@127.0.0.1:4222/";
         urlUserInfoAndExplicit.NatsToken = SecretToken;
 
         var r3 = new OutboxWorkerOptionsValidator().Validate(null, urlUserInfoAndExplicit);
         Assert.True(r3.Failed);
         Assert.Contains(r3.Failures, message => message.StartsWith("outbox_nats_auth_conflict:", StringComparison.Ordinal));
-        Assert.DoesNotContain(SecretPassword, r3.FailureMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSecret, r3.FailureMessage, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretToken, r3.FailureMessage, StringComparison.Ordinal);
     }
 
@@ -215,7 +215,7 @@ public sealed class OutboxNatsAuthTlsTests
         var options = ValidBaseOptions();
         options.NatsUrl = "tls://nats.internal:4222";
         options.NatsUsername = "openconnect";
-        options.NatsPassword = SecretPassword;
+        options.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
         options.NatsTlsMode = TlsMode.Require;
         options.NatsTlsCaFile = "/etc/ssl/nats/ca.pem";
         options.NatsTlsCertFile = "/etc/ssl/nats/client.pem";
@@ -223,7 +223,7 @@ public sealed class OutboxNatsAuthTlsTests
 
         await using var publisher = new NatsJetStreamPublisher(options, "openconnect-outbox-host");
         Assert.Equal("openconnect", publisher.ConnectionOptions.AuthOpts.Username);
-        Assert.Equal(SecretPassword, publisher.ConnectionOptions.AuthOpts.Password);
+        Assert.Equal(TestSecret, publisher.ConnectionOptions.AuthOpts.Password);
         Assert.Null(publisher.ConnectionOptions.AuthOpts.Token);
         Assert.Null(publisher.ConnectionOptions.AuthOpts.CredsFile);
 
@@ -259,12 +259,12 @@ public sealed class OutboxNatsAuthTlsTests
     {
         var options = ValidBaseOptions();
         options.NatsUsername = "openconnect";
-        options.NatsPassword = SecretPassword;
+        options.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
         options.NatsToken = SecretToken;
 
         var ex = Assert.Throws<InvalidOperationException>(() => NatsJetStreamPublisher.BuildNatsOpts(options, "openconnect-outbox-host"));
         Assert.Contains("outbox_nats_auth_conflict:", ex.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(SecretPassword, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSecret, ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretToken, ex.Message, StringComparison.Ordinal);
     }
 
@@ -277,7 +277,7 @@ public sealed class OutboxNatsAuthTlsTests
         var options = ValidBaseOptions();
         options.NatsUrl = "nats://127.0.0.1:1";
         options.NatsUsername = "openconnect";
-        options.NatsPassword = SecretPassword;
+        options.NatsPassword = "do-not-use-in-prod-canary-nats-password-987654";
 
         var natsOpts = NatsJetStreamPublisher.BuildNatsOpts(options, "openconnect-outbox-host") with
         {
@@ -290,8 +290,8 @@ public sealed class OutboxNatsAuthTlsTests
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         var ex = await Assert.ThrowsAnyAsync<Exception>(() => publisher.ConnectAsync(cts.Token));
 
-        Assert.DoesNotContain(SecretPassword, ex.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(logs, entry => entry.Contains(SecretPassword, StringComparison.Ordinal));
+        Assert.DoesNotContain(TestSecret, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logs, entry => entry.Contains(TestSecret, StringComparison.Ordinal));
     }
 
     [Fact]
