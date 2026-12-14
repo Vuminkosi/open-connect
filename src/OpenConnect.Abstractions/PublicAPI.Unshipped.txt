@@ -407,6 +407,8 @@ OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deconstruct(out 
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deduplicated.get -> bool
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Deduplicated.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.DocumentJobSubmissionOutcome(OpenConnect.Abstractions.Documents.DocumentJobRecord! Job, bool Deduplicated, bool FingerprintConflict, string? ConflictReason = null) -> void
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.DocumentUnavailable.get -> bool
+OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.DocumentUnavailable.init -> void
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Equals(OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome? other) -> bool
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.FingerprintConflict.get -> bool
 OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.FingerprintConflict.init -> void
@@ -415,6 +417,7 @@ OpenConnect.Abstractions.Documents.DocumentJobSubmissionOutcome.Job.init -> void
 OpenConnect.Abstractions.Documents.DocumentLifecycleState
 OpenConnect.Abstractions.Documents.DocumentLifecycleState.Blocked = 2 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
 OpenConnect.Abstractions.Documents.DocumentLifecycleState.Deleted = 4 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
+OpenConnect.Abstractions.Documents.DocumentLifecycleState.Deleting = 5 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
 OpenConnect.Abstractions.Documents.DocumentLifecycleState.ScannedClean = 1 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
 OpenConnect.Abstractions.Documents.DocumentLifecycleState.Staging = 0 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
 OpenConnect.Abstractions.Documents.DocumentLifecycleState.StoredAuthorized = 3 -> OpenConnect.Abstractions.Documents.DocumentLifecycleState
@@ -1998,11 +2001,15 @@ OpenConnect.Abstractions.OutboxEntry
 OpenConnect.Abstractions.OutboxEntry.<Clone>$() -> OpenConnect.Abstractions.OutboxEntry!
 OpenConnect.Abstractions.OutboxEntry.Deconstruct(out System.Guid Id, out string! Type, out string! Payload) -> void
 OpenConnect.Abstractions.OutboxEntry.Equals(OpenConnect.Abstractions.OutboxEntry? other) -> bool
+OpenConnect.Abstractions.OutboxEntry.EventId.get -> string?
+OpenConnect.Abstractions.OutboxEntry.EventId.init -> void
 OpenConnect.Abstractions.OutboxEntry.Id.get -> System.Guid
 OpenConnect.Abstractions.OutboxEntry.Id.init -> void
 OpenConnect.Abstractions.OutboxEntry.OutboxEntry(System.Guid Id, string! Type, string! Payload) -> void
 OpenConnect.Abstractions.OutboxEntry.Payload.get -> string!
 OpenConnect.Abstractions.OutboxEntry.Payload.init -> void
+OpenConnect.Abstractions.OutboxEntry.TenantId.get -> OpenConnect.Abstractions.TenantId?
+OpenConnect.Abstractions.OutboxEntry.TenantId.init -> void
 OpenConnect.Abstractions.OutboxEntry.Type.get -> string!
 OpenConnect.Abstractions.OutboxEntry.Type.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalNonceBinding
@@ -2021,6 +2028,8 @@ OpenConnect.Abstractions.Persistence.ApprovalNonceConsumeOutcome.Consumed = 0 ->
 OpenConnect.Abstractions.Persistence.ApprovalRecord
 OpenConnect.Abstractions.Persistence.ApprovalRecord.<Clone>$() -> OpenConnect.Abstractions.Persistence.ApprovalRecord!
 OpenConnect.Abstractions.Persistence.ApprovalRecord.ApprovalRecord(System.Guid Id, OpenConnect.Abstractions.TenantId TenantId, OpenConnect.Abstractions.PrincipalId PrincipalId, OpenConnect.Abstractions.TaskId TaskId, string! State, string? Decision) -> void
+OpenConnect.Abstractions.Persistence.ApprovalRecord.BoundArgumentsHash.get -> string?
+OpenConnect.Abstractions.Persistence.ApprovalRecord.BoundArgumentsHash.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.get -> string?
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Decision.init -> void
 OpenConnect.Abstractions.Persistence.ApprovalRecord.Deconstruct(out System.Guid Id, out OpenConnect.Abstractions.TenantId TenantId, out OpenConnect.Abstractions.PrincipalId PrincipalId, out OpenConnect.Abstractions.TaskId TaskId, out string! State, out string? Decision) -> void

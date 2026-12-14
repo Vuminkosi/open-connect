@@ -9,7 +9,7 @@
          class="ocnav-blazor-overlay"
          role="dialog"
          aria-modal="false"
-         aria-label="Guided tour: @Step?.Title"
+         aria-label="@DialogLabel"
          tabindex="-1"
          dir="@Dir"
          @onkeydown="HandleKeyDown">
@@ -38,7 +38,7 @@
         </button>
         <button type="button"
                 class="ocnav-blazor-btn ocnav-blazor-btn-ghost"
-                aria-label="Skip the rest of the tour"
+                aria-label="Skip tour"
                 @onclick="() => Tour.Stop()">
             Skip tour
         </button>
@@ -62,6 +62,8 @@
     private bool IsPaused => Tour.Status == NavigatorTourStatus.Paused;
     private bool IsFirst => Tour.Index <= 0;
     private bool IsLast => Tour.Index >= Tour.Steps.Count - 1;
+    private string DialogLabel =>
+        string.IsNullOrWhiteSpace(Step?.Title) ? "Guided tour" : $"Guided tour: {Step.Title}";
     private string PositionLabel =>
         Tour.Steps.Count == 0 ? "Guided tour"
         : IsPaused ? $"{NavigatorTourService.ProgressText(Tour.Index, Tour.Steps.Count)} · Paused"

@@ -729,6 +729,9 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
+      },
       "openconnect.privacy": {
         "type": "Project",
         "dependencies": {
@@ -1630,6 +1633,9 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[8.0.2, )",
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
+      },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
       },
       "openconnect.privacy": {
         "type": "Project",
@@ -2551,6 +2557,9 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[9.0.22, )",
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
+      },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
       },
       "openconnect.privacy": {
         "type": "Project",

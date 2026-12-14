@@ -67,6 +67,11 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
         if (row is null || row.TransitionVersion != expectedTransitionVersion)
             return false;
 
+        var currentState = (DocumentLifecycleState)row.State;
+        if (!IsAllowedDocumentTransition(currentState, nextState))
+            return false;
+
+        var updatedUtc = updatedAtUtc.UtcDateTime;
         row.State = (int)nextState;
         row.TransitionVersion = expectedTransitionVersion + 1;
         if (!string.IsNullOrWhiteSpace(storageObjectId))
@@ -74,7 +79,34 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
         if (!string.IsNullOrWhiteSpace(storageVersionId))
             row.StorageVersionId = storageVersionId;
         row.ReasonCode = reasonCode;
-        row.UpdatedAtUtc = updatedAtUtc.UtcDateTime;
+        row.UpdatedAtUtc = updatedUtc;
+
+        if (nextState is DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+        {
+            var activeJobs = await context.Set<DocumentJobEntity>().AsTracking()
+                .Where(x => x.TenantId == tenantKey && x.DocumentId == documentId &&
+                    (x.State == (int)DocumentJobState.Accepted ||
+                     x.State == (int)DocumentJobState.Claimed ||
+                     x.State == (int)DocumentJobState.Processing))
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            foreach (var job in activeJobs)
+            {
+                job.State = (int)DocumentJobState.Cancelled;
+                job.TransitionVersion += 1;
+                job.LeaseOwner = null;
+                job.LeaseExpiresAtUtc = null;
+                job.ReasonCode = "document_deleted";
+                job.UpdatedAtUtc = updatedUtc;
+            }
+
+            var results = await context.Set<DocumentResultEntity>().AsTracking()
+                .Where(x => x.TenantId == tenantKey && x.DocumentId == documentId)
+                .ToListAsync(ct)
+                .ConfigureAwait(false);
+            if (results.Count > 0)
+                context.Set<DocumentResultEntity>().RemoveRange(results);
+        }
 
         try
         {
@@ -91,6 +123,7 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
     {
         ArgumentNullException.ThrowIfNull(job);
         var tenantKey = job.TenantId.Value.ToString();
+
         var existing = await context.Set<DocumentJobEntity>().AsNoTracking()
             .FirstOrDefaultAsync(
                 x => x.TenantId == tenantKey && x.DocumentId == job.DocumentId && x.IdempotencyKey == job.IdempotencyKey,
@@ -103,6 +136,26 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
             if (!string.Equals(existing.RequestFingerprint, job.RequestFingerprint, StringComparison.OrdinalIgnoreCase))
                 return new DocumentJobSubmissionOutcome(mapped, Deduplicated: false, FingerprintConflict: true, ConflictReason: "idempotency_fingerprint_mismatch");
             return new DocumentJobSubmissionOutcome(mapped, Deduplicated: true, FingerprintConflict: false);
+        }
+
+        var ownsTransaction = context.Database.CurrentTransaction is null;
+        await using var transaction = ownsTransaction
+            ? await context.Database.BeginTransactionAsync(ct).ConfigureAwait(false)
+            : null;
+
+        // Lock and verify the document is still StoredAuthorized inside the same transaction as job insertion.
+        var documentAuthorized = await context.Set<DocumentEntity>()
+            .Where(x => x.TenantId == tenantKey && x.DocumentId == job.DocumentId && x.State == (int)DocumentLifecycleState.StoredAuthorized)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.State, x => x.State), ct)
+            .ConfigureAwait(false);
+        if (documentAuthorized == 0)
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct).ConfigureAwait(false);
+            return new DocumentJobSubmissionOutcome(job, Deduplicated: false, FingerprintConflict: false, ConflictReason: "document_not_available")
+            {
+                DocumentUnavailable = true
+            };
         }
 
         var entity = new DocumentJobEntity
@@ -131,10 +184,15 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
         try
         {
             await context.SaveChangesAsync(ct).ConfigureAwait(false);
+            if (transaction is not null)
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
             return new DocumentJobSubmissionOutcome(job, Deduplicated: false, FingerprintConflict: false);
         }
         catch (DbUpdateException)
         {
+            context.Entry(entity).State = EntityState.Detached;
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct).ConfigureAwait(false);
             var raced = await context.Set<DocumentJobEntity>().AsNoTracking()
                 .FirstOrDefaultAsync(
                     x => x.TenantId == tenantKey && x.DocumentId == job.DocumentId && x.IdempotencyKey == job.IdempotencyKey,
@@ -178,6 +236,10 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
             .FirstOrDefaultAsync(x => x.TenantId == tenantKey && x.DocumentId == documentId && x.JobId == jobId, ct)
             .ConfigureAwait(false);
         if (row is null || row.TransitionVersion != expectedTransitionVersion)
+            return false;
+
+        var currentState = (DocumentJobState)row.State;
+        if (!IsAllowedJobTransition(currentState, nextState))
             return false;
 
         row.State = (int)nextState;
@@ -229,11 +291,30 @@ public sealed class EfDocumentServiceStore<TContext>(TContext context) : IDocume
         if (string.IsNullOrWhiteSpace(documentId) || string.IsNullOrWhiteSpace(resultId))
             return null;
         var tenantKey = tenantId.Value.ToString();
+        var doc = await context.Set<DocumentEntity>().AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == tenantKey && x.DocumentId == documentId, ct)
+            .ConfigureAwait(false);
+        if (doc is null || (DocumentLifecycleState)doc.State is DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            return null;
         var row = await context.Set<DocumentResultEntity>().AsNoTracking()
             .FirstOrDefaultAsync(x => x.TenantId == tenantKey && x.DocumentId == documentId && x.ResultId == resultId, ct)
             .ConfigureAwait(false);
         return row is null ? null : MapResult(row);
     }
+
+    private static bool IsAllowedDocumentTransition(DocumentLifecycleState current, DocumentLifecycleState next) =>
+        (current, next) is
+            (DocumentLifecycleState.Staging, DocumentLifecycleState.ScannedClean or DocumentLifecycleState.Blocked or DocumentLifecycleState.StoredAuthorized or DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            or (DocumentLifecycleState.ScannedClean, DocumentLifecycleState.Blocked or DocumentLifecycleState.StoredAuthorized or DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            or (DocumentLifecycleState.Blocked, DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            or (DocumentLifecycleState.StoredAuthorized, DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            or (DocumentLifecycleState.Deleting, DocumentLifecycleState.Deleted);
+
+    private static bool IsAllowedJobTransition(DocumentJobState current, DocumentJobState next) =>
+        (current, next) is
+            (DocumentJobState.Accepted, DocumentJobState.Claimed or DocumentJobState.Processing or DocumentJobState.Succeeded or DocumentJobState.Partial or DocumentJobState.Blocked or DocumentJobState.Failed or DocumentJobState.Cancelled or DocumentJobState.Expired)
+            or (DocumentJobState.Claimed, DocumentJobState.Claimed or DocumentJobState.Processing or DocumentJobState.Succeeded or DocumentJobState.Partial or DocumentJobState.Blocked or DocumentJobState.Failed or DocumentJobState.Cancelled or DocumentJobState.Expired)
+            or (DocumentJobState.Processing, DocumentJobState.Claimed or DocumentJobState.Succeeded or DocumentJobState.Partial or DocumentJobState.Blocked or DocumentJobState.Failed or DocumentJobState.Cancelled or DocumentJobState.Expired);
 
     private static DocumentRecord MapDocument(DocumentEntity row) => new(
         DocumentId: row.DocumentId,

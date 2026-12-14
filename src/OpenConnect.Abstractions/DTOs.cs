@@ -143,7 +143,14 @@ public sealed record EventRecord(SessionId SessionId, long Sequence, string Type
     [JsonIgnore]
     public DateTimeOffset? StoredOccurredAt { get; init; }
 }
-public sealed record OutboxEntry(Guid Id, string Type, string Payload);
+public sealed record OutboxEntry(Guid Id, string Type, string Payload)
+{
+    /// <summary>Tenant scope owning this outbox entry, when supplied by the caller.</summary>
+    public TenantId? TenantId { get; init; }
+
+    /// <summary>Semantic event identifier used for per-tenant deduplication; defaults to <see cref="Id"/> when omitted.</summary>
+    public string? EventId { get; init; }
+}
 
 /// <summary>Stable, server-defined policy associated with a tool.</summary>
 public sealed record ToolPolicy(ToolId ToolId, ToolImpact Impact, ToolIdempotency Idempotency,

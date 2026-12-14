@@ -186,10 +186,82 @@ public sealed class DocumentEndpointsTests
         Assert.Equal(StatusCodes.Status200OK, GetStatusCode(cancelRes));
         Assert.Equal(DocumentJobState.Cancelled, Assert.IsType<DocumentJobRecord>(GetValue(cancelRes)).State);
 
-        // 9. Exact-version delete -> 204 NoContent and invokes storage deletion
+        // 9. Exact-version delete -> 204 NoContent, invokes storage deletion, and makes results unreadable
         var deleteRes = await DocumentEndpoints.DeleteDocumentAsync(doc.DocumentId, submitCtx, CancellationToken.None);
         Assert.Equal(StatusCodes.Status204NoContent, GetStatusCode(deleteRes));
         Assert.Single(storage.DeletedVersions);
+        var resultAfterDelete = await DocumentEndpoints.GetResultAsync(doc.DocumentId, redactedResId, submitCtx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status410Gone, GetStatusCode(resultAfterDelete));
+    }
+
+    [Fact]
+    public async Task Delete_commits_deleting_before_storage_is_retryable_on_storage_error_and_guards_submit_race()
+    {
+        var store = new InMemoryDocumentServiceStore();
+        var storage = new StubDocumentContentStorage();
+        var services = new ServiceCollection()
+            .AddSingleton<IDocumentServiceStore>(store)
+            .AddSingleton<IDocumentContentStorage>(storage)
+            .BuildServiceProvider();
+
+        var uploadCtx = CreateContext(services, TenantA, Principal1, "app-1", body: SamplePdf);
+        var uploadResult = await DocumentEndpoints.UploadDocumentAsync(uploadCtx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status201Created, GetStatusCode(uploadResult));
+        var doc = Assert.IsType<DocumentRecord>(GetValue(uploadResult));
+
+        var ctx = CreateContext(services, TenantA, Principal1, "app-1");
+
+        // 1. If initial Deleting transition fails, storage must NOT be touched.
+        store.FailDocumentTransition = true;
+        var conflictDelete = await DocumentEndpoints.DeleteDocumentAsync(doc.DocumentId, ctx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status409Conflict, GetStatusCode(conflictDelete));
+        Assert.Empty(storage.DeletedVersions);
+        store.FailDocumentTransition = false;
+
+        // Submit an active job and save a result before attempting delete.
+        var activeJobRes = await DocumentEndpoints.SubmitJobAsync(
+            doc.DocumentId,
+            new CreateDocumentJobRequest("documents.ocr", IdempotencyKey: "idem-active"),
+            ctx,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status202Accepted, GetStatusCode(activeJobRes));
+        var activeJob = Assert.IsType<DocumentJobRecord>(GetValue(activeJobRes));
+
+        var resultId = Ulid.NewUlid().ToString();
+        await store.SaveResultAsync(new DocumentResultRecord(
+            resultId, activeJob.JobId, doc.DocumentId, TenantA, "app-1", Principal1,
+            DocumentResultVisibility.Redacted, "{\"vendor\":\"Acme\"}",
+            [new DocumentSourceCitation("vendor", 0, 0, 4)], new string('f', 64), DateTimeOffset.UtcNow));
+
+        // 2. If storage deletion fails, caller receives 503 (never 204), document stays in Deleting,
+        //    non-terminal jobs are cancelled, results are unreadable, and a retry completes deletion.
+        storage.FailDelete = true;
+        var failedStorageDelete = await DocumentEndpoints.DeleteDocumentAsync(doc.DocumentId, ctx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, GetStatusCode(failedStorageDelete));
+        var deletingDoc = await store.GetDocumentAsync(TenantA, doc.DocumentId);
+        Assert.Equal(DocumentLifecycleState.Deleting, deletingDoc!.State);
+        Assert.Equal(StatusCodes.Status410Gone, GetStatusCode(await DocumentEndpoints.GetResultAsync(doc.DocumentId, resultId, ctx, CancellationToken.None)));
+        var cancelledJob = await store.GetJobAsync(TenantA, doc.DocumentId, activeJob.JobId);
+        Assert.Equal(DocumentJobState.Cancelled, cancelledJob!.State);
+        Assert.Equal("document_deleted", cancelledJob.ReasonCode);
+
+        storage.FailDelete = false;
+        var retriedDelete = await DocumentEndpoints.DeleteDocumentAsync(doc.DocumentId, ctx, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status204NoContent, GetStatusCode(retriedDelete));
+        Assert.Single(storage.DeletedVersions);
+        Assert.Equal(DocumentLifecycleState.Deleted, (await store.GetDocumentAsync(TenantA, doc.DocumentId))!.State);
+
+        // 3. Submit/delete race: document becomes deleted after endpoint state check before store.SubmitJobAsync.
+        var upload2 = await DocumentEndpoints.UploadDocumentAsync(CreateContext(services, TenantA, Principal1, "app-1", body: SamplePdf), CancellationToken.None);
+        var doc2 = Assert.IsType<DocumentRecord>(GetValue(upload2));
+        store.DeleteDocumentBeforeNextSubmit = true;
+        var racedSubmit = await DocumentEndpoints.SubmitJobAsync(
+            doc2.DocumentId,
+            new CreateDocumentJobRequest("documents.analyze", IdempotencyKey: "idem-race"),
+            ctx,
+            CancellationToken.None);
+        Assert.Equal(StatusCodes.Status409Conflict, GetStatusCode(racedSubmit));
+        Assert.DoesNotContain(store.AllJobs, j => j.DocumentId == doc2.DocumentId && j.State == DocumentJobState.Accepted);
     }
 
     private static DefaultHttpContext CreateContext(
@@ -233,6 +305,7 @@ public sealed class DocumentEndpointsTests
     {
         public bool NextClean { get; set; } = true;
         public string? OverrideDigest { get; set; }
+        public bool FailDelete { get; set; }
         public List<(string ObjectId, string VersionId)> DeletedVersions { get; } = [];
 
         public Task<DocumentStorageWriteOutcome> ScanAndStoreAsync(TenantId tenantId, string documentId, ReadOnlyMemory<byte> content, string contentType, CancellationToken ct = default)
@@ -248,6 +321,8 @@ public sealed class DocumentEndpointsTests
 
         public Task DeleteExactVersionAsync(TenantId tenantId, string objectId, string versionId, CancellationToken ct = default)
         {
+            if (FailDelete)
+                throw new InvalidOperationException("Simulated storage deletion failure.");
             DeletedVersions.Add((objectId, versionId));
             return Task.CompletedTask;
         }
@@ -256,7 +331,9 @@ public sealed class DocumentEndpointsTests
     private sealed class InMemoryDocumentServiceStore : IDocumentServiceStore
     {
         public bool FailDocumentTransition { get; set; }
+        public bool DeleteDocumentBeforeNextSubmit { get; set; }
         public int JobCount => _jobs.Count;
+        public IEnumerable<DocumentJobRecord> AllJobs => _jobs.Values;
         private readonly ConcurrentDictionary<(TenantId, string), DocumentRecord> _docs = new();
         private readonly ConcurrentDictionary<(TenantId, string, string), DocumentJobRecord> _jobs = new();
         private readonly ConcurrentDictionary<(TenantId, string, string), DocumentResultRecord> _results = new();
@@ -276,6 +353,8 @@ public sealed class DocumentEndpointsTests
                 return Task.FromResult(false);
             if (!_docs.TryGetValue((tenantId, documentId), out var current) || current.TransitionVersion != expectedTransitionVersion)
                 return Task.FromResult(false);
+            if (current.State == DocumentLifecycleState.Deleted)
+                return Task.FromResult(false);
             _docs[(tenantId, documentId)] = current with
             {
                 State = nextState,
@@ -285,11 +364,44 @@ public sealed class DocumentEndpointsTests
                 ReasonCode = reasonCode,
                 UpdatedAtUtc = updatedAtUtc
             };
+            if (nextState is DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            {
+                foreach (var entry in _jobs.Where(kv => kv.Key.Item1 == tenantId && kv.Key.Item2 == documentId &&
+                    kv.Value.State is DocumentJobState.Accepted or DocumentJobState.Claimed or DocumentJobState.Processing).ToArray())
+                {
+                    _jobs[entry.Key] = entry.Value with
+                    {
+                        State = DocumentJobState.Cancelled,
+                        TransitionVersion = entry.Value.TransitionVersion + 1,
+                        LeaseOwner = null,
+                        LeaseExpiresAtUtc = null,
+                        ReasonCode = "document_deleted",
+                        UpdatedAtUtc = updatedAtUtc
+                    };
+                }
+                foreach (var key in _results.Keys.Where(k => k.Item1 == tenantId && k.Item2 == documentId).ToArray())
+                {
+                    _results.TryRemove(key, out _);
+                }
+            }
             return Task.FromResult(true);
         }
 
         public Task<DocumentJobSubmissionOutcome> SubmitJobAsync(DocumentJobRecord job, CancellationToken ct = default)
         {
+            if (DeleteDocumentBeforeNextSubmit)
+            {
+                DeleteDocumentBeforeNextSubmit = false;
+                if (_docs.TryGetValue((job.TenantId, job.DocumentId), out var current))
+                    _docs[(job.TenantId, job.DocumentId)] = current with { State = DocumentLifecycleState.Deleted, TransitionVersion = current.TransitionVersion + 1 };
+            }
+            if (!_docs.TryGetValue((job.TenantId, job.DocumentId), out var doc) || doc.State != DocumentLifecycleState.StoredAuthorized)
+            {
+                return Task.FromResult(new DocumentJobSubmissionOutcome(job, false, false, "document_not_available")
+                {
+                    DocumentUnavailable = true
+                });
+            }
             var existing = _jobs.Values.FirstOrDefault(j => j.TenantId == job.TenantId && j.DocumentId == job.DocumentId && j.IdempotencyKey == job.IdempotencyKey);
             if (existing is not null)
             {
@@ -327,7 +439,11 @@ public sealed class DocumentEndpointsTests
             return Task.FromResult(result);
         }
 
-        public Task<DocumentResultRecord?> GetResultAsync(TenantId tenantId, string documentId, string resultId, CancellationToken ct = default) =>
-            Task.FromResult(_results.GetValueOrDefault((tenantId, documentId, resultId)));
+        public Task<DocumentResultRecord?> GetResultAsync(TenantId tenantId, string documentId, string resultId, CancellationToken ct = default)
+        {
+            if (!_docs.TryGetValue((tenantId, documentId), out var doc) || doc.State is DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+                return Task.FromResult<DocumentResultRecord?>(null);
+            return Task.FromResult(_results.GetValueOrDefault((tenantId, documentId, resultId)));
+        }
     }
 }

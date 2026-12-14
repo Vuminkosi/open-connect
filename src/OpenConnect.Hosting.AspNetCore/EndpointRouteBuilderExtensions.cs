@@ -28,6 +28,7 @@ namespace OpenConnect.Hosting.AspNetCore;
 public static class EndpointRouteBuilderExtensions
 {
     private static readonly ConditionalWeakTable<IEndpointRouteBuilder, HashSet<string>> MappedEndpointGroups = new();
+    private static readonly ConditionalWeakTable<InMemorySessionStore, Streaming.SessionEventTicketStore> SessionEventTicketStores = new();
     private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
 
     private static bool TryMarkMapped(IEndpointRouteBuilder endpoints, string groupName)
@@ -52,14 +53,14 @@ public static class EndpointRouteBuilderExtensions
             {
                 var store = context.RequestServices.GetService<InMemoryTaskStore>();
                 return store is null
-                    ? Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Task execution is not configured. Register bounded task execution to enable task submission.")
+                    ? CodedProblem(StatusCodes.Status503ServiceUnavailable, "capability_unavailable", "Task execution is not configured. Register bounded task execution to enable task submission.")
                     : await HandleCreateTaskAsync(context, request, store, cancellationToken);
             }).RequireAuthorization();
             group.MapPost("/minicomposer/tasks", async (HttpContext context, TaskRequest request, CancellationToken cancellationToken) =>
             {
                 var store = context.RequestServices.GetService<InMemoryTaskStore>();
                 return store is null
-                    ? Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Task execution is not configured.")
+                    ? CodedProblem(StatusCodes.Status503ServiceUnavailable, "capability_unavailable", "Task execution is not configured.")
                     : await HandleCreateTaskAsync(context, request, store, cancellationToken, HostTaskOrigin.MiniComposer);
             }).RequireAuthorization();
             group.MapGet("/tasks/{id}", HandleGetTaskAsync).RequireAuthorization();
@@ -67,11 +68,13 @@ public static class EndpointRouteBuilderExtensions
             group.MapGet("/tasks/{id}/tools/{invocationId}", (string id, string invocationId, HttpContext context, IServiceProvider services) =>
             {
                 var tracker = services.GetService<DurableToolExecutionTracker>();
-                return tracker is null ? Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Tool tracking is not configured.") : HandleGetToolInvocationStatus(id, invocationId, context, tracker);
+                return tracker is null ? CodedProblem(StatusCodes.Status503ServiceUnavailable, "capability_unavailable", "Tool tracking is not configured.") : HandleGetToolInvocationStatus(id, invocationId, context, tracker);
             }).RequireAuthorization();
             group.MapPost("/sessions", HandleCreateSessionAsync).RequireAuthorization();
             group.MapGet("/sessions/{id}", HandleGetSessionAsync).RequireAuthorization();
             group.MapGet("/sessions/{id}/events", HandleGetSessionEventsFromRequestAsync).RequireAuthorization();
+            group.MapPost("/sessions/{id}/events/ticket", HandleCreateSessionEventTicketAsync).RequireAuthorization();
+            group.Map("/sessions/{id}/events/stream", HandleStreamSessionEventsAsync);
             group.MapPost("/sessions/{id}/liveui/responses", HandlePostClientInteractionResponseAsync).RequireAuthorization();
             group.MapGet("/capabilities", HandleCapabilities).RequireAuthorization();
             group.MapGet("/capabilities/ready", HandleReadyCapabilities).RequireAuthorization();
@@ -111,15 +114,34 @@ public static class EndpointRouteBuilderExtensions
             return Results.Ok(new { vadConfigured = vad is not null || onnxVad is not null });
         }).RequireAuthorization();
 
-        group.MapPost("/audio", (HttpContext context) =>
+        group.MapPost("/audio", async (HttpContext context, CancellationToken cancellationToken) =>
         {
-            if (!context.Request.HasFormContentType && !context.Request.ContentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            const long maxAudioBytes = 10 * 1024 * 1024;
+            var isAudio = context.Request.ContentType is { Length: > 0 } contentType &&
+                contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+            if (!context.Request.HasFormContentType && !isAudio)
             {
                 return Results.Problem(statusCode: StatusCodes.Status415UnsupportedMediaType, title: "Audio payload must be audio/* or multipart form.");
             }
-            if (context.Request.ContentLength > 10 * 1024 * 1024)
+            if (context.Request.ContentLength is { } contentLength && contentLength > maxAudioBytes)
             {
                 return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Audio payload exceeds maximum allowed size.");
+            }
+            if (context.Request.ContentLength is null && context.Request.Body is { CanRead: true } body)
+            {
+                var buffer = new byte[16 * 1024];
+                long totalRead = 0;
+                while (true)
+                {
+                    var read = await body.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+                    totalRead += read;
+                    if (totalRead > maxAudioBytes)
+                    {
+                        return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Audio payload exceeds maximum allowed size.");
+                    }
+                }
             }
             return Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
@@ -173,7 +195,7 @@ public static class EndpointRouteBuilderExtensions
         var tenantClaim = context.User.FindFirstValue("tenant_id");
         var principalClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
         if (!UlidTryParse(tenantClaim, out var tenant) || !UlidTryParse(principalClaim, out var principal))
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The authenticated identity is missing required tenant or subject claims.");
+            return IdentityError();
 
         if (agent is not null && agent.Any(char.IsControl))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["agent"] = ["An agent ID of at most 128 printable characters is required."] });
@@ -309,7 +331,7 @@ public static class EndpointRouteBuilderExtensions
         var tenantClaim = context.User.FindFirstValue("tenant_id");
         var principalClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
         if (!UlidTryParse(tenantClaim, out var tenant) || !UlidTryParse(principalClaim, out var principal))
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The authenticated identity is missing required tenant or subject claims.");
+            return IdentityError();
 
         if (request.Message?.Length > 32_000)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["message"] = ["A message of at most 32000 characters is allowed."] });
@@ -378,7 +400,7 @@ public static class EndpointRouteBuilderExtensions
             return Results.Problem(statusCode: 400, title: "The task ID is invalid.");
         if (!UlidTryParse(context.User.FindFirstValue("tenant_id"), out var tenant) ||
             !UlidTryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub"), out var principal))
-            return Results.Problem(statusCode: 403, title: "The authenticated identity is missing required tenant or subject claims.");
+            return IdentityError();
         var durable = context.RequestServices.GetService<ITaskStore>();
         OpenConnect.Abstractions.TaskRecord? task;
         try
@@ -593,19 +615,19 @@ public static class EndpointRouteBuilderExtensions
             return IdentityError();
         var session = store.Get(value);
         if (session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != principal)
-            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Session not found.");
+            return CodedProblem(StatusCodes.Status404NotFound, "session_not_found", "Session not found.");
 
         if (string.IsNullOrWhiteSpace(response.ConnectionId))
-            return Results.Problem(statusCode: 400, title: "The client interaction response is invalid.");
+            return CodedProblem(StatusCodes.Status400BadRequest, "invalid_request", "The client interaction response is invalid.");
         if (response.ResultKind == "page")
         {
             var gate = context.RequestServices.GetService<IEgressGate>();
             var screen = await ClientPageEgressScreen.EvaluateAsync(response.PayloadJson, session, gate, cancellationToken)
                 .ConfigureAwait(false);
             if (screen == ClientPageScreenResult.Unavailable)
-                return Results.Problem(statusCode: 503, title: "Privacy protection is unavailable.");
+                return CodedProblem(StatusCodes.Status503ServiceUnavailable, "capability_unavailable", "Privacy protection is unavailable.");
             if (screen == ClientPageScreenResult.Blocked)
-                return Results.Problem(statusCode: 403, title: "Page content was blocked by privacy policy.");
+                return CodedProblem(StatusCodes.Status403Forbidden, "privacy_blocked", "Page content was blocked by privacy policy.");
         }
         var eventData = JsonSerializer.Serialize(response, JsonOptions);
         var appendResult = store.TryAppendClientInteractionResponse(value, response.ConnectionId, response, eventData);
@@ -614,15 +636,15 @@ public static class EndpointRouteBuilderExtensions
             ClientInteractionResponseAppendResult.Accepted =>
                 Results.Ok(new { response.CorrelationId, accepted = true }),
             ClientInteractionResponseAppendResult.Duplicate =>
-                Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "The client interaction response was already completed."),
+                CodedProblem(StatusCodes.Status409Conflict, "conflict", "The client interaction response was already completed."),
             ClientInteractionResponseAppendResult.RequestNotFound =>
-                Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "No matching client interaction request exists."),
+                CodedProblem(StatusCodes.Status409Conflict, "conflict", "No matching client interaction request exists."),
             ClientInteractionResponseAppendResult.ConflictingResponse =>
-                Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A different response already exists for this interaction."),
+                CodedProblem(StatusCodes.Status409Conflict, "conflict", "A different response already exists for this interaction."),
             ClientInteractionResponseAppendResult.Cancelled =>
-                Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "The client interaction request was cancelled."),
+                CodedProblem(StatusCodes.Status409Conflict, "conflict", "The client interaction request was cancelled."),
             ClientInteractionResponseAppendResult.SessionNotFound =>
-                Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Session not found."),
+                CodedProblem(StatusCodes.Status404NotFound, "session_not_found", "Session not found."),
             _ => Results.Problem(statusCode: StatusCodes.Status500InternalServerError)
         };
         return result;
@@ -780,7 +802,7 @@ public static class EndpointRouteBuilderExtensions
         var hasAfter = query.ContainsKey("after");
         if (hasAfterSequence && hasAfter ||
             !TryReadCursor(query, hasAfterSequence ? "afterSequence" : "after", out var cursor))
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The event position is invalid.", type: "https://openconnect.dev/problems/invalid_request");
+            return CodedProblem(StatusCodes.Status400BadRequest, "invalid_request", "The event position is invalid.", "https://openconnect.dev/problems/invalid_request");
 
         if (context.WebSockets.IsWebSocketRequest)
         {
@@ -789,6 +811,96 @@ public static class EndpointRouteBuilderExtensions
         }
 
         return await HandleGetSessionEventsAsync(id, cursor, context, store, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<IResult> HandleCreateSessionEventTicketAsync(string id, HttpContext context, InMemorySessionStore store, CancellationToken cancellationToken = default)
+    {
+        if (!TryIdentity(context, out var tenant, out var principal))
+            return IdentityError();
+
+        SessionRecord? session = null;
+        if (UlidTryParse(id, out var sessionUlid))
+        {
+            session = store.Get(sessionUlid);
+        }
+        else if (Guid.TryParseExact(id, "D", out var sessionUuid) && sessionUuid != Guid.Empty)
+        {
+            var tenantId = new TenantId(tenant);
+            var principalId = new PrincipalId(principal);
+            Ulid? mapped = null;
+            var durable = context.RequestServices.GetService<IDurableSessionUuidResolver>();
+            if (durable is not null)
+            {
+                var resolved = await durable.ResolveAsync(sessionUuid, tenantId, principalId, cancellationToken).ConfigureAwait(false);
+                if (resolved is not null)
+                    mapped = resolved.Value.Value;
+            }
+            if (mapped is null)
+            {
+                var sync = context.RequestServices.GetService<ISessionUuidResolver>();
+                if (sync is not null && sync.TryResolve(sessionUuid, out var fallback))
+                    mapped = fallback;
+            }
+            if (mapped is not null)
+                session = store.Get(mapped.Value);
+        }
+        else
+        {
+            return CodedProblem(StatusCodes.Status400BadRequest, "invalid_request", "The session ID is invalid.");
+        }
+
+        if (session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != principal)
+            return CodedProblem(StatusCodes.Status404NotFound, "session_not_found", "Session not found.");
+
+        var ticketStore = SessionEventTicketStores.GetOrCreateValue(store);
+        var timeProvider = context.RequestServices.GetService<TimeProvider>();
+        try
+        {
+            var (ticket, expiresAt) = ticketStore.Issue(id, context.User, timeProvider);
+            return Results.Json(new { ticket, expiresAt }, statusCode: StatusCodes.Status201Created);
+        }
+        catch (InvalidOperationException)
+        {
+            return CodedProblem(StatusCodes.Status503ServiceUnavailable, "capability_unavailable", "Session event ticket capacity is currently exhausted.");
+        }
+    }
+
+    internal static async Task HandleStreamSessionEventsAsync(string id, HttpContext context, InMemorySessionStore store, CancellationToken cancellationToken = default)
+    {
+        var query = context.Request.Query;
+        var hasAfterSequence = query.ContainsKey("afterSequence");
+        var hasAfter = query.ContainsKey("after");
+        if (hasAfterSequence && hasAfter ||
+            !TryReadCursor(query, hasAfterSequence ? "afterSequence" : "after", out var cursor))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsync("The event position is invalid.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var ticket = query.TryGetValue("ticket", out var ticketValues) && ticketValues.Count == 1
+            ? ticketValues[0]
+            : null;
+        if (!string.IsNullOrEmpty(ticket))
+        {
+            var ticketStore = SessionEventTicketStores.GetOrCreateValue(store);
+            var timeProvider = context.RequestServices.GetService<TimeProvider>();
+            if (!ticketStore.TryRedeem(ticket, id, out var ticketPrincipal, timeProvider) || ticketPrincipal is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsync("Invalid or expired session event ticket.", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            context.User = ticketPrincipal;
+        }
+        else if (context.User.Identity?.IsAuthenticated != true)
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsync("Authentication required.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await Streaming.SessionWebSocketHandler.HandleAsync(context, id, cursor, store, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool TryReadCursor(IQueryCollection query, string name, out long? cursor)
@@ -839,7 +951,15 @@ public static class EndpointRouteBuilderExtensions
         return tenantValid && principalValid;
     }
 
-    private static IResult IdentityError() => Results.Problem(statusCode: 403, title: "The authenticated identity is missing required tenant or subject claims.");
+    private static IResult CodedProblem(int statusCode, string code, string title, string? type = null) =>
+        Results.Problem(
+            statusCode: statusCode,
+            title: title,
+            type: type,
+            extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = code });
+
+    private static IResult IdentityError() =>
+        CodedProblem(StatusCodes.Status403Forbidden, "forbidden", "The authenticated identity is missing required tenant or subject claims.");
 
     private static bool IsStorageUnavailable(Exception exception)
     {

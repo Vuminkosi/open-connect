@@ -22,8 +22,15 @@ app.MapOpenConnectNavigator();
 
 `AddOpenConnectNavigator` (`NavigatorServiceCollectionExtensions.cs:10`) registers the
 session stores; `MapOpenConnectNavigator` (`NavigatorEndpoints.cs:13`) maps the HTTP
-surface. Add `AddNavigatorOutboxRelay`
+surface. Add `AddDurableNavigatorSessionStore` to adapt an `IDurableNavigatorStore`
+for durable sessions, approvals, receipts, and events, and add `AddNavigatorOutboxRelay`
 (`Outbox/NavigatorOutboxServiceCollectionExtensions.cs:9`) for reliable delivery.
+
+## Session State, Tours, and Durability
+
+- **Session state machine**: `POST /openconnect/v1/navigator/sessions` and `GET /openconnect/v1/navigator/sessions/{id}` report the session's live `NavigatorSessionState` (`created`, `running`, `awaiting-approval`, `expired`, etc.) validated through `OpenConnect.Navigator.NavigatorSession`. Custom `INavigatorSessionStore` implementations remain source-compatible via default interface members.
+- **Tours (`POST /openconnect/v1/navigator/sessions/{id}/tours`)**: Validates the submitted `NavigatorTourPlan`, transitions the session to `running`, stores the accepted tour against the session, appends a privacy-safe `navigator.session.tour-accepted` event visible to the owning tenant and principal via `GET .../events`, and returns `202 Accepted`.
+- **Durability check**: In non-development environments, starting with a non-durable `INavigatorSessionStore` (`IsDurable == false`) logs a warning by default, or fails startup when `NavigatorOptions.RequireDurableStore` is set to `true`.
 
 ## License
 
