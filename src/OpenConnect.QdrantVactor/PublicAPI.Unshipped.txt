@@ -17,10 +17,23 @@ OpenConnect.QdrantVactor.InMemoryVectorStore.DeleteAsync(string! tenantId, strin
 OpenConnect.QdrantVactor.InMemoryVectorStore.InMemoryVectorStore() -> void
 OpenConnect.QdrantVactor.InMemoryVectorStore.SearchAsync(string! tenantId, string! agentId, System.ReadOnlyMemory<float> vector, int limit, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OpenConnect.QdrantVactor.VectorPoint!>!>!
 OpenConnect.QdrantVactor.InMemoryVectorStore.UpsertAsync(OpenConnect.QdrantVactor.VectorPoint! point, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+OpenConnect.QdrantVactor.MemoryDeletionOutcome
+OpenConnect.QdrantVactor.MemoryDeletionOutcome.Acknowledged = 2 -> OpenConnect.QdrantVactor.MemoryDeletionOutcome
+OpenConnect.QdrantVactor.MemoryDeletionOutcome.Deleted = 0 -> OpenConnect.QdrantVactor.MemoryDeletionOutcome
+OpenConnect.QdrantVactor.MemoryDeletionOutcome.NotFound = 1 -> OpenConnect.QdrantVactor.MemoryDeletionOutcome
+OpenConnect.QdrantVactor.MemoryDeletionResult
+OpenConnect.QdrantVactor.MemoryDeletionResult.<Clone>$() -> OpenConnect.QdrantVactor.MemoryDeletionResult!
+OpenConnect.QdrantVactor.MemoryDeletionResult.Deconstruct(out OpenConnect.QdrantVactor.MemoryDeletionOutcome Outcome) -> void
+OpenConnect.QdrantVactor.MemoryDeletionResult.Equals(OpenConnect.QdrantVactor.MemoryDeletionResult? other) -> bool
+OpenConnect.QdrantVactor.MemoryDeletionResult.MemoryDeletionResult(OpenConnect.QdrantVactor.MemoryDeletionOutcome Outcome) -> void
+OpenConnect.QdrantVactor.MemoryDeletionResult.Outcome.get -> OpenConnect.QdrantVactor.MemoryDeletionOutcome
+OpenConnect.QdrantVactor.MemoryDeletionResult.Outcome.init -> void
 OpenConnect.QdrantVactor.QdrantVactorIndexer
 OpenConnect.QdrantVactor.QdrantVactorIndexer.QdrantVactorIndexer(OpenConnect.QdrantVactor.IProjectionReader! projections, OpenConnect.QdrantVactor.IEmbeddingGenerator! embeddings, OpenConnect.QdrantVactor.IVectorStore! store, Microsoft.Extensions.Options.IOptions<OpenConnect.QdrantVactor.QdrantVactorOptions!>! options, OpenConnect.Abstractions.IAgentEventSubscriptionV2? subscription = null) -> void
 OpenConnect.QdrantVactor.QdrantVactorIndexer.RunAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 OpenConnect.QdrantVactor.QdrantVactorOptions
+OpenConnect.QdrantVactor.QdrantVactorOptions.AllowDeterministicEmbeddingStubWithRestStore.get -> bool
+OpenConnect.QdrantVactor.QdrantVactorOptions.AllowDeterministicEmbeddingStubWithRestStore.set -> void
 OpenConnect.QdrantVactor.QdrantVactorOptions.ApiKey.get -> string?
 OpenConnect.QdrantVactor.QdrantVactorOptions.ApiKey.set -> void
 OpenConnect.QdrantVactor.QdrantVactorOptions.CollectionName.get -> string!
@@ -46,6 +59,7 @@ OpenConnect.QdrantVactor.QdrantVectorStoreRest.SearchAsync(string! tenantId, str
 OpenConnect.QdrantVactor.QdrantVectorStoreRest.UpsertAsync(OpenConnect.QdrantVactor.VectorPoint! point, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 OpenConnect.QdrantVactor.SemanticMemorySearchProvider
 OpenConnect.QdrantVactor.SemanticMemorySearchProvider.DeleteAsync(OpenConnect.Abstractions.MemoryDeletionRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+OpenConnect.QdrantVactor.SemanticMemorySearchProvider.DeleteWithResultAsync(OpenConnect.Abstractions.MemoryDeletionRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.QdrantVactor.MemoryDeletionResult!>!
 OpenConnect.QdrantVactor.SemanticMemorySearchProvider.SearchAsync(OpenConnect.Abstractions.MemorySearchRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.MemorySearchResult!>!
 OpenConnect.QdrantVactor.SemanticMemorySearchProvider.SemanticMemorySearchProvider(OpenConnect.QdrantVactor.IEmbeddingGenerator! embeddings, OpenConnect.QdrantVactor.IVectorStore! store, OpenConnect.QdrantVactor.IAgentScopeAuthorizer! authorizer) -> void
 OpenConnect.QdrantVactor.SemanticMemorySearchProvider.UpsertAsync(OpenConnect.Abstractions.MemoryDocument! document, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
@@ -77,9 +91,14 @@ OpenConnect.QdrantVactor.VectorPoint.TenantId.init -> void
 OpenConnect.QdrantVactor.VectorPoint.Vector.get -> System.ReadOnlyMemory<float>
 OpenConnect.QdrantVactor.VectorPoint.Vector.init -> void
 OpenConnect.QdrantVactor.VectorPoint.VectorPoint(string! Id, string! TenantId, string! AgentId, string! Content, System.ReadOnlyMemory<float> Vector, long Revision, string? EventId = null, string? SessionId = null, string? PrivacyClass = "Sanitized", System.DateTimeOffset? CreatedAt = null, double? Score = null) -> void
+override OpenConnect.QdrantVactor.MemoryDeletionResult.Equals(object? obj) -> bool
+override OpenConnect.QdrantVactor.MemoryDeletionResult.GetHashCode() -> int
+override OpenConnect.QdrantVactor.MemoryDeletionResult.ToString() -> string!
 override OpenConnect.QdrantVactor.VectorPoint.Equals(object? obj) -> bool
 override OpenConnect.QdrantVactor.VectorPoint.GetHashCode() -> int
 override OpenConnect.QdrantVactor.VectorPoint.ToString() -> string!
+static OpenConnect.QdrantVactor.MemoryDeletionResult.operator !=(OpenConnect.QdrantVactor.MemoryDeletionResult? left, OpenConnect.QdrantVactor.MemoryDeletionResult? right) -> bool
+static OpenConnect.QdrantVactor.MemoryDeletionResult.operator ==(OpenConnect.QdrantVactor.MemoryDeletionResult? left, OpenConnect.QdrantVactor.MemoryDeletionResult? right) -> bool
 static OpenConnect.QdrantVactor.ServiceCollectionExtensions.AddQdrantVactor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.QdrantVactor.QdrantVactorOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.QdrantVactor.ServiceCollectionExtensions.UseQdrantRestVectorStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.QdrantVactor.VectorPoint.operator !=(OpenConnect.QdrantVactor.VectorPoint? left, OpenConnect.QdrantVactor.VectorPoint? right) -> bool

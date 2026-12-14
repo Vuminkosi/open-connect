@@ -12,4 +12,11 @@ public sealed class QdrantVactorOptions
 
     /// <summary>Embedding dimension of the configured collection; must match the embedding generator.</summary>
     public int VectorSize { get; set; } = 8;
+
+    /// <summary>
+    /// Explicit opt-in allowing <see cref="DeterministicEmbeddingStub"/> with the Qdrant REST store for
+    /// non-production development or testing. Defaults to <see langword="false"/> so production hosts must
+    /// register a real <see cref="IEmbeddingGenerator"/>.
+    /// </summary>
+    public bool AllowDeterministicEmbeddingStubWithRestStore { get; set; }
 }

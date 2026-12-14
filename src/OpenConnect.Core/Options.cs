@@ -157,13 +157,51 @@ public sealed class DetectorOptions
     public double? Threshold { get; set; }
 }
 
+/// <summary>
+/// Host-level observability and metering feature flags registered and validated by
+/// <see cref="ServiceCollectionExtensions.AddOpenConnectObservability"/>.
+/// </summary>
+/// <remarks>
+/// <c>OpenConnect.Core</c> has no dependency on <c>OpenConnect.Observability</c> or <c>OpenConnect.Metering</c>.
+/// Calling <see cref="ServiceCollectionExtensions.AddOpenConnectObservability"/> validates these options and
+/// registers <see cref="OpenConnectObservabilityConfiguration"/> in DI for host-layer adapters; it does not
+/// instantiate <c>SafeActivityListener</c>, OpenTelemetry exporters, or metering ledgers.
+/// </remarks>
 public sealed class OpenConnectObservabilityOptions
 {
+    /// <summary>
+    /// Indicates whether tracing should be enabled by host-layer observability wiring.
+    /// Hosts must still create <c>SafeActivityListener</c> (from <c>OpenConnect.Observability</c>) before registering exporters.
+    /// </summary>
     public bool EnableTracing { get; set; } = true;
+
+    /// <summary>
+    /// Indicates whether metrics collection should be enabled by host-layer observability wiring.
+    /// </summary>
     public bool EnableMetrics { get; set; } = true;
+
+    /// <summary>
+    /// Indicates whether model usage metering should be enabled by host-layer metering adapters
+    /// (for example <c>OpenConnect.Metering</c>).
+    /// </summary>
     public bool EnableModelUsageMetering { get; set; } = true;
+
+    /// <summary>
+    /// Controls whether raw sensitive content may be recorded in telemetry. Must remain <see langword="false"/>;
+    /// startup validation rejects <see langword="true"/>.
+    /// </summary>
     public bool RecordSensitiveContent { get; set; } = false;
 }
+
+/// <summary>
+/// Validated snapshot of <see cref="OpenConnectObservabilityOptions"/> published in DI by
+/// <see cref="ServiceCollectionExtensions.AddOpenConnectObservability"/> for host-layer wiring.
+/// </summary>
+public sealed record OpenConnectObservabilityConfiguration(
+    bool EnableTracing,
+    bool EnableMetrics,
+    bool EnableModelUsageMetering,
+    bool RecordSensitiveContent);
 
 public sealed class OpenConnectModelProviderOptions
 {
