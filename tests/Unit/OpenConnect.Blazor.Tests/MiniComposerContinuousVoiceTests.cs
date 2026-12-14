@@ -85,6 +85,24 @@ public sealed class MiniComposerContinuousVoiceTests : OpenConnectBunitContext
     }
 
     [Fact]
+    public void ContinuousVoiceHandlesTicketStoreCapacityExhaustionWithoutBreakingCircuit()
+    {
+        var store = new OpenConnect.Components.Blazor.Voice.OpenConnectVoiceTicketStore();
+        for (var i = 0; i < OpenConnect.Components.Blazor.Voice.OpenConnectVoiceTicketStore.MaxTicketsPerToken; i++)
+            store.Issue(Ulid.NewUlid().ToString(), "shared-token");
+
+        var session = CreateAttachedSession();
+        var cut = RenderComposer(session, enableContinuousVoice: true,
+            issueTicket: (sid, _) => Task.FromResult<string?>(store.Issue(sid, "shared-token")));
+
+        cut.Find("button.oc-bubble__live-speak").Click();
+
+        Assert.DoesNotContain(JSInterop.Invocations, invocation => invocation.Identifier == "ocComposerVoice.startDuplex");
+        Assert.False(session.IsContinuousVoiceActive);
+        Assert.Contains("unavailable", cut.Markup, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task DisposedComposerDoesNotStartVoiceAfterTicketArrives()
     {
         var session = CreateAttachedSession();
