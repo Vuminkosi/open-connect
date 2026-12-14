@@ -585,6 +585,94 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         return SendPostAsync<CloudSpeechSynthesisResponse>("cloud/v1/voice/synthesis", "voice.synthesize", envelope, MaxVoiceResponseBytes, cancellationToken);
     }
 
+    public Task<CloudAnalyticsResponse> AnalyzeAsync(CloudAnalyticsRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Input);
+
+        var input = request.Input;
+        if (string.IsNullOrEmpty(input.Feature) || input.Feature.Length > 128)
+            throw new ArgumentException("Analytics feature must contain 1 to 128 characters.", nameof(request));
+        if (string.IsNullOrEmpty(input.Unit) || input.Unit.Length > 64)
+            throw new ArgumentException("Analytics unit must contain 1 to 64 characters.", nameof(request));
+        if (string.IsNullOrEmpty(input.Lineage) || input.Lineage.Length > 256)
+            throw new ArgumentException("Analytics lineage must contain 1 to 256 characters.", nameof(request));
+        if (input.Values is null || input.Values.Count > 10_000)
+            throw new ArgumentException("Analytics values must be provided and contain at most 10000 items.", nameof(request));
+        foreach (var value in input.Values)
+        {
+            if (value is { } v && (!double.IsFinite(v) || v < -1e150 || v > 1e150))
+                throw new ArgumentOutOfRangeException(nameof(request), "Analytics values must be finite numbers between -1e150 and 1e150.");
+        }
+        if (input.Threshold is { } threshold && (!double.IsFinite(threshold) || threshold <= 0 || threshold > 100))
+            throw new ArgumentOutOfRangeException(nameof(request), "Analytics threshold must be greater than 0 and at most 100.");
+
+        if (input.Forecast is { } forecast)
+        {
+            if (forecast.Timestamps is null || forecast.Timestamps.Count > 10_000)
+                throw new ArgumentException("Analytics forecast timestamps must be provided and contain at most 10000 items.", nameof(request));
+            foreach (var ts in forecast.Timestamps)
+            {
+                if (string.IsNullOrEmpty(ts) || !IsoUtcMillisPattern.IsMatch(ts))
+                    throw new ArgumentException("Each forecast timestamp must use UTC format YYYY-MM-DDTHH:MM:SS.sssZ.", nameof(request));
+            }
+            if (forecast.IntervalSeconds is < 1 or > 31_536_000)
+                throw new ArgumentOutOfRangeException(nameof(request), "Analytics forecast intervalSeconds must be between 1 and 31536000.");
+            if (forecast.SeasonalPeriod is < 1 or > 365)
+                throw new ArgumentOutOfRangeException(nameof(request), "Analytics forecast seasonalPeriod must be between 1 and 365.");
+            if (forecast.Horizon is < 1 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(request), "Analytics forecast horizon must be between 1 and 100.");
+        }
+
+        var envelope = new
+        {
+            schemaVersion = "openconnect.cloud.analytics/v1",
+            requestId = ResolveRequestId(request.RequestId),
+            capability = "analytics.analyze",
+            expiresAt = FormatExpiresAt(request.ExpiresAtUtc),
+            input,
+        };
+
+        return SendPostAsync<CloudAnalyticsResponse>("cloud/v1/analytics", "analytics.analyze", envelope, MaxStandardResponseBytes, cancellationToken);
+    }
+
+    public Task<CloudKnowledgeEmbedResponse> EmbedKnowledgeAsync(CloudKnowledgeEmbedRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Input);
+
+        var input = request.Input;
+        if (input.InputKind is not ("query" or "passage"))
+            throw new ArgumentException("Knowledge embedding inputKind must be 'query' or 'passage'.", nameof(request));
+        if (input.Texts is null || input.Texts.Count is < 1 or > 32)
+            throw new ArgumentException("Knowledge embedding texts must contain between 1 and 32 items.", nameof(request));
+
+        var totalScalars = 0;
+        foreach (var text in input.Texts)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > 8_192)
+                throw new ArgumentException("Each knowledge embedding text must contain 1 to 8192 characters.", nameof(request));
+            totalScalars += text.EnumerateRunes().Count();
+            if (totalScalars > 65_536)
+                throw new ArgumentException("Knowledge embedding batch exceeds maximum of 65536 Unicode scalar values.", nameof(request));
+        }
+
+        var envelope = new
+        {
+            schemaVersion = "openconnect.cloud.knowledge-embed/v1",
+            requestId = ResolveRequestId(request.RequestId),
+            capability = "knowledge.embed",
+            expiresAt = FormatExpiresAt(request.ExpiresAtUtc),
+            input,
+        };
+
+        return SendPostAsync<CloudKnowledgeEmbedResponse>("cloud/v1/knowledge/embeddings", "knowledge.embed", envelope, MaxStandardResponseBytes, cancellationToken);
+    }
+
+    private static readonly Regex IsoUtcMillisPattern = new(
+        @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private async Task<T> SendGetAsync<T>(string relativePath, int maxResponseBytes, CancellationToken cancellationToken)
     {
         using var request = await CreateRequestAsync(HttpMethod.Get, relativePath, cancellationToken).ConfigureAwait(false);

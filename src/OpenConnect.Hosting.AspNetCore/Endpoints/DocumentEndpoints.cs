@@ -218,6 +218,8 @@ internal static class DocumentEndpoints
         };
 
         var outcome = await store.SubmitJobAsync(job, ct).ConfigureAwait(false);
+        if (outcome.DocumentUnavailable)
+            return Results.Conflict(new { error = outcome.ConflictReason ?? "document_not_available" });
         if (outcome.FingerprintConflict)
             return Results.Conflict(new { error = outcome.ConflictReason ?? "idempotency_fingerprint_mismatch", jobId = outcome.Job.JobId });
 
@@ -280,6 +282,14 @@ internal static class DocumentEndpoints
         var store = context.RequestServices.GetService<IDocumentServiceStore>();
         if (store is null)
             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Document service is not configured.");
+
+        var doc = await store.GetDocumentAsync(tenantId, id, ct).ConfigureAwait(false);
+        if (doc is null)
+            return Results.NotFound();
+        if (doc.OwnerPrincipalId != principalId || !string.Equals(doc.ApplicationId, applicationId, StringComparison.Ordinal))
+            return Results.Forbid();
+        if (doc.State is DocumentLifecycleState.Deleting or DocumentLifecycleState.Deleted)
+            return Results.StatusCode(StatusCodes.Status410Gone);
 
         var result = await store.GetResultAsync(tenantId, id, resultId, ct).ConfigureAwait(false);
         if (result is null)
@@ -345,12 +355,35 @@ internal static class DocumentEndpoints
         if (doc.State == DocumentLifecycleState.Deleted)
             return Results.NoContent();
 
-        if (!string.IsNullOrWhiteSpace(doc.StorageObjectId) && !string.IsNullOrWhiteSpace(doc.StorageVersionId))
+        var currentVersion = doc.TransitionVersion;
+        if (doc.State != DocumentLifecycleState.Deleting)
         {
-            await storage.DeleteExactVersionAsync(tenantId, doc.StorageObjectId, doc.StorageVersionId, ct).ConfigureAwait(false);
+            var markedDeleting = await store.TryTransitionDocumentAsync(tenantId, id, currentVersion, DocumentLifecycleState.Deleting,
+                null, null, "deleting", DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+            if (!markedDeleting)
+                return Results.Conflict(new { error = "document_transition_conflict" });
+            currentVersion += 1;
         }
 
-        var transitioned = await store.TryTransitionDocumentAsync(tenantId, id, doc.TransitionVersion, DocumentLifecycleState.Deleted,
+        if (!string.IsNullOrWhiteSpace(doc.StorageObjectId) && !string.IsNullOrWhiteSpace(doc.StorageVersionId))
+        {
+            try
+            {
+                await storage.DeleteExactVersionAsync(tenantId, doc.StorageObjectId, doc.StorageVersionId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Document storage deletion failed; retry delete to complete.");
+            }
+        }
+
+        var transitioned = await store.TryTransitionDocumentAsync(tenantId, id, currentVersion, DocumentLifecycleState.Deleted,
             null, null, "deleted_exact_version", DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
         if (!transitioned)
             return Results.Conflict(new { error = "document_transition_conflict" });

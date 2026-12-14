@@ -722,6 +722,124 @@ public sealed class MessagingSdkHostRoundTripTests
     }
 
     [Fact]
+    public async Task ScheduleFollowUp_RequiresActiveParticipantAndAuthorizedAgent_WithZeroStoreEffects()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+        var tenantA = new TenantId(Ulid.NewUlid());
+        var tenantB = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var mallory = new PrincipalId(Ulid.NewUlid());
+        var eve = new PrincipalId(Ulid.NewUlid());
+        var agent = new AgentId("ops-agent");
+        host.SeedHuman(tenantA, AppId, alice);
+        host.SeedHuman(tenantA, AppId, mallory);
+        host.SeedHuman(tenantB, AppId, eve);
+        host.SeedAgent(tenantA, AppId, agent, "Ops Agent", "Ops");
+        var aliceDevice = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenantA, AppId, alice, aliceDevice, "Alice Device");
+
+        var storage = new InMemoryMessagingProfileStorage();
+        await using var profileManager = new MessagingProfileManager(
+            storage,
+            handlerFactory: _ => new HttpClientHandler { AllowAutoRedirect = false });
+        var sdk = new OpenConnectMessagingClient(profileManager);
+        var aliceProfile = MessagingProfileIdentity.Create(host.BaseAddress, tenantA, AppId, "https://auth.company.example", alice.Value.ToString(), aliceDevice, allowLoopbackHttp: true);
+        var conv = await sdk.CreateConversationAsync(
+            aliceProfile,
+            FormatToken(tenantA, alice, aliceDevice),
+            new CreateMessagingConversationRequest(
+                ConversationSecurityProfile.AgentE2EE,
+                [new MessagingActor(tenantA, AppId, ParticipantKind.Agent, AgentId: agent)]));
+
+        HttpClient Client(TenantId t, PrincipalId p)
+        {
+            var c = new HttpClient { BaseAddress = host.BaseAddress };
+            c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(t, p, null));
+            return c;
+        }
+
+        ScheduleFollowUpRequest Body(string key) => new(
+            conv.ConversationId, alice, agent, DateTimeOffset.UtcNow.AddMinutes(5), 2, key, "evt-" + key);
+
+        const string Path = "openconnect/v1/messaging/followups";
+
+        // (a) same-tenant non-participant: 404, nothing stored
+        using (var malloryHttp = Client(tenantA, mallory))
+        {
+            var resp = await malloryHttp.PostAsJsonAsync(Path, Body("fu-a"), WireJson);
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        }
+        Assert.Equal(0, host.FollowUpStore.Count);
+
+        // (d) cross-tenant caller: 404, nothing stored
+        using (var eveHttp = Client(tenantB, eve))
+        {
+            var resp = await eveHttp.PostAsJsonAsync(Path, Body("fu-d"), WireJson);
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        }
+        Assert.Equal(0, host.FollowUpStore.Count);
+
+        using var aliceHttp = Client(tenantA, alice);
+
+        // (b) participant, authorizer denies the asserted agent: 403, nothing stored
+        host.Authorizer.DenyFollowUpTargetAgent = agent;
+        var denied = await aliceHttp.PostAsJsonAsync(Path, Body("fu-b"), WireJson);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(0, host.FollowUpStore.Count);
+        Assert.NotNull(host.Authorizer.LastFollowUpTargetAgent);
+        Assert.Equal(ParticipantKind.Agent, host.Authorizer.LastFollowUpTargetAgent!.Kind);
+        Assert.Equal(agent, host.Authorizer.LastFollowUpTargetAgent.AgentId);
+        Assert.Null(host.Authorizer.LastFollowUpTargetAgent.PrincipalId);
+        Assert.Null(host.Authorizer.LastFollowUpTargetAgent.DeviceId);
+        host.Authorizer.DenyFollowUpTargetAgent = null;
+
+        // (c) participant with authorized agent: 201 and stored with the agent id
+        var created = await aliceHttp.PostAsJsonAsync(Path, Body("fu-c"), WireJson);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var stored = Assert.Single(host.FollowUpStore.Items);
+        Assert.Equal(agent, stored.AgentId);
+
+        // (e) same-tenant non-owner cancel returns 403 and leaves the follow-up scheduled
+        using (var malloryHttp = Client(tenantA, mallory))
+        {
+            var cancel = await malloryHttp.DeleteAsync($"{Path}/{stored.FollowUpId.Value}");
+            Assert.Equal(HttpStatusCode.Forbidden, cancel.StatusCode);
+        }
+        Assert.Equal(FollowUpState.Scheduled, (await host.FollowUpStore.GetFollowUpAsync(tenantA, stored.FollowUpId))!.State);
+    }
+
+    [Fact]
+    public async Task ScheduleFollowUp_FailsClosedWith503_WhenConversationStoreOrAuthorizerMissing()
+    {
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var agent = new AgentId("ops-agent");
+        var convId = new ConversationId(Ulid.NewUlid());
+        const string Path = "openconnect/v1/messaging/followups";
+
+        ScheduleFollowUpRequest Body(string key) => new(
+            convId, alice, agent, DateTimeOffset.UtcNow.AddMinutes(5), 2, key, "evt-" + key);
+
+        // (1) IMessagingConversationStore missing while IFollowUpSchedulerCoordinator and IMessagingAuthorizer are registered
+        await using (var noConvStoreHost = await MessagingHostFixture.StartAsync(registerConversationStore: false))
+        {
+            using var http = noConvStoreHost.CreateAuthenticatedHttpClient(tenant, alice, null);
+            var resp = await http.PostAsJsonAsync(Path, Body("fu-no-conv-store"), WireJson);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            Assert.Equal(0, noConvStoreHost.FollowUpStore.Count);
+        }
+
+        // (2) IMessagingAuthorizer missing while IFollowUpSchedulerCoordinator and IMessagingConversationStore are registered
+        await using (var noAuthHost = await MessagingHostFixture.StartAsync(registerAuthorizer: false, forceRegisterFollowUpCoordinator: true))
+        {
+            using var http = noAuthHost.CreateAuthenticatedHttpClient(tenant, alice, null);
+            var resp = await http.PostAsJsonAsync(Path, Body("fu-no-auth"), WireJson);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            Assert.Equal(0, noAuthHost.FollowUpStore.Count);
+        }
+    }
+
+    [Fact]
     public async Task AttachmentRoutes_RequireActiveParticipationAndInitiator_AndAllowHappyPath()
     {
         await using var host = await MessagingHostFixture.StartAsync();
@@ -1052,6 +1170,7 @@ public sealed class MessagingSdkHostRoundTripTests
             bool registerAuthorizer = true,
             bool registerDeviceStore = true,
             bool registerConversationStore = true,
+            bool forceRegisterFollowUpCoordinator = false,
             int maxKeyPackageConsumptionsPerMinute = 60,
             TimeSpan? deviceValidationInterval = null,
             bool useAuthenticatedApplicationId = false,
@@ -1136,6 +1255,11 @@ public sealed class MessagingSdkHostRoundTripTests
                     new ConversationCoordinator(convStore, authorizer, recipientResolver));
                 builder.Services.AddSingleton<IMessagingCallCoordinator>(_ =>
                     new MessagingCallCoordinator(callStore, convStore, authorizer));
+                builder.Services.AddSingleton<IFollowUpSchedulerCoordinator>(_ =>
+                    new FollowUpSchedulerCoordinator(followUpStore, convStore, authorizer));
+            }
+            else if (forceRegisterFollowUpCoordinator)
+            {
                 builder.Services.AddSingleton<IFollowUpSchedulerCoordinator>(_ =>
                     new FollowUpSchedulerCoordinator(followUpStore, convStore, authorizer));
             }
@@ -1276,6 +1400,8 @@ public sealed class MessagingSdkHostRoundTripTests
     private sealed class TestAuthorizer : IMessagingAuthorizer
     {
         public PrincipalId? DenyPrincipal { get; set; }
+        public AgentId? DenyFollowUpTargetAgent { get; set; }
+        public MessagingActor? LastFollowUpTargetAgent { get; private set; }
 
         public ValueTask<MessagingAuthorizationDecision> AuthorizeAsync(
             MessagingActor actor,
@@ -1284,6 +1410,11 @@ public sealed class MessagingSdkHostRoundTripTests
             MessagingActor? target = null,
             CancellationToken cancellationToken = default)
         {
+            if (permission == MessagingPermission.FollowUp && target is { Kind: ParticipantKind.Agent })
+                LastFollowUpTargetAgent = target;
+            if (permission == MessagingPermission.FollowUp && DenyFollowUpTargetAgent.HasValue &&
+                target is { Kind: ParticipantKind.Agent } && target.AgentId == DenyFollowUpTargetAgent.Value)
+                return ValueTask.FromResult(new MessagingAuthorizationDecision(false, ErrorCodes.Unauthorized, "Agent follow-up denied by test policy."));
             if (DenyPrincipal.HasValue && actor.PrincipalId == DenyPrincipal.Value)
                 return ValueTask.FromResult(new MessagingAuthorizationDecision(false, ErrorCodes.Unauthorized, "Denied by test policy."));
             return ValueTask.FromResult(new MessagingAuthorizationDecision(true));
@@ -1526,6 +1657,9 @@ public sealed class MessagingSdkHostRoundTripTests
     {
         private readonly ConcurrentDictionary<FollowUpId, FollowUpRecord> _items = new();
         private readonly ConcurrentDictionary<ContinuationId, ContinuationRecord> _continuations = new();
+
+        public int Count => _items.Count;
+        public IEnumerable<FollowUpRecord> Items => _items.Values;
 
         public ValueTask<FollowUpRecord> CreateFollowUpAsync(FollowUpRecord followUp, CancellationToken cancellationToken = default)
         {

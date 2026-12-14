@@ -1,20 +1,23 @@
 /**
  * Versioned OpenConnect v1 shared types.
  * Mirrors contracts/openapi/openconnect.v1.yaml (read-only) and the
- * contracts/jsonschema descriptors. Wire enums are kebab-case where the
- * contract uses kebab-case (error codes); task states / capability
- * kinds / states use the exact contract spellings.
+ * contracts/jsonschema descriptors. Error codes use snake_case; task states /
+ * capability kinds / states use the exact contract spellings.
  */
 
 /** Wire schema version for versioned OpenConnect descriptors and events. */
 export const OPENCONNECT_SCHEMA_VERSION = "openconnect.v1" as const;
 export type OpenConnectSchemaVersion = typeof OPENCONNECT_SCHEMA_VERSION;
 
-/** kebab-case stable error codes (see repo AGENTS.md error handling). */
+/**
+ * snake_case stable error codes (see repo AGENTS.md error handling).
+ * Consumers with exhaustive switches should include a default branch as new codes may be added.
+ */
 export type OpenConnectErrorCode =
   | "task_not_found"
   | "session_not_found"
   | "unauthorized"
+  | "forbidden"
   | "tool_not_allowed"
   | "approval_required"
   | "capability_unavailable"
@@ -23,7 +26,15 @@ export type OpenConnectErrorCode =
   | "conflict"
   | "rate_limited"
   | "legacy_event_without_identity"
-  | "unprocessable_entity";
+  | "unprocessable_entity"
+  | "request_aborted"
+  | "request_timeout"
+  | "stream_closed";
+
+/** Per-request options supported by HTTP methods. */
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
 
 /** Task lifecycle states per POST /tasks 202 response. */
 export type TaskState =
@@ -104,8 +115,21 @@ export interface SessionRegistration {
   sessionId: string;
 }
 
+/** WebSocket close metadata passed to `subscribeEvents` `onClose` handlers. */
+export interface SessionCloseEvent {
+  code: number;
+  reason: string;
+  wasClean: boolean;
+}
+
+/** Short-lived single-use ticket returned by POST /sessions/{id}/events/ticket. */
+export interface SessionEventTicket {
+  ticket: string;
+  expiresAt: string;
+}
+
 export interface ErrorBody {
-  /** kebab-case machine-readable code. */
+  /** snake_case machine-readable code. */
   code: OpenConnectErrorCode;
   message: string;
   correlationId?: string;

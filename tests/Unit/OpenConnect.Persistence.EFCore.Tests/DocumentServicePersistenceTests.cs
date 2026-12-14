@@ -115,4 +115,96 @@ public sealed class DocumentServicePersistenceTests
         Assert.Equal("total", citation.FieldName);
         Assert.Null(await store.GetResultAsync(tenantB, docId, resultId));
     }
+
+    [Fact]
+    public async Task EfDocumentServiceStore_enforces_state_machines_and_cleans_up_jobs_and_results_on_delete()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<TestDocumentDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using (var setup = new TestDocumentDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+        }
+
+        var tenantA = new TenantId(Ulid.NewUlid());
+        var principal1 = new PrincipalId(Ulid.NewUlid());
+        var docId = Ulid.NewUlid().ToString();
+        var now = DateTimeOffset.UtcNow;
+
+        await using var db = new TestDocumentDbContext(options);
+        var store = new EfDocumentServiceStore<TestDocumentDbContext>(db);
+
+        await store.CreateDocumentAsync(new DocumentRecord(
+            docId, tenantA, "app-1", principal1, "report.pdf", "application/pdf", 512,
+            new string('a', 64), string.Empty, string.Empty, DocumentLifecycleState.Staging, 1, "staging", now, now));
+        Assert.True(await store.TryTransitionDocumentAsync(tenantA, docId, 1,
+            DocumentLifecycleState.StoredAuthorized, "obj-1", "ver-1", "stored_authorized", now.AddSeconds(1)));
+
+        // Submit two jobs: one finishes (Succeeded), one stays active (Claimed).
+        var doneJob = new DocumentJobRecord(
+            Ulid.NewUlid().ToString(), docId, tenantA, "app-1", principal1, "documents.ocr",
+            "idem-done", new string('b', 64), DocumentJobState.Accepted, 1, 0, null, null, null, "accepted", now, now);
+        var activeJob = new DocumentJobRecord(
+            Ulid.NewUlid().ToString(), docId, tenantA, "app-1", principal1, "documents.analyze",
+            "idem-active", new string('c', 64), DocumentJobState.Accepted, 1, 0, null, null, null, "accepted", now, now);
+        await store.SubmitJobAsync(doneJob);
+        await store.SubmitJobAsync(activeJob);
+
+        Assert.True(await store.TryTransitionJobAsync(tenantA, docId, doneJob.JobId, 1,
+            DocumentJobState.Succeeded, null, null, "res-1", "succeeded", now.AddSeconds(2)));
+        Assert.True(await store.TryTransitionJobAsync(tenantA, docId, activeJob.JobId, 1,
+            DocumentJobState.Claimed, "worker-1", now.AddMinutes(1), null, "claimed", now.AddSeconds(2)));
+
+        // Illegal job transitions out of terminal states or backward transitions return false.
+        Assert.False(await store.TryTransitionJobAsync(tenantA, docId, doneJob.JobId, 2,
+            DocumentJobState.Processing, "worker-2", now.AddMinutes(2), null, "retry", now.AddSeconds(3)));
+        Assert.False(await store.TryTransitionJobAsync(tenantA, docId, doneJob.JobId, 2,
+            DocumentJobState.Cancelled, null, null, null, "cancel", now.AddSeconds(3)));
+        Assert.False(await store.TryTransitionJobAsync(tenantA, docId, activeJob.JobId, 2,
+            DocumentJobState.Accepted, null, null, null, "rewind", now.AddSeconds(3)));
+
+        var resultId = Ulid.NewUlid().ToString();
+        await store.SaveResultAsync(new DocumentResultRecord(
+            resultId, doneJob.JobId, docId, tenantA, "app-1", principal1,
+            DocumentResultVisibility.Redacted, "{\"name\":\"Alice\"}",
+            [new DocumentSourceCitation("name", 0, 0, 5)], new string('d', 64), now.AddSeconds(2)));
+
+        // Transition document to Deleting -> cancels active job, preserves Succeeded job, purges results.
+        Assert.True(await store.TryTransitionDocumentAsync(tenantA, docId, 2,
+            DocumentLifecycleState.Deleting, null, null, "deleting", now.AddSeconds(4)));
+
+        var cancelledJob = await store.GetJobAsync(tenantA, docId, activeJob.JobId);
+        Assert.NotNull(cancelledJob);
+        Assert.Equal(DocumentJobState.Cancelled, cancelledJob.State);
+        Assert.Equal("document_deleted", cancelledJob.ReasonCode);
+        Assert.Null(cancelledJob.LeaseOwner);
+
+        var completedJob = await store.GetJobAsync(tenantA, docId, doneJob.JobId);
+        Assert.NotNull(completedJob);
+        Assert.Equal(DocumentJobState.Succeeded, completedJob.State);
+
+        Assert.Null(await store.GetResultAsync(tenantA, docId, resultId));
+
+        // Submitting a new job against a Deleting document fails with DocumentUnavailable and does not insert a job.
+        var lateJob = new DocumentJobRecord(
+            Ulid.NewUlid().ToString(), docId, tenantA, "app-1", principal1, "documents.ocr",
+            "idem-late", new string('e', 64), DocumentJobState.Accepted, 1, 0, null, null, null, "accepted", now.AddSeconds(5), now.AddSeconds(5));
+        var lateOutcome = await store.SubmitJobAsync(lateJob);
+        Assert.True(lateOutcome.DocumentUnavailable);
+        Assert.Null(await store.GetJobAsync(tenantA, docId, lateJob.JobId));
+
+        // Finalize Deleting -> Deleted.
+        Assert.True(await store.TryTransitionDocumentAsync(tenantA, docId, 3,
+            DocumentLifecycleState.Deleted, null, null, "deleted_exact_version", now.AddSeconds(6)));
+
+        // Illegal document transitions out of Deleted return false.
+        Assert.False(await store.TryTransitionDocumentAsync(tenantA, docId, 4,
+            DocumentLifecycleState.StoredAuthorized, "obj-1", "ver-1", "resurrect", now.AddSeconds(7)));
+        Assert.False(await store.TryTransitionDocumentAsync(tenantA, docId, 4,
+            DocumentLifecycleState.Deleting, null, null, "redelete", now.AddSeconds(7)));
+    }
 }
