@@ -690,6 +690,16 @@ async def test_persisted_model_is_reused_after_checksum_validation(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_missing_model_does_not_download_without_explicit_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("LIVEUI_ALLOW_MODEL_DOWNLOAD", raising=False)
+    monkeypatch.delenv("OPENCONNECT_CLOUD_LIVEUI_ENABLED", raising=False)
+    model = tmp_path / "model.gguf"
+    with pytest.raises(RuntimeError, match="automatic model download is disabled"):
+        await ensure_model(settings_for(model, "a" * 64))
+    assert not model.exists()
+
+
+@pytest.mark.asyncio
 async def test_readiness_and_model_disabled_behavior(monkeypatch):
     monkeypatch.setenv("MODEL_ENABLED", "false")
     async with app.router.lifespan_context(app):
@@ -709,6 +719,40 @@ async def test_readiness_and_model_disabled_behavior(monkeypatch):
             }
             assert (await client.post("/v1/liveui/inference/plan", json=request)).status_code == 401
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Bearer t\u00f6k\u00e9n".encode("latin-1"),
+        "Bearer t\u00f6k\u00e9n".encode("utf-8"),
+        b"Bearer ",
+        b"Bearer " + b"x" * 70_000,
+    ],
+)
+async def test_plan_rejects_non_ascii_empty_or_oversized_bearer(monkeypatch, raw):
+    monkeypatch.setenv("MODEL_ENABLED", "false")
+    monkeypatch.setenv("OPENCONNECT_WORKER_TOKEN", "worker-test-token")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://worker") as client:
+            response = await client.post(
+                "/v1/liveui/inference/plan",
+                json={
+                    "requestId": "request-1",
+                    "schemaVersion": "openconnect.liveui/v1",
+                    "intent": "Show completed",
+                    "context": {
+                        "route": "todo.home",
+                        "availableActions": [{"target": "todo.completed", "action": "activate"}],
+                    },
+                    "generation": {"maxActions": 2, "maxOutputTokens": 64},
+                },
+                headers={"Authorization": raw},
+            )
+            assert response.status_code == 401
+            assert response.json() == {"detail": "unauthorized"}
 
 
 @pytest.mark.asyncio

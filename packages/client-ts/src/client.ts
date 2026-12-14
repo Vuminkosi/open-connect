@@ -1,11 +1,11 @@
 import type {
   Capability,
+  ReadyHostCapability,
   CreateTaskRequest,
   OpenConnectErrorCode,
   SessionEvent,
   TaskRecord,
 } from "./types.js";
-import { OPENCONNECT_SCHEMA_VERSION } from "./types.js";
 
 /**
  * Typed error raised for non-2xx OpenConnect HTTP responses and for
@@ -65,9 +65,8 @@ export interface OpenConnectClientOptions {
 
 export interface CreateTaskInput {
   clientTaskId: string;
-  sessionId: string;
-  agentId: string;
-  input: string;
+  message?: string | null;
+  sessionId?: string | null;
 }
 
 const IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -183,10 +182,13 @@ export class OpenConnectClient {
 
   /** POST /tasks — accept a task. `idempotencyKey` defaults to `clientTaskId`. */
   async createTask(input: CreateTaskInput, idempotencyKey?: string): Promise<TaskRecord> {
-    const body: CreateTaskRequest = {
-      schemaVersion: OPENCONNECT_SCHEMA_VERSION,
-      ...input,
-    };
+    const legacy = input as CreateTaskInput & { input?: unknown; agentId?: unknown };
+    if (legacy.input !== undefined || legacy.agentId !== undefined) {
+      throw new OpenConnectError("invalid_request", "Use message instead of input; task submission does not select an agentId.");
+    }
+    const body: CreateTaskRequest = { clientTaskId: input.clientTaskId };
+    if (input.message !== undefined) body.message = input.message;
+    if (input.sessionId !== undefined) body.sessionId = input.sessionId;
     return this.request<TaskRecord>("/tasks", {
       method: "POST",
       headers: { [IDEMPOTENCY_HEADER]: idempotencyKey ?? input.clientTaskId },
@@ -209,6 +211,11 @@ export class OpenConnectClient {
   /** GET /capabilities — list advertised capabilities. */
   async listCapabilities(): Promise<Capability[]> {
     return this.request<Capability[]>("/capabilities");
+  }
+
+  /** Lists ready host capabilities across all registry kinds. */
+  async listReadyHostCapabilities(): Promise<ReadyHostCapability[]> {
+    return this.request<ReadyHostCapability[]>("/capabilities/ready");
   }
 
   /** GET /sessions/{sessionId}/events?afterSequence=n — replay events. */
@@ -292,7 +299,20 @@ export class OpenConnectClient {
       throw await this.toError(response, path);
     }
     if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    try {
+      return (await response.json()) as T;
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new OpenConnectError("invalid_request", "Network request failed.", {
+          retryable: true,
+        });
+      }
+      throw new OpenConnectError(
+        "invalid_request",
+        "Response body was not valid JSON.",
+        { status: response.status, retryable: false },
+      );
+    }
   }
 
   private async toError(response: Response, path?: string): Promise<OpenConnectError> {

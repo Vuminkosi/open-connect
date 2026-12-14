@@ -3,13 +3,27 @@
     <AssemblyName>OpenConnect.Docs</AssemblyName>
     <RootNamespace>OpenConnect.Docs</RootNamespace>
     <IsPackable>false</IsPackable>
-    <NoWarn>$(NoWarn);1591</NoWarn>
+    <NoWarn>$(NoWarn);1591;NU1510</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/OpenConnect.Core/OpenConnect.Core.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Analytics/OpenConnect.Analytics.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Documents/OpenConnect.Documents.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Knowledge/OpenConnect.Knowledge.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.Privacy/OpenConnect.Privacy.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Client/OpenConnect.Client.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Components.Blazor/OpenConnect.Components.Blazor.csproj" />
     <ProjectReference Include="../../src/OpenConnect.Components.Contracts/OpenConnect.Components.Contracts.csproj" />
+    <ProjectReference Include="../../src/OpenConnect.LiveUI.Blazor/OpenConnect.LiveUI.Blazor.csproj" />
+    <PackageReference Include="Markdig" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="Microsoft.Extensions.Identity.Core" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Content/**/*.md" CopyToOutputDirectory="PreserveNewest" />

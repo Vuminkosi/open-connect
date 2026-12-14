@@ -1,6 +1,8 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
+const expectedWorkerPlanProvider = process.env.OPENCONNECT_LIVEUI_EXPECT_PLAN_PROVIDER === 'Gateway' ? 'Gateway' : 'LocalWorker';
+
 const steps = [
   { name: 'liveui_get_current_page', arguments: {} },
   {
@@ -77,6 +79,17 @@ const statusSteps = [
     },
     kind: 'receipt',
   },
+];
+
+const approvalSteps = [
+  { name: 'liveui_get_current_page', arguments: {}, kind: 'page' },
+  { name: 'liveui_execute', arguments: {
+    targetId: 'route.root.components-todolistcomponent-razor-input-search-tasks-by-title-or-description',
+    action: 'SetValue', value: 'Prepare a launch checklist',
+  }, kind: 'receipt' },
+  { name: 'liveui_execute', arguments: {
+    targetId: 'route.root.components-todolistcomponent-razor-button-delete-task', action: 'Click',
+  }, kind: 'approval_outcome' },
 ];
 
 const activeStatusSteps = [
@@ -538,6 +551,10 @@ function checkPreviousToolResult(run, toolMessages) {
   const priorMessage = toolMessages.at(-1);
   const receipt = parseToolResult(priorMessage);
   const step = run.results.at(-1);
+  if (step.kind === 'approval_outcome') {
+    if (!['Denied', 'Uncertain'].includes(receipt?.outcome)) throw new Error('Unexpected approval outcome.');
+    return;
+  }
   if (step.kind === 'worker_matrix_plan') {
     const actions = workerMatrixActions(receipt);
     step.evidence = { provider: receipt.provider, actions };
@@ -568,7 +585,7 @@ function checkPreviousToolResult(run, toolMessages) {
   }
   if (step.kind === 'worker_plan') {
     const actions = receipt?.plan?.actions;
-    if (receipt?.provider !== 'LocalWorker' || receipt.outcome !== 'completed' || !Array.isArray(actions) || actions.length !== 1) {
+    if (receipt?.provider !== expectedWorkerPlanProvider || receipt.outcome !== 'completed' || !Array.isArray(actions) || actions.length !== 1) {
       throw new Error(`The local worker did not return one validated action plan: parsed=${JSON.stringify(receipt)} message=${describeToolMessage(priorMessage)}`);
     }
     const action = actions[0];
@@ -778,6 +795,7 @@ const server = http.createServer(async (request, response) => {
       const localInference = /on-device model|local model|browser inference/i.test(normalizedUserText);
       const workerInference = /server worker|qwen worker/i.test(normalizedUserText);
       const deniedWrite = /highlight the add task button/i.test(normalizedUserText);
+      const approval = normalizedUserText === 'Request task deletion for approval test';
       const highlightRetry = /highlight didn't come through|retry(?:ing)? .*highlight|highlight .*retry/i.test(normalizedUserText);
       const statusHighlight = /highlight (?:the )?(?:task )?(?:status|list|progress)/i.test(normalizedUserText);
       const explanation = /explain what|what am i looking at/i.test(normalizedUserText);
@@ -793,7 +811,7 @@ const server = http.createServer(async (request, response) => {
         'Search for report', 'Highlight the tasks', 'Highlight the results.', 'Show completed tasks containing report',
         'Explain the current view.',
       ].includes(normalizedUserText);
-      const scenarioName = workerMatrix ? 'worker_matrix'
+      const scenarioName = approval ? 'approval' : workerMatrix ? 'worker_matrix'
         : deniedWrite ? 'denied_write'
         : highlightRetry ? 'highlight_retry'
         : statusHighlight ? 'status_highlight'
@@ -812,6 +830,7 @@ const server = http.createServer(async (request, response) => {
         : tour ? 'tour'
         : 'combined';
       const answers = {
+        approval: 'The requested action was not verified.',
         navigation: 'I opened the Todo page, verified it was ready, and highlighted the task region.',
         tour: 'This task region shows your work and its filters. Would you like to continue the tour?',
         worker_matrix: normalizedUserText === 'Explain the current view.'
@@ -834,6 +853,7 @@ const server = http.createServer(async (request, response) => {
         userText,
         scenarioName,
         steps: {
+          approval: approvalSteps,
           navigation: navigationSteps,
           tour: tourSteps,
           worker_matrix: [{ name: 'liveui_infer_plan', arguments: { intent: normalizedUserText }, kind: 'worker_matrix_plan' }],
@@ -920,7 +940,7 @@ const server = http.createServer(async (request, response) => {
         step.evidence = { outcome: result.outcome, provider: result.provider, fallback: 'server-model' };
       } else if (step.kind === 'worker_plan') {
         const actions = result?.plan?.actions;
-        if (result?.provider !== 'LocalWorker' || result.outcome !== 'completed' || !Array.isArray(actions) || actions.length !== 1) {
+        if (result?.provider !== expectedWorkerPlanProvider || result.outcome !== 'completed' || !Array.isArray(actions) || actions.length !== 1) {
           throw new Error(`The local worker did not return one validated action plan: parsed=${JSON.stringify(result)} message=${describeToolMessage(message)}`);
         }
         const action = actions[0];

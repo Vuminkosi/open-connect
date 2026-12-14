@@ -3,7 +3,9 @@
 import base64
 import logging
 import struct
+import threading
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -111,7 +113,7 @@ def _ok_cloud(monkeypatch, transcript="cloud transcript"):
     def _post(**kwargs):
         return {"transcript": transcript}
 
-    monkeypatch.setattr(cloud_module, "post_json", _post)
+    monkeypatch.setattr(cloud_module, "post_multipart", _post)
 
 
 # --- defaults ----------------------------------------------------------------
@@ -135,6 +137,7 @@ def test_cloud_unconfigured_when_urls_empty(monkeypatch) -> None:
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("OC_TRANSCRIPTION_FILE_URL", "")
+    monkeypatch.setenv("OC_TRANSCRIPTION_MODEL", "")
     settings = Settings.from_environment()
     assert settings.cloud_url is None
     assert settings.cloud_api_key is None
@@ -174,26 +177,26 @@ def test_local_first_routes_to_cloud_after_local_fails(monkeypatch) -> None:
     assert response.json()["transcript"] == "via cloud second"
 
 
-def test_provisioned_local_model_serves_without_cloud(monkeypatch, tmp_path) -> None:
+def test_manifest_alone_does_not_make_fake_local_engine_real(monkeypatch, tmp_path) -> None:
     (tmp_path / "model-manifest.json").write_text('{"modelId":"stt","revision":"r1"}')
     monkeypatch.setattr(
         app_module,
         "settings",
         _settings(backend="local-model", model_dir=str(tmp_path)),
     )
-    body = client.get("/health/ready").json()
-    assert body["status"] == "ready"
+    assert client.get("/health/ready").status_code == 503
     capabilities = client.get("/internal/v1/capabilities", headers=AUTH).json()
-    assert capabilities["engine"] == "real"
+    assert capabilities["modelLoaded"] is False
+    assert capabilities["capabilities"] == []
     response = _execute()
-    assert response.status_code == 200
-    assert response.json()["isFinal"] is True
+    assert response.status_code == 503
+    assert response.json()["detail"] == "model_unavailable"
 
 
 # --- fallback --------------------------------------------------------------------
 
 
-def test_cloud_down_falls_back_to_provisioned_local(monkeypatch, tmp_path) -> None:
+def test_cloud_down_does_not_fall_back_to_fake_local(monkeypatch, tmp_path) -> None:
     (tmp_path / "model-manifest.json").write_text('{"modelId":"stt","revision":"r1"}')
     monkeypatch.setattr(
         app_module,
@@ -204,10 +207,10 @@ def test_cloud_down_falls_back_to_provisioned_local(monkeypatch, tmp_path) -> No
     def _down(**kwargs):
         raise CloudLegFailed("unreachable")
 
-    monkeypatch.setattr(cloud_module, "post_json", _down)
+    monkeypatch.setattr(cloud_module, "post_multipart", _down)
     response = _execute()
-    assert response.status_code == 200
-    assert response.json()["isFinal"] is True
+    assert response.status_code == 503
+    assert response.json()["detail"] == "model_unavailable"
 
 
 def test_cloud_down_without_local_is_typed_unavailable(monkeypatch) -> None:
@@ -216,13 +219,13 @@ def test_cloud_down_without_local_is_typed_unavailable(monkeypatch) -> None:
     def _down(**kwargs):
         raise CloudLegFailed("unreachable")
 
-    monkeypatch.setattr(cloud_module, "post_json", _down)
+    monkeypatch.setattr(cloud_module, "post_multipart", _down)
     response = _execute()
     assert response.status_code == 503
     assert response.json()["detail"] == "model_unavailable"
 
 
-def test_cloud_500_retries_then_falls_back(monkeypatch) -> None:
+def test_cloud_500_does_not_replay_audio_request(monkeypatch) -> None:
     monkeypatch.setattr(app_module, "settings", _cloud_settings())
     calls = []
 
@@ -236,11 +239,15 @@ def test_cloud_500_retries_then_falls_back(monkeypatch) -> None:
             None,  # type: ignore[arg-type]
         )
 
-    monkeypatch.setattr("urllib.request.urlopen", _flaky)
+    class Opener:
+        def open(self, request, timeout=None):
+            return _flaky(request, timeout)
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: Opener())
     response = _execute()
     assert response.status_code == 503
     assert response.json()["detail"] == "model_unavailable"
-    assert len(calls) == cloud_module.CLOUD_MAX_ATTEMPTS
+    assert len(calls) == 1
 
 
 # --- privacy ---------------------------------------------------------------------
@@ -256,7 +263,7 @@ def test_strict_zone_blocks_cloud_with_privacy_blocked(monkeypatch) -> None:
     assert privacy_zone_strict() is True
 
 
-def test_strict_zone_local_model_still_serves(monkeypatch, tmp_path) -> None:
+def test_strict_zone_does_not_use_fake_local_as_real(monkeypatch, tmp_path) -> None:
     (tmp_path / "model-manifest.json").write_text('{"modelId":"stt","revision":"r1"}')
     monkeypatch.setattr(
         app_module,
@@ -270,7 +277,7 @@ def test_strict_zone_local_model_still_serves(monkeypatch, tmp_path) -> None:
     )
     monkeypatch.setenv("OC_PRIVACY_ZONE", "strict-local")
     response = _execute()
-    assert response.status_code == 200
+    assert response.status_code == 503
 
 
 # --- startup validation ------------------------------------------------------------
@@ -321,6 +328,44 @@ def test_invalid_route_order_falls_back_to_local_first() -> None:
     assert resolve_route_order(None, cloud_configured=False) == cloud_module.LOCAL_FIRST
 
 
+@pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
+def test_cloud_requests_do_not_follow_redirects(status_code: int) -> None:
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(self.path)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(status_code)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/target")
+            self.end_headers()
+
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/redirect"
+        with pytest.raises(CloudLegFailed):
+            cloud_module.post_json(url=url, payload={}, api_key="test-secret", timeout_s=2)
+        with pytest.raises(CloudLegFailed):
+            cloud_module.post_multipart(url=url, fields={}, file_field="audio", filename="a.wav",
+                                        file_bytes=b"audio", file_content_type="audio/wav",
+                                        api_key="test-secret", timeout_s=2)
+        assert requests == ["/redirect", "/redirect"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 # --- secret redaction --------------------------------------------------------------
 
 
@@ -330,7 +375,11 @@ def test_secrets_redacted_in_errors_and_logs(monkeypatch, caplog) -> None:
     def _boom(request, timeout=None):
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    class Opener:
+        def open(self, request, timeout=None):
+            return _boom(request, timeout)
+
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: Opener())
     with caplog.at_level(logging.INFO):
         response = _execute()
     assert response.status_code == 503
@@ -347,3 +396,20 @@ def test_key_never_in_readiness_or_capabilities(monkeypatch) -> None:
     assert "secret-mounted-key" not in ready_text
     caps = client.get("/internal/v1/capabilities", headers=AUTH)
     assert "secret-mounted-key" not in caps.text
+
+
+def test_meta_proxy_uses_connect_credentials_and_rejects_other_destinations():
+    import base64
+    import urllib.request
+
+    from openconnect_transcription import cloud
+
+    token = "a" * 32
+    proxy = cloud._ForcedMetaProxy(token)
+    request = urllib.request.Request("https://api.meta.ai/v1/asr/transcribe")
+    proxy.proxy_open(request, "http://meta-egress:8080", "https")
+    expected = "Basic " + base64.b64encode(f"openconnect:{token}".encode()).decode()
+    assert request.get_header("Proxy-authorization") == expected
+    assert request.host == "meta-egress:8080"
+    with pytest.raises(ValueError):
+        proxy.proxy_open(urllib.request.Request("https://example.com/"), "", "https")

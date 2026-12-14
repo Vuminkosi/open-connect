@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,37 @@ def load(path: Path) -> Any:
         return json.load(stream)
 
 
+def describe_error(error: Any) -> str:
+    """Format schema and cross-field validation errors consistently."""
+    return error if isinstance(error, str) else error.message
+
+
 def semantic_errors(schema: dict[str, Any], instance: Any) -> list[str]:
     """Check cross-field invariants that JSON Schema cannot express portably."""
+    if schema.get("$id", "").endswith("cloud-knowledge-embed-response-v1.json") and isinstance(instance, dict):
+        result = instance.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+            return []
+        errors = []
+        for index, item in enumerate(result["items"]):
+            if not isinstance(item, dict) or not isinstance(item.get("vector"), list):
+                continue
+            vector = item["vector"]
+            if len(vector) != result.get("dimension"):
+                errors.append(f"item {index}: vector dimension does not match")
+                continue
+            try:
+                if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in vector):
+                    errors.append(f"item {index}: vector contains non-finite values")
+                    continue
+                norm = math.sqrt(sum(value * value for value in vector))
+                reported = item.get("norm")
+                if (isinstance(reported, bool) or not isinstance(reported, (int, float)) or not math.isfinite(reported)
+                        or not math.isfinite(norm) or abs(norm - 1) > 0.001 or abs(reported - norm) > 0.001):
+                    errors.append(f"item {index}: vector norm is invalid")
+            except (OverflowError, ValueError):
+                errors.append(f"item {index}: vector norm is invalid")
+        return errors
     if schema.get("$id", "").endswith("security-scan-response.json") and isinstance(
         instance, dict
     ):
@@ -47,8 +77,9 @@ def semantic_errors(schema: dict[str, Any], instance: Any) -> list[str]:
     return []
 
 
-def validate_fixture_set(folder: Path, should_be_valid: bool) -> int:
+def validate_fixture_set(folder: Path, should_be_valid: bool) -> tuple[int, int]:
     count = 0
+    failures = 0
     for fixture in sorted(folder.glob("*.json")):
         schema_path = SCHEMA_DIR / fixture.name
         if not schema_path.exists():
@@ -56,6 +87,7 @@ def validate_fixture_set(folder: Path, should_be_valid: bool) -> int:
                 f"FAIL {fixture.relative_to(ROOT)}: no matching schema {schema_path.name}"
             )
             count += 1
+            failures += 1
             continue
         schema = load(schema_path)
         instance = load(fixture)
@@ -67,15 +99,16 @@ def validate_fixture_set(folder: Path, should_be_valid: bool) -> int:
         errors.extend(semantic_errors(schema, instance))
         passed = not errors if should_be_valid else bool(errors)
         if not passed:
+            failures += 1
             detail = (
-                "; ".join(error.message for error in errors[:3])
+                "; ".join(describe_error(error) for error in errors[:3])
                 or "fixture unexpectedly validates"
             )
             print(f"FAIL {fixture.relative_to(ROOT)}: {detail}")
         else:
             print(f"PASS {fixture.relative_to(ROOT)}")
         count += 1
-    return count
+    return count, failures
 
 
 def compatibility_check(baseline: Path) -> bool:
@@ -100,7 +133,7 @@ def compatibility_check(baseline: Path) -> bool:
         errors.extend(semantic_errors(schema, instance))
         if errors:
             print(
-                f"FAIL compatibility: {fixture.name} no longer validates: {errors[0].message}"
+                f"FAIL compatibility: {fixture.name} no longer validates: {describe_error(errors[0])}"
             )
             return False
         count += 1
@@ -120,10 +153,13 @@ def main() -> int:
     for schema_path in sorted(SCHEMA_DIR.glob("*.json")):
         Draft202012Validator.check_schema(load(schema_path))
         print(f"PASS schema {schema_path.relative_to(ROOT)}")
-    valid_count = validate_fixture_set(FIXTURE_DIR / "valid", True)
-    invalid_count = validate_fixture_set(FIXTURE_DIR / "invalid", False)
+    valid_count, valid_failures = validate_fixture_set(FIXTURE_DIR / "valid", True)
+    invalid_count, invalid_failures = validate_fixture_set(FIXTURE_DIR / "invalid", False)
     if valid_count == 0 or invalid_count == 0:
         print("FAIL: both fixture classes must contain at least one fixture")
+        return 1
+    if valid_failures or invalid_failures:
+        print(f"FAIL: {valid_failures + invalid_failures} fixture checks failed")
         return 1
     if args.compat_baseline and not compatibility_check(args.compat_baseline):
         return 1

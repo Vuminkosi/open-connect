@@ -42,7 +42,7 @@ public sealed class TodoVoiceAdmissionTests
             .GetType("OpenConnect.Hosting.AspNetCore.VoiceRealtimeWebSocketHandler")!
             .GetMethod("RelayWorkerToBrowserAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
         var relay = (Task)method.Invoke(null, [upstream, browser, new DefaultHttpContext { RequestServices = services },
-            session.Id.Value.ToString(), Guid.NewGuid().ToString(), 1L, tenant.Value, principal.Value, CancellationToken.None, NullLogger.Instance])!;
+            session.Id.Value.ToString(), Guid.NewGuid().ToString(), 1L, tenant.Value, principal.Value, CancellationToken.None, NullLogger.Instance, null])!;
         try
         {
             upstream.Enqueue(JsonSerializer.Serialize(new { type = "transcript", text, final = true }));
@@ -87,6 +87,7 @@ public sealed class TodoVoiceAdmissionTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<IHostApplicationLifetime, NoopHostApplicationLifetime>();
         services.AddOpenConnectTaskExecution();
         services.AddMetaTodoIntegration(Configuration());
         return services;
@@ -110,5 +111,12 @@ public sealed class TodoVoiceAdmissionTests
     {
         public bool ShouldAdmitEarly(string authoritativeTranscript) => false;
         public string NormalizeTranscript(string transcript) => transcript;
+    }
+    private sealed class NoopHostApplicationLifetime : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 }

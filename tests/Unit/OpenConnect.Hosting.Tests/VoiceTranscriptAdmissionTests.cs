@@ -169,7 +169,7 @@ public sealed class VoiceTranscriptAdmissionTests
         var method = typeof(EndpointRouteBuilderExtensions).Assembly.GetType("OpenConnect.Hosting.AspNetCore.VoiceRealtimeWebSocketHandler")!
             .GetMethod("RelayWorkerToBrowserAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
         return (Task)method.Invoke(null, [worker, browser, new DefaultHttpContext { RequestServices = services },
-            Ulid.NewUlid().ToString(), Guid.NewGuid().ToString(), 1L, Ulid.NewUlid(), Ulid.NewUlid(), cancellationToken, NullLogger.Instance])!;
+            Ulid.NewUlid().ToString(), Guid.NewGuid().ToString(), 1L, Ulid.NewUlid(), Ulid.NewUlid(), cancellationToken, NullLogger.Instance, null])!;
     }
     private sealed class RecordingDispatcher : IHostTaskExecutionDispatcher
     {

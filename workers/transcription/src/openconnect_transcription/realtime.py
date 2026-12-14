@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
 
 import websockets
 from fastapi import WebSocket, WebSocketDisconnect
@@ -23,7 +22,7 @@ async def proxy(websocket: WebSocket, settings: Settings) -> None:
     if settings.cloud_url is None or settings.cloud_api_key is None or settings.model_id is None:
         await websocket.close(code=1013, reason="model_unavailable")
         return
-    if cloud.privacy_zone_strict():
+    if settings.external_audio_forbidden or cloud.privacy_zone_strict():
         await websocket.close(code=1008, reason="privacy_blocked")
         return
 
@@ -36,7 +35,12 @@ async def proxy(websocket: WebSocket, settings: Settings) -> None:
         }
     )
     try:
-        async with websockets.connect(settings.transcription_realtime_url, open_timeout=10) as upstream:
+        connect_kwargs: dict[str, object] = {"open_timeout": 10, "proxy": None}
+        if settings.meta_proxy_token:
+            if settings.transcription_realtime_url != "wss://api.meta.ai/v1/asr/realtime":
+                raise ValueError("invalid_meta_realtime_destination")
+            connect_kwargs["proxy"] = cloud.meta_proxy_url(settings.meta_proxy_token)
+        async with websockets.connect(settings.transcription_realtime_url, **connect_kwargs) as upstream:
             await upstream.send(handshake)
             acknowledgement = await asyncio.wait_for(upstream.recv(), timeout=10)
             await websocket.send_text(acknowledgement if isinstance(acknowledgement, str) else acknowledgement.decode())
@@ -76,7 +80,8 @@ async def proxy(websocket: WebSocket, settings: Settings) -> None:
     except asyncio.TimeoutError:
         await websocket.close(code=1013, reason="provider_timeout")
     except ValueError as exc:
-        await websocket.close(code=1003, reason=str(exc))
+        reason = "invalid_pcm_stream" if str(exc) == "invalid_pcm_stream" else "provider_unavailable"
+        await websocket.close(code=1003 if reason == "invalid_pcm_stream" else 1013, reason=reason)
     except Exception as exc:
         logger.info("Realtime transcription proxy failed outcome=%s", type(exc).__name__)
         try:

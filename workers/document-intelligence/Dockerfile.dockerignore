@@ -1,0 +1,16 @@
+**
+!workers
+!workers/common
+!workers/common/pyproject.toml
+!workers/common/verify_install.py
+!workers/common/src
+!workers/common/src/**
+!workers/document-intelligence
+!workers/document-intelligence/pyproject.toml
+!workers/document-intelligence/uv.lock
+!workers/document-intelligence/src
+!workers/document-intelligence/src/**
+!workers/document-intelligence/config
+!workers/document-intelligence/config/beta.json
+**/__pycache__
+**/*.pyc

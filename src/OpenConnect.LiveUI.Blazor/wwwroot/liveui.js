@@ -4,15 +4,30 @@ const pendingRoutes = new Map();
 let nextRouteObservation = 0;
 const idAttribute = "data-openconnect-liveui-id";
 const highlightAttribute = "data-openconnect-liveui-highlight";
+const sectionHighlightAttribute = "data-openconnect-liveui-section-highlight";
+const highlightSectionMembers = new Map();
+let spotlightOverlay = null;
+let spotlightCutout = null;
+let spotlightRing = null;
+let spotlightCallout = null;
+let spotlightArrow = null;
+let spotlightTitleEl = null;
+let spotlightBodyEl = null;
+let spotlightCaption = { title: "", body: "" };
+let spotlightPrimary = null;
+let spotlightRaf = 0;
+let spotlightListenersBound = false;
 const sensitiveFieldPattern = /password|passwd|secret|token|api[\s_-]?key|\bssn\b|social[\s._-]?security|credit.?card|credit|card|cvv|cvc|credential|private[\s._-]?key|\bpin\b|\bpin[\s_-]?(?:code|number)\b/i;
 const sensitiveAutocompletePattern = /^(cc-|current-password$|new-password$|one-time-code$)/i;
 
 let confirmationDialog = null;
+let mudConfirmationId = null;
 const cancelledConfirmations = new Set();
 let confirmationCancellationOverflow = false;
 
 function interactionScope() {
-  if (confirmationDialog?.element?.open) return null;
+  if (confirmationDialog?.element?.open || mudConfirmationId ||
+      [...document.querySelectorAll('.oc-liveui-approval')].some(isVisible)) return null;
   const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"]:not([aria-modal="false"])')]
     .filter((element) => isVisible(element) && !element.closest('pre, code'));
   const innermost = dialogs.filter((element) => !dialogs.some((other) => other !== element && element.contains(other)));
@@ -24,7 +39,7 @@ export function canNavigate() {
 }
 
 export function confirmAction(message, timeoutMs, confirmationId) {
-  if (confirmationDialog || confirmationCancellationOverflow || typeof confirmationId !== "string" || !/^[0-9a-f]{32}$/.test(confirmationId) ||
+  if (confirmationDialog || mudConfirmationId || confirmationCancellationOverflow || typeof confirmationId !== "string" || !/^[0-9a-f]{32}$/.test(confirmationId) ||
       typeof message !== "string" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
     return Promise.resolve(false);
   if (cancelledConfirmations.delete(confirmationId)) return Promise.resolve(false);
@@ -64,6 +79,33 @@ export function confirmAction(message, timeoutMs, confirmationId) {
   });
 }
 
+// While the host's MudBlazor dialog is open, its buttons must never become agent targets.
+export function beginMudConfirmation(confirmationId) {
+  if (confirmationDialog || mudConfirmationId || confirmationCancellationOverflow || typeof confirmationId !== "string" || !/^[0-9a-f]{32}$/.test(confirmationId)) return false;
+  if (cancelledConfirmations.delete(confirmationId)) return false;
+  mudConfirmationId = confirmationId;
+  return true;
+}
+
+export function endMudConfirmation(confirmationId) {
+  if (mudConfirmationId === confirmationId) mudConfirmationId = null;
+  else cancelConfirmation(confirmationId);
+}
+
+export function prepareMudConfirmation(confirmationId) {
+  if (mudConfirmationId !== confirmationId) return false;
+  const content = document.querySelector('.oc-liveui-approval');
+  const dialog = content?.closest('[role="dialog"]') || content?.querySelector('[role="dialog"]');
+  const cancel = content?.querySelector('[data-liveui-approval-cancel="true"]');
+  const layer = dialog?.closest('.mud-dialog-container');
+  if (!dialog || !layer || !cancel || !isVisible(dialog)) return false;
+  // The composer intentionally floats above ordinary app dialogs; approval must be above it.
+  layer.style.setProperty('z-index', '100000', 'important');
+  dialog.setAttribute('aria-label', 'Confirm action');
+  cancel.focus();
+  return document.activeElement === cancel;
+}
+
 export function cancelConfirmation(confirmationId) {
   if (confirmationDialog?.id === confirmationId && confirmationDialog.element.open)
     confirmationDialog.element.close("cancel");
@@ -84,7 +126,7 @@ export function discoverTargets(maximumTargets) {
   if (!limit) return [];
   const scope = interactionScope();
   if (!scope) return [];
-  const selector = "button, a[href], input, textarea, select, ul, ol, h1, h2, h3, h4, h5, h6, [role='button'], [role='link'], [role='tab'], [role='heading'], [role='list'], [role='listbox']";
+  const selector = "button, a[href], input, textarea, select, ul, ol, h1, h2, h3, h4, h5, h6, [role='button'], [role='link'], [role='tab'], [role='heading'], [role='list'], [role='listbox'], [role='alert']";
   const sections = scope.querySelectorAll("section");
   const regionCandidates = [];
   for (let index = 0; index < Math.min(sections.length, 5000); index++) {
@@ -109,14 +151,14 @@ export function discoverTargets(maximumTargets) {
     const role = roleOf(element);
     if (tag === "input" && element.type === "radio") continue;
     const kind = role === "tab" ? "Tab" : role === "button" ? "Button" : role === "link" ? "Link" :
-      role === "heading" ? "Heading" : role === "list" || role === "listbox" ? "List" : tag === "select" ? "Select" :
+      role === "heading" ? "Heading" : role === "alert" ? "Region" : role === "list" || role === "listbox" ? "List" : tag === "select" ? "Select" :
       tag === "input" && element.type === "checkbox" ? "Checkbox" :
       tag === "input" || tag === "textarea" ? "Input" : null;
     if (!kind || kind === "Link" && !isAllowedLinkActivation(element)) continue;
     if (["Input", "Checkbox", "Select"].includes(kind) && isSensitiveField(element)) continue;
     const explicitNames = kind === "List" ? explicitListNames(element) : null;
     const inferredListLabel = kind === "List" && !explicitNames.some((name) => name.trim()) ? nearbyListHeading(element) : null;
-    const names = kind === "List" ? (inferredListLabel ? [inferredListLabel] : explicitNames) : accessibleNames(element, true);
+    const names = role === "alert" ? ["Application alert"] : kind === "List" ? (inferredListLabel ? [inferredListLabel] : explicitNames) : accessibleNames(element, true);
     const label = names.map((name) => String(name).replace(/\s+/g, " ").trim())
       .find((name) => name.length > 0 && name.length <= 120);
     if (!label || sensitiveFieldPattern.test(label)) continue;
@@ -197,6 +239,9 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
   if (resolution.status !== "resolved") return measured(result("MissingTarget", "target_missing"));
 
   const element = resolution.element;
+  if (action.parameters?.stateName === "valueEquals" &&
+      (target.kind !== "Input" || !["input", "textarea"].includes(element.tagName.toLowerCase()) || isSensitiveField(element)))
+    return measured(result("Denied", "sensitive_input_blocked"));
   if (element.closest("pre, code") && !["Inspect", "Highlight", "Scroll", "Focus", "WaitForState"].includes(action.type))
     return measured(result("Denied", "code_content_not_interactive"));
   if (["Open", "Close", "Click", "SetValue", "Select", "SelectTab"].includes(action.type) &&
@@ -243,8 +288,9 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
         if (match.status !== "resolved") return measured(result("MissingTarget", "text_match_missing"));
         highlightTarget = match.element;
       }
-      addHighlight(highlightTarget);
-      highlightTarget.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      addHighlight(highlightTarget, target?.label || "");
+      highlightTarget.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      scheduleSpotlightUpdate();
       const highlightDuration = Number(parameters.highlightDurationMilliseconds);
       if (Number.isInteger(highlightDuration) && highlightDuration > 0) {
         const previousTimer = highlightTimers.get(highlightTarget);
@@ -401,7 +447,8 @@ function resolveTarget(target, enableRuntimeFallback, route, visited = new Set()
     .filter((element) => isEligibleTarget(element, target))
     .filter((element) => kindMatches(target.kind, element))
     .filter((element) => (!target.role || roleOf(element) === target.role) &&
-      (target.kind === "List" && target.id?.startsWith("oc.runtime.")
+      (target.kind === "Region" && target.role === "alert" && target.id?.startsWith("oc.runtime.")
+        ? ["Application alert"] : target.kind === "List" && target.id?.startsWith("oc.runtime.")
         ? target.id.startsWith("oc.runtime.inferred-list.")
           ? explicitListNames(element).some((name) => name.trim()) ? [] : [nearbyListHeading(element) || ""]
           : explicitListNames(element)
@@ -416,6 +463,40 @@ function isEligibleTarget(element, target) {
   return !codeContainer || element === codeContainer && target.kind === "Region";
 }
 
+// The host authorizes this target and the gateway screens the returned content.
+export function readApplicationAlert(route, target) {
+  if (!route || normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname) ||
+      target?.kind !== "Region" || target.role !== "alert" || !target.id?.startsWith("oc.runtime.alert.")) return null;
+  const resolved = resolveTarget(target, true, route);
+  if (resolved.status !== "resolved" || resolved.element.closest('pre, code')) return null;
+  const text = (resolved.element.innerText || "").replace(/\s+/g, " ").trim();
+  return text.length > 0 && text.length <= 256 ? text : null;
+}
+
+// Caller must authorize the target and screen this untrusted page data before egress.
+export function readSelectOptions(route, target) {
+  if (!route || normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname) ||
+      target?.kind !== "Select") return null;
+  const resolved = resolveTarget(target, true, route);
+  if (resolved.status !== "resolved" || !(resolved.element instanceof HTMLSelectElement) ||
+      resolved.element.multiple || isSensitiveField(resolved.element) || isDisabled(resolved.element) ||
+      resolved.element.closest("pre, code")) return null;
+  const options = [...resolved.element.options];
+  if (options.length === 0 || options.length > 32) return null;
+  const seen = new Set();
+  const result = [];
+  for (const option of options) {
+    if (option.disabled || option.parentElement?.matches("optgroup:disabled")) continue;
+    const value = option.value;
+    const label = option.label.replace(/\s+/g, " ").trim();
+    if (!value || value.length > 128 || !label || label.length > 128 ||
+        /[\u0000-\u001f\u007f\p{Cf}]/u.test(value) || /[\u0000-\u001f\u007f\p{Cf}]/u.test(label) || seen.has(value)) return null;
+    seen.add(value);
+    result.push({ value, label, selected: option.selected });
+  }
+  return result.length ? result : null;
+}
+
 function kindMatches(kind, element) {
   const tag = element.tagName.toLowerCase();
   switch (kind) {
@@ -427,7 +508,7 @@ function kindMatches(kind, element) {
     case "Checkbox": return tag === "input" && element.type === "checkbox";
     case "Tab": return roleOf(element) === "tab";
     case "Heading": return /^h[1-6]$/.test(tag) || roleOf(element) === "heading";
-    case "Region": return ["main", "section", "nav", "aside", "article"].includes(tag) || roleOf(element) === "region";
+    case "Region": return ["main", "section", "nav", "aside", "article"].includes(tag) || ["region", "alert"].includes(roleOf(element));
     case "List": return ["ul", "ol"].includes(tag) || ["list", "listbox"].includes(roleOf(element));
     case "Table": return tag === "table" || ["grid", "table"].includes(roleOf(element));
     default: return false;
@@ -577,6 +658,8 @@ function isSensitiveField(element) {
 }
 
 function inspect(element, target) {
+  if (target?.kind === "Region" && roleOf(element) === "alert")
+    return result("Completed", "inspection_verified", true, "application_alert_visible");
   if (target?.kind === "List" || target?.kind === "Table") {
     const selector = target.kind === "Table" ? "tbody tr, [role='rowgroup'] [role='row']" : "li, [role='listitem'], .mud-list-item";
     const rows = [...element.querySelectorAll(selector)].filter(isVisible);
@@ -607,7 +690,7 @@ function isInvalidControl(element) {
 }
 
 function validateState(name, expected) {
-  if (["textContains", "textNotContains"].includes(name))
+  if (["textContains", "textNotContains", "valueEquals"].includes(name))
     return typeof expected === "string" && normalize(expected) ? null : "state_value_invalid";
   if (!["selected", "checked", "expanded", "visible", "exists", "invalid"].includes(name)) return "state_name_invalid";
   return expected == null || expected === "true" || expected === "false" ? null : "state_value_invalid";
@@ -671,6 +754,8 @@ function stateMatches(element, name, expected) {
     case "exists": return element.isConnected === (expected !== "false");
     case "textContains": return typeof expected === "string" && !!normalize(expected) && normalize(element.innerText ?? "").includes(normalize(expected));
     case "textNotContains": return typeof expected === "string" && !!normalize(expected) && !normalize(element.innerText ?? "").includes(normalize(expected));
+    case "valueEquals": return typeof expected === "string" && ["input", "textarea"].includes(element.tagName.toLowerCase()) &&
+      !isSensitiveField(element) && "value" in element && element.value === expected;
     default: return false;
   }
 }
@@ -705,15 +790,47 @@ function waitUntil(predicate, timeoutMs, successCode, timeoutCode) {
   });
 }
 
-function addHighlight(element) {
+export function setSpotlightCaption(title, body) {
+  spotlightCaption = {
+    title: typeof title === "string" ? title.trim().slice(0, 140) : "",
+    body: typeof body === "string" ? body.trim().slice(0, 420) : "",
+  };
+  if (spotlightPrimary && spotlightPrimary.isConnected) {
+    renderSpotlightCalloutContent();
+    scheduleSpotlightUpdate();
+  }
+}
+
+function addHighlight(element, label = "") {
   installHighlightStyles();
   element.setAttribute(highlightAttribute, "true");
   highlights.add(element);
+  spotlightPrimary = element;
+  if (label && !spotlightCaption.title) spotlightCaption.title = String(label).trim().slice(0, 140);
+  if (/^H[1-6]$/.test(element.tagName) && element.closest(".markdown-body")) {
+    const level = Number(element.tagName[1]);
+    const members = [];
+    let sibling = element.nextElementSibling;
+    while (sibling) {
+      if (/^H[1-6]$/.test(sibling.tagName) && Number(sibling.tagName[1]) <= level) break;
+      sibling.setAttribute(sectionHighlightAttribute, "true");
+      members.push(sibling);
+      if (members.length >= 6) break;
+      sibling = sibling.nextElementSibling;
+    }
+    if (members.length) highlightSectionMembers.set(element, members);
+  }
+  ensureSpotlightUi();
+  renderSpotlightCalloutContent();
+  scheduleSpotlightUpdate();
 }
 
 function clearHighlights() {
   for (const element of highlights) clearHighlight(element);
   highlights.clear();
+  spotlightPrimary = null;
+  spotlightCaption = { title: "", body: "" };
+  destroySpotlightUi();
 }
 
 function clearHighlight(element) {
@@ -721,7 +838,233 @@ function clearHighlight(element) {
   if (timer) clearTimeout(timer);
   highlightTimers.delete(element);
   element.removeAttribute(highlightAttribute);
+  const members = highlightSectionMembers.get(element);
+  if (members) {
+    for (const member of members) member.removeAttribute(sectionHighlightAttribute);
+    highlightSectionMembers.delete(element);
+  }
   highlights.delete(element);
+  if (spotlightPrimary === element) {
+    spotlightPrimary = highlights.size ? [...highlights][highlights.size - 1] : null;
+    if (!spotlightPrimary) {
+      spotlightCaption = { title: "", body: "" };
+      destroySpotlightUi();
+    } else {
+      scheduleSpotlightUpdate();
+    }
+  }
+}
+
+function ensureSpotlightUi() {
+  if (!spotlightOverlay) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "oc-liveui-spotlight-overlay");
+    svg.setAttribute("aria-hidden", "true");
+    const defs = document.createElementNS(ns, "defs");
+    const mask = document.createElementNS(ns, "mask");
+    mask.setAttribute("id", "oc-liveui-spotlight-mask");
+    const bg = document.createElementNS(ns, "rect");
+    bg.setAttribute("x", "0");
+    bg.setAttribute("y", "0");
+    bg.setAttribute("width", "100%");
+    bg.setAttribute("height", "100%");
+    bg.setAttribute("fill", "white");
+    const cutout = document.createElementNS(ns, "rect");
+    cutout.setAttribute("rx", "10");
+    cutout.setAttribute("ry", "10");
+    cutout.setAttribute("fill", "black");
+    mask.append(bg, cutout);
+    defs.append(mask);
+    const backdrop = document.createElementNS(ns, "rect");
+    backdrop.setAttribute("x", "0");
+    backdrop.setAttribute("y", "0");
+    backdrop.setAttribute("width", "100%");
+    backdrop.setAttribute("height", "100%");
+    backdrop.setAttribute("fill", "rgba(15, 23, 42, 0.45)");
+    backdrop.setAttribute("mask", "url(#oc-liveui-spotlight-mask)");
+    const ring = document.createElementNS(ns, "rect");
+    ring.setAttribute("class", "oc-liveui-spotlight-ring");
+    ring.setAttribute("rx", "10");
+    ring.setAttribute("ry", "10");
+    ring.setAttribute("fill", "none");
+    svg.append(defs, backdrop, ring);
+    document.body.append(svg);
+    spotlightOverlay = svg;
+    spotlightCutout = cutout;
+    spotlightRing = ring;
+  }
+  if (!spotlightCallout) {
+    const card = document.createElement("aside");
+    card.className = "oc-liveui-callout";
+    card.setAttribute("role", "status");
+    card.setAttribute("aria-live", "polite");
+    const header = document.createElement("div");
+    header.className = "oc-liveui-callout__header";
+    const title = document.createElement("strong");
+    title.className = "oc-liveui-callout__title";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "oc-liveui-callout__close";
+    closeBtn.setAttribute("aria-label", "Dismiss highlight");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => clearHighlights());
+    header.append(title, closeBtn);
+    const body = document.createElement("p");
+    body.className = "oc-liveui-callout__body";
+    const arrow = document.createElement("div");
+    arrow.className = "oc-liveui-callout__arrow";
+    card.append(arrow, header, body);
+    document.body.append(card);
+    spotlightCallout = card;
+    spotlightArrow = arrow;
+    spotlightTitleEl = title;
+    spotlightBodyEl = body;
+  }
+  if (!spotlightListenersBound) {
+    spotlightListenersBound = true;
+    window.addEventListener("scroll", scheduleSpotlightUpdate, true);
+    window.addEventListener("resize", scheduleSpotlightUpdate);
+    window.addEventListener("keydown", onSpotlightKeyDown);
+  }
+}
+
+function destroySpotlightUi() {
+  if (spotlightRaf) { cancelAnimationFrame(spotlightRaf); spotlightRaf = 0; }
+  if (spotlightListenersBound) {
+    spotlightListenersBound = false;
+    window.removeEventListener("scroll", scheduleSpotlightUpdate, true);
+    window.removeEventListener("resize", scheduleSpotlightUpdate);
+    window.removeEventListener("keydown", onSpotlightKeyDown);
+  }
+  if (spotlightOverlay) { spotlightOverlay.remove(); spotlightOverlay = null; spotlightCutout = null; spotlightRing = null; }
+  if (spotlightCallout) { spotlightCallout.remove(); spotlightCallout = null; spotlightArrow = null; spotlightTitleEl = null; spotlightBodyEl = null; }
+}
+
+function onSpotlightKeyDown(event) {
+  if (event.key === "Escape" && highlights.size > 0) clearHighlights();
+}
+
+function renderSpotlightCalloutContent() {
+  if (!spotlightCallout || !spotlightTitleEl || !spotlightBodyEl) return;
+  const fallbackTitle = spotlightPrimary ? String(spotlightPrimary.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const titleText = spotlightCaption.title || fallbackTitle;
+  const bodyText = spotlightCaption.body;
+  spotlightTitleEl.textContent = titleText;
+  spotlightBodyEl.textContent = bodyText;
+  spotlightBodyEl.style.display = bodyText ? "block" : "none";
+  spotlightCallout.style.display = (titleText || bodyText) ? "block" : "none";
+}
+
+function scheduleSpotlightUpdate() {
+  if (spotlightRaf || !spotlightPrimary) return;
+  spotlightRaf = requestAnimationFrame(() => {
+    spotlightRaf = 0;
+    updateSpotlightGeometry();
+  });
+}
+
+function computeSpotlightRect(element) {
+  const padding = 8;
+  const base = element.getBoundingClientRect();
+  let left = base.left, top = base.top, right = base.right, bottom = base.bottom;
+  const members = highlightSectionMembers.get(element);
+  if (members) {
+    for (const member of members) {
+      if (!member.isConnected) continue;
+      const r = member.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      left = Math.min(left, r.left);
+      top = Math.min(top, r.top);
+      right = Math.max(right, r.right);
+      bottom = Math.max(bottom, r.bottom);
+    }
+  }
+  const maxHeight = Math.max(120, window.innerHeight - 140);
+  if (bottom - top > maxHeight) bottom = top + maxHeight;
+  return {
+    left: Math.max(4, left - padding),
+    top: Math.max(4, top - padding),
+    right: Math.min(window.innerWidth - 4, right + padding),
+    bottom: Math.min(window.innerHeight - 4, bottom + padding),
+  };
+}
+
+function updateSpotlightGeometry() {
+  if (!spotlightPrimary || !spotlightPrimary.isConnected || !spotlightCutout || !spotlightRing) return;
+  const rect = computeSpotlightRect(spotlightPrimary);
+  const width = Math.max(0, rect.right - rect.left);
+  const height = Math.max(0, rect.bottom - rect.top);
+  for (const node of [spotlightCutout, spotlightRing]) {
+    node.setAttribute("x", String(rect.left));
+    node.setAttribute("y", String(rect.top));
+    node.setAttribute("width", String(width));
+    node.setAttribute("height", String(height));
+  }
+  if (!spotlightCallout || spotlightCallout.style.display === "none") return;
+
+  // Bonboarding-spec collision-aware auto placement (offset=12, viewportPadding=16, arrowSize=10)
+  const offset = 12;
+  const viewportPadding = 16;
+  const arrowSize = 10;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cardRect = spotlightCallout.getBoundingClientRect();
+  const cw = cardRect.width || 320;
+  const ch = cardRect.height || 96;
+
+  const spaceBottom = vh - rect.bottom - viewportPadding;
+  const spaceTop = rect.top - viewportPadding;
+  const spaceRight = vw - rect.right - viewportPadding;
+  const spaceLeft = rect.left - viewportPadding;
+
+  let side = "bottom";
+  if (spaceBottom >= ch + offset) side = "bottom";
+  else if (spaceTop >= ch + offset) side = "top";
+  else if (spaceRight >= cw + offset) side = "right";
+  else if (spaceLeft >= cw + offset) side = "left";
+  else {
+    const spaces = [["bottom", spaceBottom], ["top", spaceTop], ["right", spaceRight], ["left", spaceLeft]];
+    spaces.sort((a, b) => b[1] - a[1]);
+    side = spaces[0][0];
+  }
+
+  let left = 0, top = 0;
+  if (side === "bottom") {
+    top = Math.min(vh - viewportPadding - ch, rect.bottom + offset);
+    left = Math.max(viewportPadding, Math.min(vw - viewportPadding - cw, rect.left + (width - cw) / 2));
+  } else if (side === "top") {
+    top = Math.max(viewportPadding, rect.top - offset - ch);
+    left = Math.max(viewportPadding, Math.min(vw - viewportPadding - cw, rect.left + (width - cw) / 2));
+  } else if (side === "right") {
+    left = Math.min(vw - viewportPadding - cw, rect.right + offset);
+    top = Math.max(viewportPadding, Math.min(vh - viewportPadding - ch, rect.top + (height - ch) / 2));
+  } else {
+    left = Math.max(viewportPadding, rect.left - offset - cw);
+    top = Math.max(viewportPadding, Math.min(vh - viewportPadding - ch, rect.top + (height - ch) / 2));
+  }
+
+  spotlightCallout.style.left = `${Math.round(left)}px`;
+  spotlightCallout.style.top = `${Math.round(top)}px`;
+  spotlightCallout.dataset.placement = side;
+
+  if (spotlightArrow) {
+    if (side === "bottom" || side === "top") {
+      const targetCenterX = rect.left + width / 2;
+      const overlap = targetCenterX >= left + 12 && targetCenterX <= left + cw - 12;
+      spotlightArrow.style.display = overlap ? "block" : "none";
+      const arrowX = Math.max(14, Math.min(cw - 14 - arrowSize, targetCenterX - left - arrowSize / 2));
+      spotlightArrow.style.left = `${Math.round(arrowX)}px`;
+      spotlightArrow.style.top = side === "bottom" ? `-${arrowSize / 2}px` : `${Math.round(ch - arrowSize / 2)}px`;
+    } else {
+      const targetCenterY = rect.top + height / 2;
+      const overlap = targetCenterY >= top + 12 && targetCenterY <= top + ch - 12;
+      spotlightArrow.style.display = overlap ? "block" : "none";
+      const arrowY = Math.max(14, Math.min(ch - 14 - arrowSize, targetCenterY - top - arrowSize / 2));
+      spotlightArrow.style.top = `${Math.round(arrowY)}px`;
+      spotlightArrow.style.left = side === "right" ? `-${arrowSize / 2}px` : `${Math.round(cw - arrowSize / 2)}px`;
+    }
+  }
 }
 
 function installHighlightStyles() {
@@ -729,9 +1072,19 @@ function installHighlightStyles() {
   const style = document.createElement("style");
   style.id = "openconnect-liveui-style";
   style.textContent = [
-    ":root { --oc-liveui-focus: #2563eb; }",
-    "[" + highlightAttribute + "=\"true\"] { outline: 3px solid var(--oc-liveui-focus); outline-offset: 3px; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.18); }",
-    "@media (prefers-reduced-motion: no-preference) { [" + highlightAttribute + "=\"true\"] { transition: outline-color 120ms ease, box-shadow 120ms ease; } }",
+    ":root { --oc-liveui-focus: #2563eb; --oc-liveui-glow: rgba(37, 99, 235, 0.28); --oc-liveui-tint: rgba(37, 99, 235, 0.08); }",
+    "[" + highlightAttribute + "=\"true\"] { position: relative; border-radius: 8px; background-color: var(--oc-liveui-tint); scroll-margin-top: 112px; }",
+    "[" + sectionHighlightAttribute + "=\"true\"] { border-inline-start: 3px solid var(--oc-liveui-focus); padding-inline-start: 0.75rem; background-color: var(--oc-liveui-tint); border-radius: 0 8px 8px 0; }",
+    ".oc-liveui-spotlight-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1200; }",
+    ".oc-liveui-spotlight-ring { stroke: var(--oc-liveui-focus); stroke-width: 2.5; filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.45)); }",
+    ".oc-liveui-callout { position: fixed; z-index: 1201; max-width: min(360px, calc(100vw - 32px)); padding: 0.75rem 0.9rem; border-radius: 10px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(59, 130, 246, 0.45); box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35); font-size: 0.875rem; line-height: 1.45; }",
+    ".oc-liveui-callout__header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }",
+    ".oc-liveui-callout__title { font-size: 0.85rem; font-weight: 600; color: #93c5fd; }",
+    ".oc-liveui-callout__close { background: transparent; border: none; color: #cbd5e1; cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 0 0.2rem; }",
+    ".oc-liveui-callout__close:hover { color: #ffffff; }",
+    ".oc-liveui-callout__body { margin: 0.35rem 0 0; color: #e2e8f0; }",
+    ".oc-liveui-callout__arrow { position: absolute; width: 10px; height: 10px; background: #0f172a; border-top: 1px solid rgba(59, 130, 246, 0.45); border-left: 1px solid rgba(59, 130, 246, 0.45); transform: rotate(45deg); }",
+    "@media (prefers-reduced-motion: no-preference) { .oc-liveui-callout { transition: left 140ms ease, top 140ms ease, opacity 120ms ease; } .oc-liveui-spotlight-ring { transition: x 140ms ease, y 140ms ease, width 140ms ease, height 140ms ease; } }",
   ].join("\n");
   document.head.append(style);
 }

@@ -1,0 +1,134 @@
+@page "/settings"
+@inject IMessagingProfileManager ProfileManager
+@inject IMobileNotificationService Notifications
+@inject IEncryptedProfileCache EncryptedCache
+
+<section aria-label="Settings" class="oc-mobile-page" style="max-width: 680px;">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Settings</h1>
+            <p class="oc-mobile-subtitle">Push wake-up notifications, encrypted cache controls, and active session management.</p>
+        </div>
+    </header>
+
+    <div class="oc-mobile-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <strong>Push notifications</strong>
+            <span class="oc-mobile-pill @(Notifications.IsPushConfigured ? "oc-mobile-pill--active" : string.Empty)">
+                @(Notifications.IsPushConfigured ? "Registered" : "Not configured")
+            </span>
+        </div>
+        <p class="oc-mobile-meta" style="margin: 0;">
+            @Notifications.PushStatusReason
+        </p>
+
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <MudButton Variant="Variant.Outlined" Style="min-height: 44px;" OnClick="RequestNotificationsAsync">
+                Check OS notification permission
+            </MudButton>
+            @if (Notifications.IsPushConfigured && ProfileManager.ActiveProfile is not null)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Error" Style="min-height: 44px;" Disabled="@_isBusy" OnClick="RevokePushAsync">
+                    Revoke push registration
+                </MudButton>
+            }
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_notificationStatus))
+        {
+            <span role="status" class="oc-mobile-meta">@_notificationStatus</span>
+        }
+    </div>
+
+    <div class="oc-mobile-card">
+        <strong>Active session &amp; encrypted local cache</strong>
+        <p class="oc-mobile-meta" style="margin: 0;">
+            @(ProfileManager.ActiveProfile is not null
+                ? $"Signed in to {ProfileManager.ActiveProfile.CompanyDisplayName} ({ProfileManager.ActiveProfile.Identity.CanonicalOrigin}) · Epoch {ProfileManager.CurrentEpoch}."
+                : "No active company profile.")
+        </p>
+        @if (ProfileManager.ActiveProfile is { } active)
+        {
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Warning"
+                           Style="min-height: 44px;"
+                           Disabled="@_isBusy"
+                           OnClick="@(() => WipeCacheAsync(active.Identity.ProfileId))">
+                    Wipe encrypted cache
+                </MudButton>
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Error"
+                           Style="min-height: 44px;"
+                           Disabled="@_isBusy"
+                           OnClick="LogoutAsync">
+                    Deactivate active profile
+                </MudButton>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(_sessionStatus))
+        {
+            <span role="status" class="oc-mobile-meta">@_sessionStatus</span>
+        }
+    </div>
+</section>
+
+@code {
+    private string? _notificationStatus;
+    private string? _sessionStatus;
+    private bool _isBusy;
+
+    private async Task RequestNotificationsAsync()
+    {
+        var granted = await Notifications.RequestNotificationPermissionAsync();
+        _notificationStatus = granted
+            ? "OS notification permission granted."
+            : "OS notification permission denied.";
+    }
+
+    private async Task RevokePushAsync()
+    {
+        _isBusy = true;
+        try
+        {
+            await Notifications.RevokeActivePushRegistrationAsync();
+            _notificationStatus = "Push registration revoked on gateway.";
+        }
+        catch (Exception ex)
+        {
+            _notificationStatus = $"Unable to revoke push registration: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task WipeCacheAsync(string profileId)
+    {
+        _isBusy = true;
+        try
+        {
+            await EncryptedCache.WipeProfileCacheAsync(profileId);
+            _sessionStatus = "Encrypted local cache and profile cache key wiped.";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task LogoutAsync()
+    {
+        _isBusy = true;
+        try
+        {
+            await ProfileManager.DeactivateCurrentProfileAsync();
+            _sessionStatus = "Active profile deactivated.";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}
