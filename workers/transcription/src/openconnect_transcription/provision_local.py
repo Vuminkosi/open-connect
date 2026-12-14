@@ -8,10 +8,16 @@ import shutil
 import uuid
 from pathlib import Path
 
-from openconnect_transcription.runtime_cache import RuntimeModelCacheManager, RuntimeModelManifest
+from openconnect_transcription.runtime_cache import (
+    RuntimeModelCacheManager, RuntimeModelManifest, compute_manifest_fingerprint,
+)
 
 
-def provision(source: Path, manifest_file: Path, cache: Path) -> None:
+def provision(
+    source: Path, manifest_file: Path, cache: Path, *, expected_model_id: str | None = None,
+    expected_revision: str | None = None, expected_fingerprint: str | None = None,
+    expected_model_sha256: str | None = None,
+) -> None:
     source = source.resolve(strict=True)
     if not source.is_dir() or manifest_file.stat().st_size > 1_048_576:
         raise ValueError("invalid model source or manifest")
@@ -20,6 +26,12 @@ def provision(source: Path, manifest_file: Path, cache: Path) -> None:
     required = {"model.bin", "config.json", "tokenizer.json"}
     if manifest.workerKind != "transcription" or not required.issubset(assets):
         raise ValueError("manifest does not describe a compatible transcription model")
+    model_asset = next(asset for asset in manifest.assets if asset.relativePath == "model.bin")
+    if ((expected_model_id is not None and manifest.modelId != expected_model_id) or
+            (expected_revision is not None and manifest.immutableRevision != expected_revision) or
+            (expected_fingerprint is not None and compute_manifest_fingerprint(manifest) != expected_fingerprint) or
+            (expected_model_sha256 is not None and model_asset.sha256.lower() != expected_model_sha256.removeprefix("sha256:").lower())):
+        raise ValueError("model identity does not match the approved deployment")
 
     def copy_asset(asset, target: Path) -> None:
         original = (source / asset.relativePath).resolve(strict=True)
@@ -46,8 +58,14 @@ def main() -> None:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--expected-model-id")
+    parser.add_argument("--expected-revision")
+    parser.add_argument("--expected-fingerprint")
+    parser.add_argument("--expected-model-sha256")
     args = parser.parse_args()
-    provision(args.source, args.manifest, args.cache)
+    provision(args.source, args.manifest, args.cache, expected_model_id=args.expected_model_id,
+              expected_revision=args.expected_revision, expected_fingerprint=args.expected_fingerprint,
+              expected_model_sha256=args.expected_model_sha256)
     print("Verified transcription model imported.")
 
 

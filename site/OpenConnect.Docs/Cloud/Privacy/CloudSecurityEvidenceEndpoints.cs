@@ -32,11 +32,15 @@ public static class CloudSecurityEvidenceEndpoints
         group.MapGet("/tenants/{tenantId:guid}/security/evidence", async (
             Guid tenantId,
             string? capability,
+            string? boundary,
             string? decision,
             string? outcome,
             string? from,
             string? to,
             string? traceId,
+            string? requestId,
+            string? cursorOccurredAt,
+            Guid? cursorEventId,
             int? skip,
             int? take,
             ClaimsPrincipal principal,
@@ -54,7 +58,8 @@ public static class CloudSecurityEvidenceEndpoints
             if (!TryParseOptionalDecision(decision, out var parsedDecision) ||
                 !TryParseOptionalOutcome(outcome, out var parsedOutcome) ||
                 !TryParseOptionalTimestamp(from, out var parsedFrom) ||
-                !TryParseOptionalTimestamp(to, out var parsedTo))
+                !TryParseOptionalTimestamp(to, out var parsedTo) ||
+                !TryParseOptionalTimestamp(cursorOccurredAt, out var parsedCursorAt))
             {
                 return Results.BadRequest();
             }
@@ -67,13 +72,70 @@ public static class CloudSecurityEvidenceEndpoints
                 ToUtc: parsedTo,
                 TraceId: string.IsNullOrWhiteSpace(traceId) ? null : traceId.Trim(),
                 Skip: skip ?? 0,
-                Take: take ?? 50);
+                Take: take ?? 50,
+                Boundary: string.IsNullOrWhiteSpace(boundary) ? null : boundary.Trim(),
+                RequestId: string.IsNullOrWhiteSpace(requestId) ? null : requestId.Trim(),
+                CursorOccurredAtUtc: parsedCursorAt,
+                CursorEventId: cursorEventId);
 
             var page = await queryService.QueryTenantAsync(subject, tenantId, filter, cancellationToken);
             if (page is null)
                 return Results.NotFound();
 
             return Results.Json(page, CloudSecurityEvidenceJson.Options);
+        });
+
+        group.MapGet("/tenants/{tenantId:guid}/security/evidence/stats", async (
+            Guid tenantId,
+            string? capability,
+            string? boundary,
+            string? from,
+            string? to,
+            ClaimsPrincipal principal,
+            HttpContext context,
+            [FromServices] CloudSecurityEvidenceQueryService queryService,
+            CancellationToken cancellationToken) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var subject = CloudSubjectResolver.FromPrincipal(principal, identityIssuer);
+            if (subject is null)
+                return Results.Unauthorized();
+            if (tenantId == Guid.Empty)
+                return Results.BadRequest();
+
+            if (!TryParseOptionalTimestamp(from, out var parsedFrom) ||
+                !TryParseOptionalTimestamp(to, out var parsedTo))
+            {
+                return Results.BadRequest();
+            }
+
+            var filter = new CloudFirewallTrafficStatsFilter(
+                Capability: string.IsNullOrWhiteSpace(capability) ? null : capability.Trim(),
+                Boundary: string.IsNullOrWhiteSpace(boundary) ? null : boundary.Trim(),
+                FromUtc: parsedFrom,
+                ToUtc: parsedTo);
+
+            var stats = await queryService.GetTrafficStatsAsync(subject, tenantId, filter, cancellationToken);
+            return stats is null ? Results.NotFound() : Results.Json(stats, CloudSecurityEvidenceJson.Options);
+        });
+
+        group.MapGet("/tenants/{tenantId:guid}/security/evidence/traces/{traceId}", async (
+            Guid tenantId,
+            string traceId,
+            ClaimsPrincipal principal,
+            HttpContext context,
+            [FromServices] CloudSecurityEvidenceQueryService queryService,
+            CancellationToken cancellationToken) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var subject = CloudSubjectResolver.FromPrincipal(principal, identityIssuer);
+            if (subject is null)
+                return Results.Unauthorized();
+            if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(traceId) || traceId.Length > 128)
+                return Results.BadRequest();
+
+            var chain = await queryService.GetTraceChainAsync(subject, tenantId, traceId, cancellationToken);
+            return chain is null ? Results.NotFound() : Results.Json(chain, CloudSecurityEvidenceJson.Options);
         });
 
         group.MapGet("/tenants/{tenantId:guid}/security/evidence/{eventId:guid}", async (
@@ -159,7 +221,8 @@ public static class CloudSecurityEvidenceEndpoints
             while (length < buffer.Length)
             {
                 var count = await context.Request.Body.ReadAsync(buffer.AsMemory(length), deadline.Token);
-                if (count == 0) break;
+                if (count == 0)
+                    break;
                 length += count;
             }
             if (length > maximum)
@@ -204,7 +267,8 @@ public static class CloudSecurityEvidenceEndpoints
     private static bool TryParseOptionalDecision(string? value, out SecurityEvidenceDecision? result)
     {
         result = null;
-        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (string.IsNullOrWhiteSpace(value))
+            return true;
         result = value.Trim().ToLowerInvariant() switch
         {
             "allow" => SecurityEvidenceDecision.Allow,
@@ -222,7 +286,8 @@ public static class CloudSecurityEvidenceEndpoints
     private static bool TryParseOptionalOutcome(string? value, out SecurityEnforcementOutcome? result)
     {
         result = null;
-        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (string.IsNullOrWhiteSpace(value))
+            return true;
         result = value.Trim().ToLowerInvariant() switch
         {
             "not_executed" => SecurityEnforcementOutcome.NotExecuted,
@@ -237,7 +302,8 @@ public static class CloudSecurityEvidenceEndpoints
     private static bool TryParseOptionalTimestamp(string? value, out DateTimeOffset? result)
     {
         result = null;
-        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (string.IsNullOrWhiteSpace(value))
+            return true;
         if (!DateTimeOffset.TryParse(value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
             return false;
         result = parsed.ToUniversalTime();

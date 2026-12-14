@@ -1,11 +1,18 @@
 @page "/profiles"
+@implements IDisposable
 @inject IMessagingProfileManager ProfileManager
+@inject IOpenConnectMessagingClient MessagingClient
 @inject IEncryptedProfileCache EncryptedCache
 @inject NavigationManager Navigation
 
-<section aria-label="Company profiles" style="max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;">
-    <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-        <h1 style="margin: 0; font-size: 1.375rem; font-weight: 600;">Company profiles</h1>
+<section aria-label="Company profiles" class="oc-mobile-page" style="max-width: 720px;">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Company profiles</h1>
+            <p class="oc-mobile-subtitle">
+                Each enrolled company has isolated credentials, encrypted local cache, and an epoch-fenced session.
+            </p>
+        </div>
         <MudButton Variant="Variant.Filled"
                    Color="Color.Primary"
                    StartIcon="@Icons.Material.Filled.QrCodeScanner"
@@ -13,15 +20,20 @@
                    OnClick="@(() => Navigation.NavigateTo("/scan"))">
             Add company
         </MudButton>
-    </div>
+    </header>
+
+    @if (!string.IsNullOrWhiteSpace(_statusBanner))
+    {
+        <div role="status" class="oc-mobile-alert oc-mobile-alert--info">@_statusBanner</div>
+    }
 
     @if (!string.IsNullOrWhiteSpace(_switchWarning))
     {
-        <div role="alert" style="padding: 12px 16px; border: 1px solid #d97706; border-radius: 8px; display: flex; flex-direction: column; gap: 8px;">
+        <div role="alert" class="oc-mobile-alert oc-mobile-alert--warning">
             <span>@_switchWarning</span>
             @if (!string.IsNullOrWhiteSpace(_pendingCallSwitchTargetId))
             {
-                <div style="display: flex; gap: 8px;">
+                <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
                     <MudButton Variant="Variant.Filled" Color="Color.Error" Style="min-height: 44px;" OnClick="ConfirmEndCallAndSwitchAsync">
                         End call and switch
                     </MudButton>
@@ -35,41 +47,68 @@
 
     @if (_profiles.Count == 0)
     {
-        <div role="status" style="padding: 24px 16px; border: 1px dashed var(--oc-mobile-border); border-radius: 8px; text-align: center;">
-            <p style="margin: 0 0 4px 0; font-weight: 600;">No enrolled company profiles</p>
-            <p style="margin: 0; font-size: 0.8125rem; color: var(--oc-mobile-muted);">Scan a QR code from desktop Linked Devices to enroll your first company.</p>
+        <div role="status" class="oc-mobile-empty">
+            <p style="margin: 0 0 6px 0; font-weight: 600;">No enrolled company profiles</p>
+            <p class="oc-mobile-meta" style="margin: 0 0 12px 0;">
+                Scan a QR code from desktop Linked Devices to enroll your first company workspace.
+            </p>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
+                Pair with desktop
+            </MudButton>
         </div>
     }
     else
     {
-        <ul style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px;">
+        <ul class="oc-mobile-list">
             @foreach (var profile in _profiles)
             {
                 var isActive = ProfileManager.ActiveProfile?.Identity.ProfileId == profile.Identity.ProfileId;
                 <li @key="profile.Identity.ProfileId"
-                    style="padding: 12px 16px; border: 1px solid var(--oc-mobile-border); border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-                    <div>
-                        <div style="font-weight: 600;">@profile.CompanyDisplayName</div>
-                        <div style="font-size: 0.75rem; color: var(--oc-mobile-muted);">
-                            @profile.ApplicationDisplayName · @profile.Identity.CanonicalOrigin · @profile.State
+                    class="oc-mobile-card @(isActive ? "oc-mobile-card--accent" : string.Empty)">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+                        <div>
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                <strong style="font-size: 0.9375rem;">@profile.CompanyDisplayName</strong>
+                                <span class="oc-mobile-pill @(profile.State == MessagingProfileState.Active ? "oc-mobile-pill--active" : profile.State == MessagingProfileState.Revoked ? "oc-mobile-pill--error" : string.Empty)">
+                                    @profile.State
+                                </span>
+                            </div>
+                            <div class="oc-mobile-meta" style="margin-top: 4px;">
+                                @profile.ApplicationDisplayName · <code>@profile.Identity.CanonicalOrigin</code>
+                            </div>
+                            @if (profile.LastSyncedAtUtc is not null)
+                            {
+                                <div class="oc-mobile-meta">Last synced: @profile.LastSyncedAtUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC</div>
+                            }
                         </div>
-                    </div>
-                    <div style="display: flex; gap: 8px;">
-                        @if (profile.State == MessagingProfileState.Revoked)
-                        {
-                            <MudButton Variant="Variant.Outlined" Color="Color.Warning" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
-                                Re-pair
+
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                            @if (profile.State == MessagingProfileState.Revoked)
+                            {
+                                <MudButton Variant="Variant.Outlined" Color="Color.Warning" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
+                                    Re-pair
+                                </MudButton>
+                            }
+                            else if (isActive)
+                            {
+                                <MudButton Variant="Variant.Outlined"
+                                           Size="Size.Small"
+                                           Style="min-height: 44px;"
+                                           Disabled="@_isRefreshing"
+                                           OnClick="@(() => RefreshActiveSessionAsync(profile))">
+                                    @(_isRefreshing ? "Verifying…" : "Verify token")
+                                </MudButton>
+                            }
+                            else
+                            {
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Style="min-height: 44px;" OnClick="@(() => SwitchToAsync(profile.Identity.ProfileId))">
+                                    Activate
+                                </MudButton>
+                            }
+                            <MudButton Variant="Variant.Text" Color="Color.Error" Style="min-height: 44px;" OnClick="@(() => RemoveProfileAsync(profile.Identity.ProfileId))">
+                                Remove
                             </MudButton>
-                        }
-                        else if (!isActive)
-                        {
-                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Style="min-height: 44px;" OnClick="@(() => SwitchToAsync(profile.Identity.ProfileId))">
-                                Activate
-                            </MudButton>
-                        }
-                        <MudButton Variant="Variant.Text" Color="Color.Error" Style="min-height: 44px;" OnClick="@(() => RemoveProfileAsync(profile.Identity.ProfileId))">
-                            Remove
-                        </MudButton>
+                        </div>
                     </div>
                 </li>
             }
@@ -80,15 +119,29 @@
 @code {
     private IReadOnlyList<MessagingProfileRecord> _profiles = Array.Empty<MessagingProfileRecord>();
     private string? _switchWarning;
+    private string? _statusBanner;
     private string? _pendingCallSwitchTargetId;
+    private bool _isRefreshing;
 
-    protected override async Task OnInitializedAsync() => await LoadProfilesAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        ProfileManager.ActiveProfileChanged += OnProfileChanged;
+        await LoadProfilesAsync();
+    }
+
+    private void OnProfileChanged(MessagingProfileRecord? profile, long epoch) =>
+        _ = InvokeAsync(async () =>
+        {
+            await LoadProfilesAsync();
+            StateHasChanged();
+        });
 
     private async Task LoadProfilesAsync() => _profiles = await ProfileManager.ListProfilesAsync();
 
     private async Task SwitchToAsync(string profileId)
     {
         _switchWarning = null;
+        _statusBanner = null;
         _pendingCallSwitchTargetId = null;
         var result = await ProfileManager.SwitchProfileAsync(profileId, confirmEndActiveCall: false);
         if (result.ActiveCallConfirmationRequired)
@@ -100,8 +153,54 @@
         {
             _switchWarning = result.ErrorMessage ?? "Unable to switch profile.";
         }
+        else
+        {
+            _statusBanner = $"Switched active workspace (epoch {result.ProfileEpoch}). Any stale requests from the previous company were cancelled.";
+        }
 
         await LoadProfilesAsync();
+    }
+
+    private async Task RefreshActiveSessionAsync(MessagingProfileRecord profile)
+    {
+        _isRefreshing = true;
+        _switchWarning = null;
+        _statusBanner = null;
+        var epoch = ProfileManager.CurrentEpoch;
+        var ct = ProfileManager.ActiveProfileCancellationToken;
+        try
+        {
+            var token = await ProfileManager.GetValidAccessTokenAsync(
+                profile.Identity.ProfileId,
+                (identity, refreshToken, tokenCt) => MessagingClient.RefreshTokenAsync(identity, refreshToken, tokenCt),
+                cancellationToken: ct);
+
+            if (!ProfileManager.IsCurrentEpoch(epoch, profile.Identity.ProfileId))
+            {
+                return;
+            }
+
+            _statusBanner = !string.IsNullOrWhiteSpace(token)
+                ? $"Session verified for {profile.CompanyDisplayName} (single-flight token check passed)."
+                : "No valid access token available. Re-pair this device.";
+        }
+        catch (MessagingDomainException ex)
+        {
+            _switchWarning = $"{ex.ErrorCode}: {ex.Message}";
+            await LoadProfilesAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Profile switched or deactivated while refreshing.
+        }
+        catch (Exception ex)
+        {
+            _switchWarning = $"Token verification failed: {ex.Message}";
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
     }
 
     private async Task ConfirmEndCallAndSwitchAsync()
@@ -128,5 +227,10 @@
         await EncryptedCache.WipeProfileCacheAsync(profileId);
         await ProfileManager.RemoveProfileAsync(profileId);
         await LoadProfilesAsync();
+    }
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnProfileChanged;
     }
 }

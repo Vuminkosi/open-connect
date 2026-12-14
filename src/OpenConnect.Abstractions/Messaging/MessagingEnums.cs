@@ -1,8 +1,36 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace OpenConnect.Abstractions.Messaging;
 
-[JsonConverter(typeof(KebabCaseStringEnumConverter<ConversationSecurityProfile>))]
+internal sealed class MessagingKebabCaseEnumConverter<TEnum> : JsonStringEnumConverter<TEnum>
+    where TEnum : struct, Enum
+{
+    public MessagingKebabCaseEnumConverter()
+        : base(MessagingKebabCaseNamingPolicy.Instance, allowIntegerValues: false)
+    {
+    }
+}
+
+internal sealed class MessagingKebabCaseNamingPolicy : JsonNamingPolicy
+{
+    public static MessagingKebabCaseNamingPolicy Instance { get; } = new();
+
+    public override string ConvertName(string name)
+    {
+        var result = new System.Text.StringBuilder(name.Length + 4);
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (char.IsUpper(c) && i > 0 && char.IsLower(name[i - 1]))
+                result.Append('-');
+            result.Append(char.ToLowerInvariant(c));
+        }
+        return result.ToString();
+    }
+}
+
+[JsonConverter(typeof(MessagingKebabCaseEnumConverter<ConversationSecurityProfile>))]
 public enum ConversationSecurityProfile
 {
     PrivateE2EE,
@@ -108,7 +136,7 @@ public enum CallState
     Failed
 }
 
-[JsonConverter(typeof(KebabCaseStringEnumConverter<CallMediaSecurityMode>))]
+[JsonConverter(typeof(MessagingKebabCaseEnumConverter<CallMediaSecurityMode>))]
 public enum CallMediaSecurityMode
 {
     TransportOnly,

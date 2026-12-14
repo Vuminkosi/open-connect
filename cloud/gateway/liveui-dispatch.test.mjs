@@ -27,6 +27,7 @@ test('LiveUI dispatcher rejects unsafe configuration, invalid claims and TLS fai
 test('LiveUI worker probe and claimed dispatch use mutual TLS and reject unlisted actions', async t => {
     if (spawnSync('openssl', ['version']).status !== 0) { t.skip('openssl is unavailable'); return; }
     const directory = mkdtempSync(join(tmpdir(), 'oc-liveui-tls-')); let server; let forbidden = false;
+    let readiness = { status: 'ready', deploymentId: id, modelId: 'model', modelRevision: 'revision', modelDigest: 'sha256:' + 'a'.repeat(64) };
     try {
         const certPath = join(directory, 'cert.pem'); const keyPath = join(directory, 'key.pem');
         execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
@@ -34,7 +35,7 @@ test('LiveUI worker probe and claimed dispatch use mutual TLS and reject unliste
         const certificate = readFileSync(certPath); const privateKey = readFileSync(keyPath);
         server = https.createServer({ cert: certificate, key: privateKey, ca: certificate, requestCert: true, rejectUnauthorized: true }, (req, res) => {
             assert.equal(req.client.authorized, true); assert.equal(req.headers.authorization, 'Bearer fixture-token');
-            if (req.url.endsWith('/ready')) { res.end(JSON.stringify({ status: 'ready', deploymentId: id })); return; }
+            if (req.url.endsWith('/ready')) { res.end(JSON.stringify(readiness)); return; }
             const chunks = []; req.on('data', chunk => chunks.push(chunk));
             req.on('end', () => {
                 const body = JSON.parse(Buffer.concat(chunks).toString());
@@ -45,7 +46,12 @@ test('LiveUI worker probe and claimed dispatch use mutual TLS and reject unliste
         });
         await new Promise(resolve => server.listen(0, 'localhost', resolve));
         const options = { origin: `https://localhost:${server.address().port}`, ca: certificate, certificate, privateKey, workerToken: 'fixture-token' };
-        assert.equal(await createLiveUIProbe({ ...options, deploymentId: id }).probe(), true);
+        const probe = createLiveUIProbe({ ...options, deploymentId: id, modelId: 'model', modelRevision: 'revision', modelDigest: 'sha256:' + 'a'.repeat(64) });
+        assert.equal(await probe.probe(), true);
+        const valid = readiness;
+        for (const change of [{ modelId: 'other' }, { modelRevision: 'other' }, { modelDigest: 'sha256:' + 'b'.repeat(64) }, { extra: true }]) {
+            readiness = { ...valid, ...change }; assert.equal(await probe.probe(), false);
+        }
         const dispatcher = createLiveUIDispatcher(options);
         assert.equal((await dispatcher.executeClaimed(claim())).status, 'completed');
         forbidden = true;

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
@@ -69,7 +70,7 @@ public static class EndpointRouteBuilderExtensions
                 return tracker is null ? Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Tool tracking is not configured.") : HandleGetToolInvocationStatus(id, invocationId, context, tracker);
             }).RequireAuthorization();
             group.MapPost("/sessions", HandleCreateSessionAsync).RequireAuthorization();
-            group.MapGet("/sessions/{id}", HandleGetSession).RequireAuthorization();
+            group.MapGet("/sessions/{id}", HandleGetSessionAsync).RequireAuthorization();
             group.MapGet("/sessions/{id}/events", HandleGetSessionEventsFromRequestAsync).RequireAuthorization();
             group.MapPost("/sessions/{id}/liveui/responses", HandlePostClientInteractionResponseAsync).RequireAuthorization();
             group.MapGet("/capabilities", HandleCapabilities).RequireAuthorization();
@@ -120,7 +121,11 @@ public static class EndpointRouteBuilderExtensions
             {
                 return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Audio payload exceeds maximum allowed size.");
             }
-            return Results.Ok(new { status = "accepted" });
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Recorded audio upload transcription is unavailable.",
+                detail: "Direct /openconnect/v1/voice/audio upload processing is not enabled on this host; use the authenticated realtime voice WebSocket endpoint.",
+                extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.CapabilityUnavailable });
         }).RequireAuthorization();
 
         group.Map("/realtime/{sessionId}", async (HttpContext context, string sessionId, CancellationToken cancellationToken) =>
@@ -157,13 +162,36 @@ public static class EndpointRouteBuilderExtensions
             return endpoints;
 
         var group = endpoints.MapGroup("/openconnect/v1/mcp");
-        group.MapGet("/tools", (IServiceProvider services) =>
-        {
-            var catalog = services.GetService<IToolCatalog>();
-            return Results.Ok(catalog is not null ? catalog.GetForAgent(new AgentId("default")) : Array.Empty<ToolDescriptor>());
-        }).RequireAuthorization();
+        group.MapGet("/tools", (HttpContext context, string? agent, CancellationToken cancellationToken) =>
+            HandleListMcpToolsAsync(context, agent, cancellationToken)).RequireAuthorization();
 
         return endpoints;
+    }
+
+    internal static async Task<IResult> HandleListMcpToolsAsync(HttpContext context, string? agent, CancellationToken cancellationToken)
+    {
+        var tenantClaim = context.User.FindFirstValue("tenant_id");
+        var principalClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub");
+        if (!UlidTryParse(tenantClaim, out var tenant) || !UlidTryParse(principalClaim, out var principal))
+            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The authenticated identity is missing required tenant or subject claims.");
+
+        if (agent is not null && agent.Any(char.IsControl))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["agent"] = ["An agent ID of at most 128 printable characters is required."] });
+
+        var agentValue = string.IsNullOrWhiteSpace(agent) ? "default" : agent.Trim();
+        if (agentValue.Length > 128)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["agent"] = ["An agent ID of at most 128 printable characters is required."] });
+
+        var services = context.RequestServices;
+        var agentId = new AgentId(agentValue);
+        var tenantId = new TenantId(tenant);
+        var principalId = new PrincipalId(principal);
+        if (services.GetService<IToolDiscovery>() is { } discovery)
+            return Results.Ok(await discovery.DiscoverAsync(agentId, principalId, tenantId, new TaskId(default), cancellationToken).ConfigureAwait(false));
+
+        // Fail closed: without policy-evaluated discovery only the catalog's own authorized view is returned.
+        var catalog = services.GetService<IToolCatalog>();
+        return Results.Ok(catalog is not null ? catalog.GetAuthorized(agentId, principalId, tenantId) : Array.Empty<ToolDescriptor>());
     }
 
     /// <summary>Maps OpenConnect IMessaging, agent discovery, and device enrollment endpoints idempotently under <c>/openconnect/v1</c>.</summary>
@@ -296,9 +324,30 @@ public static class EndpointRouteBuilderExtensions
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["sessionId"] = ["An existing session is required."] });
         if (origin == HostTaskOrigin.MiniComposer && string.IsNullOrWhiteSpace(request.ClientConnectionId))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["clientConnectionId"] = ["An active client connection is required."] });
-        if (request.SessionId is not null && (!UlidTryParse(request.SessionId, out var sessionId) ||
-            services.GetService<InMemorySessionStore>()?.Get(sessionId) is not { } session || session.TenantId.Value != tenant || session.PrincipalId.Value != principal))
-            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Session not found.");
+        if (request.SessionId is not null)
+        {
+            var sessionId = Ulid.Parse(request.SessionId);
+            var localSessions = services.GetService<InMemorySessionStore>();
+            var durableSessions = services.GetService<ISessionStore>();
+            if (localSessions is null)
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Session execution is unavailable.");
+            if (durableSessions is not null)
+            {
+                OpenConnect.Abstractions.Persistence.SessionRecord? durable;
+                try
+                { durable = await durableSessions.GetAsync(new SessionId(sessionId), new TenantId(tenant), new PrincipalId(principal), cancellationToken).ConfigureAwait(false); }
+                catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+                { throw new OperationCanceledException("Session lookup was canceled.", exception, cancellationToken); }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+                { return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Session persistence is unavailable."); }
+                if (durable is null || durable.Id.Value != sessionId || durable.TenantId.Value != tenant || durable.PrincipalId.Value != principal)
+                    return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Session not found.");
+                if (!localSessions.TryRestore(durable))
+                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Session execution is unavailable.");
+            }
+            else if (localSessions.Get(sessionId) is not { } session || session.TenantId.Value != tenant || session.PrincipalId.Value != principal)
+                return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Session not found.");
+        }
         using var presenceClaim = origin == HostTaskOrigin.MiniComposer
             ? services.GetService<InMemorySessionStore>()?.TryClaimSoleConnection(new SessionId(Ulid.Parse(request.SessionId!)))
             : null;
@@ -309,7 +358,11 @@ public static class EndpointRouteBuilderExtensions
         // captured in its existing execution record or grants access to its pending work.
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{(int)origin}\n{request.ClientTaskId}\n{request.Message}\n{request.SessionId}")));
-        var boundRequest = request with { BoundConnectionId = presenceClaim?.ConnectionId };
+        var boundRequest = request with
+        {
+            BoundConnectionId = presenceClaim?.ConnectionId,
+            BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal))
+        };
         var result = await dispatcher.AcceptAsync(boundRequest, key, fingerprint, new TenantId(tenant), new PrincipalId(principal), cancellationToken, origin);
         return result.Status switch
         {
@@ -326,8 +379,23 @@ public static class EndpointRouteBuilderExtensions
         if (!UlidTryParse(context.User.FindFirstValue("tenant_id"), out var tenant) ||
             !UlidTryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.User.FindFirstValue("sub"), out var principal))
             return Results.Problem(statusCode: 403, title: "The authenticated identity is missing required tenant or subject claims.");
-        var task = await store.GetAsync(value, cancellationToken);
-        return task is null || task.TenantId.Value != tenant || task.PrincipalId.Value != principal
+        var durable = context.RequestServices.GetService<ITaskStore>();
+        OpenConnect.Abstractions.TaskRecord? task;
+        try
+        {
+            task = durable is null
+                ? await store.GetAsync(value, cancellationToken)
+                : await durable.GetAsync(new TaskId(value), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+        {
+            throw new OperationCanceledException("The status request was canceled.", exception, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+        {
+            return Results.Problem(statusCode: 503, title: "Task persistence is unavailable.");
+        }
+        return task is null || task.Id.Value != value || task.TenantId.Value != tenant || task.PrincipalId.Value != principal
             ? Results.Problem(statusCode: 404, title: "Task not found.")
             : IdentifierJson(task, StatusCodes.Status200OK);
     }
@@ -373,10 +441,9 @@ public static class EndpointRouteBuilderExtensions
 
     /// <summary>Creates a session and registers its genuine public UUID in the durable mapping when available.</summary>
     /// <remarks>
-    /// Wire-identical to <see cref="HandleCreateSession"/> (same 201 body/location): the added
-    /// <c>ISessionUuidMappingStore.TryAddAsync</c> side-effect only links a freshly generated UUID
-    /// (never derived from the ULID) to the new runtime session. A mapping <c>Conflict</c> fails
-    /// closed with 409 and the half-created session is removed; an absent store keeps legacy behavior.
+    /// Wire-identical to <see cref="HandleCreateSession"/> (same 201 body/location). When durable
+    /// session persistence is registered, the session and its freshly generated public UUID mapping
+    /// are committed together. A mapping conflict fails closed; an absent durable store keeps local behavior.
     /// </remarks>
     internal static async Task<IResult> HandleCreateSessionAsync(HttpContext context, SessionRequest? request, InMemorySessionStore store, CancellationToken cancellationToken = default)
     {
@@ -385,13 +452,33 @@ public static class EndpointRouteBuilderExtensions
         var session = store.Create(new TenantId(tenant), new PrincipalId(principal));
 
         var mapping = context.RequestServices.GetService<ISessionUuidMappingStore>();
+        var durableSessions = context.RequestServices.GetService<ISessionStore>();
+        var unitOfWork = context.RequestServices.GetService<IOpenConnectPersistenceUnitOfWork>();
+        if (durableSessions is not null && (mapping is null || unitOfWork is null))
+        {
+            store.Remove(session.Id.Value);
+            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Session persistence is unavailable.");
+        }
         if (mapping is not null)
         {
             var publicId = Guid.NewGuid();
             SessionUuidMappingSaveOutcome outcome;
             try
             {
-                outcome = await mapping.TryAddAsync(publicId, session.Id, new TenantId(tenant), new PrincipalId(principal), cancellationToken).ConfigureAwait(false);
+                if (durableSessions is not null)
+                {
+                    outcome = await unitOfWork!.ExecuteAsync(async ct =>
+                    {
+                        var result = await mapping.TryAddAsync(publicId, session.Id, session.TenantId, session.PrincipalId, ct).ConfigureAwait(false);
+                        if (result != SessionUuidMappingSaveOutcome.Conflict)
+                            await durableSessions.UpsertAsync(new OpenConnect.Abstractions.Persistence.SessionRecord(
+                                session.Id, session.TenantId, session.PrincipalId, 1)
+                            { CreatedAt = session.CreatedAt }, ct).ConfigureAwait(false);
+                        return result;
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                    outcome = await mapping.TryAddAsync(publicId, session.Id, session.TenantId, session.PrincipalId, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -424,6 +511,36 @@ public static class EndpointRouteBuilderExtensions
         var session = store.Get(value);
         return session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != principal
             ? Results.Problem(statusCode: 404, title: "Session not found.") : IdentifierJson(session, StatusCodes.Status200OK);
+    }
+
+    internal static async Task<IResult> HandleGetSessionAsync(string id, HttpContext context, InMemorySessionStore store, CancellationToken cancellationToken = default)
+    {
+        if (!UlidTryParse(id, out var value))
+            return Results.Problem(statusCode: 400, title: "The session ID is invalid.");
+        if (!TryIdentity(context, out var tenant, out var principal))
+            return IdentityError();
+        var durable = context.RequestServices.GetService<ISessionStore>();
+        if (durable is null)
+            return HandleGetSession(id, context, store);
+        var sessionId = new SessionId(value);
+        var tenantId = new TenantId(tenant);
+        var principalId = new PrincipalId(principal);
+        OpenConnect.Abstractions.Persistence.SessionRecord? session;
+        try
+        { session = await durable.GetAsync(sessionId, tenantId, principalId, cancellationToken).ConfigureAwait(false); }
+        catch (Exception exception) when (cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+        {
+            throw new OperationCanceledException("The status request was canceled.", exception, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested && IsStorageUnavailable(exception))
+        {
+            return Results.Problem(statusCode: 503, title: "Session persistence is unavailable.");
+        }
+        if (session is null || session.Id != sessionId || session.TenantId != tenantId || session.PrincipalId != principalId)
+            return Results.Problem(statusCode: 404, title: "Session not found.");
+        if (session.CreatedAt is not { } createdAt)
+            return Results.Problem(statusCode: 503, title: "Session persistence is unavailable.");
+        return IdentifierJson(new SessionRecord(sessionId, tenantId, principalId, createdAt), StatusCodes.Status200OK);
     }
 
     internal static async Task<IResult> HandlePostClientInteractionResponseAsync(
@@ -683,6 +800,14 @@ public static class EndpointRouteBuilderExtensions
 
     private static IResult IdentityError() => Results.Problem(statusCode: 403, title: "The authenticated identity is missing required tenant or subject claims.");
 
+    private static bool IsStorageUnavailable(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+            if (current is DbException or TimeoutException or IOException)
+                return true;
+        return false;
+    }
+
     private static IResult IdentifierJson(object value, int statusCode, string? location = null) =>
         new IdentifierJsonResult(value, statusCode, location);
 
@@ -698,7 +823,27 @@ public static class EndpointRouteBuilderExtensions
         return Results.Ok(capabilities);
     }
 
-    internal static IResult HandleComponents(IServiceProvider services) => Results.Ok(services.GetService<IAgentDefinitionRegistry>()?.GetAll() ?? Array.Empty<AgentDefinition>());
+    /// <summary>Claim type listing the agent ids a principal may discover through <c>GET /openconnect/v1/components</c>. The value <c>*</c> grants all agents.</summary>
+    internal const string ComponentAccessClaimType = "openconnect_agent";
+
+    /// <summary>Public projection of an agent definition. Excludes instructions, policies, budgets, model requirements and operational identity references.</summary>
+    internal sealed record ComponentSummary(string Id, string Name, string Version);
+
+    internal static IResult HandleComponents(HttpContext context, IServiceProvider services)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+            return Results.Unauthorized();
+
+        var granted = context.User.FindAll(ComponentAccessClaimType).Select(claim => claim.Value).ToHashSet(StringComparer.Ordinal);
+        var definitions = services.GetService<IAgentDefinitionRegistry>()?.GetAll() ?? Array.Empty<AgentDefinition>();
+        var visible = granted.Count == 0
+            ? []
+            : definitions
+                .Where(definition => granted.Contains("*") || granted.Contains(definition.Id.Value))
+                .Select(definition => new ComponentSummary(definition.Id.Value, definition.Name, definition.Version))
+                .ToArray();
+        return Results.Ok(visible);
+    }
 
     internal static IResult HandleReady(IServiceProvider services) => services.GetService<InMemoryTaskStore>() is not null && services.GetService<InMemorySessionStore>() is not null
         ? Results.Ok(new { status = "ready" }) : Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Service is not ready.");
@@ -741,6 +886,7 @@ public sealed record TaskRequest(string ClientTaskId, string? Message = null, st
     /// <summary>Untrusted connection identifier checked against the authenticated session.</summary>
     public string? ClientConnectionId { get; init; }
     internal string? BoundConnectionId { get; init; }
+    internal HostTaskAuthorization? BoundAuthorization { get; init; }
 }
 public sealed record SessionRequest(string? Name = null);
 public sealed record SessionRecord(SessionId Id, TenantId TenantId, PrincipalId PrincipalId, DateTimeOffset CreatedAt);
@@ -811,6 +957,14 @@ public sealed class InMemorySessionStore : IClientInteractionBroker
         return session;
     }
     public SessionRecord? Get(Ulid id) => _sessions.GetValueOrDefault(id);
+    internal bool TryRestore(OpenConnect.Abstractions.Persistence.SessionRecord record)
+    {
+        if (record.CreatedAt is not { } createdAt || createdAt == default)
+            return false;
+        var restored = new SessionRecord(record.Id, record.TenantId, record.PrincipalId, createdAt);
+        var current = _sessions.GetOrAdd(record.Id.Value, restored);
+        return current.TenantId == record.TenantId && current.PrincipalId == record.PrincipalId;
+    }
     internal int Count => _sessions.Count;
     internal bool Remove(Ulid id) => _sessions.TryRemove(id, out _);
     public IReadOnlyList<EventRecord> GetEvents(Ulid id, long afterSequence) => _journal.GetEvents(new SessionId(id), afterSequence);

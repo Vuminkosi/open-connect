@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Speech;
 using OpenConnect.Core.Configuration;
+
+[assembly: InternalsVisibleTo("OpenConnect.Core.Tests")]
 
 namespace OpenConnect.Core;
 
@@ -93,7 +96,13 @@ public sealed record DuplexConnectionFenceResult(
 /// <summary>Gateway-authoritative coordinator for full-duplex <c>openconnect.voice.v2</c> sessions.</summary>
 public sealed class DuplexVoiceSessionCoordinator
 {
-    private sealed class SessionState(VoiceSessionKey key, string voiceConnectionId)
+    private const int DefaultMaxAdmittedFinalsPerSession = 256;
+    private const int DefaultMaxProcessedInterruptsPerSession = 256;
+    private const int DefaultMaxRetainedClosedSessions = 1024;
+    private static readonly TimeSpan DefaultClosedSessionRetention = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan DefaultIdempotencyRetention = TimeSpan.FromMinutes(15);
+
+    private sealed class SessionState(VoiceSessionKey key, string voiceConnectionId, DateTimeOffset createdAtUtc)
     {
         public object Sync { get; } = new();
         public VoiceSessionKey Key { get; } = key;
@@ -109,18 +118,178 @@ public sealed class DuplexVoiceSessionCoordinator
         public long TransmittedSamples { get; set; }
         public long LastConfirmedPlayedSamples { get; set; }
         public bool HasPlaybackReceipt { get; set; }
+        public DateTimeOffset LastActivityUtc { get; set; } = createdAtUtc;
+        public DateTimeOffset? ClosedAtUtc { get; set; }
         public List<VoiceSegmentMetadata> Segments { get; } = [];
-        public Dictionary<string, DuplexFinalAdmissionResult> AdmittedFinals { get; } = new(StringComparer.Ordinal);
-        public Dictionary<string, DuplexInterruptResult> ProcessedInterrupts { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (DuplexFinalAdmissionResult Result, DateTimeOffset RecordedAtUtc)> AdmittedFinals { get; } = new(StringComparer.Ordinal);
+        public Queue<string> AdmittedFinalOrder { get; } = new();
+        public Dictionary<string, (DuplexInterruptResult Result, DateTimeOffset RecordedAtUtc)> ProcessedInterrupts { get; } = new(StringComparer.Ordinal);
+        public Queue<string> ProcessedInterruptOrder { get; } = new();
     }
 
     private readonly OpenConnectVoiceOptions _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _closedSessionRetention;
+    private readonly TimeSpan _idempotencyRetention;
+    private readonly int _maxAdmittedFinalsPerSession;
+    private readonly int _maxProcessedInterruptsPerSession;
+    private readonly int _maxRetainedClosedSessions;
     private readonly ConcurrentDictionary<VoiceSessionKey, SessionState> _sessions = new();
 
     public DuplexVoiceSessionCoordinator(IOptions<OpenConnectVoiceOptions> options)
+        : this(options, TimeProvider.System)
+    {
+    }
+
+    internal DuplexVoiceSessionCoordinator(
+        IOptions<OpenConnectVoiceOptions> options,
+        TimeProvider timeProvider,
+        TimeSpan? closedSessionRetention = null,
+        TimeSpan? idempotencyRetention = null,
+        int maxAdmittedFinalsPerSession = DefaultMaxAdmittedFinalsPerSession,
+        int maxProcessedInterruptsPerSession = DefaultMaxProcessedInterruptsPerSession,
+        int maxRetainedClosedSessions = DefaultMaxRetainedClosedSessions)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _options = options.Value;
+        _timeProvider = timeProvider;
+        _closedSessionRetention = closedSessionRetention is { } csr && csr > TimeSpan.Zero ? csr : DefaultClosedSessionRetention;
+        _idempotencyRetention = idempotencyRetention is { } ir && ir > TimeSpan.Zero ? ir : DefaultIdempotencyRetention;
+        _maxAdmittedFinalsPerSession = Math.Max(1, maxAdmittedFinalsPerSession);
+        _maxProcessedInterruptsPerSession = Math.Max(1, maxProcessedInterruptsPerSession);
+        _maxRetainedClosedSessions = Math.Max(1, maxRetainedClosedSessions);
+    }
+
+    internal int RetainedSessionCount => _sessions.Count;
+
+    /// <summary>Evicts expired closed sessions and enforces bounded closed-session retention.</summary>
+    internal int SweepExpiredSessions()
+    {
+        var now = _timeProvider.GetUtcNow();
+        var cutoff = now - _closedSessionRetention;
+        var evicted = 0;
+        List<(VoiceSessionKey Key, DateTimeOffset ClosedAtUtc)>? closedCandidates = null;
+
+        foreach (var kvp in _sessions)
+        {
+            var state = kvp.Value;
+            DateTimeOffset? closedAt;
+            var isClosed = false;
+            lock (state.Sync)
+            {
+                if (state.ConnectionState == VoiceConnectionState.Closed && state.ClosedAtUtc is not null)
+                {
+                    isClosed = true;
+                    closedAt = state.ClosedAtUtc;
+                    PruneSessionHistoryLocked(state, now);
+                }
+                else
+                {
+                    closedAt = null;
+                }
+            }
+
+            if (isClosed && closedAt <= cutoff)
+            {
+                if (_sessions.TryRemove(kvp.Key, out _))
+                {
+                    evicted++;
+                }
+            }
+            else if (isClosed && closedAt is not null)
+            {
+                closedCandidates ??= [];
+                closedCandidates.Add((kvp.Key, closedAt.Value));
+            }
+        }
+
+        if (closedCandidates is not null && closedCandidates.Count > _maxRetainedClosedSessions)
+        {
+            closedCandidates.Sort(static (a, b) => a.ClosedAtUtc.CompareTo(b.ClosedAtUtc));
+            var excess = closedCandidates.Count - _maxRetainedClosedSessions;
+            for (var i = 0; i < excess; i++)
+            {
+                if (_sessions.TryRemove(closedCandidates[i].Key, out _))
+                {
+                    evicted++;
+                }
+            }
+        }
+
+        return evicted;
+    }
+
+    private void PruneSessionHistoryLocked(SessionState state, DateTimeOffset now)
+    {
+        var cutoff = now - _idempotencyRetention;
+
+        while (state.AdmittedFinalOrder.Count > 0)
+        {
+            var oldestKey = state.AdmittedFinalOrder.Peek();
+            if (!state.AdmittedFinals.TryGetValue(oldestKey, out var entry))
+            {
+                state.AdmittedFinalOrder.Dequeue();
+                continue;
+            }
+
+            if (entry.RecordedAtUtc <= cutoff || state.AdmittedFinals.Count > _maxAdmittedFinalsPerSession)
+            {
+                state.AdmittedFinalOrder.Dequeue();
+                state.AdmittedFinals.Remove(oldestKey);
+                continue;
+            }
+
+            break;
+        }
+
+        while (state.ProcessedInterruptOrder.Count > 0)
+        {
+            var oldestKey = state.ProcessedInterruptOrder.Peek();
+            if (!state.ProcessedInterrupts.TryGetValue(oldestKey, out var entry))
+            {
+                state.ProcessedInterruptOrder.Dequeue();
+                continue;
+            }
+
+            if (entry.RecordedAtUtc <= cutoff || state.ProcessedInterrupts.Count > _maxProcessedInterruptsPerSession)
+            {
+                state.ProcessedInterruptOrder.Dequeue();
+                state.ProcessedInterrupts.Remove(oldestKey);
+                continue;
+            }
+
+            break;
+        }
+    }
+
+    private static void ScrubClosedSessionPayloadsLocked(SessionState state)
+    {
+        if (state.AdmittedFinals.Count > 0)
+        {
+            var keys = state.AdmittedFinals.Keys.ToArray();
+            foreach (var key in keys)
+            {
+                var entry = state.AdmittedFinals[key];
+                if (entry.Result.Transcript is not null)
+                {
+                    state.AdmittedFinals[key] = (entry.Result with { Transcript = null }, entry.RecordedAtUtc);
+                }
+            }
+        }
+
+        if (state.ProcessedInterrupts.Count > 0)
+        {
+            var keys = state.ProcessedInterrupts.Keys.ToArray();
+            foreach (var key in keys)
+            {
+                var entry = state.ProcessedInterrupts[key];
+                if (entry.Result.Reconciliation is not null)
+                {
+                    state.ProcessedInterrupts[key] = (entry.Result with { Reconciliation = null }, entry.RecordedAtUtc);
+                }
+            }
+        }
     }
 
     /// <summary>Opens or rebinds a duplex voice session under a composite <c>(Tenant, Principal, Session)</c> key.</summary>
@@ -132,11 +301,14 @@ public sealed class DuplexVoiceSessionCoordinator
     {
         ValidateIdentity(tenant, principal, sessionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(voiceConnectionId);
+        SweepExpiredSessions();
 
+        var now = _timeProvider.GetUtcNow();
         var key = new VoiceSessionKey(tenant, principal, sessionId);
-        var state = _sessions.GetOrAdd(key, k => new SessionState(k, voiceConnectionId));
+        var state = _sessions.GetOrAdd(key, k => new SessionState(k, voiceConnectionId, now));
         lock (state.Sync)
         {
+            PruneSessionHistoryLocked(state, now);
             if (!string.Equals(state.VoiceConnectionId, voiceConnectionId, StringComparison.Ordinal))
             {
                 state.VoiceConnectionId = voiceConnectionId;
@@ -145,6 +317,8 @@ public sealed class DuplexVoiceSessionCoordinator
             }
 
             state.ConnectionState = VoiceConnectionState.Ready;
+            state.ClosedAtUtc = null;
+            state.LastActivityUtc = now;
             if (state.InputState != VoiceInputState.Muted)
             {
                 state.InputState = VoiceInputState.Listening;
@@ -300,6 +474,10 @@ public sealed class DuplexVoiceSessionCoordinator
 
         lock (state.Sync)
         {
+            var now = _timeProvider.GetUtcNow();
+            PruneSessionHistoryLocked(state, now);
+            state.LastActivityUtc = now;
+
             if (state.ConnectionState != VoiceConnectionState.Ready)
             {
                 return new DuplexFinalAdmissionResult(false, false, null, null, state.SpeechEpoch, null, "connection_not_ready");
@@ -308,7 +486,7 @@ public sealed class DuplexVoiceSessionCoordinator
             var idempotencyKey = $"voice:{captureId}:{speechEpoch}";
             if (state.AdmittedFinals.TryGetValue(idempotencyKey, out var existing))
             {
-                return existing with { Admitted = false, IsDuplicate = true, RejectionReason = "duplicate_final_transcript" };
+                return existing.Result with { Admitted = false, IsDuplicate = true, RejectionReason = "duplicate_final_transcript" };
             }
 
             if (speechEpoch != state.SpeechEpoch)
@@ -331,7 +509,10 @@ public sealed class DuplexVoiceSessionCoordinator
                 Transcript: trimmed,
                 RejectionReason: null);
 
-            state.AdmittedFinals[idempotencyKey] = result;
+            // Store bounded idempotency metadata without retaining full transcript text in long-lived memory.
+            state.AdmittedFinals[idempotencyKey] = (result with { Transcript = null }, now);
+            state.AdmittedFinalOrder.Enqueue(idempotencyKey);
+            PruneSessionHistoryLocked(state, now);
             state.InputState = state.InputState == VoiceInputState.Muted
                 ? VoiceInputState.Muted
                 : VoiceInputState.Listening;
@@ -585,9 +766,13 @@ public sealed class DuplexVoiceSessionCoordinator
 
         lock (state.Sync)
         {
+            var now = _timeProvider.GetUtcNow();
+            PruneSessionHistoryLocked(state, now);
+            state.LastActivityUtc = now;
+
             if (state.ProcessedInterrupts.TryGetValue(request.RequestId, out var existing))
             {
-                return existing with { WasIdempotentReplay = true };
+                return existing.Result with { WasIdempotentReplay = true };
             }
 
             if (request.SpeechEpoch != state.SpeechEpoch)
@@ -660,7 +845,9 @@ public sealed class DuplexVoiceSessionCoordinator
                 Reconciliation: reconciliation,
                 RejectionReason: null);
 
-            state.ProcessedInterrupts[request.RequestId] = result;
+            state.ProcessedInterrupts[request.RequestId] = (result, now);
+            state.ProcessedInterruptOrder.Enqueue(request.RequestId);
+            PruneSessionHistoryLocked(state, now);
             return result;
         }
     }
@@ -682,6 +869,7 @@ public sealed class DuplexVoiceSessionCoordinator
             return new DuplexConnectionFenceResult(false, 0, VoiceConnectionState.Closed, null, ErrorCodes.SessionNotFound);
         }
 
+        DuplexConnectionFenceResult fenceResult;
         lock (state.Sync)
         {
             if (!string.Equals(state.VoiceConnectionId, voiceConnectionId, StringComparison.Ordinal))
@@ -689,6 +877,7 @@ public sealed class DuplexVoiceSessionCoordinator
                 return new DuplexConnectionFenceResult(false, state.SpeechEpoch, state.ConnectionState, null, "stale_voice_connection");
             }
 
+            var now = _timeProvider.GetUtcNow();
             VoiceDeliveryReconciliation? reconciliation = null;
             if (state.ActiveResponseId is not null)
             {
@@ -712,10 +901,24 @@ public sealed class DuplexVoiceSessionCoordinator
 
             state.ActiveCaptureId = null;
             state.LastPartialRevision = 0;
+            state.LastActivityUtc = now;
             state.ConnectionState = markReconnecting ? VoiceConnectionState.Reconnecting : VoiceConnectionState.Closed;
+            if (!markReconnecting)
+            {
+                state.ClosedAtUtc = now;
+                ScrubClosedSessionPayloadsLocked(state);
+            }
 
-            return new DuplexConnectionFenceResult(true, state.SpeechEpoch, state.ConnectionState, reconciliation, null);
+            PruneSessionHistoryLocked(state, now);
+            fenceResult = new DuplexConnectionFenceResult(true, state.SpeechEpoch, state.ConnectionState, reconciliation, null);
         }
+
+        if (!markReconnecting)
+        {
+            SweepExpiredSessions();
+        }
+
+        return fenceResult;
     }
 
     /// <summary>Updates microphone mute state without affecting reasoning or output state.</summary>

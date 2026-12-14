@@ -41,6 +41,7 @@ def local_worker(monkeypatch):
         fake_engine=False,
         model_device="cpu",
         cloud_url="https://external.invalid",
+        local_fallback_enabled=True,
         max_audio_bytes=512_000,
         max_duration_ms=10_000,
         streaming_partial_cadence_ms=25,
@@ -448,7 +449,7 @@ class _FakeMuseUpstream:
         self.sent: list[bytes | str] = []
         self._incoming: asyncio.Queue[str | None] = asyncio.Queue()
         self._on_audio_script = list(on_audio_script)
-        self._incoming.put_nowait(json.dumps({"type": "sessionReady"}))
+        self._incoming.put_nowait(json.dumps({"sessionId": "test-session"}))
         self.closed = False
 
     async def __aenter__(self) -> "_FakeMuseUpstream":
@@ -499,11 +500,11 @@ def test_v2_realtime_uses_cloud_muse_endpointing_as_primary(local_worker, monkey
     upstream = _FakeMuseUpstream(
         [
             [
-                json.dumps({"type": "speechPartial", "text": "show my"}),
-                json.dumps({"type": "speechComplete", "text": "show my tasks"}),
+                json.dumps({"type": "transcript", "transcript": "show my", "final": False}),
+                json.dumps({"type": "transcript", "transcript": "show my tasks", "final": True}),
             ],
             [
-                json.dumps({"type": "speechComplete", "text": "second turn"}),
+                json.dumps({"type": "transcript", "transcript": "second turn", "final": True}),
             ],
         ]
     )
@@ -527,6 +528,9 @@ def test_v2_realtime_uses_cloud_muse_endpointing_as_primary(local_worker, monkey
             "type": "sessionReady",
             "version": 2,
             "provider": "cloud-muse",
+            "executedProvider": "meta-model-api",
+            "fallbackUsed": False,
+            "model": "muse-voice-transcribe-1.0",
             "mode": "ENDPOINTING",
             "supportsPartials": True,
             "sampleRateHz": 24000,
@@ -551,6 +555,8 @@ def test_v2_realtime_uses_cloud_muse_endpointing_as_primary(local_worker, monkey
             "text": "show my tasks",
             "isEmpty": False,
             "authoritative": True,
+            "executedProvider": "meta-model-api",
+            "fallbackUsed": False,
         }
 
         # Second utterance on the same persistent Muse ENDPOINTING dialogue socket.
@@ -565,6 +571,8 @@ def test_v2_realtime_uses_cloud_muse_endpointing_as_primary(local_worker, monkey
             "text": "second turn",
             "isEmpty": False,
             "authoritative": True,
+            "executedProvider": "meta-model-api",
+            "fallbackUsed": False,
         }
 
         ws.send_json({"type": "closeSession"})
