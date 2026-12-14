@@ -145,6 +145,8 @@ public sealed class PrivacyOptions
     public bool EnableTokenization { get; set; } = true;
     /// <summary>Gets or sets whether model/tool outputs are inspected before emission.</summary>
     public bool EnableOutputInspection { get; set; } = true;
+    /// <summary>Gets or sets the legacy global Contributor-mode flag; individual tenants still require explicit authorization.</summary>
+    public bool ContributorModeAuthorized { get; set; } = false;
 }
 
 /// <summary>Raised when privacy policy prevents content from proceeding.</summary>

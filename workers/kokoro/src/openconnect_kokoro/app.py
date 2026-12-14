@@ -6,21 +6,21 @@ import asyncio
 import hmac
 import json
 import logging
-import os
 import threading
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from openconnect_kokoro.cloud_execution import configured_client, execute_cloud
+from openconnect_kokoro.cloud_execution import configured_client, deployment_from_environment, execute_cloud
 from openconnect_kokoro.config import Settings
 from openconnect_kokoro.engine import (
     IdempotencyConflict,
     KokoroEngine,
+    MODEL_ID,
+    MODEL_SHA256,
     ModelUnavailable,
     NATIVE_CHANNELS,
     NATIVE_SAMPLE_RATE_HZ,
@@ -71,11 +71,20 @@ def live() -> dict[str, str]:
 def ready() -> dict[str, object]:
     try:
         synth_engine.ready()
+    except OverloadError as exc:
+        raise HTTPException(status_code=503, detail="overloaded") from exc
     except ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail="model_unavailable") from exc
+    cloud_active = False
+    try:
+        cloud_active = configured_client() is not None
+    except Exception:
+        raise HTTPException(status_code=503, detail="cloud_configuration_unavailable") from None
     return {
         "status": "ready",
         "modelReady": True,
+        "mode": "cloud-buffered" if cloud_active else "local-streaming",
+        "maxPendingStreams": settings.max_pending_streams,
         "defaultVoice": settings.default_voice,
         "capabilities": _advertised_capabilities(),
         "device": "cpu",
@@ -91,7 +100,10 @@ def _is_authorized(authorization: str | None) -> bool:
         token is not None
         and bool(authorization)
         and authorization.startswith("Bearer ")
-        and hmac.compare_digest(supplied, token)
+        and hmac.compare_digest(
+            supplied.encode("utf-8", "surrogatepass"),
+            token.encode("utf-8", "surrogatepass"),
+        )
     )
 
 
@@ -117,11 +129,13 @@ async def _deny_websocket(
 @app.get("/internal/cloud/v1/voice-synthesis/ready", dependencies=[Depends(authenticate)])
 def cloud_ready() -> dict[str, str]:
     try:
-        deployment = UUID(os.environ.get("OPENCONNECT_CLOUD_DEPLOYMENT_ID", ""))
-        if deployment.int == 0 or configured_client() is None:
+        deployment = deployment_from_environment()
+        cloud_client = configured_client()
+        if deployment.int == 0 or cloud_client is None or cloud_client.ready_deployment() != str(deployment):
             raise ValueError("cloud execution unavailable")
         synth_engine.ready()
-        return {"status": "ready", "deploymentId": str(deployment)}
+        return {"status": "ready", "deploymentId": str(deployment),
+                "modelId": MODEL_ID, "modelDigest": f"sha256:{MODEL_SHA256}"}
     except Exception:
         raise HTTPException(status_code=503, detail="execution unavailable") from None
 
@@ -433,6 +447,8 @@ def run_synthesis(request: ExecuteRequest) -> dict[str, object]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OverloadError as exc:
+        raise HTTPException(status_code=503, detail="overloaded") from exc
     except ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail="model_unavailable") from exc
     except IdempotencyConflict as exc:
