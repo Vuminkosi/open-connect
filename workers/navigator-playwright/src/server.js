@@ -275,6 +275,22 @@ async function maybeLaunchBrowser(tool, args, profileDir, allowedOrigins = [], l
         }
       }
     }
+    if (tool === 'fill' || tool === 'select') {
+      const selector = args.selector || (args.targetId ? `[data-target-id="${args.targetId}"], #${args.targetId}` : null);
+      if (selector) {
+        const locator = page.locator(selector).first();
+        const attrs = {
+          type: await locator.getAttribute('type').catch(() => null),
+          autocomplete: await locator.getAttribute('autocomplete').catch(() => null),
+          name: await locator.getAttribute('name').catch(() => null),
+          id: await locator.getAttribute('id').catch(() => null),
+          ariaLabel: await locator.getAttribute('aria-label').catch(() => null),
+        };
+        if (policy.isSensitiveElement(attrs)) {
+          throw policy.error('sensitive_input_denied', 'sensitive input element is not permitted', 403);
+        }
+      }
+    }
     if (tool === 'capture') {
       const rawShot = await page.screenshot({ type: 'png' });
       const scrubbed = policy.scrubCaptureBytes(rawShot, { redactBoxes: args.redactBoxes });
@@ -343,8 +359,13 @@ async function executeTool(tool, args, options = {}) {
     case 'click':
     case 'select': {
       policy.assertApprovedTarget(args.targetId, approvedTargets);
-      if (tool === 'select' && typeof args.value !== 'string') {
-        throw policy.error('invalid_request', 'value is required', 400);
+      if (tool === 'select') {
+        if (typeof args.value !== 'string') {
+          throw policy.error('invalid_request', 'value is required', 400);
+        }
+        if (policy.isSensitiveElement(args.element) || policy.isSecretFill(args)) {
+          throw policy.error('sensitive_input_denied', 'sensitive input element is not permitted', 403);
+        }
       }
       await validateUrlAndRedirects();
       break;
@@ -353,6 +374,9 @@ async function executeTool(tool, args, options = {}) {
       policy.assertApprovedTarget(args.targetId, approvedTargets);
       if (typeof args.value !== 'string' || args.value.length === 0) {
         throw policy.error('invalid_request', 'value is required', 400);
+      }
+      if (policy.isSensitiveElement(args.element)) {
+        throw policy.error('sensitive_input_denied', 'sensitive input element is not permitted', 403);
       }
       if (policy.isSecretFill(args)) {
         throw policy.error('privacy_blocked', 'secret fill is not permitted', 403);
