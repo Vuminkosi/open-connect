@@ -24,20 +24,74 @@ OpenConnect.Navigator.AspNetCore.CreateSessionRequest.Deconstruct(out string! Cl
 OpenConnect.Navigator.AspNetCore.CreateSessionRequest.Equals(OpenConnect.Navigator.AspNetCore.CreateSessionRequest? other) -> bool
 OpenConnect.Navigator.AspNetCore.CreateSessionRequest.RouteId.get -> string!
 OpenConnect.Navigator.AspNetCore.CreateSessionRequest.RouteId.init -> void
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.AcceptTour(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorTourPlan! plan, System.DateTimeOffset now) -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.AddPending(string! id, OpenConnect.Navigator.NavigatorCommand! command, string! tenant, string! principal, System.DateTimeOffset expiresAt) -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.AppendEvent(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorEvent! value) -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.ApprovePending(string! id, string! commandId, string! digest, string! tenant, string! principal, System.DateTimeOffset now) -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.ConsumeApproved(string! id, string! commandId, string! tenant, string! principal, System.DateTimeOffset now) -> OpenConnect.Navigator.NavigatorCommand?
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.Create(string! tenant, string! principal, string! clientInstance, string! routeId) -> OpenConnect.Navigator.AspNetCore.NavigatorSession!
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.DurableNavigatorSessionStore(OpenConnect.Navigator.Operational.Durable.IDurableNavigatorStore! durable, System.TimeProvider? timeProvider = null, System.TimeSpan? sessionTtl = null) -> void
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.Events(string! id, long after) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorEvent!>!
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.Events(string! id, string! tenant, string! principal, long after) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorEvent!>!
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.EvictExpired(System.DateTimeOffset now) -> void
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.Execute(string! id, OpenConnect.Navigator.NavigatorCommand! command, OpenConnect.Navigator.CommandGrant! grant, System.DateTimeOffset now) -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.Get(string! id, string! tenant, string! principal) -> OpenConnect.Navigator.AspNetCore.NavigatorSession?
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.GetReceipt(string! tenant, string! principal, string! idempotencyKey, System.DateTimeOffset now) -> OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt?
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.GetTours(string! id, string! tenant, string! principal) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorTourPlan!>!
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.IsDurable.get -> bool
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.IssueGrant(string! id, OpenConnect.Navigator.NavigatorCommand! command, string! tenant, string! principal, OpenConnect.Navigator.NavigatorRegisteredTarget! target, System.DateTimeOffset now) -> OpenConnect.Navigator.CommandGrant?
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.NextEventSequence(string! id, string! tenant, string! principal) -> long
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.SaveReceipt(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorCommand! command, OpenConnect.Navigator.CommandGrant! grant, System.DateTimeOffset now) -> OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt?
+OpenConnect.Navigator.AspNetCore.DurableNavigatorSessionStore.TransitionState(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorSessionState nextState, System.DateTimeOffset now) -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.AcceptTour(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorTourPlan! plan, System.DateTimeOffset now) -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.AddPending(string! id, OpenConnect.Navigator.NavigatorCommand! command, string! tenant, string! principal, System.DateTimeOffset expiresAt) -> bool
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.AppendEvent(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorEvent! value) -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.ApprovePending(string! id, string! commandId, string! digest, string! tenant, string! principal, System.DateTimeOffset now) -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.ConsumeApproved(string! id, string! commandId, string! tenant, string! principal, System.DateTimeOffset now) -> OpenConnect.Navigator.NavigatorCommand?
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.Create(string! tenant, string! principal, string! clientInstance, string! routeId) -> OpenConnect.Navigator.AspNetCore.NavigatorSession!
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.Events(string! id, long after) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorEvent!>!
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.Events(string! id, string! tenant, string! principal, long after) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorEvent!>!
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.EvictExpired(System.DateTimeOffset now) -> void
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.Execute(string! id, OpenConnect.Navigator.NavigatorCommand! command, OpenConnect.Navigator.CommandGrant! grant, System.DateTimeOffset now) -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.Get(string! id, string! tenant, string! principal) -> OpenConnect.Navigator.AspNetCore.NavigatorSession?
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.GetReceipt(string! tenant, string! principal, string! idempotencyKey, System.DateTimeOffset now) -> OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt?
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.GetTours(string! id, string! tenant, string! principal) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Navigator.NavigatorTourPlan!>!
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.IsDurable.get -> bool
 OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.IssueGrant(string! id, OpenConnect.Navigator.NavigatorCommand! command, string! tenant, string! principal, OpenConnect.Navigator.NavigatorRegisteredTarget! target, System.DateTimeOffset now) -> OpenConnect.Navigator.CommandGrant?
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.NextEventSequence(string! id, string! tenant, string! principal) -> long
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.SaveReceipt(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorCommand! command, OpenConnect.Navigator.CommandGrant! grant, System.DateTimeOffset now) -> OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt?
+OpenConnect.Navigator.AspNetCore.INavigatorSessionStore.TransitionState(string! id, string! tenant, string! principal, OpenConnect.Navigator.NavigatorSessionState nextState, System.DateTimeOffset now) -> bool
 OpenConnect.Navigator.AspNetCore.NavigatorEndpoints
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.<Clone>$() -> OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.ArgumentsHash.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.ArgumentsHash.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.CommandId.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.CommandId.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.Deconstruct(out string! ReceiptId, out string! CommandId, out string! SessionId, out string! PrincipalId, out string! TenantId, out string! ArgumentsHash, out string! Outcome, out System.DateTimeOffset IssuedAt, out string! IdempotencyKey) -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.Equals(OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt? other) -> bool
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.IdempotencyKey.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.IdempotencyKey.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.IssuedAt.get -> System.DateTimeOffset
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.IssuedAt.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.NavigatorExecutionReceipt(string! ReceiptId, string! CommandId, string! SessionId, string! PrincipalId, string! TenantId, string! ArgumentsHash, string! Outcome, System.DateTimeOffset IssuedAt, string! IdempotencyKey) -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.Outcome.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.Outcome.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.PrincipalId.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.PrincipalId.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.ReceiptId.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.ReceiptId.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.SessionId.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.SessionId.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.TenantId.get -> string!
+OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.TenantId.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorMemoryStore
+OpenConnect.Navigator.AspNetCore.NavigatorMemoryStore.EvictExpired(System.DateTimeOffset now) -> void
 OpenConnect.Navigator.AspNetCore.NavigatorMemoryStore.IsDurable.get -> bool
 OpenConnect.Navigator.AspNetCore.NavigatorMemoryStore.NavigatorMemoryStore() -> void
+OpenConnect.Navigator.AspNetCore.NavigatorMemoryStore.NavigatorMemoryStore(System.TimeProvider! timeProvider, System.TimeSpan? sessionTtl = null) -> void
 OpenConnect.Navigator.AspNetCore.NavigatorServiceCollectionExtensions
 OpenConnect.Navigator.AspNetCore.NavigatorSession
 OpenConnect.Navigator.AspNetCore.NavigatorSession.<Clone>$() -> OpenConnect.Navigator.AspNetCore.NavigatorSession!
@@ -45,13 +99,19 @@ OpenConnect.Navigator.AspNetCore.NavigatorSession.ClientInstance.get -> string!
 OpenConnect.Navigator.AspNetCore.NavigatorSession.ClientInstance.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Deconstruct(out string! Id, out string! Tenant, out string! Principal, out string! ClientInstance, out string! RouteId) -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Equals(OpenConnect.Navigator.AspNetCore.NavigatorSession? other) -> bool
+OpenConnect.Navigator.AspNetCore.NavigatorSession.ExpiresAt.get -> System.DateTimeOffset?
+OpenConnect.Navigator.AspNetCore.NavigatorSession.ExpiresAt.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Id.get -> string!
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Id.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.NavigatorSession(string! Id, string! Tenant, string! Principal, string! ClientInstance, string! RouteId) -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Principal.get -> string!
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Principal.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorSession.Revision.get -> long
+OpenConnect.Navigator.AspNetCore.NavigatorSession.Revision.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.RouteId.get -> string!
 OpenConnect.Navigator.AspNetCore.NavigatorSession.RouteId.init -> void
+OpenConnect.Navigator.AspNetCore.NavigatorSession.State.get -> OpenConnect.Navigator.NavigatorSessionState
+OpenConnect.Navigator.AspNetCore.NavigatorSession.State.init -> void
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Tenant.get -> string!
 OpenConnect.Navigator.AspNetCore.NavigatorSession.Tenant.init -> void
 OpenConnect.Navigator.AspNetCore.Outbox.CommittingDurableNavigatorStore
@@ -104,6 +164,9 @@ override OpenConnect.Navigator.AspNetCore.CommandRequest.ToString() -> string!
 override OpenConnect.Navigator.AspNetCore.CreateSessionRequest.Equals(object? obj) -> bool
 override OpenConnect.Navigator.AspNetCore.CreateSessionRequest.GetHashCode() -> int
 override OpenConnect.Navigator.AspNetCore.CreateSessionRequest.ToString() -> string!
+override OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.Equals(object? obj) -> bool
+override OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.GetHashCode() -> int
+override OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.ToString() -> string!
 override OpenConnect.Navigator.AspNetCore.NavigatorSession.Equals(object? obj) -> bool
 override OpenConnect.Navigator.AspNetCore.NavigatorSession.GetHashCode() -> int
 override OpenConnect.Navigator.AspNetCore.NavigatorSession.ToString() -> string!
@@ -114,6 +177,9 @@ static OpenConnect.Navigator.AspNetCore.CommandRequest.operator ==(OpenConnect.N
 static OpenConnect.Navigator.AspNetCore.CreateSessionRequest.operator !=(OpenConnect.Navigator.AspNetCore.CreateSessionRequest? left, OpenConnect.Navigator.AspNetCore.CreateSessionRequest? right) -> bool
 static OpenConnect.Navigator.AspNetCore.CreateSessionRequest.operator ==(OpenConnect.Navigator.AspNetCore.CreateSessionRequest? left, OpenConnect.Navigator.AspNetCore.CreateSessionRequest? right) -> bool
 static OpenConnect.Navigator.AspNetCore.NavigatorEndpoints.MapOpenConnectNavigator(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+static OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.operator !=(OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt? left, OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt? right) -> bool
+static OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt.operator ==(OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt? left, OpenConnect.Navigator.AspNetCore.NavigatorExecutionReceipt? right) -> bool
+static OpenConnect.Navigator.AspNetCore.NavigatorServiceCollectionExtensions.AddDurableNavigatorSessionStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Navigator.AspNetCore.NavigatorServiceCollectionExtensions.AddOpenConnectNavigator(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Navigator.NavigatorOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Navigator.AspNetCore.NavigatorSession.operator !=(OpenConnect.Navigator.AspNetCore.NavigatorSession? left, OpenConnect.Navigator.AspNetCore.NavigatorSession? right) -> bool
 static OpenConnect.Navigator.AspNetCore.NavigatorSession.operator ==(OpenConnect.Navigator.AspNetCore.NavigatorSession? left, OpenConnect.Navigator.AspNetCore.NavigatorSession? right) -> bool
