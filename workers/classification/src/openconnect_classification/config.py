@@ -29,7 +29,7 @@ class Settings:
     fake_engine: bool
     is_production: bool
     model_device: str
-    label_set_version: str
+    label_set_version: str | None
     max_text_chars: int
     license_accepted: bool
     provisioning: str = "first-start-if-missing"
@@ -44,7 +44,8 @@ class Settings:
         )
         fake = fake_requested()
         validate_startup(fake=fake)
-        label_set = os.environ.get("LABEL_SET_VERSION", "v1")
+        raw_label_set = os.environ.get("LABEL_SET_VERSION")
+        label_set = raw_label_set.strip() if raw_label_set and raw_label_set.strip() else None
         try:
             max_chars = int(os.environ.get("MAX_TEXT_CHARS", "20000"))
         except ValueError:
