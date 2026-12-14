@@ -271,3 +271,103 @@ def test_non_ascii_empty_or_oversized_bearer_is_unauthorized(monkeypatch, raw) -
     response = client.get("/internal/v1/capabilities", headers={"Authorization": raw})
     assert response.status_code == 401
     assert response.json() == {"detail": "unauthorized"}
+
+
+def test_v2_bundle_defaults_omitted_label_set_and_rejects_v1_with_422(monkeypatch, tmp_path) -> None:
+    class _V2Contract:
+        labelSetVersion = "v2"
+        revision = "rev-v2"
+        labels = ("safe", "spam", "toxic", "sensitive", "pii", "injection")
+
+    class _V2Bundle:
+        contract = _V2Contract()
+        bundle_digest = "b" * 64
+
+        def scores(self, _text: str) -> dict[str, float]:
+            return {label: (0.9 if label == "safe" else 0.05) for label in self.contract.labels}
+
+    monkeypatch.setattr(app_module, "_bundle", lambda: _V2Bundle())
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        Settings(
+            worker_token="local-test-token",
+            model_dir=tmp_path,
+            fake_engine=False,
+            is_production=False,
+            model_device="cpu",
+            label_set_version="v2",
+            max_text_chars=20000,
+            license_accepted=True,
+        ),
+    )
+    headers = {"Authorization": "Bearer local-test-token"}
+
+    ready_body = client.get("/health/ready").json()
+    assert ready_body["ready"] is True
+    assert ready_body["labelSetVersion"] == "v2"
+
+    caps = client.get("/internal/v1/capabilities", headers=headers)
+    assert caps.status_code == 200
+    assert caps.json()["capabilities"][0]["defaultLabelSet"] == "v2"
+    assert caps.json()["capabilities"][0]["labelSets"] == ["v2"]
+
+    # Request omitting labelSetVersion succeeds with v2 default!
+    default_resp = client.post(
+        "/internal/v1/execute",
+        json={"schemaVersion": "openconnect.v1", "taskId": "t-v2-default", "input": {"text": "hello"}},
+        headers=headers,
+    )
+    assert default_resp.status_code == 200
+    assert default_resp.json()["status"] == "completed"
+    assert default_resp.json()["result"]["labelSetVersion"] == "v2"
+
+    # Explicit v1 request against v2 bundle returns 422 label_set_unavailable (NOT 503 model_unavailable).
+    v1_resp = client.post(
+        "/internal/v1/execute",
+        json={
+            "schemaVersion": "openconnect.v1",
+            "taskId": "t-v1-mismatch",
+            "input": {"text": "hello", "labelSetVersion": "v1"},
+        },
+        headers=headers,
+    )
+    assert v1_resp.status_code == 422
+    assert v1_resp.json()["error"]["code"] == "label_set_unavailable"
+    assert "v2" in v1_resp.json()["error"]["message"]
+
+
+def test_label_set_version_conflict_fails_readiness_and_capabilities(monkeypatch, tmp_path) -> None:
+    class _V2Contract:
+        labelSetVersion = "v2"
+        revision = "rev-v2"
+        labels = ("safe", "spam", "toxic", "sensitive", "pii", "injection")
+
+    class _V2Bundle:
+        contract = _V2Contract()
+        bundle_digest = "b" * 64
+
+    monkeypatch.setattr(app_module, "_bundle", lambda: _V2Bundle())
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        Settings(
+            worker_token="local-test-token",
+            model_dir=tmp_path,
+            fake_engine=False,
+            is_production=False,
+            model_device="cpu",
+            label_set_version="v1",
+            max_text_chars=20000,
+            license_accepted=True,
+        ),
+    )
+    ready_body = client.get("/health/ready").json()
+    assert ready_body["ready"] is False
+    assert ready_body["reason"] == "label_set_mismatch"
+    caps = client.get(
+        "/internal/v1/capabilities", headers={"Authorization": "Bearer local-test-token"}
+    )
+    assert caps.status_code == 503
+    assert caps.json()["reason"] == "label_set_mismatch"
+
