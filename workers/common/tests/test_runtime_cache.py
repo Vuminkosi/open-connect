@@ -380,3 +380,120 @@ def test_scenario_12_request_handler_never_downloads_and_license_gate(tmp_path: 
     assert lic_res.ready is False
     assert lic_res.reason == "license_denied"
     assert lic_res.downloads_attempted == 0
+
+
+_VENDORED_RUNTIME_CACHE_WORKERS: tuple[str, ...] = (
+    "classification",
+    "inference",
+    "mms-tts",
+    "nllb",
+    "realtime-voice",
+    "security",
+    "transcription",
+)
+
+
+def _load_vendored_runtime_cache(worker_dir: str):
+    import importlib.util
+    import sys
+
+    workers_root = Path(__file__).resolve().parents[2]
+    matches = sorted((workers_root / worker_dir / "src").glob("*/runtime_cache.py"))
+    assert len(matches) == 1, f"expected one runtime_cache.py in workers/{worker_dir}"
+    module_path = matches[0]
+    module_name = f"vendored_runtime_cache_{worker_dir.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_vendored_runtime_cache_modules_match_common() -> None:
+    """Fail when any worker's vendored runtime_cache.py drifts from workers/common."""
+    workers_root = Path(__file__).resolve().parents[2]
+    canonical = (
+        workers_root / "common" / "src" / "openconnect_worker_common" / "models" / "runtime_cache.py"
+    )
+    canonical_bytes = canonical.read_bytes()
+    vendored = sorted(workers_root.glob("*/src/*/runtime_cache.py"))
+    discovered_workers = tuple(path.relative_to(workers_root).parts[0] for path in vendored)
+    assert discovered_workers == _VENDORED_RUNTIME_CACHE_WORKERS
+    for path in vendored:
+        assert path.read_bytes() == canonical_bytes, (
+            f"{path.relative_to(workers_root)} drifted from workers/common runtime_cache.py"
+        )
+
+
+@pytest.mark.parametrize("worker_dir", _VENDORED_RUNTIME_CACHE_WORKERS)
+def test_vendored_runtime_cache_rejects_symlinks_and_unsafe_worker_kind(
+    tmp_path: Path, worker_dir: str
+) -> None:
+    """Every vendored worker enforces the same symlink, staging, and worker_kind confinement."""
+    mod = _load_vendored_runtime_cache(worker_dir)
+    for bad_worker in ("../escape", "/absolute", "nested/worker", "..", ""):
+        with pytest.raises(ValueError, match="invalid worker kind"):
+            mod.RuntimeModelCacheManager(tmp_path, bad_worker)
+
+    weights = b"vendored-weights-v1"
+    config = b'{"model":"test"}'
+    manifest = mod.RuntimeModelManifest(
+        workerKind=worker_dir,
+        modelId="org/test-model",
+        immutableRevision="rev-001",
+        license="apache-2.0",
+        assets=[
+            mod.RuntimeModelAsset(
+                relativePath="model.safetensors",
+                sha256=hashlib.sha256(weights).hexdigest(),
+                sizeBytes=len(weights),
+                kind="weights",
+            ),
+            mod.RuntimeModelAsset(
+                relativePath="config.json",
+                sha256=hashlib.sha256(config).hexdigest(),
+                sizeBytes=len(config),
+                kind="config",
+            ),
+        ],
+    )
+    blobs = {"model.safetensors": weights, "config.json": config}
+
+    def fetch(asset, target: Path) -> None:
+        target.write_bytes(blobs[asset.relativePath])
+
+    # 1. Cached asset symlink is rejected with cache_corrupt.
+    mgr1 = mod.RuntimeModelCacheManager(tmp_path / "c1", worker_dir)
+    res1 = mgr1.provision_or_verify(manifest, asset_fetcher=fetch)
+    assert res1.ready and res1.revision_dir is not None
+    asset = res1.revision_dir / "assets" / "model.safetensors"
+    copy = res1.revision_dir / "assets" / "copy"
+    copy.write_bytes(asset.read_bytes())
+    asset.unlink()
+    _symlink_or_skip(asset, copy)
+    checked1 = mgr1.verify_for_request(manifest)
+    assert not checked1.ready and checked1.reason == "cache_corrupt"
+
+    # 2. Symlinked revision directory is rejected with cache_corrupt.
+    mgr2 = mod.RuntimeModelCacheManager(tmp_path / "c2", worker_dir)
+    res2 = mgr2.provision_or_verify(manifest, asset_fetcher=fetch)
+    assert res2.ready and res2.revision_dir is not None
+    relocated = tmp_path / "relocated"
+    res2.revision_dir.rename(relocated)
+    _symlink_or_skip(res2.revision_dir, relocated)
+    assert mgr2.verify_for_request(manifest).reason == "cache_corrupt"
+    checked2 = mgr2.provision_or_verify(manifest, asset_fetcher=_forbid_network)
+    assert not checked2.ready and checked2.reason == "cache_corrupt"
+
+    # 3. Symlinked staging directory cannot escape cache.
+    mgr3 = mod.RuntimeModelCacheManager(tmp_path / "c3", worker_dir)
+    staging = mgr3.paths_for(manifest.modelId).staging_root
+    staging.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _symlink_or_skip(staging, outside)
+    checked3 = mgr3.provision_or_verify(manifest, asset_fetcher=_forbid_network)
+    assert not checked3.ready and checked3.reason == "cache_corrupt"
+    assert list(outside.iterdir()) == []
+

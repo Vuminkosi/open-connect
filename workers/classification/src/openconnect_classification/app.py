@@ -23,6 +23,7 @@ from openconnect_classification.engine import (
     FAKE_WARNING,
     FakeEngine,
     InputTokenLimitError,
+    LabelSetUnavailableError,
     LicenseDeniedError,
     ModelUnavailableError,
     RealEngine,
@@ -31,6 +32,7 @@ from openconnect_classification.engine import (
 from openconnect_classification import engine_mode
 from openconnect_classification.label_sets import (
     DEFAULT_LABEL_SET_VERSION,
+    LABEL_SETS,
     get_label_set,
     label_set_versions,
 )
@@ -65,12 +67,26 @@ def live() -> dict[str, str]:
     return {"status": "live"}
 
 
+def _configured_label_set_valid() -> bool:
+    return settings.label_set_version is None or settings.label_set_version in LABEL_SETS
+
+
+def _resolve_default_label_set(bundle=None) -> str:
+    if settings.fake_engine:
+        return settings.label_set_version or DEFAULT_LABEL_SET_VERSION
+    if bundle is not None:
+        return bundle.contract.labelSetVersion
+    return settings.label_set_version or DEFAULT_LABEL_SET_VERSION
+
+
 @app.get("/health/ready")
 def ready() -> dict[str, object]:
     info, _, code = engine_mode.rejection(settings.fake_engine, settings.model_device)
     if code is not None:
         return {"status": "unready", "ready": False, "reason": code}
     assert info is not None
+    if not _configured_label_set_valid():
+        return {"status": "unready", "ready": False, "reason": "label_set_mismatch"}
     device = {"device": info.effective, "deviceRequested": info.requested}
     if settings.fake_engine:
         return {
@@ -79,18 +95,29 @@ def ready() -> dict[str, object]:
             "engine": "fake",
             "engineWarning": FAKE_WARNING,
             "modelRevision": "fake-0.1.0",
-            "labelSetVersion": DEFAULT_LABEL_SET_VERSION,
+            "labelSetVersion": _resolve_default_label_set(),
             "provisioning": settings.provisioning,
             "modelCacheDir": settings.model_dir.as_posix(),
             **device,
         }
     try:
         bundle = _bundle()
-        return {"status": "ready", "ready": True, "engine": "real", "modelRevision": bundle.contract.revision,
-                "labelSetVersion": bundle.contract.labelSetVersion,
-                "modelDigest": bundle.bundle_digest, **device}
     except BundleUnavailableError:
         return {"status": "unready", "ready": False, "reason": "model_unavailable"}
+    if (
+        settings.label_set_version is not None
+        and settings.label_set_version != bundle.contract.labelSetVersion
+    ):
+        return {"status": "unready", "ready": False, "reason": "label_set_mismatch"}
+    return {
+        "status": "ready",
+        "ready": True,
+        "engine": "real",
+        "modelRevision": bundle.contract.revision,
+        "labelSetVersion": bundle.contract.labelSetVersion,
+        "modelDigest": bundle.bundle_digest,
+        **device,
+    }
 
 
 def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -135,13 +162,15 @@ def _bundle():
     dependencies=[Depends(authenticate)],
 )
 def capabilities() -> CapabilitiesResponse:
+    if not _configured_label_set_valid():
+        return JSONResponse(status_code=503, content={"status": "unavailable", "reason": "label_set_mismatch"})  # type: ignore[return-value]
     if settings.fake_engine:
         return CapabilitiesResponse(
             engine="fake",
             modelRevision="fake-0.1.0",
             capabilities=[
                 Capability(
-                    labelSets=label_set_versions(), defaultLabelSet=DEFAULT_LABEL_SET_VERSION
+                    labelSets=label_set_versions(), defaultLabelSet=_resolve_default_label_set()
                 )
             ],
             fakeEngineWarning=FAKE_WARNING,
@@ -150,8 +179,22 @@ def capabilities() -> CapabilitiesResponse:
         bundle = _bundle()
     except BundleUnavailableError:
         return JSONResponse(status_code=503, content={"status": "unavailable"})  # type: ignore[return-value]
-    return CapabilitiesResponse(engine="real", modelRevision=bundle.contract.revision,
-        modelDigest=bundle.bundle_digest, capabilities=[Capability(labelSets=[bundle.contract.labelSetVersion], defaultLabelSet=bundle.contract.labelSetVersion)])
+    if (
+        settings.label_set_version is not None
+        and settings.label_set_version != bundle.contract.labelSetVersion
+    ):
+        return JSONResponse(status_code=503, content={"status": "unavailable", "reason": "label_set_mismatch"})  # type: ignore[return-value]
+    return CapabilitiesResponse(
+        engine="real",
+        modelRevision=bundle.contract.revision,
+        modelDigest=bundle.bundle_digest,
+        capabilities=[
+            Capability(
+                labelSets=[bundle.contract.labelSetVersion],
+                defaultLabelSet=bundle.contract.labelSetVersion,
+            )
+        ],
+    )
 
 
 def run_classification(request: ExecuteRequest) -> ExecuteResponse:
@@ -186,8 +229,15 @@ def run_classification(request: ExecuteRequest) -> ExecuteResponse:
                 "error": {"code": "input_too_long", "message": "input exceeds worker limit"},
             },
         )  # type: ignore[return-value]
+    engine = _engine()
+    if payload.labelSetVersion is not None:
+        effective_label_set = payload.labelSetVersion
+    elif isinstance(engine, OnnxEngine):
+        effective_label_set = engine._classifier.contract.labelSetVersion
+    else:
+        effective_label_set = _resolve_default_label_set()
     try:
-        get_label_set(payload.labelSetVersion)
+        get_label_set(effective_label_set)
     except KeyError:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -197,18 +247,31 @@ def run_classification(request: ExecuteRequest) -> ExecuteResponse:
                 "status": "failed",
                 "error": {
                     "code": "label_set_unknown",
-                    "message": f"unknown labelSetVersion: {payload.labelSetVersion}",
+                    "message": f"unknown labelSetVersion: {effective_label_set}",
                 },
             },
         )  # type: ignore[return-value]
     try:
-        outcome = _engine().classify(
+        outcome = engine.classify(
             text,
-            label_set_version=payload.labelSetVersion,
+            label_set_version=effective_label_set,
             threshold=payload.threshold,
             max_labels=payload.maxLabels,
             locale_hint=payload.localeHint,
         )
+    except LabelSetUnavailableError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "schemaVersion": "openconnect.v1",
+                "taskId": request.taskId,
+                "status": "failed",
+                "error": {
+                    "code": "label_set_unavailable",
+                    "message": str(exc),
+                },
+            },
+        )  # type: ignore[return-value]
     except LicenseDeniedError:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -249,7 +312,7 @@ def run_classification(request: ExecuteRequest) -> ExecuteResponse:
             abstained=outcome.abstained,
             modelRevision=outcome.model_revision,
             modelDigest=outcome.model_digest,
-            labelSetVersion=payload.labelSetVersion,
+            labelSetVersion=effective_label_set,
             engine=outcome.engine,  # type: ignore[arg-type]
             engineWarning=FAKE_WARNING if outcome.engine == "fake" else None,
         ),
@@ -272,6 +335,25 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
     return run_classification(request)
 
 
+def _cloud_runtime():
+    try:
+        client = configured_client()
+        if client is None or settings.fake_engine or not _configured_label_set_valid():
+            return None
+        _, _, rejection = engine_mode.rejection(settings.fake_engine, settings.model_device)
+        if rejection is not None:
+            return None
+        bundle = _bundle()
+        if (
+            settings.label_set_version is not None
+            and settings.label_set_version != bundle.contract.labelSetVersion
+        ):
+            return None
+        return client, bundle
+    except Exception:
+        return None
+
+
 @app.post("/internal/cloud/v1/classification/execute", dependencies=[Depends(authenticate)])
 async def cloud_execute(request: Request):
     if request.headers.get("content-type", "").lower() != "application/json" or "content-encoding" in request.headers:
@@ -282,8 +364,20 @@ async def cloud_execute(request: Request):
             if len(body) + len(chunk) > 180000:
                 raise HTTPException(status_code=413, detail="request too large")
             body.extend(chunk)
-        client = configured_client()
-        result = await run_in_threadpool(execute_cloud, bytes(body), client, run_classification, settings.max_text_chars)
+        runtime = await run_in_threadpool(_cloud_runtime)
+        if runtime is None:
+            raise HTTPException(status_code=503, detail="execution unavailable")
+        client, bundle = runtime
+        result = await run_in_threadpool(
+            execute_cloud,
+            bytes(body),
+            client,
+            run_classification,
+            settings.max_text_chars,
+            served_label_set=bundle.contract.labelSetVersion,
+            model_revision=bundle.contract.revision,
+            model_digest=bundle.bundle_digest,
+        )
         if result is None:
             raise HTTPException(status_code=503, detail="execution unavailable")
         return result
@@ -298,8 +392,11 @@ async def cloud_execute(request: Request):
 @app.get("/internal/cloud/v1/classification/ready", dependencies=[Depends(authenticate)])
 def cloud_ready():
     try:
-        client = configured_client()
-        deployment = client.ready_deployment() if client is not None else None
+        runtime = _cloud_runtime()
+        if runtime is None:
+            return JSONResponse(status_code=503, content={"status": "unavailable"})
+        client, _bundle_obj = runtime
+        deployment = client.ready_deployment()
         if deployment is not None:
             return {"status": "ready", "deploymentId": deployment}
     except Exception:
