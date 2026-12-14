@@ -30,7 +30,13 @@ OpenConnect.Observability.NoOpTelemetryPiiDetector.IsPersonalData(string! name, 
 OpenConnect.Observability.NoOpTelemetryPiiDetector.NoOpTelemetryPiiDetector() -> void
 OpenConnect.Observability.SafeActivityListener
 OpenConnect.Observability.SafeActivityListener.Dispose() -> void
-OpenConnect.Observability.SafeActivityListener.SafeActivityListener(OpenConnect.Observability.ITelemetryPrivacyFilter? filter = null) -> void
+OpenConnect.Observability.SafeActivityListener.SafeActivityListener(OpenConnect.Observability.ITelemetryPrivacyFilter? filter = null, OpenConnect.Observability.SafeActivityListenerOptions? options = null) -> void
+OpenConnect.Observability.SafeActivityListenerOptions
+OpenConnect.Observability.SafeActivityListenerOptions.AdditionalSources.get -> System.Func<System.Diagnostics.ActivitySource!, bool>?
+OpenConnect.Observability.SafeActivityListenerOptions.AdditionalSources.set -> void
+OpenConnect.Observability.SafeActivityListenerOptions.SafeActivityListenerOptions() -> void
+OpenConnect.Observability.SafeActivityListenerOptions.SamplingResult.get -> System.Diagnostics.ActivitySamplingResult
+OpenConnect.Observability.SafeActivityListenerOptions.SamplingResult.set -> void
 OpenConnect.Observability.SafeExporter
 OpenConnect.Observability.TelemetryAttribute
 OpenConnect.Observability.TelemetryAttribute.<Clone>$() -> OpenConnect.Observability.TelemetryAttribute!
@@ -109,4 +115,5 @@ static OpenConnect.Observability.Instrumentation.SafeStartActivity(string! sourc
 static OpenConnect.Observability.SafeExporter.ValidateAndSanitizeActivity(System.Diagnostics.Activity! activity, OpenConnect.Observability.ITelemetryPrivacyFilter? filter = null) -> bool
 static OpenConnect.Observability.TelemetryAttribute.operator !=(OpenConnect.Observability.TelemetryAttribute? left, OpenConnect.Observability.TelemetryAttribute? right) -> bool
 static OpenConnect.Observability.TelemetryAttribute.operator ==(OpenConnect.Observability.TelemetryAttribute? left, OpenConnect.Observability.TelemetryAttribute? right) -> bool
+static OpenConnect.Observability.TelemetryPrivacy.Create(OpenConnect.Observability.TelemetryPrivacyOptions! options, OpenConnect.Observability.ITelemetryPiiDetector? piiDetector = null) -> (OpenConnect.Observability.ITelemetryPrivacyFilter! Filter, OpenConnect.Observability.ITelemetryExportValidator! Validator)
 static OpenConnect.Observability.TelemetryPrivacy.CreateDefault() -> (OpenConnect.Observability.ITelemetryPrivacyFilter! Filter, OpenConnect.Observability.ITelemetryExportValidator! Validator)
