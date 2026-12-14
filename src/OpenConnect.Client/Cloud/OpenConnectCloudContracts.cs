@@ -44,12 +44,32 @@ public sealed record CloudClassificationResponse(
 
 public sealed record CloudChatMessage(
     string Role,
-    string Content);
+    string Content)
+{
+    [System.Text.Json.Serialization.JsonPropertyName("tool_call_id")]
+    public string? ToolCallId { get; init; }
+    public string? Name { get; init; }
+    [System.Text.Json.Serialization.JsonPropertyName("tool_calls")]
+    public IReadOnlyList<CloudChatToolCall>? ToolCalls { get; init; }
+}
+
+public sealed record CloudChatFunction(string Name, System.Text.Json.JsonElement Parameters, string? Description = null);
+
+public sealed record CloudChatTool(string Type, CloudChatFunction Function);
+
+public sealed record CloudChatFunctionCall(string Name, string Arguments);
+
+public sealed record CloudChatToolCall(string Id, string Type, CloudChatFunctionCall Function);
 
 public sealed record CloudChatInput(
     IReadOnlyList<CloudChatMessage> Messages,
     int MaxTokens = 1024,
-    bool Stream = false);
+    bool Stream = false)
+{
+    public IReadOnlyList<CloudChatTool>? Tools { get; init; }
+    [System.Text.Json.Serialization.JsonPropertyName("tool_choice")]
+    public string? ToolChoice { get; init; }
+}
 
 public sealed record CloudChatRequest(
     string ModelId,
@@ -67,7 +87,43 @@ public sealed record CloudChatResponse(
     string ModelId,
     string TraceId,
     string Output,
-    CloudTokenUsage Usage);
+    CloudTokenUsage Usage)
+{
+    public IReadOnlyList<CloudChatToolCall>? ToolCalls { get; init; }
+    /// <summary>Provider completion status, when supplied by the gateway.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FinishReason { get; init; }
+}
+
+public enum CloudChatStreamEventKind
+{
+    Started = 0,
+    Delta = 1,
+    Completed = 2,
+    Error = 3,
+    Canceled = 4,
+}
+
+public sealed record CloudChatStreamEvent(
+    string SchemaVersion,
+    string RequestId,
+    string? ClaimId,
+    string ModelId,
+    string? TraceId,
+    CloudChatStreamEventKind Kind,
+    int Sequence,
+    string? Delta = null,
+    CloudTokenUsage? Usage = null,
+    string? Mode = null,
+    string? ErrorCode = null,
+    string? ErrorReason = null)
+{
+    /// <summary>Screened tool calls on a buffered terminal event, when supplied.</summary>
+    public IReadOnlyList<CloudChatToolCall>? ToolCalls { get; init; }
+    /// <summary>Provider completion status on a buffered terminal event, when available.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FinishReason { get; init; }
+}
 
 public sealed record CloudLiveUIAvailableAction(
     string Target,

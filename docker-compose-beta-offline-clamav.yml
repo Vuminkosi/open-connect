@@ -1,0 +1,33 @@
+﻿services:
+  clamav-egress:
+    profiles: ["clamav-online"]
+
+  clamav-refresh:
+    profiles: ["clamav-online"]
+
+  clamav-database-init:
+    image: python:3.12-slim
+    network_mode: none
+    networks: !reset []
+    group_add: !reset []
+    entrypoint: !override ["python", "/bootstrap-assets/current/scripts/provision_clamav.py", "/source", "/config/signatures.json", "/database"]
+    depends_on: !override
+      bootstrap-assets-init:
+        condition: service_completed_successfully
+      document-volume-init:
+        condition: service_completed_successfully
+    volumes: !override
+      - oc_beta_bootstrap_assets:/bootstrap-assets:ro
+      - type: bind
+        source: ${OC_BETA_CLAMAV_SOURCE_DIR:?OC_BETA_CLAMAV_SOURCE_DIR is required for offline import}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OC_BETA_CLAMAV_MANIFEST_FILE:?OC_BETA_CLAMAV_MANIFEST_FILE is required for offline import}
+        target: /config/signatures.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - oc_beta_clamav_database:/database

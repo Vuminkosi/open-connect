@@ -143,6 +143,11 @@ namespace OpenConnect.Samples.Blazor.Migrations
                     b.Property<Guid>("SessionId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(26)
+                        .IsUnicode(false)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TenantScope")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -673,6 +678,14 @@ namespace OpenConnect.Samples.Blazor.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ReservationDeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReservationPrincipalId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -875,9 +888,20 @@ namespace OpenConnect.Samples.Blazor.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("NextEventSequence")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1L);
+
                     b.Property<long>("NextSequence")
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ReplayJournalStartedAtCreation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("SecurityProfile")
                         .IsRequired()
@@ -1594,6 +1618,55 @@ namespace OpenConnect.Samples.Blazor.Migrations
                     b.ToTable("oc_messagingrefreshgrants", (string)null);
                 });
 
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingReplayEventEntity", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ApplicationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ConversationId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AudienceJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("TenantId", "ApplicationId", "ConversationId", "Sequence");
+
+                    b.HasIndex("TenantId", "ApplicationId", "EventId")
+                        .IsUnique();
+
+                    b.ToTable("oc_messagingreplayevents", (string)null);
+                });
+
             modelBuilder.Entity("OpenConnect.Samples.Blazor.PersistedTodoItem", b =>
                 {
                     b.Property<string>("Scope")
@@ -1748,6 +1821,17 @@ namespace OpenConnect.Samples.Blazor.Migrations
                         .IsRequired();
 
                     b.Navigation("Message");
+                });
+
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingReplayEventEntity", b =>
+                {
+                    b.HasOne("OpenConnect.Persistence.EFCore.Messaging.MessagingConversationEntity", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApplicationId", "ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
                 });
 
             modelBuilder.Entity("OpenConnect.Samples.Blazor.PersistedTodoItem", b =>

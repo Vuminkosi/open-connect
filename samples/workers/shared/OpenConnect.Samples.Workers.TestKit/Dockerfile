@@ -10,5 +10,6 @@ COPY samples/persistence/ samples/persistence/
 COPY samples/workers/shared/ samples/workers/shared/
 RUN dotnet build samples/workers/shared/OpenConnect.Samples.Workers.TestKit/OpenConnect.Samples.Workers.TestKit.csproj \
     -c Release /p:ContinuousIntegrationBuild=true
+COPY OpenConnect.slnx ./
 USER app
 ENTRYPOINT ["dotnet", "test", "samples/workers/shared/OpenConnect.Samples.Workers.TestKit/OpenConnect.Samples.Workers.TestKit.csproj", "-c", "Release", "--no-build"]

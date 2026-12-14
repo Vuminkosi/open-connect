@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace OpenConnect.Components.Blazor.Voice;
 
@@ -43,10 +44,13 @@ public static class OpenConnectVoiceBridgeExtensions
         return app.Use((context, next) => bridge.InvokeAsync(context, _ => next()));
     }
 
-    private sealed class OpenConnectVoiceBridgeStartupFilter : IStartupFilter
+    private sealed class OpenConnectVoiceBridgeStartupFilter(IOptions<OpenConnectVoiceBridgeOptions> options) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
+            if (options.Value.ApplyForwardedHeaders)
+                app.UseWhen(context => context.Request.Path.StartsWithSegments(OpenConnectVoiceBridge.RoutePrefix.TrimEnd('/')),
+                    branch => branch.UseForwardedHeaders());
             app.UseOpenConnectVoiceBridge();
             next(app);
         };

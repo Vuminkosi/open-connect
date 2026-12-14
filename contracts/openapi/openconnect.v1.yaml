@@ -112,6 +112,30 @@ paths:
                     kind: { type: string, enum: [security, model, tool, transport] }
                     state: { const: ready }
         '401': { description: Authentication required }
+  /components:
+    get:
+      operationId: listComponents
+      summary: List agent components visible to the caller
+      description: >
+        Returns a projection of registered agent definitions. Only agents granted to the caller through the
+        `openconnect_agent` claim (agent id, or `*` for all) are returned; callers without a grant receive an empty list.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Visible agent components
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, name, version]
+                  properties:
+                    id: { type: string, minLength: 1 }
+                    name: { type: string }
+                    version: { type: string }
+        '401': { description: Authentication required }
   /sessions/{sessionId}/events:
     get:
       operationId: replayEvents

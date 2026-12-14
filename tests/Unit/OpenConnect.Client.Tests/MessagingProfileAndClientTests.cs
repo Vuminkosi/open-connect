@@ -180,7 +180,9 @@ public sealed class MessagingProfileAndClientTests
                     return Task.FromResult(redirect);
                 }
 
-                var payload = JsonSerializer.Serialize(Array.Empty<OperationalAgentDiscoveryItem>(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var payload = JsonSerializer.Serialize(
+                    new MessagingPagedListResponse<OperationalAgentDiscoveryItem>(Array.Empty<OperationalAgentDiscoveryItem>(), 0, 50, 0),
+                    OpenConnectMessagingJson.CreateOptions());
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(payload, Encoding.UTF8, "application/json")

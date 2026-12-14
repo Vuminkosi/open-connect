@@ -6,11 +6,11 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using MudBlazor.Services;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Client;
-using OpenConnect.Client.Messaging;
 using OpenConnect.Components.Blazor;
 using OpenConnect.Core;
 using OpenConnect.Hosting.AspNetCore;
@@ -289,18 +289,31 @@ builder.Services.AddOpenConnectMessaging(options =>
         options.AllowInsecureLoopbackHttpInDevelopment = builder.Environment.IsDevelopment();
     }
 });
-builder.Services.AddOpenConnectMessagingClient();
 builder.Services.AddOpenConnectMessagingPersistence<BlazorDbContext>();
 builder.Services.AddOpenConnectMessagingHosting(options =>
 {
     options.Enabled = messagingEnabled;
     options.ApplicationId = TodoDirectorySeed.ApplicationId;
+    var replayKey = builder.Configuration["OpenConnect:Messaging:CursorSigningKey"];
+    if (!string.IsNullOrWhiteSpace(replayKey))
+        options.CursorSigningKey = Convert.FromBase64String(replayKey);
+    options.CursorSigningKeyId = builder.Configuration["OpenConnect:Messaging:CursorSigningKeyId"] ?? "v1";
+    foreach (var previous in builder.Configuration.GetSection("OpenConnect:Messaging:PreviousCursorSigningKeys").GetChildren())
+    {
+        if (!string.IsNullOrWhiteSpace(previous.Value))
+            options.PreviousCursorSigningKeys.Add(previous.Key, Convert.FromBase64String(previous.Value));
+    }
     options.CompanyDisplayName = builder.Configuration["OpenConnect:Messaging:CompanyDisplayName"] ?? "Acme Corp (OpenConnect Todo)";
     options.Issuer = builder.Configuration["OpenConnect:Messaging:Issuer"] ?? "https://openconnect.local";
     options.Audience = builder.Configuration["OpenConnect:Messaging:Audience"] ?? "openconnect-messaging";
     options.RequireEncryption = true;
     options.AllowUnencryptedFallback = false;
 });
+if (gatewayOptions.Mode != TodoGatewayMode.SameHostGateway)
+{
+    // Only the same-host gateway owns a local voice session store and maps call admission.
+    builder.Services.RemoveAll<IMessagingVoiceAdmissionBroker>();
+}
 builder.Services.AddOpenConnectDeviceEnrollment(options =>
 {
     options.Enabled = messagingEnabled;
@@ -317,7 +330,9 @@ builder.Services.AddSingleton<IMessagingRecipientResolver, TodoMessagingRecipien
 builder.Services.AddScoped<IMessagingAuthorizer, TodoMessagingAuthorizer>();
 builder.Services.AddScoped<IAgentDiscoveryAuthorizer, TodoAgentDiscoveryAuthorizer>();
 builder.Services.AddSingleton<IDeviceEnrollmentAuthorizer, TodoDeviceEnrollmentAuthorizer>();
-builder.Services.AddScoped<IMessagingEventReplayStore, TodoMessagingEventReplayStore>();
+builder.Services.AddScoped<TodoMessagingEventReplayStore>();
+builder.Services.AddScoped<IMessagingEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
+builder.Services.AddScoped<IMessagingCompositeEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
 builder.Services.AddScoped<IMessagingKeyPackageStore, TodoMessagingKeyPackageStore>();
 builder.Services.AddScoped<IMessagingPushRegistrationStore, TodoMessagingPushRegistrationStore>();
 builder.Services.AddScoped<IMessagingAttachmentStore, TodoMessagingAttachmentStore>();

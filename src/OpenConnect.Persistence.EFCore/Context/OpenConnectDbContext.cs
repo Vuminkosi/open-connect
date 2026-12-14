@@ -25,5 +25,13 @@ public sealed class OpenConnectDbContext(DbContextOptions<OpenConnectDbContext> 
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyOpenConnectModel();
         modelBuilder.ApplyOpenConnectMessagingModel();
+        modelBuilder.Entity<IdentityRevocationEntity>(entity =>
+        {
+            entity.ToTable("IdentityRevocations", "openconnect");
+            entity.HasKey(x => new { x.TenantId, x.ApplicationId, x.Kind, x.Id });
+            entity.Property(x => x.ApplicationId).HasMaxLength(128);
+            entity.Property(x => x.Kind).HasMaxLength(16);
+            entity.Property(x => x.Id).HasMaxLength(256);
+        });
     }
 }

@@ -14,6 +14,39 @@ namespace OpenConnect.Hosting.AspNetCore.Tests;
 
 public sealed class MessagingGatewayEndpointsTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MessagingHosting_RegistersDefaultVoiceBrokerWithSharedSessionStore(bool usePreRegisteredStore)
+    {
+        var services = new ServiceCollection();
+        var existingStore = usePreRegisteredStore ? new InMemorySessionStore() : null;
+        if (existingStore is not null)
+            services.AddSingleton(existingStore);
+
+        services.AddOpenConnectMessagingHosting();
+        services.AddOpenConnectMessagingHosting();
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        var store = Assert.Single(provider.GetServices<InMemorySessionStore>());
+        if (existingStore is not null)
+            Assert.Same(existingStore, store);
+
+        var broker = Assert.IsType<DefaultMessagingVoiceAdmissionBroker>(
+            provider.GetRequiredService<IMessagingVoiceAdmissionBroker>());
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var call = await broker.IssueAdmissionAsync(
+            tenant, principal, new DeviceId(Ulid.NewUlid()), new CallId(Ulid.NewUlid()));
+        var session = Assert.IsType<SessionRecord>(store.Get(call.VoiceSessionId.Value));
+        Assert.Equal(tenant, session.TenantId);
+        Assert.Equal(principal, session.PrincipalId);
+    }
+
     [Fact]
     public void MapOpenConnectMessaging_IsIdempotentAndAppliesAuthPolicyCorrectly()
     {
@@ -34,9 +67,9 @@ public sealed class MessagingGatewayEndpointsTests
 
         var endpoints = builder.DataSources.SelectMany(d => d.Endpoints).OfType<RouteEndpoint>().ToArray();
 
-        // Protected routes require authorization
+        // Pre-enrollment compatibility probe is deliberately anonymous (safe metadata only, no tenant/agent disclosure)
         var compat = Assert.Single(endpoints, e => e.RoutePattern.RawText == "/openconnect/v1/messaging/compatibility");
-        Assert.NotEmpty(compat.Metadata.GetOrderedMetadata<IAuthorizeData>());
+        Assert.NotEmpty(compat.Metadata.GetOrderedMetadata<IAllowAnonymous>());
 
         var discover = Assert.Single(endpoints, e => e.RoutePattern.RawText == "/openconnect/v1/agents/discover");
         Assert.NotEmpty(discover.Metadata.GetOrderedMetadata<IAuthorizeData>());
@@ -67,7 +100,8 @@ public sealed class MessagingGatewayEndpointsTests
     public void CursorCodec_EnforcesScopeTenantPrincipalDeviceAndIntegrity()
     {
         var key = new byte[32];
-        for (var i = 0; i < key.Length; i++) key[i] = (byte)(i + 1);
+        for (var i = 0; i < key.Length; i++)
+            key[i] = (byte)(i + 1);
 
         var codec = new MessagingCursorCodec(Options.Create(new MessagingHostingOptions { CursorSigningKey = key }));
         var tenantA = new TenantId(Ulid.NewUlid());
