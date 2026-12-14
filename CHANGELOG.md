@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The TypeScript client's `subscribeEvents` no longer delivers the server `registered` control frame to `onEvent`. It is exposed through the new optional `onRegistered` callback (`SessionRegistration`), and malformed or unrecognized frames are reported to `onError` instead of `onEvent` (#106). Both the canonical (UUID route) and legacy `EventRecord` (ULID route) event shapes are still delivered to `onEvent`. This differs from the .NET client, which silently skips undeserializable records.
+
 - Fixed `NatsMessagingEventPublisher` deduplication (#172): the JetStream `Nats-Msg-Id` is now tenant-scoped (`{tenantId}:{eventId}`) so equal event ids from different tenants no longer suppress each other on a shared stream. A concurrent duplicate dispatch now waits for the in-flight publish and returns `false` only after it succeeded; if it failed, the duplicate publishes itself. Upgrade note: the broker dedup identity changed, so an event published by an older version within the stream duplicate window may be delivered once more if re-published after upgrade. Public signatures are unchanged.
 
 - Fixed `InMemoryBudgetGuard.Settle` and `Release` (#99) to use the stored reservation's scope and amount instead of the caller-supplied `BudgetReservation`. A forged or inflated `Amount` or an unknown `ScopeKey` can no longer corrupt reserved/spent totals, throw `KeyNotFoundException`, or block the wrong scope under `MissingCostPolicy.Deny`. Calls with an unknown reservation Id remain idempotent no-ops. No public API shape change.
