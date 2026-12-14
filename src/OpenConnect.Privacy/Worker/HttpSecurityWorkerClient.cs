@@ -288,11 +288,13 @@ public sealed class HttpSecurityWorkerClient : ISecurityWorkerClient, IDisposabl
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(_options.RequestTimeout);
+        var acquired = false;
         try
         {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(_options.RequestTimeout);
+            await _concurrencyGate.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            acquired = true;
 
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
             var statusCode = (int)response.StatusCode;
@@ -315,7 +317,8 @@ public sealed class HttpSecurityWorkerClient : ISecurityWorkerClient, IDisposabl
             while (true)
             {
                 var read = await stream.ReadAsync(chunk, timeoutCts.Token).ConfigureAwait(false);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 totalRead += read;
                 if (totalRead > _options.MaxResponseBytes)
                     return (false, null, "response_limit_exceeded");
@@ -344,7 +347,8 @@ public sealed class HttpSecurityWorkerClient : ISecurityWorkerClient, IDisposabl
         }
         finally
         {
-            _concurrencyGate.Release();
+            if (acquired)
+                _concurrencyGate.Release();
         }
     }
 

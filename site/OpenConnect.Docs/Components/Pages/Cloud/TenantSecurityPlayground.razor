@@ -15,15 +15,28 @@
 
 <PageTitle>Security Playground | OpenConnect Cloud</PageTitle>
 
-<h1>Security Playground</h1>
-<p>
-    <a href="@($"/cloud/tenants/{TenantId}/security")">Back to security observations</a>
+<header class="playground-hero">
+    <div>
+        <h1>Security Playground</h1>
+        <p class="playground-subtitle">
+            Every check below executes real host policy and configured security engines. Capabilities that are not configured or not ready report
+            <code>not_configured</code> or <code>unavailable</code> and fail closed; no results, counts, or latencies are fabricated.
+        </p>
+    </div>
+    @if (_capabilities.Count > 0)
+    {
+        var readyCount = _capabilities.Count(c => string.Equals(c.State, "ready", StringComparison.OrdinalIgnoreCase));
+        var enforcingCount = _capabilities.Count(c => string.Equals(c.EnforcementStatus, "enforcing", StringComparison.OrdinalIgnoreCase));
+        <div class="playground-summary-chips" aria-label="Capability readiness summary">
+            <span class="pg-chip pg-chip-ok">Ready: <strong>@readyCount / @_capabilities.Count</strong></span>
+            <span class="pg-chip @(enforcingCount > 0 ? "pg-chip-ok" : "pg-chip-warn")">Enforcing: <strong>@enforcingCount</strong></span>
+        </div>
+    }
+</header>
+<p class="playground-nav">
+    <a href="@($"/cloud/tenants/{TenantId}/security")">Back to security &amp; firewall telemetry</a>
     ·
     <a href="@($"/cloud/tenants/{TenantId}/security/host-reports")">Host privacy reports</a>
-</p>
-<p>
-    Every check below executes real host policy and configured security engines. Capabilities that are not configured or not ready report
-    <code>not_configured</code> or <code>unavailable</code> and fail closed; no results, counts, or latencies are fabricated.
 </p>
 
 @if (_authorizing)
@@ -48,33 +61,35 @@ else
         }
         else
         {
-            <table class="playground-table">
-                <thead>
-                    <tr>
-                        <th>Capability</th>
-                        <th>Configured</th>
-                        <th>Runtime State</th>
-                        <th>Enforcement</th>
-                        <th>Version</th>
-                        <th>Last Check (UTC)</th>
-                        <th>Availability Reason</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var cap in _capabilities)
-                    {
+            <div class="playground-table-wrap">
+                <table class="playground-table">
+                    <thead>
                         <tr>
-                            <td><strong>@cap.DisplayName</strong> (<code>@cap.CapabilityId</code>)</td>
-                            <td>@(cap.Configured ? "Yes" : "No")</td>
-                            <td><code>@cap.State</code></td>
-                            <td>@cap.EnforcementStatus</td>
-                            <td><code>@cap.Version</code></td>
-                            <td>@cap.CheckedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
-                            <td>@cap.AvailabilityReason</td>
+                            <th>Capability</th>
+                            <th>Configured</th>
+                            <th>Runtime State</th>
+                            <th>Enforcement</th>
+                            <th>Version</th>
+                            <th>Last Check (UTC)</th>
+                            <th>Availability Reason</th>
                         </tr>
-                    }
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        @foreach (var cap in _capabilities)
+                        {
+                            <tr>
+                                <td><strong>@cap.DisplayName</strong> (<code>@cap.CapabilityId</code>)</td>
+                                <td>@(cap.Configured ? "Yes" : "No")</td>
+                                <td><span class="pg-pill @(string.Equals(cap.State, "ready", StringComparison.OrdinalIgnoreCase) ? "pg-pill-ok" : "pg-pill-warn")">@cap.State</span></td>
+                                <td><span class="pg-pill @(string.Equals(cap.EnforcementStatus, "enforcing", StringComparison.OrdinalIgnoreCase) ? "pg-pill-ok" : "pg-pill-muted")">@cap.EnforcementStatus</span></td>
+                                <td><code>@cap.Version</code></td>
+                                <td>@cap.CheckedAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td>@cap.AvailabilityReason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
         }
     </section>
 

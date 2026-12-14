@@ -1,0 +1,13 @@
+{
+  "securityProfile": "agent-e2ee",
+  "initialParticipants": [
+    {
+      "tenantId": "01J00000000000000000000001",
+      "applicationId": "insurance-crm",
+      "kind": "agent",
+      "agentId": {
+        "value": "claims-triage-agent"
+      }
+    }
+  ]
+}

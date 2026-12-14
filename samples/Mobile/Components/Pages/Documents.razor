@@ -1,0 +1,349 @@
+@page "/documents"
+@implements IDisposable
+@inject IMessagingProfileManager ProfileManager
+@inject IMobileWorkspaceService Workspace
+@inject NavigationManager Navigation
+
+<section aria-label="Document Intelligence" class="oc-mobile-page">
+    <header class="oc-mobile-page-header">
+        <div>
+            <h1 class="oc-mobile-title">Documents</h1>
+            <p class="oc-mobile-subtitle">
+                Upload PDF, PNG, JPEG, or TIFF files (up to 10 MiB) to your company gateway's authenticated <code>/openconnect/v1/documents</code> pipeline.
+            </p>
+        </div>
+    </header>
+
+    @if (ProfileManager.ActiveProfile is not { State: MessagingProfileState.Active })
+    {
+        <div role="status" class="oc-mobile-empty">
+            <p style="margin: 0 0 8px 0; font-weight: 600;">No active company profile</p>
+            <p class="oc-mobile-meta" style="margin: 0 0 12px 0;">
+                Pair with your company gateway before uploading documents.
+            </p>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Style="min-height: 44px;" OnClick="@(() => Navigation.NavigateTo("/scan"))">
+                Pair with desktop
+            </MudButton>
+        </div>
+    }
+    else
+    {
+        <div class="oc-mobile-card">
+            <strong>1. Upload &amp; scan document</strong>
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+                <InputFile OnChange="OnFileSelectedAsync" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff" />
+                @if (_isUploading)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                    <span class="oc-mobile-meta">Uploading and scanning…</span>
+                }
+            </div>
+            <span class="oc-mobile-meta">
+                Files are scanned before durable storage. Maximum size: @(DocumentServiceLimits.MaxUploadBytes / (1024 * 1024)) MiB.
+            </span>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <div role="alert" class="oc-mobile-alert oc-mobile-alert--error">@_errorMessage</div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_statusMessage))
+        {
+            <div role="status" class="oc-mobile-alert oc-mobile-alert--info">@_statusMessage</div>
+        }
+
+        @if (_uploadedDocument is not null)
+        {
+            <div class="oc-mobile-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <strong>@_uploadedDocument.FileName</strong>
+                    <span class="oc-mobile-pill oc-mobile-pill--active">@_uploadedDocument.State</span>
+                </div>
+                <div class="oc-mobile-meta">
+                    Document ID: <code>@_uploadedDocument.DocumentId</code> · @_uploadedDocument.ContentType · @FormatBytes(_uploadedDocument.SizeBytes)
+                </div>
+
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px;">
+                    <MudSelect T="string" Label="Extraction operation" @bind-Value="_operationKind" Variant="Variant.Outlined" Dense="true" Style="min-width: 200px;">
+                        <MudSelectItem Value="@("documents.ocr")">OCR Text (documents.ocr)</MudSelectItem>
+                        <MudSelectItem Value="@("documents.fields")">Structured Fields (documents.fields)</MudSelectItem>
+                        <MudSelectItem Value="@("documents.layout")">Layout (documents.layout)</MudSelectItem>
+                        <MudSelectItem Value="@("documents.tables")">Tables (documents.tables)</MudSelectItem>
+                        <MudSelectItem Value="@("documents.analyze")">Full Analysis (documents.analyze)</MudSelectItem>
+                    </MudSelect>
+
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               Style="min-height: 44px;"
+                               Disabled="@(_isSubmittingJob || _uploadedDocument.State != DocumentLifecycleState.StoredAuthorized)"
+                               OnClick="SubmitJobAsync">
+                        @(_isSubmittingJob ? "Submitting…" : "2. Run extraction job")
+                    </MudButton>
+
+                    <MudButton Variant="Variant.Text"
+                               Color="Color.Error"
+                               Style="min-height: 44px;"
+                               Disabled="@_isBusy"
+                               OnClick="DeleteDocumentAsync">
+                        Delete document
+                    </MudButton>
+                </div>
+            </div>
+        }
+
+        @if (_activeJob is not null)
+        {
+            <div class="oc-mobile-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <strong>Job <code>@_activeJob.JobId</code></strong>
+                    <span class="oc-mobile-pill oc-mobile-pill--active">@_activeJob.State</span>
+                </div>
+                <div class="oc-mobile-meta">
+                    Operation: <code>@_activeJob.OperationKind</code> · Attempts: @_activeJob.AttemptCount · Reason: @(_activeJob.ReasonCode ?? "none")
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <MudButton Variant="Variant.Outlined" Style="min-height: 44px;" Disabled="@_isBusy" OnClick="RefreshJobAsync">
+                        Refresh status
+                    </MudButton>
+                    @if (_activeJob.State is DocumentJobState.Accepted or DocumentJobState.Claimed or DocumentJobState.Processing)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Warning" Style="min-height: 44px;" Disabled="@_isBusy" OnClick="CancelJobAsync">
+                            Cancel job
+                        </MudButton>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_activeJob.ResultId))
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Secondary" Style="min-height: 44px;" Disabled="@_isBusy" OnClick="LoadResultAsync">
+                            Load extracted result
+                        </MudButton>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (_documentResult is not null)
+        {
+            <div class="oc-mobile-card oc-mobile-card--success">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <strong>Extraction result</strong>
+                    <span class="oc-mobile-pill">@_documentResult.Visibility</span>
+                </div>
+                <pre class="oc-mobile-code-block">@_documentResult.PayloadJson</pre>
+                @if (_documentResult.Citations.Count > 0)
+                {
+                    <div>
+                        <strong style="font-size: 0.8125rem;">Source citations (@_documentResult.Citations.Count)</strong>
+                        <ul class="oc-mobile-list" style="margin-top: 6px;">
+                            @foreach (var citation in _documentResult.Citations)
+                            {
+                                <li class="oc-mobile-meta">
+                                    <code>@citation.FieldName</code> — Page @(citation.PageIndex + 1), chars @citation.StartOffset–@citation.EndOffset
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private DocumentRecord? _uploadedDocument;
+    private DocumentJobRecord? _activeJob;
+    private DocumentResultRecord? _documentResult;
+    private string _operationKind = "documents.ocr";
+    private bool _isUploading;
+    private bool _isSubmittingJob;
+    private bool _isBusy;
+    private string? _errorMessage;
+    private string? _statusMessage;
+
+    protected override void OnInitialized()
+    {
+        ProfileManager.ActiveProfileChanged += OnProfileChanged;
+    }
+
+    private void OnProfileChanged(MessagingProfileRecord? profile, long epoch)
+    {
+        _ = InvokeAsync(() =>
+        {
+            _uploadedDocument = null;
+            _activeJob = null;
+            _documentResult = null;
+            _errorMessage = null;
+            _statusMessage = null;
+            StateHasChanged();
+        });
+    }
+
+    private async Task OnFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        _statusMessage = null;
+        _activeJob = null;
+        _documentResult = null;
+        _isUploading = true;
+
+        try
+        {
+            var file = e.File;
+            if (file.Size > DocumentServiceLimits.MaxUploadBytes)
+            {
+                _errorMessage = $"File '{file.Name}' exceeds the 10 MiB upload limit.";
+                return;
+            }
+
+            await using var stream = file.OpenReadStream(DocumentServiceLimits.MaxUploadBytes);
+            using var ms = new MemoryStream((int)Math.Min(file.Size, DocumentServiceLimits.MaxUploadBytes));
+            await stream.CopyToAsync(ms);
+
+            _uploadedDocument = await Workspace.UploadDocumentAsync(file.Name, ms.ToArray());
+            _statusMessage = $"Uploaded '{_uploadedDocument.FileName}' ({_uploadedDocument.State}).";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Upload failed: {ex.Message}";
+        }
+        finally
+        {
+            _isUploading = false;
+        }
+    }
+
+    private async Task SubmitJobAsync()
+    {
+        if (_uploadedDocument is null)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _statusMessage = null;
+        _documentResult = null;
+        _isSubmittingJob = true;
+        try
+        {
+            _activeJob = await Workspace.SubmitDocumentJobAsync(_uploadedDocument.DocumentId, _operationKind);
+            _statusMessage = $"Job {_activeJob.JobId} submitted ({_activeJob.State}).";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Job submission failed: {ex.Message}";
+        }
+        finally
+        {
+            _isSubmittingJob = false;
+        }
+    }
+
+    private async Task RefreshJobAsync()
+    {
+        if (_uploadedDocument is null || _activeJob is null)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            _activeJob = await Workspace.GetDocumentJobAsync(_uploadedDocument.DocumentId, _activeJob.JobId);
+            _statusMessage = $"Job {_activeJob.JobId} is {_activeJob.State}.";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to refresh job status: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task CancelJobAsync()
+    {
+        if (_uploadedDocument is null || _activeJob is null)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            _activeJob = await Workspace.CancelDocumentJobAsync(_uploadedDocument.DocumentId, _activeJob.JobId);
+            _statusMessage = $"Job {_activeJob.JobId} cancelled.";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to cancel job: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task LoadResultAsync()
+    {
+        if (_uploadedDocument is null || _activeJob is null || string.IsNullOrWhiteSpace(_activeJob.ResultId))
+        {
+            return;
+        }
+
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            _documentResult = await Workspace.GetDocumentResultAsync(_uploadedDocument.DocumentId, _activeJob.ResultId);
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to load result: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteDocumentAsync()
+    {
+        if (_uploadedDocument is null)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        _errorMessage = null;
+        try
+        {
+            var id = _uploadedDocument.DocumentId;
+            await Workspace.DeleteDocumentAsync(id);
+            _uploadedDocument = null;
+            _activeJob = null;
+            _documentResult = null;
+            _statusMessage = $"Document {id} deleted.";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Unable to delete document: {ex.Message}";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024 * 1024
+            ? $"{bytes / (1024.0 * 1024.0):F2} MiB"
+            : $"{bytes / 1024.0:F1} KiB";
+
+    public void Dispose()
+    {
+        ProfileManager.ActiveProfileChanged -= OnProfileChanged;
+    }
+}

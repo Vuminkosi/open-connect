@@ -14,9 +14,9 @@ public static class ServiceCollectionExtensions
     /// </summary>
     /// <remarks>
     /// The default <see cref="IMessagingEventDispatcher"/> is a <see cref="WorkerEventConsumer"/> without a handler,
-    /// which is a no-op that validates and deduplicates events but performs no work. To process events, register
-    /// your own <see cref="IMessagingEventDispatcher"/> (for example a <see cref="WorkerEventConsumer"/> constructed
-    /// with a handler) before calling this method. Its deduplication is process-local.
+    /// which fails closed with <see cref="InvalidOperationException"/> when events are dispatched. To process events,
+    /// register your own <see cref="IMessagingEventDispatcher"/> (for example a <see cref="WorkerEventConsumer"/>
+    /// constructed with a handler) before calling this method. Its deduplication is process-local.
     /// </remarks>
     public static IServiceCollection AddOpenConnectMessaging(
         this IServiceCollection services,

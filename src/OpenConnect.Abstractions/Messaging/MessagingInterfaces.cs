@@ -123,6 +123,12 @@ public interface IMessagingConversationStore
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>Commits or deduplicates a message while atomically fencing membership and encryption epoch changes.</summary>
+public interface IAtomicMessagingCommitStore
+{
+    ValueTask<MessageCommitResult> CommitMessageAtomicallyAsync(MessageRecord message, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Durable persistence seam for device enrollments, enrolled devices, refresh grants, key packages, and push registrations.</summary>
 public interface IDeviceEnrollmentStore
 {
@@ -500,6 +506,11 @@ public interface IFollowUpSchedulerCoordinator
         PrincipalId humanPrincipalId,
         string triggeringEventId,
         SessionId? sessionId = null,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<FollowUpRecord> CancelFollowUpForActorAsync(
+        MessagingActor actor,
+        FollowUpId followUpId,
         CancellationToken cancellationToken = default);
 
     ValueTask<FollowUpRecord> CancelFollowUpAsync(

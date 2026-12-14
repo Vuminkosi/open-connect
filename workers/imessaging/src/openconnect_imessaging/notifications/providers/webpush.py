@@ -13,7 +13,7 @@ from openconnect_imessaging.notifications.providers.base import (
 
 
 class WebPushProvider(PushProvider):
-    """VAPID Web Push provider; disabled unless VAPID keys and subject are configured."""
+    """VAPID Web Push provider; disabled unless VAPID keys, valid subject, AND a transport sender are bound."""
 
     def __init__(
         self,
@@ -45,6 +45,7 @@ class WebPushProvider(PushProvider):
             and self._private_key
             and self._subject
             and (self._subject.startswith("mailto:") or self._subject.startswith("https://"))
+            and self._sender is not None
         )
 
     def send_wakeup(
@@ -63,9 +64,5 @@ class WebPushProvider(PushProvider):
                 status=PushProviderStatus.INVALID_TOKEN,
                 reason_code="invalid_webpush_subscription",
             )
-        if self._sender is not None:
-            return self._sender(target_token, payload)
-        return PushDeliveryResult(
-            status=PushProviderStatus.PROVIDER_UNAVAILABLE,
-            reason_code="webpush_transport_not_bound",
-        )
+        assert self._sender is not None
+        return self._sender(target_token, payload)

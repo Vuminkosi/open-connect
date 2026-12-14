@@ -25,6 +25,7 @@ public static class CloudSecurityCoverageClassifier
     public const string CloudOnly = "cloud_only";
     public const string PartialHostCoverage = "partial_host_coverage";
     public const string FullHostCoverage = "full_host_coverage";
+    public const string UnknownCoverage = "unknown_coverage";
 
     public static CloudSecurityCoverage Classify(
         long cloudEvidenceCount,
@@ -43,6 +44,11 @@ public static class CloudSecurityCoverageClassifier
         else if (cloudEvidenceCount > 0 && hostEvidenceCount == 0)
         {
             status = CloudOnly;
+        }
+        else if (cloudEvidenceCount > 0 && correlatedTraceCount == 0 && cloudTracesMissingHostReceipt == 0)
+        {
+            // Missing trace IDs / unknown denominators cannot prove full host coverage.
+            status = UnknownCoverage;
         }
         else if (cloudTracesMissingHostReceipt == 0)
         {
@@ -71,26 +77,38 @@ public static class CloudSecurityCoverageClassifier
         ArgumentNullException.ThrowIfNull(hostTraceIds);
 
         var distinctCloudTraces = new HashSet<string>(StringComparer.Ordinal);
+        long uncorrelatableCloud = 0;
         foreach (var traceId in cloudTraceIds)
         {
-            if (!string.IsNullOrWhiteSpace(traceId)) distinctCloudTraces.Add(traceId);
+            if (string.IsNullOrWhiteSpace(traceId))
+                uncorrelatableCloud++;
+            else
+                distinctCloudTraces.Add(traceId);
         }
 
         var distinctHostTraces = new HashSet<string>(StringComparer.Ordinal);
         foreach (var traceId in hostTraceIds)
         {
-            if (!string.IsNullOrWhiteSpace(traceId)) distinctHostTraces.Add(traceId);
+            if (!string.IsNullOrWhiteSpace(traceId))
+                distinctHostTraces.Add(traceId);
         }
 
         long correlated = 0;
         long missing = 0;
         foreach (var traceId in distinctCloudTraces)
         {
-            if (distinctHostTraces.Contains(traceId)) correlated++;
-            else missing++;
+            if (distinctHostTraces.Contains(traceId))
+                correlated++;
+            else
+                missing++;
         }
 
-        return Classify(cloudEvidenceCount, hostEvidenceCount, correlated, missing);
+        var result = Classify(cloudEvidenceCount, hostEvidenceCount, correlated, missing);
+        if (uncorrelatableCloud > 0 && result.CoverageStatus == FullHostCoverage)
+        {
+            return result with { CoverageStatus = UnknownCoverage };
+        }
+        return result;
     }
 }
 
@@ -106,7 +124,8 @@ public static class CloudSecurityCoverageReader
         ArgumentNullException.ThrowIfNull(factory);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(subject);
-        if (tenantId == Guid.Empty) throw new ArgumentException("Invalid security coverage query.");
+        if (tenantId == Guid.Empty)
+            throw new ArgumentException("Invalid security coverage query.");
 
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var actor = db.Memberships.AsNoTracking().Where(item =>
@@ -174,7 +193,8 @@ public static class CloudSecurityCoverageReader
             // Re-verify role after read to prevent TOCTOU downgrade from turning a denied read into zero counts.
             role = await actor.Select(item => item.Role).SingleOrDefaultAsync(cancellationToken);
             authorized = role is "Owner" or "Administrator" or "SecurityAnalyst";
-            if (!authorized) coverage = null;
+            if (!authorized)
+                coverage = null;
         }
 
         var status = authorized ? "succeeded" : role is null ? "not_found" : "forbidden";

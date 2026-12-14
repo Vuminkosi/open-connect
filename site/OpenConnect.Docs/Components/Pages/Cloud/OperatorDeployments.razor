@@ -47,7 +47,11 @@ else
                             <dt>Image digest</dt><dd>@deployment.ImageDigest</dd>
                             <dt>Model</dt><dd>@(deployment.ModelId ?? "Not specified")</dd>
                             <dt>Model revision</dt><dd>@(deployment.ModelRevision ?? "Not specified")</dd>
-                            <dt>Model digest</dt><dd>@(deployment.ModelDigest ?? "Not specified")</dd>
+                            <dt>@(deployment.ContractVersion == CloudExternalInferenceApprovals.MetaContract ? "Provider contract digest" : "Model digest")</dt><dd>@(deployment.ModelDigest ?? "Not specified")</dd>
+                            @if (deployment.ContractVersion == CloudExternalInferenceApprovals.MetaContract)
+                            {
+                                <dt>Hosted model integrity</dt><dd>The provider contract digest does not verify hosted model weights.</dd>
+                            }
                             <dt>Revision</dt><dd>@deployment.Revision</dd>
                         </dl>
                         <button class="button" type="button" disabled="@(!_interactive || _busy)" @onclick="() => ToggleAsync(deployment)">@(deployment.Enabled ? "Disable" : "Enable")</button>
@@ -72,7 +76,8 @@ else
             <label for="deployment-limit">Concurrency limit</label><InputNumber id="deployment-limit" @bind-Value="_form.ConcurrencyLimit" min="1" max="100000" />
             <label for="deployment-model">Model ID (optional)</label><InputText id="deployment-model" @bind-Value="_form.ModelId" maxlength="256" />
             <label for="deployment-model-revision">Model revision (required with model ID)</label><InputText id="deployment-model-revision" @bind-Value="_form.ModelRevision" maxlength="256" />
-            <label for="deployment-model-digest">Model SHA-256 digest (required with model ID)</label><InputText id="deployment-model-digest" @bind-Value="_form.ModelDigest" maxlength="71" />
+            <label for="deployment-model-digest">Model or provider contract SHA-256 digest (required with model ID)</label><InputText id="deployment-model-digest" @bind-Value="_form.ModelDigest" maxlength="71" aria-describedby="deployment-digest-help" />
+            <p id="deployment-digest-help">For meta-contract-v1, enter the provider contract digest. It does not verify hosted model weights.</p>
             <button class="button primary" type="submit" disabled="@(!_interactive || _busy)">Register disabled deployment</button>
         </EditForm>
     }

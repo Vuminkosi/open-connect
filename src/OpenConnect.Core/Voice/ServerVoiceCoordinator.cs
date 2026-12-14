@@ -345,14 +345,33 @@ public sealed class CloudTranscriptionPolicyEvaluator
         if (_options.Mode == CloudTranscriptionMode.Disabled)
             return new CloudTranscriptionRouteDecision(false, ErrorCodes.CapabilityUnavailable, "Cloud transcription is disabled.");
 
-        if (_coreOptions.Privacy.Enabled &&
-            _coreOptions.Privacy.Mode is FirewallMode.StrictLocal or FirewallMode.LocalOnly &&
-            (_options.RequireApprovedAudioEgress && !_options.ApprovedAudioEgressPolicy))
+        if (_coreOptions.Privacy.Enabled)
         {
-            return new CloudTranscriptionRouteDecision(
-                false,
-                ErrorCodes.VoiceEgressDenied,
-                "Strict-local privacy policy prohibits raw audio egress to cloud STT without explicit approved audio egress policy.");
+            if (_coreOptions.Privacy.Mode == FirewallMode.LocalOnly)
+            {
+                return new CloudTranscriptionRouteDecision(
+                    false,
+                    ErrorCodes.VoiceEgressDenied,
+                    "Local-only privacy policy prohibits external audio egress under every approval setting.");
+            }
+
+            if (_coreOptions.Privacy.Mode == FirewallMode.StrictLocal && !_options.ApprovedAudioEgressPolicy)
+            {
+                return new CloudTranscriptionRouteDecision(
+                    false,
+                    ErrorCodes.VoiceEgressDenied,
+                    "Strict-local privacy policy prohibits raw audio egress to cloud STT without explicit approved audio egress policy.");
+            }
+
+            if (_coreOptions.Privacy.Mode == FirewallMode.PolicyControlled
+                && _options.RequireApprovedAudioEgress
+                && !_options.ApprovedAudioEgressPolicy)
+            {
+                return new CloudTranscriptionRouteDecision(
+                    false,
+                    ErrorCodes.VoiceEgressDenied,
+                    "Privacy policy prohibits raw audio egress to cloud STT without explicit approved audio egress policy.");
+            }
         }
 
         if (string.IsNullOrWhiteSpace(_options.Provider) || !_options.ProviderCapabilitiesVerified)

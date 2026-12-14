@@ -78,7 +78,7 @@ public sealed class WorkerEventConsumerTests
     }
 
     [Fact]
-    public async Task Ac2_ConcurrentDuplicate_DoesNotReturnFalseUntilFirstSucceeds()
+    public async Task Ac2_ConcurrentDuplicate_ThrowsInFlightInsteadOfReturningFalse()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,19 +93,18 @@ public sealed class WorkerEventConsumerTests
 
         var first = consumer.DispatchAsync(env).AsTask();
         await started.Task;
-        var second = consumer.DispatchAsync(env).AsTask();
 
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(env));
         Assert.False(first.IsCompleted);
-        Assert.False(second.IsCompleted);
 
         gate.SetResult();
         Assert.True(await first);
-        Assert.False(await second);
+        Assert.False(await consumer.DispatchAsync(env));
         Assert.Equal(1, calls);
     }
 
     [Fact]
-    public async Task Ac2_ConcurrentDuplicate_WhenFirstFails_WaiterRunsHandlerAndReturnsTrue()
+    public async Task Ac2_ConcurrentDuplicate_WhenFirstFails_RedeliveryRunsHandlerAndReturnsTrue()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -123,71 +122,46 @@ public sealed class WorkerEventConsumerTests
 
         var first = consumer.DispatchAsync(env).AsTask();
         await started.Task;
-        var second = consumer.DispatchAsync(env).AsTask();
-        Assert.False(second.IsCompleted);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(env));
 
         gate.SetResult();
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await first);
-        Assert.True(await second);
+        Assert.True(await consumer.DispatchAsync(env));
         Assert.Equal(2, calls);
         Assert.False(await consumer.DispatchAsync(env));
     }
 
     [Fact]
-    public async Task WaiterCancellation_ThrowsWithoutAffectingFirstAttempt()
+    public async Task Ac4_CapacityAndExpiry_ExpiredEntriesAreEvictedAndReprocessed()
     {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var calls = 0;
-        var consumer = new WorkerEventConsumer(async (_, _) =>
-        {
-            Interlocked.Increment(ref calls);
-            started.TrySetResult();
-            await gate.Task;
-        });
-        var env = Envelope();
-        using var cts = new CancellationTokenSource();
-
-        var first = consumer.DispatchAsync(env).AsTask();
-        await started.Task;
-        var waiter = consumer.DispatchAsync(env, cts.Token).AsTask();
-        Assert.False(waiter.IsCompleted);
-
-        await cts.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await waiter);
-        Assert.False(first.IsCompleted);
-
-        gate.SetResult();
-        Assert.True(await first);
-        Assert.False(await consumer.DispatchAsync(env));
-        Assert.Equal(1, calls);
-    }
-
-    [Fact]
-    public async Task Ac4_Eviction_OldestCompletedEntryIsReprocessed()
-    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var calls = new Dictionary<string, int>();
         var consumer = new WorkerEventConsumer((e, _) =>
         {
             calls[e.EventId] = calls.GetValueOrDefault(e.EventId) + 1;
             return ValueTask.CompletedTask;
-        }, maxDedupEntries: 2);
+        }, maxDedupEntries: 2, timeProvider: clock);
         var tenant = new TenantId(Ulid.NewUlid());
+        var envA = Envelope("a", tenant);
+        var envB = Envelope("b", tenant);
+        var envC = Envelope("c", tenant);
 
-        Assert.True(await consumer.DispatchAsync(Envelope("a", tenant)));
-        Assert.True(await consumer.DispatchAsync(Envelope("b", tenant)));
-        Assert.True(await consumer.DispatchAsync(Envelope("c", tenant))); // evicts "a"
+        Assert.True(await consumer.DispatchAsync(envA));
+        Assert.True(await consumer.DispatchAsync(envB));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(envC));
 
-        Assert.False(await consumer.DispatchAsync(Envelope("b", tenant)));
-        Assert.False(await consumer.DispatchAsync(Envelope("c", tenant)));
-        Assert.True(await consumer.DispatchAsync(Envelope("a", tenant)));
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await consumer.DispatchAsync(envC));
+        Assert.True(await consumer.DispatchAsync(envA));
         Assert.Equal(2, calls["a"]);
         Assert.Equal(1, calls["b"]);
+        Assert.Equal(1, calls["c"]);
     }
 
     [Fact]
-    public async Task Ac4_Eviction_DoesNotEvictInFlightEntries()
+    public async Task Ac4_Capacity_DoesNotEvictInFlightEntries()
     {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var slowCalls = 0;
@@ -199,21 +173,20 @@ public sealed class WorkerEventConsumerTests
                 started.TrySetResult();
                 await gate.Task;
             }
-        }, maxDedupEntries: 1);
+        }, maxDedupEntries: 1, timeProvider: clock);
         var tenant = new TenantId(Ulid.NewUlid());
+        var slowEnv = Envelope("slow", tenant);
 
-        var slow = consumer.DispatchAsync(Envelope("slow", tenant)).AsTask();
+        var slow = consumer.DispatchAsync(slowEnv).AsTask();
         await started.Task;
 
-        Assert.True(await consumer.DispatchAsync(Envelope("x", tenant)));
-        Assert.True(await consumer.DispatchAsync(Envelope("y", tenant)));
-
-        var duplicate = consumer.DispatchAsync(Envelope("slow", tenant)).AsTask();
-        Assert.False(duplicate.IsCompleted);
+        clock.Advance(TimeSpan.FromHours(2));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(Envelope("x", tenant)));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(slowEnv));
 
         gate.SetResult();
         Assert.True(await slow);
-        Assert.False(await duplicate);
+        Assert.False(await consumer.DispatchAsync(slowEnv));
         Assert.Equal(1, slowCalls);
     }
 
@@ -233,13 +206,19 @@ public sealed class WorkerEventConsumerTests
     }
 
     [Fact]
-    public async Task Ac5_NullHandler_IsNoOpThatReportsTrueOnce()
+    public async Task Ac5_NullHandler_FailsClosedWithInvalidOperationException()
     {
         var consumer = new WorkerEventConsumer();
         var env = Envelope();
 
-        Assert.True(await consumer.DispatchAsync(env));
-        Assert.False(await consumer.DispatchAsync(env));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await consumer.DispatchAsync(env));
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
     }
 
     [Fact]

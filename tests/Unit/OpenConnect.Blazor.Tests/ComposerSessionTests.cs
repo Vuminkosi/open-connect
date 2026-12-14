@@ -86,6 +86,35 @@ public sealed class ComposerSessionTests
     }
 
     [Fact]
+    public void Terminal_interaction_events_clear_only_the_matching_request()
+    {
+        var session = new ComposerSession();
+        session.AttachSession("S1");
+        var request = new ClientInteractionRequest(Guid.NewGuid().ToString("D"), "highlight", "todo.list")
+        { ConnectionId = "connection-1" };
+        var options = OpenConnectHttpJson.CreateOptions();
+        session.ApplyEvent(Event(1, ClientInteractionEventTypes.Request, System.Text.Json.JsonSerializer.Serialize(request, options)));
+        var unrelated = new ClientInteractionResponse(Guid.NewGuid().ToString("D"), "action", "{}") { ConnectionId = "connection-1" };
+        session.ApplyEvent(Event(2, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(unrelated, options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        var wrongConnection = unrelated with { CorrelationId = request.CorrelationId, ConnectionId = "connection-2" };
+        session.ApplyEvent(Event(3, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(wrongConnection, options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        var matching = wrongConnection with { ConnectionId = request.ConnectionId };
+        session.ApplyEvent(Event(4, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(matching, options)));
+        Assert.Null(session.PendingClientInteraction);
+
+        session.ApplyEvent(Event(5, ClientInteractionEventTypes.Request, System.Text.Json.JsonSerializer.Serialize(request, options)));
+        session.ApplyEvent(Event(6, ClientInteractionEventTypes.Cancellation,
+            System.Text.Json.JsonSerializer.Serialize(new ClientInteractionCancellation(unrelated.CorrelationId), options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        session.ApplyEvent(Event(7, ClientInteractionEventTypes.Cancellation,
+            System.Text.Json.JsonSerializer.Serialize(new ClientInteractionCancellation(request.CorrelationId), options)));
+        Assert.Null(session.PendingClientInteraction);
+        Assert.Equal(request.CorrelationId, session.PendingClientInteractionCancellationId);
+    }
+
+    [Fact]
     public void Deltas_stream_then_complete_into_single_message()
     {
         var session = new ComposerSession();

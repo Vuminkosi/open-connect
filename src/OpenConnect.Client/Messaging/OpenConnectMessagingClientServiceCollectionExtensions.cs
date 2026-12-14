@@ -17,6 +17,8 @@ public static class OpenConnectMessagingClientServiceCollectionExtensions
         services.TryAddSingleton<IMessagingProfileStorage, InMemoryMessagingProfileStorage>();
         services.TryAddSingleton<IMessagingProfileManager, MessagingProfileManager>();
         services.TryAddSingleton<IOpenConnectMessagingClient, OpenConnectMessagingClient>();
+        services.TryAddSingleton<MessagingRealtimeConnectionOptions>();
+        services.TryAddSingleton<IMessagingRealtimeConnectionService, MessagingRealtimeConnectionService>();
         return services;
     }
 }

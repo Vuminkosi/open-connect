@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 
@@ -12,35 +13,33 @@ namespace OpenConnect.IMessaging;
 /// An event is recorded as processed only after the handler completes successfully. If the handler
 /// throws or is cancelled, the event stays redeliverable and the exception propagates to the caller
 /// so the transport can leave the message unacknowledged. Concurrent duplicates of an in-flight event
-/// wait for the first attempt: they return <see langword="false"/> if it succeeds and take over as the
-/// new owner if it fails.
-/// Deduplication state lives in memory only. It is bounded to <c>maxDedupEntries</c> completed events
-/// (the oldest completed entry is evicted first), and it is not shared across process restarts or
+/// throw <see cref="InvalidOperationException"/> rather than returning <see langword="false"/> early,
+/// and conflicting payloads for the same <c>(tenantId, eventId)</c> throw a conflict
+/// <see cref="MessagingDomainException"/>.
+/// Deduplication state lives in memory only. Completed entries are retained for 1 hour and bounded to
+/// <c>maxDedupEntries</c> active entries (throwing <see cref="InvalidOperationException"/> if capacity
+/// is exhausted by unexpired or in-flight entries), and state is not shared across process restarts or
 /// multiple replicas. Handlers must therefore be idempotent.
 /// </remarks>
 public sealed class WorkerEventConsumer : IMessagingEventDispatcher
 {
     public const int DefaultMaxDedupEntries = 10_000;
 
-    private sealed class Entry
-    {
-        public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public DateTimeOffset CompletedAt { get; set; }
-    }
-
-    private readonly ConcurrentDictionary<string, Entry> _events = new(StringComparer.Ordinal);
-    private readonly ConcurrentQueue<string> _insertionOrder = new();
+    private static readonly TimeSpan Retention = TimeSpan.FromHours(1);
+    private readonly object _sync = new();
+    private readonly Dictionary<string, (byte[] Digest, DateTimeOffset? Expires)> _processedEvents = new(StringComparer.Ordinal);
+    private readonly Queue<(string Key, DateTimeOffset Expires)> _completed = new();
     private readonly Func<MessagingEventEnvelope, CancellationToken, ValueTask>? _handler;
     private readonly int _maxDedupEntries;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates a consumer.</summary>
     /// <param name="handler">
-    /// Handler invoked once per successfully processed event. When <see langword="null"/> the consumer is a
-    /// no-op that still records the event and reports <see langword="true"/>.
+    /// Handler invoked once per successfully processed event. When <see langword="null"/>,
+    /// <see cref="DispatchAsync"/> fails closed with <see cref="InvalidOperationException"/>.
     /// </param>
-    /// <param name="maxDedupEntries">Maximum number of completed events remembered for deduplication.</param>
-    /// <param name="timeProvider">Clock used to stamp completed entries.</param>
+    /// <param name="maxDedupEntries">Maximum number of active/unexpired events remembered for deduplication.</param>
+    /// <param name="timeProvider">Clock used to stamp and expire completed entries.</param>
     public WorkerEventConsumer(
         Func<MessagingEventEnvelope, CancellationToken, ValueTask>? handler = null,
         int maxDedupEntries = DefaultMaxDedupEntries,
@@ -57,10 +56,15 @@ public sealed class WorkerEventConsumer : IMessagingEventDispatcher
     /// Validates an event envelope and runs the handler once per successfully processed <c>(tenantId, eventId)</c>.
     /// </summary>
     /// <returns>
-    /// <see langword="true"/> if the handler completed during this call; <see langword="false"/> if the event
-    /// was already completed earlier (or by a concurrent attempt this call waited on).
+    /// <see langword="true"/> if the handler completed during this call; <see langword="false"/> if an
+    /// identical event was already completed within the retention window.
     /// </returns>
-    /// <exception cref="MessagingDomainException">The envelope is invalid.</exception>
+    /// <exception cref="MessagingDomainException">
+    /// The envelope is invalid, or the same <c>(tenantId, eventId)</c> was seen with different content.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// No handler is configured, an identical delivery is already in flight, or deduplication capacity is exhausted.
+    /// </exception>
     /// <exception cref="OperationCanceledException">
     /// The token was cancelled. Handler exceptions and cancellation propagate and leave the event redeliverable.
     /// </exception>
@@ -77,54 +81,70 @@ public sealed class WorkerEventConsumer : IMessagingEventDispatcher
             throw new MessagingDomainException(ErrorCodes.InvalidRequest, "Messaging event envelope is missing required fields.", 400);
         }
 
+        if (_handler is null)
+            throw new InvalidOperationException("Messaging event handler is unavailable.");
+        cancellationToken.ThrowIfCancellationRequested();
         var dedupKey = $"{envelope.TenantId.Value}:{envelope.EventId}";
-        while (true)
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var entry = new Entry();
-            if (_events.TryAdd(dedupKey, entry))
-                return await RunAsync(dedupKey, entry, envelope, cancellationToken).ConfigureAwait(false);
-
-            if (!_events.TryGetValue(dedupKey, out var existing))
-                continue;
-
-            // Wait for the in-flight (or completed) attempt. A failed attempt releases the key, so retry as owner.
-            if (await existing.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
+            envelope.SchemaVersion,
+            envelope.EventId,
+            envelope.Type,
+            TenantId = envelope.TenantId.Value.ToString(),
+            ConversationId = envelope.ConversationId?.Value.ToString(),
+            envelope.Sequence,
+            envelope.Cursor,
+            envelope.OccurredAt,
+            envelope.PayloadJson,
+            envelope.CorrelationId
+        });
+        byte[] digest;
+        try
+        { digest = SHA256.HashData(serialized); }
+        finally { CryptographicOperations.ZeroMemory(serialized); }
+        lock (_sync)
+        {
+            TrimExpired();
+            if (_processedEvents.TryGetValue(dedupKey, out var existing))
+            {
+                if (!CryptographicOperations.FixedTimeEquals(existing.Digest, digest))
+                    throw new MessagingDomainException(ErrorCodes.Conflict, "Messaging event identifier is bound to different content.", 409);
+                if (existing.Expires is null)
+                    throw new InvalidOperationException("Messaging event delivery is in flight; retry later.");
                 return false;
+            }
+            if (_processedEvents.Count >= _maxDedupEntries)
+                throw new InvalidOperationException("Messaging event deduplication capacity is exhausted.");
+            _processedEvents.Add(dedupKey, (digest, null));
         }
-    }
 
-    private async ValueTask<bool> RunAsync(
-        string dedupKey,
-        Entry entry,
-        MessagingEventEnvelope envelope,
-        CancellationToken cancellationToken)
-    {
-        var succeeded = false;
         try
         {
-            if (_handler is not null)
-                await _handler(envelope, cancellationToken).ConfigureAwait(false);
-
-            entry.CompletedAt = _timeProvider.GetUtcNow();
-            _insertionOrder.Enqueue(dedupKey);
-            succeeded = true;
-            TrimIfNeeded();
+            await _handler(envelope, cancellationToken).ConfigureAwait(false);
+            lock (_sync)
+            {
+                var expires = _timeProvider.GetUtcNow() + Retention;
+                _processedEvents[dedupKey] = (digest, expires);
+                _completed.Enqueue((dedupKey, expires));
+            }
             return true;
         }
-        finally
+        catch
         {
-            if (!succeeded)
-                _events.TryRemove(new KeyValuePair<string, Entry>(dedupKey, entry));
-            entry.Completion.TrySetResult(succeeded);
+            lock (_sync)
+                _processedEvents.Remove(dedupKey);
+            throw;
         }
     }
 
-    private void TrimIfNeeded()
+    private void TrimExpired()
     {
-        // Only completed entries are queued, so in-flight entries are never evicted.
-        while (_insertionOrder.Count > _maxDedupEntries && _insertionOrder.TryDequeue(out var oldest))
-            _events.TryRemove(oldest, out _);
+        var now = _timeProvider.GetUtcNow();
+        while (_completed.TryPeek(out var item) && item.Expires <= now)
+        {
+            _completed.Dequeue();
+            if (_processedEvents.TryGetValue(item.Key, out var entry) && entry.Expires == item.Expires)
+                _processedEvents.Remove(item.Key);
+        }
     }
 }

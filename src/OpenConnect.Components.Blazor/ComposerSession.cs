@@ -332,6 +332,17 @@ public sealed class ComposerSession
         Notify();
     }
 
+    internal void CancelLiveListening()
+    {
+        lock (_gate)
+        {
+            SpeechEpoch++;
+            _livePartialTranscript = string.Empty;
+            MicrophoneState = ComposerMicrophoneState.Off;
+        }
+        Notify();
+    }
+
     /// <summary>
     /// Updates the disposable live STT partial hypothesis for display only.
     /// Never commits a user turn or triggers tools. Rejects stale speech epochs.
@@ -760,8 +771,23 @@ public sealed class ComposerSession
                 {
                     var cancellation = JsonSerializer.Deserialize<ClientInteractionCancellation>(record.Data ?? "{}", OpenConnectHttpJson.CreateOptions());
                     PendingClientInteractionCancellationId = cancellation?.CorrelationId;
+                    if (cancellation is not null && PendingClientInteraction is { } pending &&
+                        string.Equals(pending.CorrelationId, cancellation.CorrelationId, StringComparison.Ordinal))
+                        PendingClientInteraction = null;
                 }
                 catch (JsonException) { PendingClientInteractionCancellationId = null; }
+            }
+            else if (type.Equals(ClientInteractionEventTypes.Response, StringComparison.Ordinal))
+            {
+                try
+                {
+                    var response = JsonSerializer.Deserialize<ClientInteractionResponse>(record.Data ?? "{}", OpenConnectHttpJson.CreateOptions());
+                    if (response is not null && PendingClientInteraction is { } pending &&
+                        string.Equals(pending.CorrelationId, response.CorrelationId, StringComparison.Ordinal) &&
+                        string.Equals(pending.ConnectionId, response.ConnectionId, StringComparison.Ordinal))
+                        PendingClientInteraction = null;
+                }
+                catch (JsonException) { }
             }
             else if (type.EndsWith("delta", StringComparison.OrdinalIgnoreCase)
                 || type.Equals("message", StringComparison.OrdinalIgnoreCase))
