@@ -19,13 +19,80 @@ public sealed class NatsJetStreamPublisher : Transport.Nats.IJetStreamPublisher,
     private readonly RawBytesSerializer _serializer = new();
     private bool _connected;
 
-    /// <summary>Creates a publisher. Connects lazily on <see cref="ConnectAsync"/>.</summary>
+    /// <summary>Creates a publisher with default NATS auth and TLS options. Connects lazily on <see cref="ConnectAsync"/>.</summary>
     public NatsJetStreamPublisher(string url, string name)
+        : this(new OutboxWorkerOptions { NatsUrl = url }, name)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        _connection = new NatsConnection(NatsOpts.Default with { Url = url, Name = name });
+    }
+
+    /// <summary>Creates a publisher configured from <see cref="OutboxWorkerOptions"/>. Connects lazily on <see cref="ConnectAsync"/>.</summary>
+    public NatsJetStreamPublisher(OutboxWorkerOptions options, string name)
+        : this(BuildNatsOpts(options, name))
+    {
+    }
+
+    /// <summary>Creates a publisher from explicit <see cref="NatsOpts"/>. Connects lazily on <see cref="ConnectAsync"/>.</summary>
+    public NatsJetStreamPublisher(NatsOpts options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _connection = new NatsConnection(options);
         _jetStream = new NatsJSContext(_connection);
+    }
+
+    /// <summary>Gets the effective NATS connection options applied to the underlying client.</summary>
+    public NatsOpts ConnectionOptions => _connection.Opts;
+
+    /// <summary>Builds <see cref="NatsOpts"/> from <see cref="OutboxWorkerOptions"/> with fail-closed validation and certificate verification enabled.</summary>
+    public static NatsOpts BuildNatsOpts(OutboxWorkerOptions options, string name)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        var failures = new List<string>();
+        OutboxWorkerOptionsValidator.ValidateNatsOptions(options, failures);
+        if (failures.Count > 0)
+            throw new InvalidOperationException(string.Join(" ", failures));
+
+        var authOpts = NatsAuthOpts.Default;
+        if (!string.IsNullOrWhiteSpace(options.NatsUsername) && !string.IsNullOrWhiteSpace(options.NatsPassword))
+        {
+            authOpts = authOpts with
+            {
+                Username = options.NatsUsername,
+                Password = options.NatsPassword,
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(options.NatsToken))
+        {
+            authOpts = authOpts with
+            {
+                Token = options.NatsToken,
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(options.NatsCredsFile))
+        {
+            authOpts = authOpts with
+            {
+                CredsFile = options.NatsCredsFile,
+            };
+        }
+
+        var tlsOpts = NatsTlsOpts.Default with
+        {
+            Mode = options.NatsTlsMode,
+            InsecureSkipVerify = false,
+            CaFile = string.IsNullOrWhiteSpace(options.NatsTlsCaFile) ? null : options.NatsTlsCaFile,
+            CertFile = string.IsNullOrWhiteSpace(options.NatsTlsCertFile) ? null : options.NatsTlsCertFile,
+            KeyFile = string.IsNullOrWhiteSpace(options.NatsTlsKeyFile) ? null : options.NatsTlsKeyFile,
+        };
+
+        return NatsOpts.Default with
+        {
+            Url = options.NatsUrl,
+            Name = name,
+            AuthOpts = authOpts,
+            TlsOpts = tlsOpts,
+        };
     }
 
     /// <summary>Connects to NATS. Failure throws, failing host startup fail-closed.</summary>
