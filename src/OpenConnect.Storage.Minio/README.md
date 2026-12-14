@@ -27,9 +27,11 @@ two-minute cancellation deadline covers authorization, scanning and storage;
 host callbacks and the storage client must honor cancellation.
 The host must bind the authorization callback to the authenticated principal,
 document and applicable retention policy, and protect the returned reference.
-If an upload succeeds but version or readback verification fails, the operation
-returns no reference and may leave an object for authorized reconciliation.
-The writer does not implement retries or lifecycle reconciliation.
+If an upload succeeds but stat, version, ETag, or readback verification fails
+(or cancellation/deadline expiry occurs after upload), the operation returns no
+reference and performs best-effort deletion of the just-written object version
+using a fresh bounded timeout so cleanup failures never mask the original error.
+The writer does not implement retries or background lifecycle reconciliation.
 
 `MinioDocumentDeleter` submits deletion of one tenant-scoped object version
 after a host callback authorizes that exact tenant, object and version. The

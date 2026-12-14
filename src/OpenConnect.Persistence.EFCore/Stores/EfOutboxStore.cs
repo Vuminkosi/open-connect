@@ -8,9 +8,23 @@ internal sealed class EfOutboxStore<TContext>(TContext context) : OpenConnect.Ab
 {
     public async Task<OutboxEntry> EnqueueAsync(OutboxEntry entry, CancellationToken cancellationToken = default)
     {
-        context.Add(new OutboxEntity { Id = entry.Id, TenantScope = "", EventId = entry.Id.ToString("D"), Subject = entry.Type, SanitizedPayload = entry.Payload, Status = "pending", CreatedUtc = DateTime.UtcNow, NextAttemptUtc = DateTime.UtcNow });
+        ArgumentNullException.ThrowIfNull(entry);
+        var tenantScope = entry.TenantId is { } tenantId ? UlidGuidMapper.Scope(tenantId.Value) : "";
+        var eventId = string.IsNullOrWhiteSpace(entry.EventId) ? entry.Id.ToString("D") : entry.EventId.Trim();
+        var now = DateTime.UtcNow;
+        context.Add(new OutboxEntity
+        {
+            Id = entry.Id,
+            TenantScope = tenantScope,
+            EventId = eventId,
+            Subject = entry.Type,
+            SanitizedPayload = entry.Payload,
+            Status = "pending",
+            CreatedUtc = now,
+            NextAttemptUtc = now
+        });
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return entry;
+        return entry with { EventId = eventId };
     }
 
     public async Task<IReadOnlyList<OutboxEntry>> GetPendingAsync(int limit, CancellationToken cancellationToken = default)
@@ -19,7 +33,29 @@ internal sealed class EfOutboxStore<TContext>(TContext context) : OpenConnect.Ab
             throw new ArgumentOutOfRangeException(nameof(limit));
         var now = DateTime.UtcNow;
         var rows = await context.Set<OutboxEntity>().AsNoTracking().Where(x => x.Status == "pending" && x.NextAttemptUtc <= now).OrderBy(x => x.NextAttemptUtc).ThenBy(x => x.Id).Take(limit).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return rows.Select(x => new OutboxEntry(x.Id, x.Subject, x.SanitizedPayload)).ToArray();
+        return rows.Select(x => new OutboxEntry(x.Id, x.Subject, x.SanitizedPayload)
+        {
+            TenantId = TryParseTenantId(x.TenantScope),
+            EventId = x.EventId
+        }).ToArray();
+    }
+
+    private static TenantId? TryParseTenantId(string? scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope))
+            return null;
+        try
+        {
+            return new TenantId(Ulid.Parse(scope));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     public async Task MarkDeliveredAsync(Guid entryId, CancellationToken cancellationToken = default)

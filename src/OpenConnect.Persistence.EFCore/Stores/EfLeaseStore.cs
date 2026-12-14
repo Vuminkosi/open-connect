@@ -16,19 +16,52 @@ internal sealed class EfLeaseStore<TContext>(TContext context) : ILeaseStore whe
 
     public async Task<bool> TryAcquireAsync(LeaseRecord lease, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(lease);
         var scope = UlidGuidMapper.Scope(lease.TenantId.Value);
         var set = context.Set<LeaseEntity>();
         var row = await set.SingleOrDefaultAsync(x => x.ResourceKey == lease.ResourceKey && x.TenantScope == scope, ct).ConfigureAwait(false);
         var now = DateTime.UtcNow;
+        LeaseEntity target;
         if (row is null)
-            set.Add(new LeaseEntity { Id = Guid.NewGuid(), TenantScope = scope, ResourceKey = lease.ResourceKey, Owner = lease.Owner, FencingVersion = lease.FencingVersion, ExpiresUtc = lease.ExpiresAt.UtcDateTime });
+        {
+            target = new LeaseEntity
+            {
+                Id = Guid.NewGuid(),
+                TenantScope = scope,
+                ResourceKey = lease.ResourceKey,
+                Owner = lease.Owner,
+                FencingVersion = lease.FencingVersion,
+                ExpiresUtc = lease.ExpiresAt.UtcDateTime
+            };
+            set.Add(target);
+        }
         else if (row.ExpiresUtc > now)
+        {
             return false;
+        }
         else
-        { row.Owner = lease.Owner; row.FencingVersion = Math.Max(row.FencingVersion + 1, lease.FencingVersion); row.ExpiresUtc = lease.ExpiresAt.UtcDateTime; }
+        {
+            row.Owner = lease.Owner;
+            row.FencingVersion = Math.Max(row.FencingVersion + 1, lease.FencingVersion);
+            row.ExpiresUtc = lease.ExpiresAt.UtcDateTime;
+            target = row;
+        }
+
         try
-        { await context.SaveChangesAsync(ct).ConfigureAwait(false); return true; }
-        catch (DbUpdateException) { context.Entry(row!).State = EntityState.Detached; return false; }
+        {
+            await context.SaveChangesAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.Entry(target).State = EntityState.Detached;
+            return false;
+        }
+        catch (DbUpdateException ex) when (EfProviderErrors.IsUniqueConstraintViolation(ex))
+        {
+            context.Entry(target).State = EntityState.Detached;
+            return false;
+        }
     }
 
     public async Task<bool> RenewAsync(string resourceKey, TenantId tenantId, string owner, long fencingVersion, DateTimeOffset expiresAt, CancellationToken ct = default)
@@ -40,8 +73,15 @@ internal sealed class EfLeaseStore<TContext>(TContext context) : ILeaseStore whe
             return false;
         row.ExpiresUtc = expiresAt.UtcDateTime;
         try
-        { await context.SaveChangesAsync(ct).ConfigureAwait(false); return true; }
-        catch (DbUpdateConcurrencyException) { return false; }
+        {
+            await context.SaveChangesAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.Entry(row).State = EntityState.Detached;
+            return false;
+        }
     }
 
     public async Task ReleaseAsync(string resourceKey, TenantId tenantId, string owner, CancellationToken ct = default)
