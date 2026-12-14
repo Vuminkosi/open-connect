@@ -87,7 +87,7 @@ public sealed class DocumentationLiveUIPlannerTests
     public async Task UnexpectedProviderCannotImpersonateLocalWorker()
     {
         var fixture = new Fixture();
-        fixture.Worker.Result = new(LiveUIInferenceProviderKind.Gateway, null, "completed");
+        fixture.Worker.Result = new(LiveUIInferenceProviderKind.Browser, null, "completed");
         var result = await fixture.Planner.GenerateAsync(fixture.Envelope("hello"), fixture.Owner, CancellationToken.None);
         Assert.Equal(503, result.Status);
         Assert.Null(result.Response);

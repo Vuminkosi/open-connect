@@ -137,8 +137,15 @@ public sealed class EventJournalReplayProviderTests
         db.ChangeTracker.Clear();
 
         var journal = new EfEventJournal<OpenConnectDbContext>(db);
-        Assert.Equal(expected, await ReadAsync(journal.ReplayAsync(session, cancellationToken: ct)));
-        Assert.Equal(expected.Skip(Cursor), await ReadAsync(journal.ReplayAsync(session, Cursor, ct)));
+        var all = await ReadAsync(journal.ReplayAsync(session, cancellationToken: ct));
+        var windowed = await ReadAsync(journal.ReplayAsync(session, Cursor, ct));
+        Assert.All(all, item =>
+        {
+            Assert.NotNull(item.StoredEventId);
+            Assert.NotNull(item.StoredOccurredAt);
+        });
+        Assert.Equal(expected, all.Select(static item => item with { StoredEventId = null, StoredOccurredAt = null }));
+        Assert.Equal(expected.Skip(Cursor), windowed.Select(static item => item with { StoredEventId = null, StoredOccurredAt = null }));
     }
 
     private static async Task<List<EventRecord>> ReadAsync(IAsyncEnumerable<EventRecord> replay)

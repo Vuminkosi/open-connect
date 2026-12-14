@@ -31,7 +31,12 @@ public sealed class EventJournalReplayTests
 
         var results = await CollectAsync(journal.ReplayAsync(session, 19));
 
-        Assert.Equal(Enumerable.Range(20, 438).Select(number => Expected(session, number)), results);
+        Assert.All(results, item =>
+        {
+            Assert.NotNull(item.StoredEventId);
+            Assert.NotNull(item.StoredOccurredAt);
+        });
+        Assert.Equal(Enumerable.Range(20, 438).Select(number => Expected(session, number)), results.Select(WithoutStorageMetadata));
         Assert.Equal(3, probe.Pages);
         Assert.All(probe.Limits, limit => Assert.Equal(200L, limit));
     }
@@ -52,7 +57,9 @@ public sealed class EventJournalReplayTests
         for (var number = 20; number < 220; ++number)
         {
             Assert.True(await replay.MoveNextAsync());
-            Assert.Equal(Expected(session, number), replay.Current);
+            Assert.NotNull(replay.Current.StoredEventId);
+            Assert.NotNull(replay.Current.StoredOccurredAt);
+            Assert.Equal(Expected(session, number), WithoutStorageMetadata(replay.Current));
         }
 
         cancellation.Cancel();
@@ -82,8 +89,8 @@ public sealed class EventJournalReplayTests
         while (await stream.MoveNextAsync())
             results.Add(stream.Current);
 
-        Assert.Equal(Enumerable.Range(20, 432).Select(number => Expected(session, number)), results);
-        Assert.Equal([Expected(session, 452)], await CollectAsync(replay.ReplayAsync(session, 451)));
+        Assert.Equal(Enumerable.Range(20, 432).Select(number => Expected(session, number)), results.Select(WithoutStorageMetadata));
+        Assert.Equal([Expected(session, 452)], (await CollectAsync(replay.ReplayAsync(session, 451))).Select(WithoutStorageMetadata));
     }
 
     [Fact]
@@ -97,7 +104,7 @@ public sealed class EventJournalReplayTests
         var replay = new EfEventJournal<ApplicationDbContext>(db);
 
         Assert.Empty(await CollectAsync(replay.ReplayAsync(new SessionId(Ulid.NewUlid()), -1)));
-        Assert.Equal([Expected(session, 1), Expected(session, 2)], await CollectAsync(replay.ReplayAsync(session, long.MinValue)));
+        Assert.Equal([Expected(session, 1), Expected(session, 2)], (await CollectAsync(replay.ReplayAsync(session, long.MinValue))).Select(WithoutStorageMetadata));
         Assert.Empty(await CollectAsync(replay.ReplayAsync(session, 2)));
         Assert.Empty(await CollectAsync(replay.ReplayAsync(session, long.MaxValue)));
     }
@@ -127,6 +134,9 @@ public sealed class EventJournalReplayTests
 
     private static EventRecord Expected(SessionId session, int number) =>
         new(session, number, "synthetic-event", $"synthetic-payload-{number}");
+
+    private static EventRecord WithoutStorageMetadata(EventRecord record) =>
+        record with { StoredEventId = null, StoredOccurredAt = null };
 
     private static ApplicationDbContext Context(SqliteConnection connection, DbCommandInterceptor? interceptor = null)
     {

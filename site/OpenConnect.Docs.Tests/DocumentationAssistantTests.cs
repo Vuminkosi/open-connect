@@ -1,13 +1,14 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using OpenConnect.Client;
 using OpenConnect.Components.Blazor;
+using OpenConnect.Components.Blazor.Voice;
 using OpenConnect.Docs.Services;
 using OpenConnect.Docs.Services.Voice;
 using OpenConnect.LiveUI;
 using OpenConnect.LiveUI.Inference;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace OpenConnect.Docs.Tests;
@@ -208,9 +209,12 @@ public sealed class DocumentationAssistantTests
     public void LiveUIWorkerRequiresBothGatewayAndExplicitOptIn(bool gateway, bool enabled, bool expected)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = gateway.ToString(), ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
-            ["OpenConnect:Assistant:LiveUIWorkerEnabled"] = enabled.ToString() });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = gateway.ToString(),
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
+            ["OpenConnect:Assistant:LiveUIWorkerEnabled"] = enabled.ToString()
+        });
         builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
         using var provider = builder.Services.BuildServiceProvider();
         Assert.Equal(expected, provider.GetRequiredService<IOptions<LiveUIInferenceOptions>>().Value.Worker.Enabled);
@@ -220,9 +224,12 @@ public sealed class DocumentationAssistantTests
     public void ConfiguredApplicationCredentialIsAppliedToGatewayRequests()
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = "true", ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
-            ["OpenConnect:Assistant:GatewayBearer"] = "test-token" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
+            ["OpenConnect:Assistant:GatewayBearer"] = "test-token"
+        });
         builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
         using var services = builder.Services.BuildServiceProvider();
         var client = services.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IOpenConnectClient));
@@ -236,9 +243,12 @@ public sealed class DocumentationAssistantTests
     public void RejectsMalformedApplicationCredentials(string token)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = "true", ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
-            ["OpenConnect:Assistant:GatewayBearer"] = token });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
+            ["OpenConnect:Assistant:GatewayBearer"] = token
+        });
         Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
     }
 
@@ -248,28 +258,139 @@ public sealed class DocumentationAssistantTests
     public void PlaintextCredentialsAreRestrictedToDevelopmentLoopback(string gateway, bool allowed)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = "true", ["OpenConnect:Assistant:GatewayUrl"] = gateway,
-            ["OpenConnect:Assistant:GatewayBearer"] = "test-token" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = gateway,
+            ["OpenConnect:Assistant:GatewayBearer"] = "test-token"
+        });
         if (allowed)
             builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
         else
             Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
     }
 
+    [Theory]
+    [InlineData("false", "http://gateway.example/")]
+    [InlineData(null, "http://localhost:8098/")]
+    public void PlainHttpGatewayIsRejectedInProductionWithoutOptIn(string? allowInsecureHttp, string gateway)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        var settings = new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = gateway
+        };
+        if (allowInsecureHttp is not null)
+            settings["OpenConnect:Assistant:AllowInsecureHttp"] = allowInsecureHttp;
+        builder.Configuration.AddInMemoryCollection(settings);
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
+    }
+
+    [Fact]
+    public void PlainHttpGatewayIsAcceptedInProductionWhenExplicitlyOptedIn()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        Assert.True(services.GetRequiredService<DocumentationAssistantAvailability>().Configured);
+        Assert.Equal("http://gateway.example/openconnect/v1/", services.GetRequiredService<OpenConnectClientOptions>().ApiBaseAddress!.ToString());
+    }
+
+    [Fact]
+    public void InsecureHttpOptInFlowsThroughToVisitorVoiceBridgeOptions()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true",
+            ["OpenConnect:Assistant:VisitorTenant"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            ["OpenConnect:Assistant:VisitorSigningKey"] = Convert.ToBase64String(new byte[32])
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        var voice = services.GetRequiredService<IOptions<OpenConnectVoiceBridgeOptions>>().Value;
+        Assert.True(voice.AllowInsecureHttp);
+        Assert.Equal("http://gateway.example/openconnect/v1/", voice.GatewayBaseAddress!.ToString());
+    }
+
+    [Fact]
+    public void InsecureHttpOptInFlowsThroughToSharedVoiceBridgeOptions()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "http://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        var voice = services.GetRequiredService<IOptions<OpenConnectVoiceBridgeOptions>>().Value;
+        Assert.True(voice.AllowInsecureHttp);
+        Assert.Equal("http://gateway.example/openconnect/v1/", voice.GatewayBaseAddress!.ToString());
+    }
+
+    [Theory]
+    [InlineData("http://user:pass@gateway.example/")]
+    [InlineData("gateway.example/relative")]
+    public void OptedInHttpGatewayStillRejectsInvalidAddresses(string gateway)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = gateway,
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = "true"
+        });
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment));
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("true")]
+    public void HttpsGatewayIsAcceptedRegardlessOfOptIn(string allowInsecureHttp)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/",
+            ["OpenConnect:Assistant:AllowInsecureHttp"] = allowInsecureHttp
+        });
+        builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
+        using var services = builder.Services.BuildServiceProvider();
+        Assert.True(services.GetRequiredService<DocumentationAssistantAvailability>().Configured);
+        Assert.Equal("https://gateway.example/openconnect/v1/", services.GetRequiredService<OpenConnectClientOptions>().ApiBaseAddress!.ToString());
+    }
+
     [Fact]
     public void ConfiguredComposerUsesApplicationGatewayAndRejectsCloudCapabilityRoutes()
     {
         var builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = "true", ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/" });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/"
+        });
         builder.Services.AddDocumentationAssistant(builder.Configuration, builder.Environment);
         using var services = builder.Services.BuildServiceProvider();
         Assert.True(services.GetRequiredService<DocumentationAssistantAvailability>().Configured);
         Assert.Equal("https://gateway.example/openconnect/v1/", services.GetRequiredService<OpenConnectClientOptions>().ApiBaseAddress!.ToString());
         var invalid = WebApplication.CreateBuilder();
-        invalid.Configuration.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["OpenConnect:Assistant:Enabled"] = "true", ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/cloud/v1/" });
+        invalid.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenConnect:Assistant:Enabled"] = "true",
+            ["OpenConnect:Assistant:GatewayUrl"] = "https://gateway.example/cloud/v1/"
+        });
         Assert.Throws<InvalidOperationException>(() => invalid.Services.AddDocumentationAssistant(invalid.Configuration, invalid.Environment));
     }
 
@@ -287,22 +408,26 @@ public sealed class DocumentationAssistantTests
     }
 
     [Fact]
-    public async Task LiveUIAllowsReviewedPublicNavigationButDeniesCloudAndMutations()
+    public async Task LiveUIAllowsReviewedPublicAndCloudOverviewNavigationButDeniesAdminRoutesAndMutations()
     {
         var manifest = DocumentationLiveUIManifest.Create();
         Assert.Empty(new LiveUIManifestValidator().Validate(manifest));
         var home = manifest.Routes.Single(x => x.Path == "/");
         var docs = manifest.Routes.Single(x => x.Path == "/docs");
+        var cloudOverview = manifest.Routes.Single(x => x.Path == "/cloud");
         var authorizer = new DocumentationLiveUIActionAuthorizer();
         var action = new LiveUIAction("action", LiveUISchema.CurrentVersion, "session", manifest.ContentHash,
             home.Id, null, LiveUIActionType.Navigate, new(DestinationRouteId: docs.Id), TimeSpan.FromSeconds(1));
         Assert.True((await authorizer.AuthorizeAsync(new(manifest, home, null, action))).Allowed);
-        var cloud = new LiveUIRoute("cloud", "/cloud", "Cloud", []);
-        var cloudManifest = manifest with { Routes = manifest.Routes.Append(cloud).ToArray() };
+        Assert.True((await authorizer.AuthorizeAsync(new(manifest, home, null,
+            action with { Parameters = new(DestinationRouteId: cloudOverview.Id) }))).Allowed);
+        var cloudAdmin = new LiveUIRoute("cloud-admin", "/cloud/tenants/123/credentials", "Cloud Admin", []);
+        var cloudManifest = manifest with { Routes = manifest.Routes.Append(cloudAdmin).ToArray() };
         Assert.False((await authorizer.AuthorizeAsync(new(cloudManifest, home, null,
-            action with { Parameters = new(DestinationRouteId: cloud.Id) }))).Allowed);
+            action with { Parameters = new(DestinationRouteId: cloudAdmin.Id) }))).Allowed);
         Assert.False((await authorizer.AuthorizeAsync(new(manifest, home, null, action with { Type = LiveUIActionType.Click }))).Allowed);
-        Assert.False((await authorizer.AuthorizeAsync(new(cloudManifest, cloud, null, action with { Type = LiveUIActionType.Inspect }))).Allowed);
+        Assert.False((await authorizer.AuthorizeAsync(new(manifest, cloudOverview, null, action with { Type = LiveUIActionType.Click }))).Allowed);
+        Assert.False((await authorizer.AuthorizeAsync(new(cloudManifest, cloudAdmin, null, action with { Type = LiveUIActionType.Inspect }))).Allowed);
     }
 
     [Fact]

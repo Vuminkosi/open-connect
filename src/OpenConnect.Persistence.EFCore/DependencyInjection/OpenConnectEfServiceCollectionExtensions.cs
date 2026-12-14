@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Persistence.EFCore.Configuration;
+using OpenConnect.Persistence.EFCore.Outbox;
 using OpenConnect.Persistence.EFCore.Stores;
 using OpenConnect.Persistence.EFCore.Transactions;
 
@@ -33,9 +34,19 @@ public static class OpenConnectEfServiceCollectionExtensions
         services.AddOptions<OpenConnectEfOptions>().Configure(configure ?? (_ => { })).ValidateOnStart();
         services.TryAddScoped<EfTaskStore<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.ITaskStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
+        // Replace any singleton in-memory fallback registered before EF so durable EF lifecycle store wins.
+        var existingLifecycle = services.FirstOrDefault(d => d.ServiceType == typeof(ITaskLifecycleStore));
+        if (existingLifecycle is { Lifetime: ServiceLifetime.Singleton })
+            services.Remove(existingLifecycle);
         services.TryAddScoped<ITaskLifecycleStore>(provider => provider.GetRequiredService<EfTaskStore<TContext>>());
         services.TryAddScoped<OpenConnect.Abstractions.IEventJournal, EfEventJournal<TContext>>();
         services.TryAddScoped<OpenConnect.Abstractions.IOutboxStore, EfOutboxStore<TContext>>();
+        // A persistence-only host can write outbox rows without running a dispatch worker.
+        // Resolving the dispatcher still requires a publisher before any rows can be claimed.
+        services.TryAddScoped<IClaimedOutboxDispatcher>(provider => new ClaimedOutboxDispatcher<TContext>(
+            provider.GetRequiredService<TContext>(),
+            provider.GetRequiredService<IOptions<OpenConnectEfOptions>>(),
+            provider.GetRequiredService<ICommittedOutboxPublisher>()));
         services.TryAddScoped<ISessionStore, EfSessionStore<TContext>>();
         services.TryAddScoped<ILeaseStore, EfLeaseStore<TContext>>();
         services.TryAddScoped<IApprovalStore, EfApprovalStore<TContext>>();
