@@ -40,7 +40,7 @@ absolute HTTPS base address; `CreateTaskAsync` (`IOpenConnectClient.cs:5`) accep
 | `Endpoint` | Required absolute HTTPS URI without user info, query or fragment. |
 | `Authentication` | `ApiKey` (default) sends `ApiKey` as a bearer token. `WorkloadCredential` sends a token from `IOpenConnectCloudCredentialProvider`. |
 | `ApiKey` | Required for `ApiKey`; at most 512 characters, no whitespace or control characters. |
-| `RequirePrivacyEgressApproval` | Default `true`. Classification, chat, streaming chat, LiveUI planning and speech synthesis throw `OpenConnectCloudException` (`egress_approval_required`, `egress_approval_denied` or `egress_approval_failed`) before any HTTP request unless the registered `IOpenConnectCloudEgressApproval` approves. Set `false` to opt out explicitly. Health and capabilities calls are not gated. |
+| `RequirePrivacyEgressApproval` | Default `true`. Classification, chat, streaming chat, LiveUI planning, speech synthesis, analytics, and knowledge embeddings throw `OpenConnectCloudException` (`egress_approval_required`, `egress_approval_denied` or `egress_approval_failed`) before any HTTP request unless the registered `IOpenConnectCloudEgressApproval` approves. Set `false` to opt out explicitly. Health and capabilities calls are not gated. |
 | `AllowInsecureLoopbackHttp` | Permits `http://` only for loopback endpoints. |
 | `RequestTimeout` | Greater than zero, at most 5 minutes. |
 | `Routing` | Reserved and `[Obsolete]`. Values are validated but never applied; the Cloud client always calls the configured endpoint. |
@@ -59,6 +59,22 @@ services.AddOpenConnectCloudEgressApproval((request, ct) => policy.AllowAsync(re
 when no credential provider is registered. The provider runs once per request, so cache tokens in the provider.
 Invalid or unavailable tokens raise `credential_invalid` or `credential_unavailable` without echoing the token.
 When constructing the client directly, pass the approval and provider to the four-argument constructor.
+
+### Cloud capabilities
+
+```csharp
+var cloud = provider.GetRequiredService<IOpenConnectCloudClient>();
+
+var health = await cloud.GetHealthReadyAsync();
+var capabilities = await cloud.GetCapabilitiesAsync();
+var classified = await cloud.ClassifyAsync(new CloudClassificationRequest(new CloudClassificationInput(Text: "Reset my password")));
+var chat = await cloud.ChatAsync(new CloudChatRequest("default", new CloudChatInput([new CloudChatMessage("user", "Hello")])));
+await foreach (var evt in cloud.StreamChatAsync(new CloudChatRequest("default", new CloudChatInput([new CloudChatMessage("user", "Hi")], Stream: true)))) { /* ... */ }
+var plan = await cloud.PlanLiveUIAsync(new CloudLiveUIPlanRequest(new CloudLiveUIPlanInput("openconnect.liveui.plan-request/v1", "Open settings", new CloudLiveUIContext("/home", [new CloudLiveUIAvailableAction("nav.settings", "click")]), new CloudLiveUIGenerationOptions())));
+var speech = await cloud.SynthesizeSpeechAsync(new CloudSpeechSynthesisRequest(new CloudSpeechSynthesisInput("Hello from OpenConnect")));
+var analysis = await cloud.AnalyzeAsync(new CloudAnalyticsRequest(new CloudAnalyticsInput("latency_ms", "ms", "gateway.p95", [12.0, 14.5, 13.2, 48.0])));
+var embeddings = await cloud.EmbedKnowledgeAsync(new CloudKnowledgeEmbedRequest(new CloudKnowledgeEmbedInput("passage", ["OpenConnect privacy firewall"])));
+```
 
 ## License
 

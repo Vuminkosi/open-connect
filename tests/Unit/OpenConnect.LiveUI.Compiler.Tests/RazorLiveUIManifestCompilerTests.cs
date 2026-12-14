@@ -180,6 +180,136 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_DiscoversControlsNestedInsideStaticNonFormContainers()
+    {
+        Write("Pages/StaticContainers.razor", """
+            @page "/static-containers"
+            <header><a href="/home">Home</a></header>
+            <nav><a href="/tasks">Tasks</a><a href="/reports">Reports</a></nav>
+            <section>
+                <div class="toolbar"><button>Export</button></div>
+                <ul><li><button>Row action</button></li></ul>
+                <p><a href="/help">Help</a></p>
+            </section>
+            <footer><button>Feedback</button></footer>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Home" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Region && t.Label == "Navigation" && !t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Tasks" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Reports" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Export" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Row action" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Help" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Feedback" && t.RequiresConfirmation);
+    }
+
+    [Fact]
+    public void Compile_PairsNestedSameNameStaticContainersCorrectly()
+    {
+        Write("Pages/Nested.razor", """
+            @page "/nested"
+            <div class="outer"><div class="inner"></div><button>Export</button></div>
+            <div title="a > b"><div><a href="/next">Next page</a></div><button>Apply</button></div>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Export" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Next page" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Apply" && t.RequiresConfirmation);
+    }
+
+    [Fact]
+    public void Compile_MatchesStaticAndDynamicTargetsForNestedContainers()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <nav><a href="/tasks">Tasks</a></nav>
+            <div class="toolbar"><button>Export</button></div>
+            <section><p><input aria-label="Filter" /></p></section>
+            """);
+        Write("Dynamic.razor", """
+            @page "/dynamic"
+            <nav>@("")<a href="/tasks">Tasks</a></nav>
+            <div class="toolbar">@("")<button>Export</button></div>
+            <section><p>@("")<input aria-label="Filter" /></p></section>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var routes = Assert.IsType<LiveUIManifest>(result.Manifest).Routes;
+        var staticSet = routes.Single(r => r.Path == "/static").Targets
+            .Select(t => (t.Kind, t.Label, t.RequiresConfirmation))
+            .OrderBy(t => t.Kind).ThenBy(t => t.Label, StringComparer.Ordinal).ToArray();
+        var dynamicSet = routes.Single(r => r.Path == "/dynamic").Targets
+            .Select(t => (t.Kind, t.Label, t.RequiresConfirmation))
+            .OrderBy(t => t.Kind).ThenBy(t => t.Label, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(dynamicSet, staticSet);
+        Assert.Equal(4, staticSet.Length);
+    }
+
+    [Fact]
+    public void Compile_ExcludesControlsInsidePreAndCodeInStaticAndDynamicMarkup()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <pre><pre>nested</pre><button>Hidden pre button</button></pre>
+            <code><a href="/hidden">Hidden code link</a></code>
+            <div><button>Visible button</button></div>
+            """);
+        Write("Dynamic.razor", """
+            @page "/dynamic"
+            @if (true)
+            {
+                <pre><button>Hidden pre button</button></pre>
+                <code><a href="/hidden">Hidden code link</a></code>
+                <div><button>Visible button</button></div>
+            }
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        foreach (var route in Assert.IsType<LiveUIManifest>(result.Manifest).Routes)
+        {
+            Assert.DoesNotContain(route.Targets, t => t.Label is "Hidden pre button" or "Hidden code link");
+            Assert.Contains(route.Targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Visible button" && t.RequiresConfirmation);
+        }
+    }
+
+    [Fact]
+    public void Compile_RequiresConfirmationForEditFormSubmitAndBoundInputs()
+    {
+        Write("Pages/Account.razor", """
+            @page "/account"
+            <EditForm Model="model" OnValidSubmit="Save">
+                <button type="submit">Delete account</button>
+            </EditForm>
+            <form><button type="submit">Pay</button></form>
+            <input type="checkbox" aria-label="Approve" @onchange="Toggle" />
+            <input aria-label="Notes" @bind="notes" />
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        foreach (var label in new[] { "Delete account", "Pay", "Approve", "Notes" })
+        {
+            Assert.True(Assert.Single(targets, t => t.Label == label).RequiresConfirmation, label);
+        }
+    }
+
+    [Fact]
     public async Task CompiledSubmitWithoutConfirmationProviderIsDeniedBeforeDispatch()
     {
         Write("Home.razor", "@page \"/\"\n<form><button type=\"submit\">Submit report</button></form>");

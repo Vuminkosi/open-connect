@@ -84,6 +84,79 @@ public sealed class OpenConnectProviderRenderTests : OpenConnectBunitContext
         Assert.Null(ex);
     }
 
+    [Fact]
+    public async Task Provider_rejects_non_ulid_session_id_with_error_state_and_no_subscription()
+    {
+        var recordingClient = new RecordingRealtimeOpenConnectClient();
+        var session = new ComposerSession();
+        var context = new OpenConnectBunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddOpenConnectMudServices();
+        context.Services.AddSingleton<IKeyInterceptorService, NoopKeyInterceptorService>();
+        context.Services.AddSingleton<IOpenConnectClient>(recordingClient);
+        context.Services.AddSingleton(new OpenConnectComponentRegistry());
+        context.Services.AddSingleton(session);
+        context.AddPopoverHost();
+
+        var cut = context.Render<OpenConnectProvider>(parameters => parameters
+            .Add(p => p.SessionId, "not-a-ulid")
+            .Add(p => p.AutoSubscribe, true)
+            .Add(p => p.PollInterval, TimeSpan.FromMilliseconds(50))
+            .Add(p => p.ChildContent, MiniComposerChild(startOpen: true)));
+
+        await Task.Delay(100);
+
+        Assert.Equal(ComposerConnectionState.Error, session.Connection);
+        Assert.False(string.IsNullOrWhiteSpace(session.LastError));
+        Assert.Empty(recordingClient.HttpSubscribedSessionIds);
+        Assert.Empty(recordingClient.WebSocketSubscribedSessionIds);
+        Assert.NotNull(cut.Find(".oc-bubble"));
+
+        await context.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Provider_subscribes_with_exact_valid_ulid_and_recovers_from_invalid_session_id()
+    {
+        var recordingClient = new RecordingRealtimeOpenConnectClient();
+        var session = new ComposerSession();
+        var context = new OpenConnectBunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddOpenConnectMudServices();
+        context.Services.AddSingleton<IKeyInterceptorService, NoopKeyInterceptorService>();
+        context.Services.AddSingleton<IOpenConnectClient>(recordingClient);
+        context.Services.AddSingleton(new OpenConnectComponentRegistry());
+        context.Services.AddSingleton(session);
+        context.AddPopoverHost();
+
+        var cut = context.Render<OpenConnectProvider>(parameters => parameters
+            .Add(p => p.SessionId, "not-a-ulid")
+            .Add(p => p.AutoSubscribe, true)
+            .Add(p => p.PollInterval, TimeSpan.FromHours(1)));
+
+        Assert.Equal(ComposerConnectionState.Error, session.Connection);
+        Assert.Empty(recordingClient.HttpSubscribedSessionIds);
+        Assert.Empty(recordingClient.WebSocketSubscribedSessionIds);
+
+        var validUlid = Ulid.NewUlid();
+        var validSessionId = validUlid.ToString();
+        cut.Render(parameters => parameters
+            .Add(p => p.SessionId, validSessionId)
+            .Add(p => p.AutoSubscribe, true)
+            .Add(p => p.PollInterval, TimeSpan.FromHours(1)));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(validSessionId, session.SessionId);
+            Assert.Contains(new SessionId(validUlid), recordingClient.WebSocketSubscribedSessionIds);
+        });
+
+        Assert.All(recordingClient.WebSocketSubscribedSessionIds, id => Assert.Equal(validSessionId, id.Value.ToString()));
+        Assert.All(recordingClient.HttpSubscribedSessionIds, id => Assert.Equal(validSessionId, id.Value.ToString()));
+
+        await context.DisposeAsync();
+    }
+
     private static ComposerSession NewSession(string sessionId = "S1")
     {
         var session = new ComposerSession();
@@ -187,6 +260,56 @@ public sealed class OpenConnectProviderRenderTests : OpenConnectBunitContext
             long afterSequence = 0,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            await Task.CompletedTask.ConfigureAwait(false);
+            yield break;
+        }
+
+        public async IAsyncEnumerable<CanonicalAgentEvent> ReplayEventsAsync(
+            Guid sessionId,
+            long afterSequence = 0,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask.ConfigureAwait(false);
+            yield break;
+        }
+    }
+
+    private sealed class RecordingRealtimeOpenConnectClient : IOpenConnectClient, IRealtimeOpenConnectClient
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<SessionId> HttpSubscribedSessionIds { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<SessionId> WebSocketSubscribedSessionIds { get; } = new();
+
+        public Task<TaskRecord> CreateTaskAsync(CreateTaskRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TaskRecord> CancelTaskAsync(TaskId taskId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TaskRecord> GetTaskAsync(TaskId taskId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<SessionRecord> GetSessionAsync(SessionId sessionId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<CapabilityDescriptor>> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<CapabilityDescriptor>>(Array.Empty<CapabilityDescriptor>());
+
+        public async IAsyncEnumerable<EventRecord> SubscribeEventsAsync(
+            SessionId sessionId,
+            long afterSequence = 0,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            HttpSubscribedSessionIds.Enqueue(sessionId);
+            await Task.CompletedTask.ConfigureAwait(false);
+            yield break;
+        }
+
+        public async IAsyncEnumerable<EventRecord> SubscribeEventsWebSocketAsync(
+            SessionId sessionId,
+            long afterSequence = 0,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            WebSocketSubscribedSessionIds.Enqueue(sessionId);
             await Task.CompletedTask.ConfigureAwait(false);
             yield break;
         }
