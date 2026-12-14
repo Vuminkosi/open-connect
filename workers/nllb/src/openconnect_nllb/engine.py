@@ -7,7 +7,12 @@ from dataclasses import dataclass
 
 from openconnect_nllb.languages import is_supported_pair
 from openconnect_nllb.manifest import ModelManifest
-from openconnect_nllb.decoder import DecoderInputError, DecoderUnavailable, OfflineNllbDecoder
+from openconnect_nllb.decoder import (
+    DecoderInputError,
+    DecoderOutputTooLongError,
+    DecoderUnavailable,
+    OfflineNllbDecoder,
+)
 
 FAKE_MODEL_REVISION = "fake-nllb-0.1.0"
 FAKE_TOKENIZER_HASH = "fake-tokenizer-hash"
@@ -37,6 +42,10 @@ class LicenseDeniedError(RuntimeError):
 
 
 class InputTooLongError(ValueError):
+    pass
+
+
+class OutputTooLongError(ValueError):
     pass
 
 
@@ -96,6 +105,8 @@ class RealEngine:
             translated = self._decoder.translate(text, source_lang, target_lang)
         except DecoderInputError:
             raise InputTooLongError("translation input exceeds token limit") from None
+        except DecoderOutputTooLongError:
+            raise OutputTooLongError("translation output exceeded limit") from None
         except DecoderUnavailable:
             raise ModelUnavailableError("local decoder unavailable") from None
         return TranslateOutcome(translated, source_lang, target_lang, self._manifest.revision,

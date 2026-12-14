@@ -154,6 +154,64 @@ jobs:
       - name: State coverage boundary
         run: echo 'Live PostgreSQL and SQL Server persistence is NOT VERIFIED by ordinary CI; use the explicit live-provider dispatch with disposable fixtures.' >> "$GITHUB_STEP_SUMMARY"
 
+  typescript-packages:
+    name: TypeScript package (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [client-ts, composer, navigator, navigator-react]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Build local @openconnect/client dependency
+        if: matrix.package == 'composer' || matrix.package == 'navigator'
+        working-directory: packages/client-ts
+        run: |
+          npm ci
+          npm run build
+      - name: Typecheck, test, and build packages/${{ matrix.package }}
+        working-directory: packages/${{ matrix.package }}
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+  typescript-package-smoke:
+    name: TypeScript npm tarball & consumer import smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Build all TypeScript packages
+        run: |
+          for pkg in client-ts composer navigator navigator-react; do
+            npm --prefix "packages/$pkg" ci
+            npm --prefix "packages/$pkg" run build
+          done
+      - name: Pack tarballs and verify clean-consumer imports
+        run: node build/scripts/verify-npm-packages.mjs
+
+  repo-hygiene:
+    name: Repo & release metadata checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check framework compatibility matrix is up to date
+        run: python3 build/scripts/render-compatibility-matrix.py --manifest build/compatibility-manifest.json --check
+      - name: Verify Docker release matrix and worker Dockerfile coverage
+        run: python3 build/scripts/verify-docker-release-matrix.py
+      - name: Run release and build script unit tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_render_compatibility_matrix.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_resolve_docker_tags.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_verify_docker_release_matrix.py' -v
+
   typescript-task-contract:
     name: TypeScript task client against ASP.NET host
     runs-on: ubuntu-latest
