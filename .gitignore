@@ -296,6 +296,7 @@ docs/openconect.md
 
 # Local environment files
 .env
+.env.beta
 *.env.local
 infra/.env
 !infra/.env.example
@@ -372,6 +373,10 @@ docs/*
 !docs/architecture/
 !docs/architecture/adr/
 !docs/evidence/
+!docs/operations/
+docs/operations/*
+!docs/operations/beta-meta-inference.md
+!docs/operations/beta-clamav.md
 
 # Generated documentation output is rebuilt by scripts/generate-docs-api.ps1.
 /site/OpenConnect.Docs/generated/

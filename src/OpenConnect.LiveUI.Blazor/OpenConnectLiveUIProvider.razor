@@ -19,6 +19,7 @@
 @inject ILogger<OpenConnectLiveUIProvider> Logger
 @inject LiveUIInteractionReplayFence InteractionReplayFence
 @inject LiveUIManifestValidator ManifestValidator
+@inject Microsoft.AspNetCore.Components.NavigationManager NavigationManager
 @implements IDisposable
 
 @ChildContent
@@ -47,6 +48,9 @@
     private LiveUIManifest? _installedManifest;
     private LiveUIAgentTools? _agentTools;
     private string? _lastHandledCancellationId;
+    private ComposerSession? _capacityRejectedSession;
+    private long _capacityRejectedGeneration;
+    private string? _capacityRejectedCorrelation;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeInteractions = new(StringComparer.Ordinal);
     private sealed record LiveUISpeechCue(string TargetId, string? MatchText, int StartCharacter, int EndCharacter);
 
@@ -130,15 +134,64 @@
 
         if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty)
             return;
-        if (!InteractionReplayFence.TryBegin(sessionId, correlationId))
+        var connectionId = session!.ConnectionId!;
+        var connectionGeneration = session.ConnectionGeneration;
+        if (!InteractionReplayFence.TryBegin(sessionId, correlationId, session, connectionGeneration, out var fenceOutcome))
+        {
+            if (fenceOutcome != LiveUIReplayFenceOutcome.CapacityExceeded)
+                return;
+            if (!ReferenceEquals(_capacityRejectedSession, session) || _capacityRejectedGeneration != connectionGeneration)
+            {
+                _capacityRejectedSession = session;
+                _capacityRejectedGeneration = connectionGeneration;
+                _capacityRejectedCorrelation = null;
+            }
+            if (!string.Equals(_capacityRejectedCorrelation, request.CorrelationId, StringComparison.Ordinal))
+            {
+                _capacityRejectedCorrelation = request.CorrelationId;
+                _ = InvokeAsync(() => RejectCapacityAsync(session, sessionId, connectionId, connectionGeneration, request, client));
+            }
             return;
+        }
         var cancellation = new CancellationTokenSource();
         if (!_activeInteractions.TryAdd(request.CorrelationId, cancellation))
         {
+            InteractionReplayFence.Complete(sessionId, correlationId);
             cancellation.Dispose();
             return;
         }
-        _ = InvokeAsync(() => ProcessClientInteractionAsync(session!, request, client, cancellation));
+        _ = InvokeAsync(() => ProcessClientInteractionAsync(session, sessionId, correlationId,
+            connectionId, connectionGeneration, request, client, cancellation));
+    }
+
+    private async Task RejectCapacityAsync(ComposerSession session, string sessionId, string connectionId,
+        long connectionGeneration, ClientInteractionRequest request, IOpenConnectClient client)
+    {
+        try
+        {
+            if (!IsCurrentSession(session, sessionId) || !IsCurrentConnection(session, connectionId, connectionGeneration))
+                return;
+            var parsedSessionId = Ulid.Parse(sessionId);
+            var resultKind = request.Operation switch
+            {
+                "infer_plan" => "plan",
+                "get_current_page" or "get_alert" or "get_select_options" => "page",
+                _ => "action"
+            };
+            var payload = resultKind switch
+            {
+                "plan" => JsonSerializer.Serialize(new { outcome = "capacity_exceeded", plan = (object?)null, code = "client_replay_capacity_exceeded" }, JsonOptions),
+                "page" => JsonSerializer.Serialize(new { error = "client_replay_capacity_exceeded" }, JsonOptions),
+                _ => JsonSerializer.Serialize(new { outcome = "Denied", postconditionVerified = false, code = "client_replay_capacity_exceeded" }, JsonOptions)
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client.PostClientInteractionResponseAsync(new SessionId(parsedSessionId),
+                new ClientInteractionResponse(request.CorrelationId, resultKind, payload) { ConnectionId = connectionId }, timeout.Token);
+        }
+        catch (Exception)
+        {
+            // Keep this circuit closed even if the denial could not be delivered.
+        }
     }
 
     private void CancelActiveInteractions()
@@ -221,15 +274,26 @@
 
     private async Task<bool> ApplySpeechCuesAsync(ComposerSpeechPlaybackEvent playbackEvent)
     {
-        if (_speechCues.Count == 0 || playbackEvent.EndCharacter <= playbackEvent.StartCharacter) return false;
+        if (playbackEvent.EndCharacter <= playbackEvent.StartCharacter) return false;
 
-        var responseLength = GetCurrentAssistantResponseLength();
-        var targets = _speechCues
-            .Where(cue => cue.EndCharacter <= responseLength &&
-                          cue.StartCharacter < playbackEvent.EndCharacter &&
-                          cue.EndCharacter > playbackEvent.StartCharacter)
-            .Select(cue => (cue.TargetId, cue.MatchText))
-            .ToHashSet();
+        var responseText = GetCurrentAssistantResponseText();
+        var responseLength = responseText.Length;
+        HashSet<(string TargetId, string? MatchText)> targets;
+        if (_speechCues.Count > 0)
+        {
+            targets = _speechCues
+                .Where(cue => cue.EndCharacter <= responseLength &&
+                              cue.StartCharacter < playbackEvent.EndCharacter &&
+                              cue.EndCharacter > playbackEvent.StartCharacter)
+                .Select(cue => (cue.TargetId, cue.MatchText))
+                .ToHashSet();
+        }
+        else
+        {
+            targets = InferSpokenTargetsForCurrentRoute(responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
+            if (targets.Count == 0)
+                return false;
+        }
         if (targets.Count == 0)
         {
             if (_activeSpeechCueTargets.Count > 0)
@@ -241,6 +305,7 @@
         }
         if (_activeSpeechCueTargets.SetEquals(targets))
         {
+            await UpdateSpotlightCaptionForSpeechAsync(targets, responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
             LiveUISpeechMetrics.SpeechHighlightOffset.Record(0);
             return false;
         }
@@ -259,7 +324,11 @@
                 _activeSpeechCueTargets.Add((targetId, matchText));
         }
 
-        if (_activeSpeechCueTargets.SetEquals(targets)) return true;
+        if (_activeSpeechCueTargets.SetEquals(targets))
+        {
+            await UpdateSpotlightCaptionForSpeechAsync(targets, responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
+            return true;
+        }
 
         // A timeline segment is valid only when every requested target is highlighted.
         // Remove any successful subset so narration cannot continue with a misleading partial cue.
@@ -268,11 +337,66 @@
         return false;
     }
 
-    private int GetCurrentAssistantResponseLength()
+    private HashSet<(string TargetId, string? MatchText)> InferSpokenTargetsForCurrentRoute(
+        string responseText, int startCharacter, int endCharacter)
     {
-        if (_boundSession is null) return 0;
-        if (_boundSession.StreamingText.Length > 0) return _boundSession.StreamingText.Length;
-        return _boundSession.Messages.LastOrDefault(message => message.Role == "assistant")?.Text.Length ?? 0;
+        var matched = new HashSet<(string TargetId, string? MatchText)>();
+        if (_installedManifest is null || string.IsNullOrEmpty(responseText))
+            return matched;
+        var clampedStart = Math.Clamp(startCharacter, 0, responseText.Length);
+        var clampedEnd = Math.Clamp(endCharacter, clampedStart, responseText.Length);
+        if (clampedEnd <= clampedStart)
+            return matched;
+
+        var currentPath = new Uri(NavigationManager.Uri).AbsolutePath.TrimEnd('/');
+        if (currentPath.Length == 0) currentPath = "/";
+        var route = _installedManifest.Routes.FirstOrDefault(candidate =>
+        {
+            var routePath = candidate.Path.TrimEnd('/');
+            if (routePath.Length == 0) routePath = "/";
+            return string.Equals(routePath, currentPath, StringComparison.OrdinalIgnoreCase);
+        });
+        if (route is null)
+            return matched;
+
+        var segment = responseText.Substring(clampedStart, clampedEnd - clampedStart);
+        var best = route.Targets
+            .Where(target => target.Capabilities.Contains(LiveUICapability.Highlight) &&
+                             !string.IsNullOrWhiteSpace(target.Label) &&
+                             target.Label.Length >= 4 &&
+                             segment.Contains(target.Label, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(target => target.Label.Length)
+            .FirstOrDefault();
+        if (best is not null)
+            matched.Add((best.Id, null));
+        return matched;
+    }
+
+    private async Task UpdateSpotlightCaptionForSpeechAsync(
+        HashSet<(string TargetId, string? MatchText)> targets,
+        string responseText,
+        int startCharacter,
+        int endCharacter)
+    {
+        if (Services.GetService(typeof(ILiveUIRuntime)) is not LiveUIBrowserRuntime runtime)
+            return;
+        var clampedStart = Math.Clamp(startCharacter, 0, responseText.Length);
+        var clampedEnd = Math.Clamp(endCharacter, clampedStart, responseText.Length);
+        var spoken = clampedEnd > clampedStart
+            ? responseText.Substring(clampedStart, clampedEnd - clampedStart).Trim()
+            : string.Empty;
+        var firstTargetId = targets.FirstOrDefault().TargetId;
+        var label = _installedManifest?.Routes
+            .SelectMany(r => r.Targets)
+            .FirstOrDefault(t => string.Equals(t.Id, firstTargetId, StringComparison.Ordinal))?.Label;
+        await runtime.SetSpotlightCaptionAsync(label, spoken);
+    }
+
+    private string GetCurrentAssistantResponseText()
+    {
+        if (_boundSession is null) return string.Empty;
+        if (_boundSession.StreamingText.Length > 0) return _boundSession.StreamingText;
+        return _boundSession.Messages.LastOrDefault(message => message.Role == "assistant")?.Text ?? string.Empty;
     }
 
     private static bool IsValidSpeechRange(ClientInteractionRequest request) =>
@@ -298,18 +422,17 @@
     }
 
     private async Task ProcessClientInteractionAsync(ComposerSession originatingSession,
-        ClientInteractionRequest request, IOpenConnectClient client,
-        CancellationTokenSource interactionCancellation)
+        string fenceSessionId, Guid fenceCorrelationId, string connectionId, long connectionGeneration,
+        ClientInteractionRequest request, IOpenConnectClient client, CancellationTokenSource interactionCancellation)
     {
         try
         {
             var cancellationToken = interactionCancellation.Token;
-            var sessionText = originatingSession.SessionId;
-            var connectionId = originatingSession.ConnectionId;
-            var connectionGeneration = originatingSession.ConnectionGeneration;
-            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty ||
-                string.IsNullOrWhiteSpace(sessionText) || string.IsNullOrWhiteSpace(connectionId) ||
-                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal))
+            var sessionText = fenceSessionId;
+            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId != fenceCorrelationId ||
+                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal) ||
+                !IsCurrentSession(originatingSession, sessionText) ||
+                !IsCurrentConnection(originatingSession, connectionId, connectionGeneration))
                 return;
             Ulid sessionId;
             try { sessionId = Ulid.Parse(sessionText); }
@@ -490,6 +613,7 @@
         finally
         {
             _activeInteractions.TryRemove(request.CorrelationId, out _);
+            InteractionReplayFence.Complete(fenceSessionId, fenceCorrelationId);
             interactionCancellation.Dispose();
         }
     }
