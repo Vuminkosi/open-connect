@@ -18,7 +18,7 @@ The model can return an available but unrelated action when no capability matche
 
 ## Compose
 
-The root `docker-compose-all.yml` includes the `liveui-inference` worker and persistent `oc_liveui_models` volume. Set `LIVEUI_WORKER_TOKEN` and provision the model before starting:
+The root `docker-compose-all.yml` includes the `liveui-inference` worker (`vuminkosimatibe/openconnect-worker-liveui-inference:${OC_IMAGE_TAG}`) and persistent `oc_liveui_models` volume. Both `openconnect-worker-liveui-inference` and `openconnect-cloud-liveui-worker` are built from `workers/liveui-inference/Dockerfile` (with `/health/live` liveness `HEALTHCHECK` and no bundled model weights) in `.github/workflows/docker_release.yml`. Set `LIVEUI_WORKER_TOKEN` and provision the model before starting:
 
 ```powershell
 docker compose -f docker-compose-all.yml up -d --build liveui-inference
