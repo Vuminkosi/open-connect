@@ -128,7 +128,7 @@ public sealed class OutboxCrashRecoveryTests
             await db.Database.EnsureCreatedAsync();
             await new EfOutboxStore<OpenConnectDbContext>(db).EnqueueAsync(new(id, "event", "payload"));
             var dialect = new OptimisticConcurrencyClaimDialect();
-            var claims = await dialect.ClaimBatchAsync(db, new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMilliseconds(200)), CancellationToken.None);
+            var claims = await dialect.ClaimBatchAsync(db, new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromSeconds(1)), CancellationToken.None);
             var claim = Assert.Single(claims);
             delay.Enabled = true;
             Assert.False(await dialect.CompleteClaimAsync(db, claim, CancellationToken.None));
@@ -163,7 +163,7 @@ public sealed class OutboxCrashRecoveryTests
                 delay.Enabled = true;
                 throw new OutboxPermanentFailureException("Invalid envelope", new InvalidDataException());
             });
-            var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromMilliseconds(200));
+            var request = new OutboxClaimRequest(1, DateTime.UtcNow.AddMinutes(1), "owner", TimeSpan.FromSeconds(1));
             Assert.Equal(0, await new EfOutboxDispatcher().ExecuteBatchAsync(db, OpenConnectOutboxClaimStrategy.OptimisticConcurrency, request, publisher, 1, CancellationToken.None));
             Assert.True(delay.Delayed);
             await using var verify = new OpenConnectDbContext(options);
@@ -190,7 +190,7 @@ public sealed class OutboxCrashRecoveryTests
             {
                 Enabled = false;
                 Delayed = true;
-                await Task.Delay(500, cancellationToken);
+                await Task.Delay(1500, cancellationToken);
             }
             return result;
         }
