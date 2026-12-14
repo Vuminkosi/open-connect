@@ -12,7 +12,10 @@ public static class MafHostTaskExecutionServiceCollectionExtensions
     public static IServiceCollection AddMafHostTaskExecutor(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddScoped<IHostTaskExecutor, MafHostTaskExecutor>();
+        services.TryAddScoped<IHostTaskExecutor>(provider => new MafHostTaskExecutor(
+            provider.GetRequiredService<IHostTaskAgentExecutionFactory>(),
+            provider.GetService<InMemorySessionStore>(),
+            provider.GetRequiredService<IServiceScopeFactory>()));
         return services;
     }
 }

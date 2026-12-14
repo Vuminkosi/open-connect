@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Options;
+
+[assembly: InternalsVisibleTo("OpenConnect.LiveUI.Tests")]
 
 namespace OpenConnect.LiveUI;
 
@@ -13,8 +16,16 @@ public sealed class LiveUIOrchestrator(
 {
     private const byte InFlight = 0;
     private const byte Finished = 1;
-    private readonly ConcurrentDictionary<(string SessionId, string ActionId), byte> _seenActions = new();
+    private const int MaxRetainedCompletedActions = 4096;
+    private static readonly TimeSpan CompletedActionTtl = TimeSpan.FromMinutes(15);
+
+    private readonly record struct ActionFenceEntry(byte State, DateTimeOffset RecordedAtUtc);
+
+    private readonly ConcurrentDictionary<(string SessionId, string ActionId), ActionFenceEntry> _seenActions = new();
+    private readonly ConcurrentQueue<(string SessionId, string ActionId)> _completedOrder = new();
+    private readonly TimeProvider _timeProvider = TimeProvider.System;
     private readonly ILiveUIActionConfirmation? _confirmation;
+    private int _completedCount;
 
     public LiveUIOrchestrator(ILiveUIManifestProvider manifestProvider, ILiveUIActionAuthorizer authorizer,
         ILiveUIRuntime runtime, IOptions<LiveUIOptions> options, LiveUIManifestValidator manifestValidator,
@@ -25,6 +36,8 @@ public sealed class LiveUIOrchestrator(
         _confirmation = candidates.Length == 1 ? candidates[0] : null;
     }
 
+    internal int TrackedActionCount => _seenActions.Count;
+
     public async ValueTask<LiveUIActionReceipt> ExecuteAsync(LiveUIAction action, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -33,8 +46,11 @@ public sealed class LiveUIOrchestrator(
         if (!IsValidAction(action, config, out var validationCode))
             return Receipt(action, LiveUIActionOutcome.Failed, validationCode, false);
 
+        var now = _timeProvider.GetUtcNow();
+        PruneCompletedActions(now);
+
         var actionKey = (action.SessionId, action.ActionId);
-        if (!_seenActions.TryAdd(actionKey, InFlight))
+        if (!_seenActions.TryAdd(actionKey, new ActionFenceEntry(InFlight, now)))
             return Receipt(action, LiveUIActionOutcome.Conflict, "duplicate_action", false);
 
         LiveUIAuthorizationOutcome? authorizationOutcome = null;
@@ -161,7 +177,14 @@ public sealed class LiveUIOrchestrator(
         }
         finally
         {
-            _seenActions.TryUpdate(actionKey, Finished, InFlight);
+            var finishedAt = _timeProvider.GetUtcNow();
+            if (_seenActions.TryGetValue(actionKey, out var current) && current.State == InFlight
+                && _seenActions.TryUpdate(actionKey, new ActionFenceEntry(Finished, finishedAt), current))
+            {
+                _completedOrder.Enqueue(actionKey);
+                Interlocked.Increment(ref _completedCount);
+                PruneCompletedActions(finishedAt);
+            }
         }
     }
 
@@ -170,12 +193,42 @@ public sealed class LiveUIOrchestrator(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         var removed = 0;
-        foreach (var entry in _seenActions.Where(entry => entry.Key.SessionId == sessionId && entry.Value == Finished))
+        foreach (var entry in _seenActions.Where(entry => entry.Key.SessionId == sessionId && entry.Value.State == Finished))
         {
-            if (((ICollection<KeyValuePair<(string SessionId, string ActionId), byte>>)_seenActions).Remove(entry))
+            if (((ICollection<KeyValuePair<(string SessionId, string ActionId), ActionFenceEntry>>)_seenActions).Remove(entry))
+            {
+                Interlocked.Decrement(ref _completedCount);
                 removed++;
+            }
         }
         return removed;
+    }
+
+    private void PruneCompletedActions(DateTimeOffset now)
+    {
+        var cutoff = now - CompletedActionTtl;
+        while (_completedOrder.TryPeek(out var oldest))
+        {
+            if (!_seenActions.TryGetValue(oldest, out var entry) || entry.State != Finished)
+            {
+                _completedOrder.TryDequeue(out _);
+                continue;
+            }
+
+            if (entry.RecordedAtUtc > cutoff && Volatile.Read(ref _completedCount) <= MaxRetainedCompletedActions)
+            {
+                break;
+            }
+
+            if (_completedOrder.TryDequeue(out var keyToRemove)
+                && _seenActions.TryGetValue(keyToRemove, out var candidate)
+                && candidate.State == Finished
+                && ((ICollection<KeyValuePair<(string SessionId, string ActionId), ActionFenceEntry>>)_seenActions)
+                    .Remove(new KeyValuePair<(string SessionId, string ActionId), ActionFenceEntry>(keyToRemove, candidate)))
+            {
+                Interlocked.Decrement(ref _completedCount);
+            }
+        }
     }
 
     private static bool IsValidAction(LiveUIAction action, LiveUIOptions config, out string code)

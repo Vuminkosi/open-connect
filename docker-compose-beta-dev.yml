@@ -1,0 +1,54 @@
+# Local development access overlay for the beta stack.
+#
+# LOCAL DEVELOPMENT ONLY. This overlay publishes selected application ports
+# directly on the loopback interface so an operator can reach them without the
+# edge reverse proxy (which enforces the Host header and tunnels traffic).
+# It bypasses `edge` and `waf`; never use it for a public deployment, never bind
+# beyond 127.0.0.1, and never expose it on an untrusted network. Every publish
+# below is explicitly bound to 127.0.0.1, not 0.0.0.0.
+#
+# Authentication, authorization, antiforgery, rate limiting, TLS and trust
+# settings are unchanged; this file adds port mappings and one dev-only network.
+#
+# Why `beta-dev-loopback`: `application-gateway` and `cloud-gateway` sit only on
+# the `beta-private` network, which is `internal: true`. Docker silently drops a
+# host port publish for a container attached only to internal networks, so a
+# non-internal bridge is required for the loopback publishes to take effect.
+# That bridge disables IP masquerading, so it grants no outbound internet
+# egress; it exists only to make the 127.0.0.1 publishes work in development.
+#
+# Usage (on top of the base beta stack):
+#   docker compose --env-file .env -f docker-compose-beta.yml -f docker-compose-beta-dev.yml \
+#     up -d --no-deps documentation-site application-gateway cloud-gateway
+services:
+  documentation-site:
+    ports:
+      # HTTPS app port. Published so the `__Host-` Secure auth cookies the
+      # application sets remain valid in the browser.
+      - "127.0.0.1:8443:8443"
+      # Plain HTTP app port, for quick status/latency probing only. Secure
+      # (`__Host-`) cookies are not set over http, so sign-in will not complete
+      # here; use the HTTPS port for authenticated flows.
+      - "127.0.0.1:8080:8080"
+
+  application-gateway:
+    networks:
+      - beta-dev-loopback
+    ports:
+      # Assistant/API gateway (plain HTTP listener).
+      - "127.0.0.1:8098:8098"
+
+  cloud-gateway:
+    networks:
+      - beta-dev-loopback
+    ports:
+      # Cloud control-plane gateway (plain HTTP listener).
+      - "127.0.0.1:8091:8091"
+
+networks:
+  # Dev-only, non-internal bridge so loopback publishes are honoured. IP
+  # masquerading is disabled to avoid adding outbound internet egress.
+  beta-dev-loopback:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

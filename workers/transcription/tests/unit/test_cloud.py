@@ -137,6 +137,7 @@ def test_cloud_unconfigured_when_urls_empty(monkeypatch) -> None:
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("OC_TRANSCRIPTION_FILE_URL", "")
+    monkeypatch.setenv("OC_TRANSCRIPTION_MODEL", "")
     settings = Settings.from_environment()
     assert settings.cloud_url is None
     assert settings.cloud_api_key is None
@@ -395,3 +396,20 @@ def test_key_never_in_readiness_or_capabilities(monkeypatch) -> None:
     assert "secret-mounted-key" not in ready_text
     caps = client.get("/internal/v1/capabilities", headers=AUTH)
     assert "secret-mounted-key" not in caps.text
+
+
+def test_meta_proxy_uses_connect_credentials_and_rejects_other_destinations():
+    import base64
+    import urllib.request
+
+    from openconnect_transcription import cloud
+
+    token = "a" * 32
+    proxy = cloud._ForcedMetaProxy(token)
+    request = urllib.request.Request("https://api.meta.ai/v1/asr/transcribe")
+    proxy.proxy_open(request, "http://meta-egress:8080", "https")
+    expected = "Basic " + base64.b64encode(f"openconnect:{token}".encode()).decode()
+    assert request.get_header("Proxy-authorization") == expected
+    assert request.host == "meta-egress:8080"
+    with pytest.raises(ValueError):
+        proxy.proxy_open(urllib.request.Request("https://example.com/"), "", "https")

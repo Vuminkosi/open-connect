@@ -9,5 +9,8 @@
 !workers/inference/uv.lock
 !workers/inference/src/
 !workers/inference/src/**
+!scripts/
+!scripts/beta/
+!scripts/beta/meta_defaults.py
 **/__pycache__/
 **/*.pyc
