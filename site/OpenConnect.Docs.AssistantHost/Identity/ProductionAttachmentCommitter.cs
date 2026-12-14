@@ -26,7 +26,8 @@ internal sealed class ProductionAttachmentCommitter(OpenConnectDbContext db, IHt
         var candidate = await db.MessagingAttachments.AsNoTracking().SingleOrDefaultAsync(item => item.TenantId == tenantText &&
             item.ApplicationId == app && item.AttachmentId == attachmentText && item.ReservationPrincipalId == principalText &&
             item.ReservationDeviceId == deviceText, cancellationToken).ConfigureAwait(false);
-        if (candidate is null) throw new MessagingDomainException("not_found", "Attachment reservation not found.", 404);
+        if (candidate is null)
+            throw new MessagingDomainException("not_found", "Attachment reservation not found.", 404);
         var conversationText = candidate.ConversationId;
         var conversationLocked = await db.MessagingConversations.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.ConversationId == conversationText && item.State == nameof(ConversationState.Active))

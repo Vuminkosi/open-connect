@@ -1,5 +1,5 @@
-using System.Security.Cryptography;
 using System.Net;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Builder;
@@ -9,21 +9,21 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
-using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
+using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Core.Messaging;
-using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Execution;
+using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Docs.Cloud;
-using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Persistence.EFCore.Context;
 using OpenConnect.Persistence.EFCore.Messaging;
@@ -72,16 +72,20 @@ public sealed class ProductionHostG2Tests
             var config = new ConfigurationManager();
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certFile,
-                ["Workers:MutualTls:ClientKeyPath"] = keyFile, ["Workers:MutualTls:ServerCaPath"] = caFile,
+                ["Workers:MutualTls:Enabled"] = "true",
+                ["Workers:MutualTls:ClientCertificatePath"] = certFile,
+                ["Workers:MutualTls:ClientKeyPath"] = keyFile,
+                ["Workers:MutualTls:ServerCaPath"] = caFile,
                 ["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443",
-                ["OpenConnect:Storage:Minio:AccessKey"] = "document-access", ["OpenConnect:Storage:Minio:SecretKey"] = "document-secret",
+                ["OpenConnect:Storage:Minio:AccessKey"] = "document-access",
+                ["OpenConnect:Storage:Minio:SecretKey"] = "document-secret",
                 ["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access",
                 ["OpenConnect:Messaging:Attachments:Minio:SecretKey"] = "attachment-secret",
                 ["OpenConnect:Messaging:Attachments:Bucket"] = "messaging-attachments"
             });
             using var tls = new SecurityWorkerMtlsTransport(config, "Workers:MutualTls");
-            using (var valid = new ProductionAttachmentTransport(config, tls)) Assert.NotNull(valid.Store);
+            using (var valid = new ProductionAttachmentTransport(config, tls))
+                Assert.NotNull(valid.Store);
             config["OpenConnect:Storage:Minio:Endpoint"] = "http://worker-tls:9443";
             Assert.Throws<InvalidOperationException>(() => new ProductionAttachmentTransport(config, tls));
             config["OpenConnect:Storage:Minio:Endpoint"] = "https://worker-tls:9443";
@@ -900,7 +904,8 @@ public sealed class ProductionHostG2Tests
 
     private static void TryDeleteDirectory(string path)
     {
-        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        try
+        { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
         catch { /* SQLite file handles on Windows may linger briefly during test teardown. */ }
     }
 }

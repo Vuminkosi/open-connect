@@ -24,7 +24,8 @@ internal sealed class ProductionAttachmentStore(OpenConnectDbContext db, IHttpCo
         CancellationToken cancellationToken = default)
     {
         var (tenant, app, principal, device) = ProductionMessagingKeyPackageStore.Scope(accessor);
-        if (tenantId != tenant || attachmentId.Value == default) return null;
+        if (tenantId != tenant || attachmentId.Value == default)
+            return null;
         var tenantText = tenant.Value.ToString();
         var principalText = principal.Value.ToString();
         var deviceText = device.Value.ToString();
@@ -32,7 +33,8 @@ internal sealed class ProductionAttachmentStore(OpenConnectDbContext db, IHttpCo
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var candidate = await db.MessagingAttachments.AsNoTracking().SingleOrDefaultAsync(item => item.TenantId == tenantText &&
             item.ApplicationId == app && item.AttachmentId == attachmentText && item.State == nameof(AttachmentState.Committed), cancellationToken).ConfigureAwait(false);
-        if (candidate is null) return null;
+        if (candidate is null)
+            return null;
         var conversationText = candidate.ConversationId;
         var conversationLocked = await db.MessagingConversations.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.ConversationId == conversationText && item.State == nameof(ConversationState.Active))
@@ -47,10 +49,12 @@ internal sealed class ProductionAttachmentStore(OpenConnectDbContext db, IHttpCo
         var attachmentLocked = await db.MessagingAttachments.Where(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.AttachmentId == attachmentText && item.ConversationId == conversationText && item.State == nameof(AttachmentState.Committed))
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, item => item.State), cancellationToken).ConfigureAwait(false);
-        if (conversationLocked != 1 || deviceLocked != 1 || memberLocked != 1 || attachmentLocked != 1) return null;
+        if (conversationLocked != 1 || deviceLocked != 1 || memberLocked != 1 || attachmentLocked != 1)
+            return null;
         var row = await db.MessagingAttachments.AsNoTracking().SingleAsync(item => item.TenantId == tenantText && item.ApplicationId == app &&
             item.AttachmentId == attachmentText, cancellationToken).ConfigureAwait(false);
-        if (row.EncryptedSizeBytes is <= 0 or > 25 * 1024 * 1024) return null;
+        if (row.EncryptedSizeBytes is <= 0 or > 25 * 1024 * 1024)
+            return null;
         var bytes = await storage.ReadAsync(tenantText, app, attachmentText, row.ObjectKey, row.ObjectVersion,
             row.EncryptedDigestSha256, checked((int)row.EncryptedSizeBytes), cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

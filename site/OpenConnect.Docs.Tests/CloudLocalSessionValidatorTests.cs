@@ -65,7 +65,9 @@ public sealed class CloudLocalSessionValidatorTests
         var store = new FakeStore { Session = new CloudLocalAccountSessionSnapshot(AccountId, "stamp") };
         var validator = new CloudLocalSessionValidator(store, new CloudLocalIdentityOptions
         {
-            Enabled = false, Issuer = Issuer, SessionMinutes = 60,
+            Enabled = false,
+            Issuer = Issuer,
+            SessionMinutes = 60,
         });
 
         var result = await validator.ValidateAsync(Principal(Account("stamp"), Issuer), Issuer, CancellationToken.None);

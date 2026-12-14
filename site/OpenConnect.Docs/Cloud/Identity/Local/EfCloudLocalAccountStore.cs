@@ -173,7 +173,8 @@ public sealed class EfCloudLocalAccountStore(
                 account.EmailDisplay = display;
                 changed = true;
             }
-            if (changed) account.UpdatedAt = now;
+            if (changed)
+                account.UpdatedAt = now;
         }
 
         // Read the revision history inside this serializable transaction, before any membership

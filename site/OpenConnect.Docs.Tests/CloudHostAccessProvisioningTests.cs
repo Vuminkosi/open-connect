@@ -120,7 +120,11 @@ public sealed class CloudHostAccessProvisioningTests
         foreach (var id in Catalog)
             entitlements.Values[(HostAccessIdentities.PlatformTenantId, id)] = new CloudTenantEntitlement
             {
-                TenantId = HostAccessIdentities.PlatformTenantId, CapabilityId = id, PlanGranted = true, ExpiresAt = null, Revision = 1,
+                TenantId = HostAccessIdentities.PlatformTenantId,
+                CapabilityId = id,
+                PlanGranted = true,
+                ExpiresAt = null,
+                Revision = 1,
             };
         var availability = new FakeAvailabilityStore(Catalog.Select(id => new CloudCapabilityAvailabilityView(id, "available", 2)).ToArray());
         var audit = new FakeAuditStore();
@@ -184,7 +188,8 @@ public sealed class CloudHostAccessProvisioningTests
     private static IConfiguration Config(params (string Key, bool Value)[] values)
     {
         var items = new Dictionary<string, string?>();
-        foreach (var (key, value) in values) items[key] = value ? "true" : "false";
+        foreach (var (key, value) in values)
+            items[key] = value ? "true" : "false";
         return new ConfigurationBuilder().AddInMemoryCollection(items).Build();
     }
 
@@ -239,7 +244,8 @@ public sealed class CloudHostAccessProvisioningTests
         public FakeAvailabilityStore(IReadOnlyList<CloudCapabilityAvailabilityView>? initial, IEnumerable<string>? enabledDeploymentCapabilities = null)
         {
             if (initial is not null)
-                foreach (var view in initial) _values[view.CapabilityId] = view;
+                foreach (var view in initial)
+                    _values[view.CapabilityId] = view;
             _enabledDeploymentCapabilities = new HashSet<string>(enabledDeploymentCapabilities ?? [], StringComparer.Ordinal);
         }
 
@@ -339,7 +345,11 @@ public sealed class CloudHostAccessProvisioningTests
                     return Task.FromResult(new CloudEntitlementResult("conflict"));
                 var created = new CloudTenantEntitlement
                 {
-                    TenantId = tenantId, CapabilityId = capabilityId, PlanGranted = change.PlanGranted, ExpiresAt = change.ExpiresAt, Revision = 1,
+                    TenantId = tenantId,
+                    CapabilityId = capabilityId,
+                    PlanGranted = change.PlanGranted,
+                    ExpiresAt = change.ExpiresAt,
+                    Revision = 1,
                 };
                 Values[key] = created;
                 return Task.FromResult(new CloudEntitlementResult("succeeded", created));
@@ -348,7 +358,11 @@ public sealed class CloudHostAccessProvisioningTests
                 return Task.FromResult(new CloudEntitlementResult("conflict"));
             var updated = new CloudTenantEntitlement
             {
-                TenantId = tenantId, CapabilityId = capabilityId, PlanGranted = change.PlanGranted, ExpiresAt = change.ExpiresAt, Revision = current.Revision + 1,
+                TenantId = tenantId,
+                CapabilityId = capabilityId,
+                PlanGranted = change.PlanGranted,
+                ExpiresAt = change.ExpiresAt,
+                Revision = current.Revision + 1,
             };
             Values[key] = updated;
             return Task.FromResult(new CloudEntitlementResult("succeeded", updated));

@@ -40,7 +40,8 @@ internal sealed class DocumentationAssistantHostAccessSession : IDocumentationAs
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                if (_token is not null && _expiresAt > _clock.GetUtcNow().AddSeconds(15)) return _token;
+                if (_token is not null && _expiresAt > _clock.GetUtcNow().AddSeconds(15))
+                    return _token;
             }
 
             var result = await _issue(cancellationToken).ConfigureAwait(false);
@@ -73,6 +74,7 @@ internal sealed class DocumentationAssistantHostAccessSession : IDocumentationAs
     public void Dispose()
     {
         _authentication.AuthenticationStateChanged -= AuthenticationChanged;
-        lock (_sync) { _disposed = true; _token = null; _expiresAt = null; _generation++; }
+        lock (_sync)
+        { _disposed = true; _token = null; _expiresAt = null; _generation++; }
     }
 }

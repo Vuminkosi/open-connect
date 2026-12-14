@@ -169,7 +169,8 @@ internal sealed class ProductionIdentityExchange
             return false;
 
         DateTimeOffset expiresAt;
-        try { expiresAt = DateTimeOffset.FromUnixTimeSeconds(wire.Exp); }
+        try
+        { expiresAt = DateTimeOffset.FromUnixTimeSeconds(wire.Exp); }
         catch (ArgumentOutOfRangeException) { return false; }
         if (expiresAt <= _timeProvider.GetUtcNow())
             return false;
@@ -215,9 +216,12 @@ internal sealed class ProductionIdentityExchange
         {
             var s = input.Replace('-', '+').Replace('_', '/');
             var pad = s.Length % 4;
-            if (pad == 2) s += "==";
-            else if (pad == 3) s += "=";
-            else if (pad != 0) return false;
+            if (pad == 2)
+                s += "==";
+            else if (pad == 3)
+                s += "=";
+            else if (pad != 0)
+                return false;
             bytes = Convert.FromBase64String(s);
             return true;
         }

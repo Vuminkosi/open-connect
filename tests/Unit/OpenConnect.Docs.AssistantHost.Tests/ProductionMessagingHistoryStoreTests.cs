@@ -31,10 +31,17 @@ public sealed class ProductionMessagingHistoryStoreTests
         var now = DateTimeOffset.UtcNow;
         db.MessagingDevices.Add(new MessagingDeviceEntity
         {
-            TenantId = tenant.Value.ToString(), ApplicationId = app, PrincipalId = outsider.Value.ToString(),
-            DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
-            PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
-            CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+            TenantId = tenant.Value.ToString(),
+            ApplicationId = app,
+            PrincipalId = outsider.Value.ToString(),
+            DeviceId = device.Value.ToString(),
+            Platform = "Android",
+            DisplayName = "test device",
+            PublicKeyBase64 = "YQ==",
+            KeyFingerprint = "test-fingerprint",
+            Status = nameof(DeviceStatus.Verified),
+            CreatedAtUtc = now.UtcDateTime,
+            LastSeenAtUtc = now.UtcDateTime
         });
         await db.SaveChangesAsync();
         var conversationId = new ConversationId(Ulid.NewUlid());
@@ -76,10 +83,13 @@ public sealed class ProductionMessagingHistoryStoreTests
             deliveries.Select(item => item.Principal.Value.ToString()).Order(StringComparer.Ordinal));
         await Assert.ThrowsAsync<MessagingDomainException>(() => router.DispatchAsync(subject, callPayload.Replace("Invited", "Accepted"), default));
         await Assert.ThrowsAsync<MessagingDomainException>(() => router.DispatchAsync($"oc.v1.messaging.durable.{Ulid.NewUlid()}.{conversationId.Value}", callPayload, default));
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, outsider.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         var replay = new ProductionMessagingCompositeReplayStore(db, new HttpContextAccessor { HttpContext = context });
         var positions = new Dictionary<string, long>();
         var result = await replay.ReplayAsync(tenant, app, outsider, device, positions, 20);
@@ -137,10 +147,17 @@ public sealed class ProductionMessagingHistoryStoreTests
         var now = DateTimeOffset.UtcNow;
         db.MessagingDevices.Add(new MessagingDeviceEntity
         {
-            TenantId = tenant.Value.ToString(), ApplicationId = app, PrincipalId = principal.Value.ToString(),
-            DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
-            PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
-            CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+            TenantId = tenant.Value.ToString(),
+            ApplicationId = app,
+            PrincipalId = principal.Value.ToString(),
+            DeviceId = device.Value.ToString(),
+            Platform = "Android",
+            DisplayName = "test device",
+            PublicKeyBase64 = "YQ==",
+            KeyFingerprint = "test-fingerprint",
+            Status = nameof(DeviceStatus.Verified),
+            CreatedAtUtc = now.UtcDateTime,
+            LastSeenAtUtc = now.UtcDateTime
         });
         await db.SaveChangesAsync();
         var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
@@ -157,10 +174,13 @@ public sealed class ProductionMessagingHistoryStoreTests
         var visible = await CreateAsync(tenant, app);
         var otherApp = await CreateAsync(tenant, Guid.NewGuid().ToString("D"));
         var otherTenant = await CreateAsync(CloudTenantIdentity.ToHostTenantId(Guid.NewGuid()), app);
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         var history = new ProductionMessagingHistoryStore(db, new HttpContextAccessor { HttpContext = context }, store);
         Assert.Equal(visible, Assert.Single(await history.ListConversationsAsync(tenant, principal, 20)).ConversationId);
         Assert.Single(await history.ListMessagesAsync(tenant, visible, 0, 20));

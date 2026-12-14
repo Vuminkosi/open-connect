@@ -53,7 +53,8 @@ internal sealed class ProductionAtomicEnrollmentCoordinator(DeviceEnrollmentCoor
         {
             return await RunAtomicAsync(async () =>
             {
-                if (grant is not null) await LockFamilyAndDeviceAsync(grant, cancellationToken).ConfigureAwait(false);
+                if (grant is not null)
+                    await LockFamilyAndDeviceAsync(grant, cancellationToken).ConfigureAwait(false);
                 var result = await inner.RotateRefreshTokenAsync(plaintextRefreshToken, deviceId, cancellationToken).ConfigureAwait(false);
                 if (grant is null || grant.ExpiresAt <= clock.GetUtcNow() || result.AccessTokenExpiresAt <= clock.GetUtcNow() ||
                     result.RefreshTokenExpiresAt <= clock.GetUtcNow())
@@ -71,7 +72,8 @@ internal sealed class ProductionAtomicEnrollmentCoordinator(DeviceEnrollmentCoor
 
     private async ValueTask<MobileTokenBundle> RunAtomicAsync(Func<ValueTask<MobileTokenBundle>> operation, CancellationToken cancellationToken)
     {
-        if (db.Database.CurrentTransaction is not null) throw new InvalidOperationException("An independent enrollment transaction is required.");
+        if (db.Database.CurrentTransaction is not null)
+            throw new InvalidOperationException("An independent enrollment transaction is required.");
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {

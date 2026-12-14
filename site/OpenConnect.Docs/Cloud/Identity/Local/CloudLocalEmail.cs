@@ -31,17 +31,24 @@ public static class CloudLocalEmail
 
     public static bool IsValid(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
         var email = value.Normalize(NormalizationForm.FormC).Trim();
-        if (email.Length is < 3 or > MaximumLength) return false;
-        if (email.Any(character => char.IsControl(character) || char.IsWhiteSpace(character))) return false;
+        if (email.Length is < 3 or > MaximumLength)
+            return false;
+        if (email.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)))
+            return false;
         var at = email.IndexOf('@', StringComparison.Ordinal);
-        if (at <= 0 || at != email.LastIndexOf('@') || at == email.Length - 1) return false;
+        if (at <= 0 || at != email.LastIndexOf('@') || at == email.Length - 1)
+            return false;
         var local = email[..at];
         var domain = email[(at + 1)..];
-        if (local.Length is < 1 or > MaximumLocalPartLength) return false;
-        if (local[0] == '.' || local[^1] == '.' || local.Contains("..", StringComparison.Ordinal)) return false;
-        if (domain[0] == '.' || domain[^1] == '.' || domain.Contains("..", StringComparison.Ordinal)) return false;
+        if (local.Length is < 1 or > MaximumLocalPartLength)
+            return false;
+        if (local[0] == '.' || local[^1] == '.' || local.Contains("..", StringComparison.Ordinal))
+            return false;
+        if (domain[0] == '.' || domain[^1] == '.' || domain.Contains("..", StringComparison.Ordinal))
+            return false;
         return domain.Contains('.', StringComparison.Ordinal);
     }
 

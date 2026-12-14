@@ -18,16 +18,19 @@ internal sealed class CloudGatewayChatClient(
     {
         ArgumentNullException.ThrowIfNull(messages);
         cancellationToken.ThrowIfCancellationRequested();
-        if (deadline <= clock.GetUtcNow()) throw new OperationCanceledException("The execution deadline has elapsed.");
+        if (deadline <= clock.GetUtcNow())
+            throw new OperationCanceledException("The execution deadline has elapsed.");
         var input = CreateInput(messages, options);
         var now = clock.GetUtcNow();
         var expiresAt = deadline < now.AddMinutes(5) ? deadline : now.AddMinutes(5);
-        if (expiresAt <= now) throw new OperationCanceledException("The execution deadline has elapsed.");
+        if (expiresAt <= now)
+            throw new OperationCanceledException("The execution deadline has elapsed.");
         using var deadlineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadlineCancellation.CancelAfter(expiresAt - now);
         var result = await cloud.ChatAsync(new CloudChatRequest(modelId, input, ExpiresAtUtc: expiresAt), deadlineCancellation.Token).ConfigureAwait(false);
         var contents = new List<AIContent>();
-        if (!string.IsNullOrEmpty(result.Output)) contents.Add(new TextContent(result.Output));
+        if (!string.IsNullOrEmpty(result.Output))
+            contents.Add(new TextContent(result.Output));
         if (result.ToolCalls is not null)
         {
             foreach (var call in result.ToolCalls)
@@ -37,7 +40,8 @@ internal sealed class CloudGatewayChatClient(
                 contents.Add(new FunctionCallContent(call.Id, call.Function.Name, arguments));
             }
         }
-        if (contents.Count == 0) throw new InvalidDataException("The inference response is empty.");
+        if (contents.Count == 0)
+            throw new InvalidDataException("The inference response is empty.");
         return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
         {
             ModelId = result.ModelId,
@@ -62,7 +66,8 @@ internal sealed class CloudGatewayChatClient(
         var input = CreateInput(messages, options);
         var now = clock.GetUtcNow();
         var expiresAt = deadline < now.AddMinutes(5) ? deadline : now.AddMinutes(5);
-        if (expiresAt <= now) throw new OperationCanceledException("The execution deadline has elapsed.");
+        if (expiresAt <= now)
+            throw new OperationCanceledException("The execution deadline has elapsed.");
         using var deadlineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadlineCancellation.CancelAfter(expiresAt - now);
         var hasOutput = false;
@@ -94,16 +99,20 @@ internal sealed class CloudGatewayChatClient(
                             hasOutput = true;
                         }
                     }
-                    if (!hasOutput) throw new InvalidDataException("The inference response is empty.");
+                    if (!hasOutput)
+                        throw new InvalidDataException("The inference response is empty.");
                     if (item.Usage is { } usage)
                         contents.Add(new UsageContent(new UsageDetails { InputTokenCount = usage.InputTokens, OutputTokenCount = usage.OutputTokens }));
                     yield return new ChatResponseUpdate(ChatRole.Assistant, contents)
                     {
-                        ResponseId = item.RequestId, ModelId = item.ModelId,
+                        ResponseId = item.RequestId,
+                        ModelId = item.ModelId,
                         FinishReason = item.FinishReason switch
                         {
-                            "stop" => ChatFinishReason.Stop, "length" => ChatFinishReason.Length,
-                            "tool_calls" => ChatFinishReason.ToolCalls, null => null,
+                            "stop" => ChatFinishReason.Stop,
+                            "length" => ChatFinishReason.Length,
+                            "tool_calls" => ChatFinishReason.ToolCalls,
+                            null => null,
                             _ => throw new InvalidDataException("The inference finish reason is invalid.")
                         }
                     };
@@ -132,7 +141,8 @@ internal sealed class CloudGatewayChatClient(
             options.ModelId is not null && !StringComparer.Ordinal.Equals(options.ModelId, modelId)))
             throw new NotSupportedException("The requested inference options are not supported by the cloud gateway.");
         var converted = new List<CloudChatMessage>();
-        if (!string.IsNullOrEmpty(options?.Instructions)) converted.Add(new CloudChatMessage("system", options.Instructions));
+        if (!string.IsNullOrEmpty(options?.Instructions))
+            converted.Add(new CloudChatMessage("system", options.Instructions));
         foreach (var message in messages)
         {
             var role = message.Role == ChatRole.System ? "system" : message.Role == ChatRole.User ? "user" :
@@ -140,10 +150,12 @@ internal sealed class CloudGatewayChatClient(
                 throw new NotSupportedException("The chat role is not supported.");
             if (role == "tool")
             {
-                if (message.Contents.Count == 0) throw new NotSupportedException("The tool result is empty.");
+                if (message.Contents.Count == 0)
+                    throw new NotSupportedException("The tool result is empty.");
                 foreach (var item in message.Contents)
                 {
-                    if (item is not FunctionResultContent result) throw new NotSupportedException("The tool result is not supported.");
+                    if (item is not FunctionResultContent result)
+                        throw new NotSupportedException("The tool result is not supported.");
                     var value = result.Result switch
                     {
                         string text => text,
@@ -158,11 +170,13 @@ internal sealed class CloudGatewayChatClient(
             var calls = new List<CloudChatToolCall>();
             foreach (var item in message.Contents)
             {
-                if (item is TextContent text) textParts.Add(text.Text ?? string.Empty);
+                if (item is TextContent text)
+                    textParts.Add(text.Text ?? string.Empty);
                 else if (item is FunctionCallContent call && role == "assistant" && call.Exception is null)
                     calls.Add(new CloudChatToolCall(call.CallId, "function", new CloudChatFunctionCall(call.Name,
                         JsonSerializer.Serialize(call.Arguments ?? new Dictionary<string, object?>()))));
-                else throw new NotSupportedException($"The chat content type '{item.GetType().Name}' is not supported.");
+                else
+                    throw new NotSupportedException($"The chat content type '{item.GetType().Name}' is not supported.");
             }
             converted.Add(new CloudChatMessage(role, string.Concat(textParts)) { ToolCalls = calls.Count == 0 ? null : calls });
         }
@@ -186,7 +200,8 @@ internal sealed class CloudGatewayChatClient(
             RequiredChatToolMode required when required.RequiredFunctionName is null => "required",
             _ => throw new NotSupportedException("The requested tool mode is not supported.")
         };
-        if (tools is null && choice is "auto" or "none") choice = null;
+        if (tools is null && choice is "auto" or "none")
+            choice = null;
         return new CloudChatInput(converted, options?.MaxOutputTokens ?? 1024) { Tools = tools, ToolChoice = choice };
     }
 }

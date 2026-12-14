@@ -38,7 +38,8 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
         string provider, string modelId, CancellationToken cancellationToken)
     {
         if (actor is null || tenantId == Guid.Empty || applicationId == Guid.Empty || provider != MetaProvider ||
-            !CloudInferenceModelPolicyService.ValidModelId(modelId)) return new("invalid_request");
+            !CloudInferenceModelPolicyService.ValidModelId(modelId))
+            return new("invalid_request");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var row = await db.Database.SqlQuery<ApprovalRow>($"""
             SELECT m."Role", COALESCE(p."Allowed", false) AS "Allowed", COALESCE(p."Revision", 0) AS "Revision"
@@ -47,7 +48,8 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
                 AND p."Provider" = {provider} AND p."ModelId" = {modelId}
             WHERE m."TenantId" = {tenantId} AND m."SubjectIssuer" = {actor.Issuer} AND m."SubjectId" = {actor.SubjectId}
             """).SingleOrDefaultAsync(cancellationToken);
-        if (row is null) return new("not_found");
+        if (row is null)
+            return new("not_found");
         return row.Role is not ("Owner" or "Administrator") ? new("forbidden") :
             new("succeeded", new(row.Allowed, row.Revision));
     }
@@ -66,18 +68,22 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
                 SELECT * FROM cloud.memberships WHERE "TenantId" = {tenantId} AND "SubjectIssuer" = {actor.Issuer}
                   AND "SubjectId" = {actor.SubjectId} FOR SHARE
                 """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-            if (member is null) return new("not_found");
-            if (member.Role is not ("Owner" or "Administrator")) return new("forbidden");
+            if (member is null)
+                return new("not_found");
+            if (member.Role is not ("Owner" or "Administrator"))
+                return new("forbidden");
             var app = await db.Applications.FromSqlInterpolated($"""
                 SELECT * FROM cloud.applications WHERE "TenantId" = {tenantId} AND "Id" = {applicationId} FOR SHARE
                 """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-            if (app is null) return new("not_found");
+            if (app is null)
+                return new("not_found");
             var revisions = await db.Database.SqlQuery<int>($"""
                 SELECT "Revision" AS "Value" FROM cloud.external_inference_approvals
                 WHERE "TenantId" = {tenantId} AND "ApplicationId" = {applicationId} AND "Provider" = {provider} AND "ModelId" = {modelId} FOR UPDATE
                 """).ToListAsync(cancellationToken);
             var current = revisions.Count == 0 ? 0 : revisions[0];
-            if (current != expectedRevision || current == int.MaxValue) return new("conflict");
+            if (current != expectedRevision || current == int.MaxValue)
+                return new("conflict");
             if (current == 0)
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO cloud.external_inference_approvals ("TenantId", "ApplicationId", "Provider", "ModelId", "Allowed", "Revision")
@@ -88,11 +94,19 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
                     UPDATE cloud.external_inference_approvals SET "Allowed" = {allowed}, "Revision" = {current + 1}
                     WHERE "TenantId" = {tenantId} AND "ApplicationId" = {applicationId} AND "Provider" = {provider} AND "ModelId" = {modelId}
                     """, cancellationToken);
-            db.AuditEvents.Add(new CloudAuditEvent { Id = Guid.NewGuid(), TenantId = tenantId, SubjectIssuer = actor.Issuer,
-                SubjectId = actor.SubjectId, ActorRole = member.Role, Action = "application.external_inference.changed",
+            db.AuditEvents.Add(new CloudAuditEvent
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenantId,
+                SubjectIssuer = actor.Issuer,
+                SubjectId = actor.SubjectId,
+                ActorRole = member.Role,
+                Action = "application.external_inference.changed",
                 ResourceId = $"{applicationId:D}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(provider + "/" + modelId))).ToLowerInvariant()}",
                 Outcome = allowed ? "allowed" : "denied",
-                TraceId = Activity.Current?.TraceId.ToString(), OccurredAt = clock.GetUtcNow() });
+                TraceId = Activity.Current?.TraceId.ToString(),
+                OccurredAt = clock.GetUtcNow()
+            });
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new("succeeded", current + 1);
@@ -111,7 +125,8 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
     private static bool IsConflict(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
-            if (current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation }) return true;
+            if (current is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation })
+                return true;
         return false;
     }
 }

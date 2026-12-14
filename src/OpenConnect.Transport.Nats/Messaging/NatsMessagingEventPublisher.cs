@@ -168,7 +168,8 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
             }
             catch
             {
-                lock (_dedupLock) _seenEventIds.Remove(dedupKey);
+                lock (_dedupLock)
+                    _seenEventIds.Remove(dedupKey);
                 throw;
             }
         }

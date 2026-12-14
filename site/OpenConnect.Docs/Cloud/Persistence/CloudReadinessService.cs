@@ -170,7 +170,8 @@ public static class CloudReleaseConfigurationValidator
             var gwCerts = configuration.GetSection("OpenConnect:Cloud:GatewayTrust:ClientCertificateSha256").Get<string[]>() ?? [];
             var hpCerts = configuration.GetSection("OpenConnect:Cloud:HostPrivacyTrust:ClientCertificateSha256").Get<string[]>() ?? [];
             CloudWorkerCertificateBinding[] wkBindings;
-            try { wkBindings = configuration.GetSection("OpenConnect:Cloud:WorkerTrust:Certificates").Get<CloudWorkerCertificateBinding[]>() ?? []; }
+            try
+            { wkBindings = configuration.GetSection("OpenConnect:Cloud:WorkerTrust:Certificates").Get<CloudWorkerCertificateBinding[]>() ?? []; }
             catch (InvalidOperationException)
             {
                 wkBindings = [];
@@ -207,7 +208,8 @@ public static class CloudDatabaseFailure
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
-            if (current is DbException or TimeoutException) return true;
+            if (current is DbException or TimeoutException)
+                return true;
         }
         return false;
     }

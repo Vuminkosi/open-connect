@@ -145,9 +145,16 @@ public sealed class OpenConnectCloudStreamingTests
             using var sent = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             Assert.Equal("lookup", sent.RootElement.GetProperty("input").GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
             Assert.Equal("auto", sent.RootElement.GetProperty("input").GetProperty("tool_choice").GetString());
-            var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
-                modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
-                toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } } });
+            var json = JsonSerializer.Serialize(new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId,
+                modelId = "model-1",
+                traceId = "trace",
+                output = "",
+                usage = new { inputTokens = 2, outputTokens = 1 },
+                toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } }
+            });
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
             response.Headers.Add("x-openconnect-finish-reason", "tool_calls");
             return response;
@@ -162,9 +169,16 @@ public sealed class OpenConnectCloudStreamingTests
     {
         var requestId = Guid.NewGuid().ToString("D");
         var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
-        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
-            modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
-            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{}" } } } });
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1",
+            requestId,
+            modelId = "model-1",
+            traceId = "trace",
+            output = "",
+            usage = new { inputTokens = 2, outputTokens = 1 },
+            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{}" } } }
+        });
         var client = CreateClient(_ =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
@@ -173,7 +187,8 @@ public sealed class OpenConnectCloudStreamingTests
         });
         var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")]) { Tools = tools }, requestId);
         var events = new List<CloudChatStreamEvent>();
-        await foreach (var item in client.StreamChatAsync(request)) events.Add(item);
+        await foreach (var item in client.StreamChatAsync(request))
+            events.Add(item);
         Assert.Equal(2, events.Count);
         Assert.Null(events[0].ToolCalls);
         Assert.Equal(CloudChatStreamEventKind.Completed, events[1].Kind);
@@ -191,12 +206,16 @@ public sealed class OpenConnectCloudStreamingTests
             var messages = sent.RootElement.GetProperty("input").GetProperty("messages");
             Assert.Equal("call-1", messages[1].GetProperty("tool_calls")[0].GetProperty("id").GetString());
             Assert.Equal("call-1", messages[2].GetProperty("tool_call_id").GetString());
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
-                """{"schemaVersion":"openconnect.cloud.inference.result/v1","requestId":"11111111-1111-1111-1111-111111111111","modelId":"model-1","traceId":"trace","output":"done","usage":{"inputTokens":2,"outputTokens":1}}""", Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                """{"schemaVersion":"openconnect.cloud.inference.result/v1","requestId":"11111111-1111-1111-1111-111111111111","modelId":"model-1","traceId":"trace","output":"done","usage":{"inputTokens":2,"outputTokens":1}}""", Encoding.UTF8, "application/json")
+            };
         });
         var input = new CloudChatInput([new CloudChatMessage("user", "find"),
             new CloudChatMessage("assistant", "") { ToolCalls = [priorCall] },
-            new CloudChatMessage("tool", "found") { ToolCallId = "call-1" }]) { Tools = tools };
+            new CloudChatMessage("tool", "found") { ToolCallId = "call-1" }])
+        { Tools = tools };
         Assert.Equal("done", (await client.ChatAsync(new CloudChatRequest("model-1", input,
             "11111111-1111-1111-1111-111111111111"))).Output);
     }
@@ -222,7 +241,9 @@ public sealed class OpenConnectCloudStreamingTests
             schemaVersion = mismatch == "schema" ? "other" : "openconnect.cloud.inference.result/v1",
             requestId = mismatch == "request" ? Guid.NewGuid().ToString("D") : requestId,
             modelId = mismatch == "model" ? "other" : "model-1",
-            traceId = "trace", output = "answer", usage = new { inputTokens = 2, outputTokens = 1 }
+            traceId = "trace",
+            output = "answer",
+            usage = new { inputTokens = 2, outputTokens = 1 }
         });
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -243,7 +264,10 @@ public sealed class OpenConnectCloudStreamingTests
         var requestId = Guid.NewGuid().ToString("D");
         var json = JsonSerializer.Serialize(new
         {
-            schemaVersion = "openconnect.cloud.inference.result/v1", requestId, modelId = "model-1", traceId = "trace",
+            schemaVersion = "openconnect.cloud.inference.result/v1",
+            requestId,
+            modelId = "model-1",
+            traceId = "trace",
             output = invalid == "missingOutput" ? null : "answer",
             usage = invalid == "missingUsage" ? null : new
             {
@@ -281,7 +305,8 @@ public sealed class OpenConnectCloudStreamingTests
         await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
             await foreach (var _ in client.StreamChatAsync(new CloudChatRequest("model-1",
-                new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId))) { }
+                new CloudChatInput([new CloudChatMessage("user", "hi")], MaxTokens: 10), requestId)))
+            { }
         });
     }
 
@@ -293,9 +318,16 @@ public sealed class OpenConnectCloudStreamingTests
     {
         var requestId = Guid.NewGuid().ToString("D");
         var tools = new[] { new CloudChatTool("function", new CloudChatFunction("lookup", JsonSerializer.SerializeToElement(new { type = "object" }))) };
-        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
-            modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 1 },
-            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name, arguments } } } });
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1",
+            requestId,
+            modelId = "model-1",
+            traceId = "trace",
+            output = "",
+            usage = new { inputTokens = 2, outputTokens = 1 },
+            toolCalls = new[] { new { id = "call-1", type = "function", function = new { name, arguments } } }
+        });
         var client = CreateClient(_ =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
@@ -312,8 +344,15 @@ public sealed class OpenConnectCloudStreamingTests
     public async Task StreamChatAsync_RejectsInvalidFinishReasonBeforeEmittingOutput(string reason)
     {
         var requestId = Guid.NewGuid().ToString("D");
-        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId,
-            modelId = "model-1", traceId = "trace", output = "partial", usage = new { inputTokens = 2, outputTokens = 4 } });
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1",
+            requestId,
+            modelId = "model-1",
+            traceId = "trace",
+            output = "partial",
+            usage = new { inputTokens = 2, outputTokens = 4 }
+        });
         var client = CreateClient(_ =>
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
@@ -324,7 +363,8 @@ public sealed class OpenConnectCloudStreamingTests
         var seen = new List<CloudChatStreamEvent>();
         await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
-            await foreach (var item in client.StreamChatAsync(request)) seen.Add(item);
+            await foreach (var item in client.StreamChatAsync(request))
+                seen.Add(item);
         });
         Assert.Empty(seen);
     }
@@ -377,7 +417,8 @@ public sealed class OpenConnectCloudStreamingTests
             ["kind"] = invalidCase == "deltaFirst" ? "delta" : "started",
             ["sequence"] = invalidCase == "sequenceGap" ? 1 : 0,
         };
-        if (invalidCase == "missingSequence") payload.Remove("sequence");
+        if (invalidCase == "missingSequence")
+            payload.Remove("sequence");
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent($"data: {JsonSerializer.Serialize(payload)}\n\n", Encoding.UTF8, "text/event-stream")
@@ -385,7 +426,8 @@ public sealed class OpenConnectCloudStreamingTests
         var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")], 64, true), RequestId: requestId);
         await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
-            await foreach (var _ in client.StreamChatAsync(request)) { }
+            await foreach (var _ in client.StreamChatAsync(request))
+            { }
         });
     }
 
@@ -393,9 +435,15 @@ public sealed class OpenConnectCloudStreamingTests
     public async Task StreamChatAsync_RejectsBufferedResponseForAnotherRequest()
     {
         var requestId = Guid.NewGuid().ToString("D");
-        var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1",
-            requestId = Guid.NewGuid().ToString("D"), modelId = "model-1", traceId = "trace", output = "wrong answer",
-            usage = new { inputTokens = 1, outputTokens = 1 } });
+        var json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.result/v1",
+            requestId = Guid.NewGuid().ToString("D"),
+            modelId = "model-1",
+            traceId = "trace",
+            output = "wrong answer",
+            usage = new { inputTokens = 1, outputTokens = 1 }
+        });
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
@@ -403,7 +451,8 @@ public sealed class OpenConnectCloudStreamingTests
         var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")], 64, true), RequestId: requestId);
         await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
-            await foreach (var _ in client.StreamChatAsync(request)) { }
+            await foreach (var _ in client.StreamChatAsync(request))
+            { }
         });
     }
 
@@ -418,7 +467,8 @@ public sealed class OpenConnectCloudStreamingTests
         var request = new CloudChatRequest("model-1", new CloudChatInput([new CloudChatMessage("user", "hi")], 64, true), RequestId: requestId);
         var error = await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
-            await foreach (var _ in client.StreamChatAsync(request)) { }
+            await foreach (var _ in client.StreamChatAsync(request))
+            { }
         });
         Assert.Contains("line exceeded", error.Message, StringComparison.Ordinal);
     }
@@ -427,8 +477,15 @@ public sealed class OpenConnectCloudStreamingTests
     public async Task StreamChatAsync_DeliversFirstEventBeforeNextChunkArrives()
     {
         var requestId = Guid.NewGuid().ToString("D");
-        var started = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.stream/v1",
-            requestId, claimId = "claim-1", modelId = "model-1", kind = "started", sequence = 0 });
+        var started = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "openconnect.cloud.inference.stream/v1",
+            requestId,
+            claimId = "claim-1",
+            modelId = "model-1",
+            kind = "started",
+            sequence = 0
+        });
         using var body = new GatedStream(Encoding.UTF8.GetBytes($"data: {started}\n\n"));
         var client = CreateClient(_ =>
         {

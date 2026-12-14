@@ -22,7 +22,8 @@ internal static class ApplicationGrantToken
         finally
         {
             CryptographicOperations.ZeroMemory(bytes);
-            if (signature is not null) CryptographicOperations.ZeroMemory(signature);
+            if (signature is not null)
+                CryptographicOperations.ZeroMemory(signature);
         }
     }
 

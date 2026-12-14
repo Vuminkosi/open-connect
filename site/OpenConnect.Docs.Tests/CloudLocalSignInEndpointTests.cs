@@ -2,8 +2,8 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -134,7 +134,8 @@ public sealed class CloudLocalSignInEndpointTests
             ["email"] = email,
             ["password"] = password,
         };
-        if (returnUrl is not null) values["returnUrl"] = returnUrl;
+        if (returnUrl is not null)
+            values["returnUrl"] = returnUrl;
         return client.PostAsync("/cloud/sign-in/local", new FormUrlEncodedContent(values));
     }
 

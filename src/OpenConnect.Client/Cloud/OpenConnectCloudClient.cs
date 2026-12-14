@@ -251,7 +251,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                 CloudChatStreamEventKind.Completed,
                 Sequence: nextSeq,
                 Usage: buffered.Usage,
-                Mode: "buffered") { FinishReason = finishReason, ToolCalls = buffered.ToolCalls };
+                Mode: "buffered")
+            { FinishReason = finishReason, ToolCalls = buffered.ToolCalls };
             yield break;
         }
 
@@ -368,7 +369,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             {
                 if (buffer[i] == '\n')
                 {
-                    if (line.Length > 0 && line[^1] == '\r') line.Length--;
+                    if (line.Length > 0 && line[^1] == '\r')
+                        line.Length--;
                     yield return line.ToString();
                     line.Clear();
                 }
@@ -416,10 +418,12 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             throw new ArgumentException("Tool choice is invalid.", nameof(request));
         if (request.Input.Tools is null)
         {
-            if (request.Input.ToolChoice is not null) throw new ArgumentException("Tool choice requires tools.", nameof(request));
+            if (request.Input.ToolChoice is not null)
+                throw new ArgumentException("Tool choice requires tools.", nameof(request));
             return;
         }
-        if (request.Input.Tools.Count is < 1 or > 64) throw new ArgumentException("Between 1 and 64 tools are required.", nameof(request));
+        if (request.Input.Tools.Count is < 1 or > 64)
+            throw new ArgumentException("Between 1 and 64 tools are required.", nameof(request));
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tool in request.Input.Tools)
         {
@@ -604,7 +608,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private static string? GetFinishReason(HttpResponseMessage response)
     {
-        if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values)) return null;
+        if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values))
+            return null;
         var reasons = values.ToArray();
         return reasons.Length == 1 && reasons[0] is "stop" or "length" or "tool_calls"
             ? reasons[0] : throw new InvalidDataException("Invalid inference finish reason.");
@@ -621,7 +626,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             throw new InvalidDataException("Inference response contains invalid output or token usage.");
         if (response.ToolCalls is null)
         {
-            if (finishReason == "tool_calls") throw new InvalidDataException("Inference response has no tool calls.");
+            if (finishReason == "tool_calls")
+                throw new InvalidDataException("Inference response has no tool calls.");
             return;
         }
         var offeredTools = request.Input.Tools;
@@ -653,12 +659,14 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in element.EnumerateObject())
-                if (!names.Add(property.Name) || !HasUniqueJsonNames(property.Value)) return false;
+                if (!names.Add(property.Name) || !HasUniqueJsonNames(property.Value))
+                    return false;
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in element.EnumerateArray())
-                if (!HasUniqueJsonNames(item)) return false;
+                if (!HasUniqueJsonNames(item))
+                    return false;
         }
         return true;
     }
@@ -902,7 +910,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                         continue;
                     }
 
-                    var capabilityName = TryGetString(entry, "capability") ?? TryGetString(entry, "name");
+                    var capabilityName = TryGetString(entry, "id") ?? TryGetString(entry, "capability") ?? TryGetString(entry, "name");
                     if (string.IsNullOrWhiteSpace(capabilityName))
                     {
                         continue;

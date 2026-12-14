@@ -1,13 +1,13 @@
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using Amazon.Runtime;
+using Amazon.S3;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Minio;
 using Minio.DataModel.Args;
-using Amazon.Runtime;
-using Amazon.S3;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Docs.AssistantHost.Identity;
@@ -41,10 +41,13 @@ public sealed class ProductionAttachmentCommitterTests
         var device = new DeviceId(Ulid.NewUlid());
         var conversation = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         var accessor = new HttpContextAccessor { HttpContext = context };
         var data = RandomNumberGenerator.GetBytes(1024);
         var digest = Convert.ToHexString(SHA256.HashData(data));
@@ -119,10 +122,13 @@ public sealed class ProductionAttachmentCommitterTests
         var device = new DeviceId(Ulid.NewUlid());
         var conversation = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
-        var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
             new Claim("application_id", app), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+            new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+        };
         var accessor = new HttpContextAccessor { HttpContext = context };
         var data = new byte[] { 1, 2, 3 };
         var digest = Convert.ToHexString(SHA256.HashData(data));
@@ -168,7 +174,10 @@ public sealed class ProductionAttachmentCommitterTests
 
     private static AmazonS3Config S3Config(string endpoint) => new()
     {
-        ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1", MaxErrorRetry = 0,
+        ServiceURL = endpoint,
+        ForcePathStyle = true,
+        AuthenticationRegion = "us-east-1",
+        MaxErrorRetry = 0,
         RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED
     };
 

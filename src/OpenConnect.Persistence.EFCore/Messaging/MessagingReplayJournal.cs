@@ -15,10 +15,16 @@ internal static class MessagingReplayJournal
         sequence.CurrentValue = current + 1;
         context.Add(new MessagingReplayEventEntity
         {
-            TenantId = conversation.TenantId, ApplicationId = conversation.ApplicationId,
-            ConversationId = conversation.ConversationId, Sequence = current, EventId = eventId,
-            Type = type, PayloadJson = payload, AudienceJson = audienceJson,
-            OccurredAtUtc = occurredAtUtc, CorrelationId = correlationId
+            TenantId = conversation.TenantId,
+            ApplicationId = conversation.ApplicationId,
+            ConversationId = conversation.ConversationId,
+            Sequence = current,
+            EventId = eventId,
+            Type = type,
+            PayloadJson = payload,
+            AudienceJson = audienceJson,
+            OccurredAtUtc = occurredAtUtc,
+            CorrelationId = correlationId
         });
     }
 }

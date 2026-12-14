@@ -22,13 +22,25 @@ public sealed class CloudGatewayChatClientTests
             requestedStream = body.RootElement.GetProperty("input").GetProperty("stream").GetBoolean();
             var requestId = body.RootElement.GetProperty("requestId").GetString();
             string Frame(string kind, int sequence, string? delta = null) => "data: " + JsonSerializer.Serialize(new
-            { schemaVersion = "openconnect.cloud.inference.stream/v1", requestId, claimId = "claim", modelId = "model-1", kind, sequence, delta,
-                usage = kind == "completed" ? new { inputTokens = 2, outputTokens = 3 } : null }) + "\n\n";
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
-                Frame("started", 0) + Frame("delta", 1, "hello") + Frame("delta", 2, " world") + Frame("completed", 3), Encoding.UTF8, "text/event-stream") };
+            {
+                schemaVersion = "openconnect.cloud.inference.stream/v1",
+                requestId,
+                claimId = "claim",
+                modelId = "model-1",
+                kind,
+                sequence,
+                delta,
+                usage = kind == "completed" ? new { inputTokens = 2, outputTokens = 3 } : null
+            }) + "\n\n";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                Frame("started", 0) + Frame("delta", 1, "hello") + Frame("delta", 2, " world") + Frame("completed", 3), Encoding.UTF8, "text/event-stream")
+            };
         });
         var updates = new List<ChatResponseUpdate>();
-        await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) updates.Add(update);
+        await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+            updates.Add(update);
         Assert.True(requestedStream);
         Assert.Equal("hello world", string.Concat(updates.SelectMany(update => update.Contents).OfType<TextContent>().Select(item => item.Text)));
         var usage = Assert.Single(updates.SelectMany(update => update.Contents).OfType<UsageContent>());
@@ -42,17 +54,24 @@ public sealed class CloudGatewayChatClientTests
         var client = CreateClient(request =>
         {
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-            var result = new { schemaVersion = "openconnect.cloud.inference.result/v1",
-                requestId = body.RootElement.GetProperty("requestId").GetString(), modelId = "model-1", traceId = "trace", output = "",
+            var result = new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId = body.RootElement.GetProperty("requestId").GetString(),
+                modelId = "model-1",
+                traceId = "trace",
+                output = "",
                 usage = new { inputTokens = 2, outputTokens = 1 },
-                toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } } };
+                toolCalls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } }
+            };
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(result), Encoding.UTF8, "application/json") };
             response.Headers.Add("x-openconnect-finish-reason", "tool_calls");
             return response;
         });
         var options = new ChatOptions { Tools = [AIFunctionFactory.Create((string id) => id, "lookup")] };
         var updates = new List<ChatResponseUpdate>();
-        await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], options)) updates.Add(update);
+        await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], options))
+            updates.Add(update);
         var call = Assert.Single(updates.SelectMany(update => update.Contents).OfType<FunctionCallContent>());
         Assert.Equal("lookup", call.Name);
         Assert.Equal("call-1", call.CallId);
@@ -69,10 +88,21 @@ public sealed class CloudGatewayChatClientTests
             Assert.True(body.RootElement.GetProperty("input").GetProperty("stream").GetBoolean());
             var first = ++requests == 1;
             var calls = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } };
-            var result = new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId = body.RootElement.GetProperty("requestId").GetString(),
-                modelId = "model-1", traceId = "trace", output = first ? "" : "Guide found.", usage = new { inputTokens = 2, outputTokens = 1 }, toolCalls = first ? calls : null };
-            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(result,
-                new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }), Encoding.UTF8, "application/json") };
+            var result = new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId = body.RootElement.GetProperty("requestId").GetString(),
+                modelId = "model-1",
+                traceId = "trace",
+                output = first ? "" : "Guide found.",
+                usage = new { inputTokens = 2, outputTokens = 1 },
+                toolCalls = first ? calls : null
+            };
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(result,
+                new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }), Encoding.UTF8, "application/json")
+            };
             response.Headers.Add("x-openconnect-finish-reason", first ? "tool_calls" : "stop");
             return response;
         });
@@ -80,7 +110,8 @@ public sealed class CloudGatewayChatClientTests
         var function = AIFunctionFactory.Create((string id) => { invoked++; return $"guide:{id}"; }, "lookup");
         var agent = client.AsAIAgent(name: "test", tools: [function]);
         var text = new StringBuilder();
-        await foreach (var update in agent.RunStreamingAsync("Find the guide")) text.Append(update.Text);
+        await foreach (var update in agent.RunStreamingAsync("Find the guide"))
+            text.Append(update.Text);
         Assert.Equal("Guide found.", text.ToString());
         Assert.Equal(1, invoked);
         Assert.Equal(2, requests);
@@ -92,13 +123,21 @@ public sealed class CloudGatewayChatClientTests
         var client = CreateClient(request =>
         {
             using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
-            var result = new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId = body.RootElement.GetProperty("requestId").GetString(),
-                modelId = "model-1", traceId = "trace", output = "", usage = new { inputTokens = 2, outputTokens = 0 } };
+            var result = new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId = body.RootElement.GetProperty("requestId").GetString(),
+                modelId = "model-1",
+                traceId = "trace",
+                output = "",
+                usage = new { inputTokens = 2, outputTokens = 0 }
+            };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(result), Encoding.UTF8, "application/json") };
         });
         await Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
-            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")])) { }
+            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+            { }
         });
     }
 
@@ -111,8 +150,11 @@ public sealed class CloudGatewayChatClientTests
             var requestId = body.RootElement.GetProperty("requestId").GetString();
             string Frame(string kind, int sequence, string? delta = null) => "data: " + JsonSerializer.Serialize(new
             { schemaVersion = "openconnect.cloud.inference.stream/v1", requestId, claimId = "claim", modelId = "model-1", kind, sequence, delta }) + "\n\n";
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
-                Frame("started", 0) + Frame("delta", 1, "must not escape") + Frame("completed", 2), Encoding.UTF8, "text/event-stream") };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                Frame("started", 0) + Frame("delta", 1, "must not escape") + Frame("completed", 2), Encoding.UTF8, "text/event-stream")
+            };
         });
         using var cancellation = new CancellationTokenSource();
         await using var stream = client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], cancellationToken: cancellation.Token).GetAsyncEnumerator();
@@ -130,7 +172,8 @@ public sealed class CloudGatewayChatClientTests
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
         {
-            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], cancellationToken: cancellation.Token)) { }
+            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")], cancellationToken: cancellation.Token))
+            { }
         });
     }
 
@@ -148,8 +191,16 @@ public sealed class CloudGatewayChatClientTests
             var first = requests.Count == 1;
             var output = first ? "" : "Guide found.";
             var call = new[] { new { id = "call-1", type = "function", function = new { name = "lookup", arguments = "{\"id\":\"v1\"}" } } };
-            var json = JsonSerializer.Serialize(new { schemaVersion = "openconnect.cloud.inference.result/v1", requestId, modelId,
-                traceId = "trace", output, usage = new { inputTokens = 2, outputTokens = 1 }, toolCalls = first ? call : null },
+            var json = JsonSerializer.Serialize(new
+            {
+                schemaVersion = "openconnect.cloud.inference.result/v1",
+                requestId,
+                modelId,
+                traceId = "trace",
+                output,
+                usage = new { inputTokens = 2, outputTokens = 1 },
+                toolCalls = first ? call : null
+            },
                 new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
             response.Headers.Add("x-openconnect-finish-reason", first ? "tool_calls" : "stop");

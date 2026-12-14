@@ -43,8 +43,10 @@ public sealed class ConditionalAttachmentMtlsTests
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             IConfiguration Configuration(string host) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Workers:MutualTls:Enabled"] = "true", ["Workers:MutualTls:ClientCertificatePath"] = certPath,
-                ["Workers:MutualTls:ClientKeyPath"] = keyPath, ["Workers:MutualTls:ServerCaPath"] = caPath,
+                ["Workers:MutualTls:Enabled"] = "true",
+                ["Workers:MutualTls:ClientCertificatePath"] = certPath,
+                ["Workers:MutualTls:ClientKeyPath"] = keyPath,
+                ["Workers:MutualTls:ServerCaPath"] = caPath,
                 ["OpenConnect:Storage:Minio:Endpoint"] = $"https://{host}:{port}/",
                 ["OpenConnect:Messaging:Attachments:Minio:AccessKey"] = "attachment-access",
                 ["OpenConnect:Messaging:Attachments:Minio:SecretKey"] = "attachment-secret",
@@ -86,7 +88,9 @@ public sealed class ConditionalAttachmentMtlsTests
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = server, ClientCertificateRequired = true, CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                ServerCertificate = server,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             });
             var buffer = new byte[8192];
             var count = await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10));

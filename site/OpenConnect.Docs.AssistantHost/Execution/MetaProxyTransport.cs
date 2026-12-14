@@ -13,7 +13,8 @@ internal sealed class MetaProxyTransport : IDisposable
         var proxyValue = configuration["OPENCONNECT_META_PROXY_URL"];
         if (string.IsNullOrEmpty(proxyValue))
         {
-            if (required) throw new InvalidOperationException("meta_proxy_configuration_missing");
+            if (required)
+                throw new InvalidOperationException("meta_proxy_configuration_missing");
             Client = new HttpClient();
             return;
         }
@@ -32,7 +33,8 @@ internal sealed class MetaProxyTransport : IDisposable
         while (count < bytes.Length)
         {
             var read = stream.Read(bytes, count, bytes.Length - count);
-            if (read == 0) break;
+            if (read == 0)
+                break;
             count += read;
         }
         if (count is < 32 or > 128)
@@ -45,12 +47,12 @@ internal sealed class MetaProxyTransport : IDisposable
     }
 
     internal static SocketsHttpHandler CreateHandler(Uri proxy, string token) => new()
-        {
-            Proxy = new WebProxy(proxy) { Credentials = new NetworkCredential("openconnect", token) },
-            UseProxy = true,
-            AllowAutoRedirect = false,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-        };
+    {
+        Proxy = new WebProxy(proxy) { Credentials = new NetworkCredential("openconnect", token) },
+        UseProxy = true,
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+    };
 
     public void Dispose() => Client.Dispose();
 }

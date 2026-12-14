@@ -527,8 +527,10 @@ public static class CloudFirewallTrafficStatsAggregator
 
         foreach (var e in events)
         {
-            if (oldest is null || e.OccurredAt < oldest) oldest = e.OccurredAt;
-            if (newest is null || e.OccurredAt > newest) newest = e.OccurredAt;
+            if (oldest is null || e.OccurredAt < oldest)
+                oldest = e.OccurredAt;
+            if (newest is null || e.OccurredAt > newest)
+                newest = e.OccurredAt;
 
             var isBlocked = e.Decision is SecurityEvidenceDecision.Block or SecurityEvidenceDecision.Quarantine;
             var isFailed = e.InspectionStatus is SecurityInspectionStatus.Failed or SecurityInspectionStatus.Unavailable or SecurityInspectionStatus.LimitExceeded;
@@ -536,42 +538,68 @@ public static class CloudFirewallTrafficStatsAggregator
 
             switch (e.Decision)
             {
-                case SecurityEvidenceDecision.Allow: allowed++; break;
-                case SecurityEvidenceDecision.Mask: masked++; break;
-                case SecurityEvidenceDecision.Redact: redacted++; break;
+                case SecurityEvidenceDecision.Allow:
+                    allowed++;
+                    break;
+                case SecurityEvidenceDecision.Mask:
+                    masked++;
+                    break;
+                case SecurityEvidenceDecision.Redact:
+                    redacted++;
+                    break;
                 case SecurityEvidenceDecision.Block:
-                case SecurityEvidenceDecision.Quarantine: blocked++; break;
+                case SecurityEvidenceDecision.Quarantine:
+                    blocked++;
+                    break;
             }
 
-            if (e.EnforcementOutcome == SecurityEnforcementOutcome.Prevented) prevented++;
-            else if (e.EnforcementOutcome == SecurityEnforcementOutcome.Executed) executed++;
-            if (isFailed) failed++;
-            if (isUnknown) unknown++;
-            if (string.IsNullOrWhiteSpace(e.TraceId)) uncorrelatable++;
+            if (e.EnforcementOutcome == SecurityEnforcementOutcome.Prevented)
+                prevented++;
+            else if (e.EnforcementOutcome == SecurityEnforcementOutcome.Executed)
+                executed++;
+            if (isFailed)
+                failed++;
+            if (isUnknown)
+                unknown++;
+            if (string.IsNullOrWhiteSpace(e.TraceId))
+                uncorrelatable++;
 
-            if (e.DurationMs < 10) b10++;
-            else if (e.DurationMs < 50) b50++;
-            else if (e.DurationMs < 250) b250++;
-            else if (e.DurationMs < 1000) b1000++;
-            else bOver++;
+            if (e.DurationMs < 10)
+                b10++;
+            else if (e.DurationMs < 50)
+                b50++;
+            else if (e.DurationMs < 250)
+                b250++;
+            else if (e.DurationMs < 1000)
+                b1000++;
+            else
+                bOver++;
 
             if (!byBoundary.TryGetValue(e.Boundary, out var bAcc))
                 byBoundary[e.Boundary] = bAcc = new BoundaryAcc();
             bAcc.Total++;
-            if (e.Decision == SecurityEvidenceDecision.Allow) bAcc.Allowed++;
-            if (isBlocked) bAcc.Blocked++;
-            if (e.EnforcementOutcome == SecurityEnforcementOutcome.Prevented) bAcc.Prevented++;
-            if (isFailed) bAcc.Failed++;
-            if (isUnknown) bAcc.Unknown++;
+            if (e.Decision == SecurityEvidenceDecision.Allow)
+                bAcc.Allowed++;
+            if (isBlocked)
+                bAcc.Blocked++;
+            if (e.EnforcementOutcome == SecurityEnforcementOutcome.Prevented)
+                bAcc.Prevented++;
+            if (isFailed)
+                bAcc.Failed++;
+            if (isUnknown)
+                bAcc.Unknown++;
             bAcc.SumDurationMs += e.DurationMs;
-            if (e.DurationMs > bAcc.MaxDurationMs) bAcc.MaxDurationMs = e.DurationMs;
+            if (e.DurationMs > bAcc.MaxDurationMs)
+                bAcc.MaxDurationMs = e.DurationMs;
 
             var detKey = (e.DetectorId, e.DetectorVersion, e.Capability);
             if (!byDetector.TryGetValue(detKey, out var dAcc))
                 byDetector[detKey] = dAcc = new DetectorAcc();
             dAcc.Total++;
-            if (isBlocked) dAcc.Blocked++;
-            if (isFailed) dAcc.Failed++;
+            if (isBlocked)
+                dAcc.Blocked++;
+            if (isFailed)
+                dAcc.Failed++;
             dAcc.SumDurationMs += e.DurationMs;
         }
 

@@ -24,12 +24,14 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
                 ArgumentException.ThrowIfNullOrWhiteSpace(subject);
                 ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
                 ArgumentException.ThrowIfNullOrWhiteSpace(payload);
-                if (bytes.Length > 64 * 1024) throw new InvalidDataException("Outbox envelope exceeds the allowed size.");
+                if (bytes.Length > 64 * 1024)
+                    throw new InvalidDataException("Outbox envelope exceeds the allowed size.");
                 if (subject.StartsWith(MessagingNatsSubjects.DurableSubjectPrefix + ".", StringComparison.Ordinal))
                     ValidateMessaging(subject, eventId, bytes);
                 else
                 {
-                    if (!IsWorkerSubject(subject)) throw new InvalidDataException("Unsupported outbox subject.");
+                    if (!IsWorkerSubject(subject))
+                        throw new InvalidDataException("Unsupported outbox subject.");
                     var envelope = WorkerEnvelope.Parse(bytes);
                     if (!string.Equals(envelope.MessageId.ToString("D"), eventId, StringComparison.Ordinal))
                         throw new InvalidDataException("Outbox event identifier does not match its envelope.");
@@ -114,9 +116,11 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
 
     private static bool IsCanonicalUlid(JsonElement value, string name)
     {
-        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String) return false;
+        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String)
+            return false;
         var text = property.GetString();
-        try { return text is not null && OpenConnect.Abstractions.Ulid.Parse(text).ToString() == text && text != "00000000000000000000000000"; }
+        try
+        { return text is not null && OpenConnect.Abstractions.Ulid.Parse(text).ToString() == text && text != "00000000000000000000000000"; }
         catch (Exception exception) when (exception is FormatException or ArgumentException) { return false; }
     }
 
@@ -133,7 +137,8 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
     private static bool ValidCallEventId(string eventId, string callId)
     {
         var prefix = $"call-{callId}-v";
-        if (!eventId.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        if (!eventId.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
         var version = eventId[prefix.Length..];
         return long.TryParse(version, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) &&
             value > 0 && value.ToString(System.Globalization.CultureInfo.InvariantCulture) == version;
@@ -141,8 +146,10 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
 
     private static bool IsBase64(JsonElement value, string name)
     {
-        if (!IsNonEmptyString(value, name)) return false;
-        try { return Convert.FromBase64String(value.GetProperty(name).GetString()!).Length > 0; }
+        if (!IsNonEmptyString(value, name))
+            return false;
+        try
+        { return Convert.FromBase64String(value.GetProperty(name).GetString()!).Length > 0; }
         catch (FormatException) { return false; }
     }
 
@@ -159,6 +166,7 @@ public sealed class CommittedEnvelopePublisher(IJetStreamPublisher broker)
             }
         }
         else if (value.ValueKind == JsonValueKind.Array)
-            foreach (var item in value.EnumerateArray()) RejectUnsafe(item);
+            foreach (var item in value.EnumerateArray())
+                RejectUnsafe(item);
     }
 }

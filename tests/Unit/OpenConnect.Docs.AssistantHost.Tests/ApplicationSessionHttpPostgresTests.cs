@@ -1,17 +1,17 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
-using System.Data.Common;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
@@ -43,7 +43,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var session = new SessionId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var blocker = new BlockEventInsert();
         await using var app = CreateHost(connection, tenant, principal, interceptor: blocker);
         await app.StartAsync();
@@ -55,7 +56,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             await using var scope = app.Services.CreateAsyncScope();
             var journal = scope.ServiceProvider.GetRequiredService<IEventJournal>();
             var item = new EventRecord(session, 0, "message.delta", data);
-            if (!transactional) return await journal.AppendAsync(item);
+            if (!transactional)
+                return await journal.AppendAsync(item);
             var unit = scope.ServiceProvider.GetRequiredService<IOpenConnectPersistenceUnitOfWork>();
             return await unit.ExecuteAsync(ct => journal.AppendAsync(item, ct));
         }
@@ -74,7 +76,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             for (var attempt = 0; attempt < 50 && !waiting; attempt++)
             {
                 waiting = (bool)(await query.ExecuteScalarAsync())!;
-                if (!waiting) await Task.Delay(100);
+                if (!waiting)
+                    await Task.Delay(100);
             }
             Assert.True(waiting, "The second append did not wait for the session lock.");
             Assert.False(second.IsCompleted);
@@ -86,11 +89,13 @@ public sealed class ApplicationSessionHttpPostgresTests
         {
             blocker.Release.TrySetResult();
             await first.WaitAsync(TimeSpan.FromSeconds(5));
-            if (second is not null) await second.WaitAsync(TimeSpan.FromSeconds(5));
+            if (second is not null)
+                await second.WaitAsync(TimeSpan.FromSeconds(5));
         }
         await using var verify = app.Services.CreateAsyncScope();
         var replayed = new List<EventRecord>();
-        await foreach (var item in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session)) replayed.Add(item);
+        await foreach (var item in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session))
+            replayed.Add(item);
         Assert.Equal(new[] { "first", "second" }, replayed.Select(x => x.Data));
     }
 
@@ -106,7 +111,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var task = new TaskId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var blocker = new BlockEventInsert();
         await using var app = CreateHost(connection, tenant, principal, interceptor: blocker);
         await app.StartAsync();
@@ -139,7 +145,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             for (var attempt = 0; attempt < 50 && !sawLockWait; attempt++)
             {
                 sawLockWait = (bool)(await query.ExecuteScalarAsync())!;
-                if (!sawLockWait) await Task.Delay(100);
+                if (!sawLockWait)
+                    await Task.Delay(100);
             }
             Assert.True(sawLockWait, "Cancellation did not wait for the task row lock.");
             Assert.False(cancellation.IsCompleted);
@@ -154,7 +161,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         }
         await using var verify = app.Services.CreateAsyncScope();
         var replayed = new List<EventRecord>();
-        await foreach (var value in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session)) replayed.Add(value);
+        await foreach (var value in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session))
+            replayed.Add(value);
         Assert.Equal("message.delta", Assert.Single(replayed).Type);
         Assert.Equal(AgentRunState.Cancelled, (await verify.ServiceProvider.GetRequiredService<ITaskStore>().GetAsync(task))?.State);
     }
@@ -170,7 +178,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var key = Guid.NewGuid().ToString("N");
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         await using var app = CreateHost(connection, tenant, principal);
         await app.StartAsync();
         await using (var scope = app.Services.CreateAsyncScope())
@@ -205,7 +214,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         Assert.False(await append.WaitAsync(TimeSpan.FromSeconds(5)));
         await using var verify = app.Services.CreateAsyncScope();
         var replayed = new List<EventRecord>();
-        await foreach (var value in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session)) replayed.Add(value);
+        await foreach (var value in verify.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session))
+            replayed.Add(value);
         Assert.Empty(replayed);
         Assert.Equal(AgentRunState.Cancelled, (await verify.ServiceProvider.GetRequiredService<ITaskStore>().GetAsync(task))?.State);
     }
@@ -218,7 +228,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var chat = new RecordingChatClient();
         var protection = new EphemeralDataProtectionProvider();
         SessionId session;
@@ -245,7 +256,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             Assert.DoesNotContain("First conversation turn", System.Text.Encoding.UTF8.GetString(record.GetCiphertextCopy()));
             var replies = new List<EventRecord>();
             await foreach (var item in scope.ServiceProvider.GetRequiredService<IEventJournal>().ReplayAsync(session))
-                if (item.Type == "message.delta") replies.Add(item);
+                if (item.Type == "message.delta")
+                    replies.Add(item);
             Assert.Equal(2, replies.Count);
             Assert.All(replies, item =>
             {
@@ -276,7 +288,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             Assert.Equal(HttpStatusCode.OK, status.StatusCode);
             using var body = JsonDocument.Parse(await status.Content.ReadAsStringAsync(timeout.Token));
             var state = body.RootElement.GetProperty("state").GetString();
-            if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase)) return;
+            if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+                return;
             Assert.False(string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase), "MAF task failed");
             await Task.Delay(20, timeout.Token);
         }
@@ -309,7 +322,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var session = new SessionId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         await using (var seed = CreateHost(connection, tenant, principal))
         {
             await seed.StartAsync();
@@ -340,7 +354,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         SessionId sessionId;
         DateTimeOffset createdAt;
         await using (var first = CreateHost(connection, tenant, principal))
@@ -391,7 +406,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var executor = new TestExecutor();
         await using var app = CreateHost(connection, tenant, principal, executor, rejectAuthorization: true);
         await app.StartAsync();
@@ -408,7 +424,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         {
             await using var scope = app.Services.CreateAsyncScope();
             task = await scope.ServiceProvider.GetRequiredService<ITaskStore>().GetByIdempotencyKeyAsync(key, tenant, principal, timeout.Token);
-            if (task?.State == AgentRunState.Failed) break;
+            if (task?.State == AgentRunState.Failed)
+                break;
             await Task.Delay(10, timeout.Token);
         }
         Assert.False(executor.Started.Task.IsCompleted);
@@ -421,7 +438,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         query.Parameters.AddWithValue("task", task!.Id.Value.ToString());
         await using var reader = await query.ExecuteReaderAsync();
         var events = new List<string>();
-        while (await reader.ReadAsync()) events.Add(reader.GetString(0));
+        while (await reader.ReadAsync())
+            events.Add(reader.GetString(0));
         Assert.Equal(new[] { "task.accepted", "task.failed" }, events);
     }
 
@@ -433,7 +451,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var executor = new TestExecutor { Release = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         HostTaskExecution execution;
         await using (var first = CreateHost(connection, tenant, principal, executor))
@@ -455,7 +474,8 @@ public sealed class ApplicationSessionHttpPostgresTests
                 {
                     await using var scope = first.Services.CreateAsyncScope();
                     var current = await scope.ServiceProvider.GetRequiredService<ITaskStore>().GetAsync(execution.TaskId, timeout.Token);
-                    if (current?.State == AgentRunState.Completed) break;
+                    if (current?.State == AgentRunState.Completed)
+                        break;
                     await Task.Delay(10, timeout.Token);
                 }
                 await first.StopAsync();
@@ -467,7 +487,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         await using var verify = second.Services.CreateAsyncScope();
         var journal = verify.ServiceProvider.GetRequiredService<IEventJournal>();
         var events = new List<EventRecord>();
-        await foreach (var item in journal.ReplayAsync(execution.SessionId)) events.Add(item);
+        await foreach (var item in journal.ReplayAsync(execution.SessionId))
+            events.Add(item);
         Assert.Equal(new[] { "task.accepted", "task.running", "task.completed" }, events.Select(item => item.Type));
         Assert.All(events, item => Assert.Equal(execution.TaskId.Value.ToString(), item.TaskId));
         Assert.All(events, item => { Assert.NotNull(item.StoredEventId); Assert.NotNull(item.StoredOccurredAt); });
@@ -502,7 +523,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var killer = new TerminateEventConnection(connection);
         await using var app = CreateHost(connection, tenant, principal, new TestExecutor(), killer);
         await app.StartAsync();
@@ -537,7 +559,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var executor = new TestExecutor { Release = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         await using var app = CreateHost(connection, tenant, principal, executor);
         try
@@ -563,7 +586,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             var active = (System.Collections.IDictionary)runtimeType.GetProperty("Active")!.GetValue(runtime)!;
             executor.Release.TrySetResult();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            while (active.Contains(execution.TaskId.Value)) await Task.Delay(10, timeout.Token);
+            while (active.Contains(execution.TaskId.Value))
+                await Task.Delay(10, timeout.Token);
             var events = app.Services.GetRequiredService<InMemorySessionStore>().GetEvents(execution.SessionId.Value, 0);
             Assert.Contains(events, item => item.Type == "task.running");
             Assert.DoesNotContain(events, item => item.Type == "task.completed");
@@ -583,7 +607,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var task = new TaskId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         await using var app = CreateHost(connection, tenant, principal);
         await app.StartAsync();
         await using (var setup = app.Services.CreateAsyncScope())
@@ -620,7 +645,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var task = new TaskId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         await using (var seed = CreateHost(connection, tenant, principal))
         {
             await seed.StartAsync();
@@ -651,7 +677,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var killer = new TerminateTaskConnection(connection);
         await using var app = CreateHost(connection, tenant, principal, new TestExecutor(), killer);
         await app.StartAsync();
@@ -686,7 +713,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var blocker = new BlockTaskInsert();
         await using var app = CreateHost(connection, tenant, principal, new TestExecutor(), blocker);
         await app.StartAsync();
@@ -707,12 +735,14 @@ public sealed class ApplicationSessionHttpPostgresTests
             for (var attempt = 0; attempt < 50 && !active; attempt++)
             {
                 active = (long)(await check.ExecuteScalarAsync())! > 0;
-                if (!active) await Task.Delay(100);
+                if (!active)
+                    await Task.Delay(100);
             }
             Assert.True(active, "The PostgreSQL test query did not become active.");
         }
         await app.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
-        try { using var stopped = await pending.WaitAsync(TimeSpan.FromSeconds(5)); Assert.Equal(HttpStatusCode.ServiceUnavailable, stopped.StatusCode); }
+        try
+        { using var stopped = await pending.WaitAsync(TimeSpan.FromSeconds(5)); Assert.Equal(HttpStatusCode.ServiceUnavailable, stopped.StatusCode); }
         catch (HttpRequestException) { }
         await using var sql = new NpgsqlConnection(connection);
         await sql.OpenAsync();
@@ -735,7 +765,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         var executor = new TestExecutor();
         await using var app = CreateHost(connection, tenant, principal, executor);
         await app.StartAsync();
@@ -797,7 +828,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         var principal = new PrincipalId(Ulid.NewUlid());
         var options = new DbContextOptionsBuilder<OpenConnectDbContext>().UseNpgsql(connection,
             db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName)).Options;
-        await using (var setup = new OpenConnectDbContext(options)) await setup.Database.MigrateAsync();
+        await using (var setup = new OpenConnectDbContext(options))
+            await setup.Database.MigrateAsync();
         string location;
         DateTimeOffset createdAt;
         var eventTaskId = Ulid.NewUlid().ToString();
@@ -836,7 +868,8 @@ public sealed class ApplicationSessionHttpPostgresTests
             Assert.Null(await sessions.GetAsync(id, new TenantId(Ulid.NewUlid()), principal));
             var journal = scope.ServiceProvider.GetRequiredService<IEventJournal>();
             var events = new List<EventRecord>();
-            await foreach (var item in journal.ReplayAsync(id)) events.Add(item);
+            await foreach (var item in journal.ReplayAsync(id))
+                events.Add(item);
             Assert.Equal(eventTaskId, Assert.Single(events).TaskId);
             using var client = new HttpClient { BaseAddress = Address(second) };
             using var response = await client.GetAsync(location);
@@ -866,7 +899,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         builder.Services.AddDbContext<OpenConnectDbContext>(options =>
         {
             options.UseNpgsql(connection, db => db.MigrationsAssembly(typeof(ProductionHostRegistration).Assembly.FullName));
-            if (interceptor is not null) options.AddInterceptors(interceptor);
+            if (interceptor is not null)
+                options.AddInterceptors(interceptor);
         });
         builder.Services.AddOpenConnectEntityFramework<OpenConnectDbContext>();
         if (executor is not null)
@@ -912,7 +946,8 @@ public sealed class ApplicationSessionHttpPostgresTests
         public async Task ExecuteAsync(HostTaskExecution task, CancellationToken cancellationToken)
         {
             Started.TrySetResult(task);
-            if (Release is not null) await Release.Task.WaitAsync(cancellationToken);
+            if (Release is not null)
+                await Release.Task.WaitAsync(cancellationToken);
         }
     }
 

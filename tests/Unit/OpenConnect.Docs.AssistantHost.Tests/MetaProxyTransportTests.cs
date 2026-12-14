@@ -55,9 +55,11 @@ public sealed class MetaProxyTransportTests
                     while (length < buffer.Length)
                     {
                         var count = await stream.ReadAsync(buffer.AsMemory(length), timeout.Token);
-                        if (count == 0) break;
+                        if (count == 0)
+                            break;
                         length += count;
-                        if (Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n", StringComparison.Ordinal)) break;
+                        if (Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n", StringComparison.Ordinal))
+                            break;
                     }
                     var headers = Encoding.ASCII.GetString(buffer, 0, length);
                     if (headers.Contains("Proxy-Authorization: " + expected, StringComparison.OrdinalIgnoreCase))

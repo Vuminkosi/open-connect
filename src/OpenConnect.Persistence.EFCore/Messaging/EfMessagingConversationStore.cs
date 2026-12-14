@@ -627,7 +627,8 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
             nameof(MessageReceiptKind.Read) => MessagingEventTypes.MessageRead,
             _ => null
         };
-        if (eventType is null) return;
+        if (eventType is null)
+            return;
         var conversation = await context.Set<MessagingConversationEntity>()
             .Include(item => item.Participants)
             .SingleOrDefaultAsync(item => item.TenantId == message.TenantId && item.ApplicationId == message.ApplicationId &&
@@ -656,16 +657,23 @@ public sealed class EfMessagingConversationStore<TContext>(TContext context)
         MessagingReplayJournal.Append(context, conversation, eventId, eventType, payload, receipt.RecordedAtUtc, null);
         context.Add(new OutboxEntity
         {
-            Id = Guid.NewGuid(), TenantScope = message.TenantId, EventId = eventId,
+            Id = Guid.NewGuid(),
+            TenantScope = message.TenantId,
+            EventId = eventId,
             Subject = MessagingPersistenceHelpers.BuildDurableSubject(message.TenantId, message.ConversationId),
-            SanitizedPayload = payload, Status = "pending", FencingVersion = 0,
-            CreatedUtc = receipt.RecordedAtUtc, NextAttemptUtc = receipt.RecordedAtUtc, Attempts = 0
+            SanitizedPayload = payload,
+            Status = "pending",
+            FencingVersion = 0,
+            CreatedUtc = receipt.RecordedAtUtc,
+            NextAttemptUtc = receipt.RecordedAtUtc,
+            Attempts = 0
         });
     }
 
     private async Task SaveReceiptAsync(CancellationToken cancellationToken)
     {
-        try { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
+        try
+        { await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false); }
         catch (DbUpdateException ex)
         {
             context.ChangeTracker.Clear();

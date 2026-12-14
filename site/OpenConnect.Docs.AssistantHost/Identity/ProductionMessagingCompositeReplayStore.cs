@@ -66,11 +66,13 @@ internal sealed class ProductionMessagingCompositeReplayStore(OpenConnectDbConte
             var next = -1;
             for (var i = 0; i < pages.Count; i++)
             {
-                if (offsets[i] == pages[i].Count) continue;
+                if (offsets[i] == pages[i].Count)
+                    continue;
                 if (next < 0 || pages[i][offsets[i]].OccurredAtUtc < pages[next][offsets[next]].OccurredAtUtc)
                     next = i;
             }
-            if (next < 0) break;
+            if (next < 0)
+                break;
             var row = pages[next][offsets[next]++];
             ValidateAudience(row, principalText);
             result.Add(new MessagingEventEnvelope(1, row.EventId, row.Type, tenant,
@@ -92,14 +94,16 @@ internal sealed class ProductionMessagingCompositeReplayStore(OpenConnectDbConte
             MessagingEventTypes.CallDeclined or MessagingEventTypes.CallEnded or MessagingEventTypes.CallMissed;
         var isShared = row.Type is MessagingEventTypes.MessageCommitted or MessagingEventTypes.MessageDelivered or
             MessagingEventTypes.MessageRead or MessagingEventTypes.MembershipChanged;
-        if (isShared && row.AudienceJson is null) return;
+        if (isShared && row.AudienceJson is null)
+            return;
         if (isCall && row.AudienceJson is not null)
         {
             try
             {
                 var audience = JsonSerializer.Deserialize<string[]>(row.AudienceJson);
                 if (audience is { Length: > 0 } && audience.All(IsCanonicalUlid) &&
-                    audience.Contains(principal, StringComparer.Ordinal)) return;
+                    audience.Contains(principal, StringComparer.Ordinal))
+                    return;
             }
             catch (JsonException) { }
         }
@@ -108,7 +112,8 @@ internal sealed class ProductionMessagingCompositeReplayStore(OpenConnectDbConte
 
     private static bool IsCanonicalUlid(string? value)
     {
-        try { return value is not null && Ulid.Parse(value).ToString() == value; }
+        try
+        { return value is not null && Ulid.Parse(value).ToString() == value; }
         catch (Exception error) when (error is FormatException or ArgumentException) { return false; }
     }
 }

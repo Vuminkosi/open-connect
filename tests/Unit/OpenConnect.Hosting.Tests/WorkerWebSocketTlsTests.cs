@@ -24,7 +24,11 @@ public sealed class WorkerWebSocketTlsTests
         serverRequest.CertificateExtensions.Add(names.Build());
         serverRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         using var generatedServer = serverRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+#if NET8_0
+        using var server = new X509Certificate2(generatedServer.Export(X509ContentType.Pkcs12));
+#else
         using var server = X509CertificateLoader.LoadPkcs12(generatedServer.Export(X509ContentType.Pkcs12), null);
+#endif
         using var clientKey = RSA.Create(2048);
         var request = new CertificateRequest("CN=app-client", clientKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var client = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
@@ -85,11 +89,14 @@ public sealed class WorkerWebSocketTlsTests
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = server, ClientCertificateRequired = true, CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                ServerCertificate = server,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             });
             var buffer = new byte[8192];
             var count = await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
-            if (count == 0) return false;
+            if (count == 0)
+                return false;
             var header = Encoding.ASCII.GetString(buffer, 0, count);
             var key = header.Split("\r\n").Single(line => line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase)).Split(':', 2)[1].Trim();
             var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
