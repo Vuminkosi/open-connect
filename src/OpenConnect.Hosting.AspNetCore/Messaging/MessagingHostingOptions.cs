@@ -9,8 +9,27 @@ public sealed class MessagingHostingOptions
     /// <summary>Application identifier bound to messaging conversations, devices, and tokens.</summary>
     public string ApplicationId { get; set; } = "openconnect";
 
+    /// <summary>Bind authenticated requests to their verified application claim instead of the fixed application identifier.</summary>
+    public bool UseAuthenticatedApplicationId { get; set; }
+
+    /// <summary>Require current credential authorization throughout realtime sessions.</summary>
+    public bool RequireRealtimeCredentialValidation { get; set; }
+
+    internal MessagingHostingOptions ForApplication(string applicationId)
+    {
+        var copy = (MessagingHostingOptions)MemberwiseClone();
+        copy.ApplicationId = applicationId;
+        return copy;
+    }
+
     /// <summary>Verified company or tenant display name advertised via <c>GET /messaging/compatibility</c>.</summary>
     public string CompanyDisplayName { get; set; } = "OpenConnect";
+
+    /// <summary>Verified application display name advertised via <c>GET /messaging/compatibility</c>.</summary>
+    public string ApplicationDisplayName { get; set; } = "OpenConnect";
+
+    /// <summary>Maximum key package consumption requests allowed per principal per minute (default 60).</summary>
+    public int MaxKeyPackageConsumptionsPerMinute { get; set; } = 60;
 
     /// <summary>Expected token issuer advertised via compatibility and bound into device enrollments.</summary>
     public string Issuer { get; set; } = "https://openconnect.local";
@@ -36,6 +55,9 @@ public sealed class MessagingHostingOptions
     /// <summary>Interval between server WebSocket heartbeat frames.</summary>
     public TimeSpan WebSocketHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Interval for revalidating a connected device against the enrollment store (default 5 seconds).</summary>
+    public TimeSpan WebSocketDeviceValidationInterval { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Maximum allowed HTTP request body size for messaging JSON endpoints (default 256 KiB).</summary>
     public long MaxRequestBodyBytes { get; set; } = 256 * 1024;
 
@@ -56,6 +78,12 @@ public sealed class MessagingHostingOptions
 
     /// <summary>Optional HMAC-SHA256 signing key for opaque scope-bound cursors. If null, a process-local CSPRNG key is used.</summary>
     public byte[]? CursorSigningKey { get; set; }
+
+    /// <summary>Identifier of the active event replay signing key.</summary>
+    public string CursorSigningKeyId { get; set; } = "v1";
+
+    /// <summary>Retained replay verification keys, indexed by their previous key identifiers.</summary>
+    public IDictionary<string, byte[]> PreviousCursorSigningKeys { get; } = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
     /// <summary>Polling interval for <see cref="MessagingFollowUpSupervisorService"/>.</summary>
     public TimeSpan FollowUpPollInterval { get; set; } = TimeSpan.FromSeconds(5);

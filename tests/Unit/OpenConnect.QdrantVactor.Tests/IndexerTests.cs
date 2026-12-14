@@ -207,12 +207,14 @@ public sealed class IndexerTests
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
-            if (instrument.Meter.Name == "OpenConnect.Vectors") meterListener.EnableMeasurementEvents(instrument);
+            if (instrument.Meter.Name == "OpenConnect.Vectors")
+                meterListener.EnableMeasurementEvents(instrument);
         };
         listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
         {
             foreach (var tag in tags)
-                if (tag.Key == "outcome" && tag.Value is string outcome) outcomes.Enqueue(outcome);
+                if (tag.Key == "outcome" && tag.Value is string outcome)
+                    outcomes.Enqueue(outcome);
         });
         listener.Start();
         await using var services = ConfiguredIndexer(logs, delivery, new FakeReader(null), new FakeStore());
@@ -313,6 +315,33 @@ public sealed class IndexerTests
         Assert.Empty((await provider.SearchAsync(new("tenant-a", "agent-a", "first", 10))).Matches);
         Assert.Single((await provider.SearchAsync(new("tenant-b", "agent-a", "second", 10))).Matches);
         Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-b", "third", 10))).Matches);
+    }
+
+    [Fact]
+    public async Task IndexerCreatedMemoryCanBeDeletedInScopeAndReportsNotFoundWhenAbsent()
+    {
+        var store = new InMemoryVectorStore();
+        var embedding = new DeterministicEmbeddingStub();
+        var item = Event("task.completed", 5) with { TenantId = "tenant-a", AgentId = "agent-a" };
+        await Create(new FakeSubscription([Delivery(item)]), new FakeReader("sanitized event memory"), store, enabled: true).RunAsync();
+
+        var provider = new SemanticMemorySearchProvider(embedding, store, new FakeAuthorizer(true));
+        var match = Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        // Cross-tenant and cross-agent deletes must never remove the indexed point.
+        var wrongTenant = await provider.DeleteWithResultAsync(new("tenant-b", "agent-a", match.Document.Id));
+        var wrongAgent = await provider.DeleteWithResultAsync(new("tenant-a", "agent-b", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.NotFound, wrongTenant.Outcome);
+        Assert.Equal(MemoryDeletionOutcome.NotFound, wrongAgent.Outcome);
+        Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        // Same-scope delete removes the indexer-created point and subsequent delete observes NotFound.
+        var deleted = await provider.DeleteWithResultAsync(new("tenant-a", "agent-a", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.Deleted, deleted.Outcome);
+        Assert.Empty((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        var secondDelete = await provider.DeleteWithResultAsync(new("tenant-a", "agent-a", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.NotFound, secondDelete.Outcome);
     }
 
     [Fact]

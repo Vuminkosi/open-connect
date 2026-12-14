@@ -1,15 +1,4 @@
 #nullable enable
-~override OpenConnect.Core.VoiceSessionKey.Equals(object obj) -> bool
-~override OpenConnect.Core.VoiceSessionKey.ToString() -> string
-const OpenConnect.Core.Configuration.OpenConnectOptions.SectionName = "OpenConnect" -> string!
-const OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.MaxAllowedAttemptsLimit = 20 -> int
-const OpenConnect.Core.Messaging.MessagingCryptoEnvelopeService.CanonicalProtocolName = "openconnect.e2ee.p256-hkdf-aes256gcm.v1" -> string!
-const OpenConnect.Core.Runtime.InstructionLoader.DefaultMaximumBytes = 65536 -> int
-const OpenConnect.Core.ServerSileroVadEngine.ContextSamples = 64 -> int
-const OpenConnect.Core.ServerSileroVadEngine.RecurrentStateLength = 256 -> int
-const OpenConnect.Core.Speech.SpeechToTextOptions.DefaultHandshakeTimeoutSeconds = 10 -> int
-const OpenConnect.Core.Speech.SpeechToTextOptions.DefaultMaxAudioBytes = 33554432 -> long
-const OpenConnect.Core.VoiceTurnCoordinator.MaxRecordingBytes = 10485760 -> int
 OpenConnect.Core.AdaptiveEndpointDecision
 OpenConnect.Core.AdaptiveEndpointDecision.BackchannelIgnore = 2 -> OpenConnect.Core.AdaptiveEndpointDecision
 OpenConnect.Core.AdaptiveEndpointDecision.ContinueListening = 0 -> OpenConnect.Core.AdaptiveEndpointDecision
@@ -278,6 +267,19 @@ OpenConnect.Core.Configuration.OpenConnectNatsOptions.MaxMessageBytes.set -> voi
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.OpenConnectNatsOptions() -> void
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.Url.get -> string!
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.Url.set -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.<Clone>$() -> OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration!
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Deconstruct(out bool EnableTracing, out bool EnableMetrics, out bool EnableModelUsageMetering, out bool RecordSensitiveContent) -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableMetrics.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableMetrics.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableModelUsageMetering.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableModelUsageMetering.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableTracing.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableTracing.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Equals(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? other) -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.OpenConnectObservabilityConfiguration(bool EnableTracing, bool EnableMetrics, bool EnableModelUsageMetering, bool RecordSensitiveContent) -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.RecordSensitiveContent.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.RecordSensitiveContent.init -> void
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions.EnableMetrics.get -> bool
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions.EnableMetrics.set -> void
@@ -365,12 +367,12 @@ OpenConnect.Core.Configuration.PrivacyOptions
 OpenConnect.Core.Configuration.PrivacyOptions.AgentTools.get -> OpenConnect.Core.Configuration.SecurityAgentToolsOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.Deberta.get -> OpenConnect.Core.Configuration.DetectorOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.DebertaInjection.get -> OpenConnect.Core.Configuration.DetectorOptions!
-OpenConnect.Core.Configuration.PrivacyOptions.Enabled.get -> bool
-OpenConnect.Core.Configuration.PrivacyOptions.Enabled.set -> void
 OpenConnect.Core.Configuration.PrivacyOptions.EnableOutputInspection.get -> bool
 OpenConnect.Core.Configuration.PrivacyOptions.EnableOutputInspection.set -> void
 OpenConnect.Core.Configuration.PrivacyOptions.EnableTokenization.get -> bool
 OpenConnect.Core.Configuration.PrivacyOptions.EnableTokenization.set -> void
+OpenConnect.Core.Configuration.PrivacyOptions.Enabled.get -> bool
+OpenConnect.Core.Configuration.PrivacyOptions.Enabled.set -> void
 OpenConnect.Core.Configuration.PrivacyOptions.Gliner.get -> OpenConnect.Core.Configuration.DetectorOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.GlinerPii.get -> OpenConnect.Core.Configuration.DetectorOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.ImageRedaction.get -> OpenConnect.Core.Configuration.SecurityImageRedactionOptions!
@@ -385,9 +387,9 @@ OpenConnect.Core.Configuration.PrivacyOptions.Policies.get -> OpenConnect.Core.C
 OpenConnect.Core.Configuration.PrivacyOptions.PrivacyOptions() -> void
 OpenConnect.Core.Configuration.PrivacyOptions.PromptInjection.get -> OpenConnect.Core.Configuration.SecurityPromptInjectionOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.Qwen3Guard.get -> OpenConnect.Core.Configuration.DetectorOptions!
-OpenConnect.Core.Configuration.PrivacyOptions.RequiredCoverage.get -> System.Collections.Generic.ISet<OpenConnect.Abstractions.SecurityCoverage>!
 OpenConnect.Core.Configuration.PrivacyOptions.RequireEgressValidation.get -> bool
 OpenConnect.Core.Configuration.PrivacyOptions.RequireEgressValidation.set -> void
+OpenConnect.Core.Configuration.PrivacyOptions.RequiredCoverage.get -> System.Collections.Generic.ISet<OpenConnect.Abstractions.SecurityCoverage>!
 OpenConnect.Core.Configuration.PrivacyOptions.Rules.get -> OpenConnect.Core.Configuration.DetectorOptions!
 OpenConnect.Core.Configuration.PrivacyOptions.YuNet.get -> OpenConnect.Core.Configuration.DetectorOptions!
 OpenConnect.Core.Configuration.RealtimeVoiceWorkerOptions
@@ -764,6 +766,7 @@ OpenConnect.Core.Messaging.DeviceEnrollmentCoordinator.RotateRefreshTokenAsync(s
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.AuthorizeAndDispatchAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, string! leaseOwner, long leaseFence, System.Func<OpenConnect.Abstractions.Messaging.FollowUpRecord!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<bool>>! dispatchCallback, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.CancelFollowUpAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
+OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.CancelFollowUpForActorAsync(OpenConnect.Abstractions.Messaging.MessagingActor! actor, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.ClaimDueBatchAsync(string! leaseOwner, System.TimeSpan leaseDuration, int maxBatchSize, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.Messaging.FollowUpRecord!>!>
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.FollowUpSchedulerCoordinator(OpenConnect.Abstractions.Messaging.IFollowUpStore! followUpStore, OpenConnect.Abstractions.Messaging.IMessagingConversationStore! conversationStore, OpenConnect.Abstractions.Messaging.IMessagingAuthorizer! authorizer, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.RecordHumanReplyAsync(OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Abstractions.PrincipalId humanPrincipalId, string! triggeringEventId, OpenConnect.Abstractions.SessionId? sessionId = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRaceResolution!>
@@ -953,6 +956,15 @@ OpenConnect.Core.VoiceTurnCoordinator.HandlePartialHypothesis(OpenConnect.Abstra
 OpenConnect.Core.VoiceTurnCoordinator.InterruptBargeIn(OpenConnect.Abstractions.SessionId sessionId) -> long
 OpenConnect.Core.VoiceTurnCoordinator.ValidateRecordedUpload(OpenConnect.Abstractions.SessionId sessionId, OpenConnect.Abstractions.TenantId tenant, OpenConnect.Abstractions.PrincipalId principal, OpenConnect.Core.RecordedAudioUpload! upload) -> OpenConnect.Core.VoiceTurnCommitResult!
 OpenConnect.Core.VoiceTurnCoordinator.VoiceTurnCoordinator(Microsoft.Extensions.Options.IOptions<OpenConnect.Core.Configuration.OpenConnectVoiceOptions!>! options) -> void
+const OpenConnect.Core.Configuration.OpenConnectOptions.SectionName = "OpenConnect" -> string!
+const OpenConnect.Core.Messaging.FollowUpSchedulerCoordinator.MaxAllowedAttemptsLimit = 20 -> int
+const OpenConnect.Core.Messaging.MessagingCryptoEnvelopeService.CanonicalProtocolName = "openconnect.e2ee.p256-hkdf-aes256gcm.v1" -> string!
+const OpenConnect.Core.Runtime.InstructionLoader.DefaultMaximumBytes = 65536 -> int
+const OpenConnect.Core.ServerSileroVadEngine.ContextSamples = 64 -> int
+const OpenConnect.Core.ServerSileroVadEngine.RecurrentStateLength = 256 -> int
+const OpenConnect.Core.Speech.SpeechToTextOptions.DefaultHandshakeTimeoutSeconds = 10 -> int
+const OpenConnect.Core.Speech.SpeechToTextOptions.DefaultMaxAudioBytes = 33554432 -> long
+const OpenConnect.Core.VoiceTurnCoordinator.MaxRecordingBytes = 10485760 -> int
 override OpenConnect.Core.AdaptiveEndpointInput.Equals(object? obj) -> bool
 override OpenConnect.Core.AdaptiveEndpointInput.GetHashCode() -> int
 override OpenConnect.Core.AdaptiveEndpointInput.ToString() -> string!
@@ -962,6 +974,9 @@ override OpenConnect.Core.AdaptiveEndpointResult.ToString() -> string!
 override OpenConnect.Core.CloudTranscriptionRouteDecision.Equals(object? obj) -> bool
 override OpenConnect.Core.CloudTranscriptionRouteDecision.GetHashCode() -> int
 override OpenConnect.Core.CloudTranscriptionRouteDecision.ToString() -> string!
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Equals(object? obj) -> bool
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.GetHashCode() -> int
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.ToString() -> string!
 override OpenConnect.Core.DuplexCaptureResult.Equals(object? obj) -> bool
 override OpenConnect.Core.DuplexCaptureResult.GetHashCode() -> int
 override OpenConnect.Core.DuplexCaptureResult.ToString() -> string!
@@ -1018,6 +1033,8 @@ static OpenConnect.Core.CloudTranscriptionRouteDecision.operator !=(OpenConnect.
 static OpenConnect.Core.CloudTranscriptionRouteDecision.operator ==(OpenConnect.Core.CloudTranscriptionRouteDecision? left, OpenConnect.Core.CloudTranscriptionRouteDecision? right) -> bool
 static OpenConnect.Core.Configuration.AgentOptionsMapping.ToRunBudget(OpenConnect.Core.Configuration.AgentRegistryOptions! options) -> OpenConnect.Abstractions.AgentBudget!
 static OpenConnect.Core.Configuration.OpenConnectConfigurationBinder.Bind(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>! configurationValues, string! sectionPrefix = "OpenConnect") -> OpenConnect.Core.Configuration.OpenConnectOptions!
+static OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.operator !=(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? left, OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? right) -> bool
+static OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.operator ==(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? left, OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? right) -> bool
 static OpenConnect.Core.DuplexCaptureResult.operator !=(OpenConnect.Core.DuplexCaptureResult? left, OpenConnect.Core.DuplexCaptureResult? right) -> bool
 static OpenConnect.Core.DuplexCaptureResult.operator ==(OpenConnect.Core.DuplexCaptureResult? left, OpenConnect.Core.DuplexCaptureResult? right) -> bool
 static OpenConnect.Core.DuplexConnectionFenceResult.operator !=(OpenConnect.Core.DuplexConnectionFenceResult? left, OpenConnect.Core.DuplexConnectionFenceResult? right) -> bool
@@ -1092,3 +1109,5 @@ static readonly OpenConnect.Core.Messaging.MessagingCallCoordinator.DefaultRingT
 static readonly OpenConnect.Core.Messaging.MessagingCallCoordinator.MaxRingTimeout -> System.TimeSpan
 static readonly OpenConnect.Core.OpenConnectLeadAgent.Definition -> OpenConnect.Abstractions.AgentDefinition!
 virtual OpenConnect.Core.Runtime.InstructionLoader.ResolveOpenedFilePath(Microsoft.Win32.SafeHandles.SafeFileHandle! handle) -> string!
+~override OpenConnect.Core.VoiceSessionKey.Equals(object obj) -> bool
+~override OpenConnect.Core.VoiceSessionKey.ToString() -> string

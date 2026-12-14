@@ -47,6 +47,16 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Registers and validates <see cref="OpenConnectObservabilityOptions"/> (rejecting
+    /// <see cref="OpenConnectObservabilityOptions.RecordSensitiveContent"/> = <see langword="true"/> on start)
+    /// and publishes a validated <see cref="OpenConnectObservabilityConfiguration"/> snapshot in DI for host-layer wiring.
+    /// </summary>
+    /// <remarks>
+    /// Because <c>OpenConnect.Core</c> does not reference <c>OpenConnect.Observability</c> or <c>OpenConnect.Metering</c>,
+    /// this method does not instantiate <c>SafeActivityListener</c>, OpenTelemetry exporters, or usage ledgers.
+    /// Hosts enabling tracing should create and dispose <c>SafeActivityListener</c> before registering exporters.
+    /// </remarks>
     public static IServiceCollection AddOpenConnectObservability(this IServiceCollection services, Action<OpenConnectObservabilityOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -54,6 +64,15 @@ public static class ServiceCollectionExtensions
             .Configure(options => configure?.Invoke(options))
             .Validate(options => !options.RecordSensitiveContent, "Observability must not record raw sensitive content by default.")
             .ValidateOnStart();
+        services.TryAddSingleton(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<OpenConnectObservabilityOptions>>().Value;
+            return new OpenConnectObservabilityConfiguration(
+                options.EnableTracing,
+                options.EnableMetrics,
+                options.EnableModelUsageMetering,
+                options.RecordSensitiveContent);
+        });
         return services;
     }
 
@@ -93,15 +112,29 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Registers <typeparamref name="TTool"/> as a scoped service and records a descriptor-only entry in <see cref="CoreToolRegistry"/>.
+    /// </summary>
+    /// <remarks>
+    /// This helper registers catalog metadata only (no JSON schema, invoke delegate, or per-principal access policy),
+    /// so tools registered solely through this method are not executable by <c>OpenConnect.Tools.ToolBroker</c> and are not
+    /// exposed by <c>GET /openconnect/v1/mcp/tools</c> (which requires <see cref="IToolDiscovery"/> and defaults to agent <c>default</c>).
+    /// When <paramref name="agentId"/> is omitted, the descriptor owner defaults to <see cref="OpenConnectLeadAgent.Definition"/> (<c>lead</c>).
+    /// For executable, policy-filtered tools, register directly with <c>OpenConnect.Tools.ToolCatalog</c>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if <paramref name="toolId"/> is already registered, or if a different <see cref="IToolCatalog"/> implementation
+    /// has already been registered in <paramref name="services"/>.
+    /// </exception>
     public static IServiceCollection AddOpenConnectTool<TTool>(this IServiceCollection services, string toolId, AgentId? agentId = null)
         where TTool : class
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(toolId);
-        services.TryAddScoped<TTool>();
         var registry = GetOrAddCoreToolRegistry(services);
         var owner = agentId ?? OpenConnectLeadAgent.Definition.Id;
         registry.RegisterDescriptor(new ToolDescriptor(new ToolId(toolId), typeof(TTool).Name, owner));
+        services.TryAddScoped<TTool>();
         return services;
     }
 
@@ -172,7 +205,11 @@ public static class ServiceCollectionExtensions
         var options = new SecurityWorkerOptions();
         configure?.Invoke(options);
         ValidateWorkerEngineAndTransport(OpenConnectWorkerKind.Security, options.Engine, options.Environment, options.Endpoint, options.RequireAuthenticatedTransport);
-        services.AddOptions<SecurityWorkerOptions>().Configure(o => configure?.Invoke(o)).ValidateOnStart();
+        services.AddOptions<SecurityWorkerOptions>()
+            .Configure(o => configure?.Invoke(o))
+            .Validate(o => !HasMissingRequiredSecurityCapabilities(o, out _),
+                $"{ErrorCodes.CapabilityUnavailable}: One or more RequiredCapabilities are unknown or disabled in SecurityWorkerOptions.")
+            .ValidateOnStart();
         services.AddOptions<OpenConnectOptions>().Configure(core =>
         {
             core.Privacy.Rules.Enabled = options.Rules.Enabled;
@@ -200,6 +237,11 @@ public static class ServiceCollectionExtensions
             core.Privacy.Limits.MaxResponseBytes = options.Limits.MaxResponseBytes;
             core.Privacy.Limits.MaxConcurrentRequests = options.Limits.MaxConcurrentRequests;
             core.Privacy.Limits.RequestTimeout = options.Limits.RequestTimeout;
+            foreach (var cap in options.RequiredCapabilities)
+            {
+                if (TryMapSecurityCoverage(cap, out var coverage))
+                    core.Privacy.RequiredCoverage.Add(coverage);
+            }
         });
 
         var capabilities = new HashSet<string>(StringComparer.Ordinal);
@@ -218,6 +260,9 @@ public static class ServiceCollectionExtensions
         { capabilities.Add("security.yunet"); modalities.Add("image"); }
         if (options.Malware.Enabled)
         { capabilities.Add("security.malware"); modalities.Add("file"); }
+
+        // Wire actual host security enforcement (client, SecurityWorkerDetector, redactor, prompt guard, evidence pipeline).
+        WireSecurityWorkerEnforcement(services, options);
 
         // Endpoint configuration alone is NEVER treated as Ready; require verified runtime capability state.
         var readiness = capabilities.Count == 0
@@ -298,7 +343,11 @@ public static class ServiceCollectionExtensions
         var options = new InferenceWorkerOptions();
         configure?.Invoke(options);
         ValidateWorkerEngineAndTransport(OpenConnectWorkerKind.Inference, options.Engine, options.Environment, options.Endpoint, options.RequireAuthenticatedTransport);
-        services.AddOptions<InferenceWorkerOptions>().Configure(o => configure?.Invoke(o)).ValidateOnStart();
+        services.AddOptions<InferenceWorkerOptions>()
+            .Configure(o => configure?.Invoke(o))
+            .Validate(o => !o.UseAsDefaultModelProvider,
+                "The inference worker cannot be used as the default model provider: its tool-capable provider adapter is not implemented.")
+            .ValidateOnStart();
         return RegisterWorkerCapability(
             services,
             new WorkerCapabilityDescriptor(
@@ -306,7 +355,7 @@ public static class ServiceCollectionExtensions
                 DefaultContractVersion,
                 "local-worker",
                 options.Endpoint?.ToString() ?? "inference-unconfigured",
-                options.Endpoint is not null ? WorkerReadiness.Ready : WorkerReadiness.Unavailable,
+                options.Endpoint is not null ? WorkerReadiness.Configured : WorkerReadiness.Unavailable,
                 new HashSet<string>(["inference.chat"], StringComparer.Ordinal),
                 new HashSet<string>(["text"], StringComparer.Ordinal),
                 new HashSet<string>(["en"], StringComparer.OrdinalIgnoreCase),
@@ -533,9 +582,13 @@ public static class ServiceCollectionExtensions
         if (existing is not null)
             return existing;
 
+        if (services.Any(d => d.ServiceType == typeof(IToolCatalog)))
+            throw new InvalidOperationException(
+                "Cannot register descriptor-only tools via AddOpenConnectTool because a different IToolCatalog is already registered. Register executable tools directly with that catalog instead.");
+
         var instance = new CoreToolRegistry();
         services.AddSingleton(instance);
-        services.TryAddSingleton<IToolCatalog>(instance);
+        services.AddSingleton<IToolCatalog>(instance);
         return instance;
     }
 
@@ -650,6 +703,157 @@ public static class ServiceCollectionExtensions
         method.Invoke(null, [services, configureDelegate]);
     }
 
+    private static void WireSecurityWorkerEnforcement(IServiceCollection services, SecurityWorkerOptions options)
+    {
+        var hasMissingRequired = HasMissingRequiredSecurityCapabilities(options, out var requiredDetectorIds);
+        var textDetectors = new List<string>();
+        var requiredTextDetectors = new HashSet<string>(StringComparer.Ordinal);
+
+        if (options.Rules.Enabled)
+        {
+            textDetectors.Add("rules");
+            if (options.Required || requiredDetectorIds.Contains("rules"))
+                requiredTextDetectors.Add("rules");
+        }
+        if (options.Gliner.Enabled)
+        {
+            textDetectors.Add("gliner-pii");
+            if (options.Required || requiredDetectorIds.Contains("gliner-pii"))
+                requiredTextDetectors.Add("gliner-pii");
+        }
+        foreach (var req in requiredDetectorIds)
+        {
+            if (req is "rules" or "gliner-pii")
+            {
+                requiredTextDetectors.Add(req);
+                if (!textDetectors.Contains(req, StringComparer.Ordinal))
+                    textDetectors.Add(req);
+            }
+        }
+
+        var privacyExtType = Type.GetType("OpenConnect.Privacy.PrivacyServiceCollectionExtensions, OpenConnect.Privacy", throwOnError: false);
+        var wireMethod = privacyExtType?.GetMethod("EnsureSecurityWorkerEnforcement", BindingFlags.NonPublic | BindingFlags.Static);
+        wireMethod?.Invoke(null, [
+            services,
+            options.Endpoint,
+            options.RequireAuthenticatedTransport,
+            options.AllowInsecureLoopbackHttpInDevelopment,
+            options.BearerToken,
+            options.Limits.MaxTextBytes,
+            options.Limits.MaxImageBytes,
+            options.Limits.MaxFileBytes,
+            options.Limits.MaxResponseBytes,
+            options.Limits.MaxConcurrentRequests,
+            options.Limits.RequestTimeout,
+            options.ImageRedaction.MaxImageBytes,
+            options.ImageRedaction.MaxImageMegapixels,
+            options.ImageRedaction.RegionPaddingPixels,
+            textDetectors,
+            requiredTextDetectors,
+            hasMissingRequired
+        ]);
+
+        var promptEnabled =
+            options.PromptInjection.Enabled ||
+            options.Deberta.Enabled ||
+            options.Qwen3Guard.Enabled ||
+            requiredDetectorIds.Contains("deberta-injection") ||
+            requiredDetectorIds.Contains("qwen3guard");
+
+        if (promptEnabled)
+        {
+            var promptOptionsType = Type.GetType("OpenConnect.Agents.Execution.PromptInjectionGuardOptions, OpenConnect.Agents", throwOnError: false);
+            if (promptOptionsType is not null)
+            {
+                var detectorId = options.Deberta.Enabled || requiredDetectorIds.Contains("deberta-injection")
+                    ? "deberta-injection"
+                    : "qwen3guard";
+                var required = options.Required || requiredDetectorIds.Contains(detectorId);
+                var instance = Activator.CreateInstance(
+                    promptOptionsType,
+                    true,
+                    required,
+                    options.PromptInjection.Threshold,
+                    options.PromptInjection.Action,
+                    options.PromptInjection.MarkUntrustedContent,
+                    detectorId,
+                    "1",
+                    "openconnect-agent",
+                    options.Limits.MaxTextBytes);
+                if (instance is not null)
+                {
+                    services.Replace(ServiceDescriptor.Singleton(promptOptionsType, instance));
+                }
+            }
+        }
+    }
+
+    private static bool HasMissingRequiredSecurityCapabilities(SecurityWorkerOptions options, out HashSet<string> requiredDetectorIds)
+    {
+        requiredDetectorIds = new HashSet<string>(StringComparer.Ordinal);
+        var missing = false;
+        foreach (var raw in options.RequiredCapabilities)
+        {
+            if (!TryNormalizeSecurityDetectorId(raw, out var detectorId))
+            {
+                missing = true;
+                continue;
+            }
+            requiredDetectorIds.Add(detectorId);
+            var enabled = detectorId switch
+            {
+                "rules" => options.Rules.Enabled,
+                "gliner-pii" => options.Gliner.Enabled,
+                "deberta-injection" => options.Deberta.Enabled,
+                "qwen3guard" => options.Qwen3Guard.Enabled,
+                "paddle-ocr" => options.PaddleOcr.Enabled,
+                "yunet" => options.YuNet.Enabled,
+                "malware" => options.Malware.Enabled,
+                _ => false
+            };
+            if (!enabled)
+                missing = true;
+        }
+        return missing;
+    }
+
+    private static bool TryNormalizeSecurityDetectorId(string? raw, out string detectorId)
+    {
+        detectorId = (raw ?? string.Empty).Trim() switch
+        {
+            "security.rules" or "rules" => "rules",
+            "security.gliner-pii" or "gliner-pii" => "gliner-pii",
+            "security.deberta-injection" or "deberta-injection" => "deberta-injection",
+            "security.qwen3-guard" or "qwen3guard" => "qwen3guard",
+            "security.paddle-ocr" or "paddle-ocr" => "paddle-ocr",
+            "security.yunet" or "yunet" => "yunet",
+            "security.malware" or "malware" => "malware",
+            _ => string.Empty
+        };
+        return detectorId.Length > 0;
+    }
+
+    private static bool TryMapSecurityCoverage(string? raw, out SecurityCoverage coverage)
+    {
+        if (!TryNormalizeSecurityDetectorId(raw, out var detectorId))
+        {
+            coverage = default;
+            return false;
+        }
+        coverage = detectorId switch
+        {
+            "rules" => SecurityCoverage.StructuredPii,
+            "gliner-pii" => SecurityCoverage.SemanticPii,
+            "deberta-injection" => SecurityCoverage.PromptInjection,
+            "qwen3guard" => SecurityCoverage.ContentSafety,
+            "paddle-ocr" => SecurityCoverage.ImageText,
+            "yunet" => SecurityCoverage.FaceDetection,
+            "malware" => SecurityCoverage.Malware,
+            _ => default
+        };
+        return true;
+    }
+
     private static void ThrowOnConflictingRepeatRegistration(IServiceCollection services, Action<OpenConnectOptions>? configure)
     {
         // A null configure delegate cannot introduce a conflict; treat as idempotent.
@@ -682,14 +886,22 @@ public static class ServiceCollectionExtensions
     }
 }
 
+/// <summary>Descriptor-only in-memory tool catalog registered by <see cref="ServiceCollectionExtensions.AddOpenConnectTool{TTool}"/>.</summary>
+/// <remarks>
+/// Holds tool metadata only (no schemas, invoke delegates, or per-principal policies).
+/// <see cref="GetAuthorized"/> always fails closed and returns an empty list; use <c>OpenConnect.Tools.ToolCatalog</c>
+/// for executable, policy-filtered tool discovery and invocation.
+/// </remarks>
 public sealed class CoreToolRegistry : IToolCatalog
 {
     private readonly ConcurrentDictionary<ToolId, ToolDescriptor> _tools = new();
 
+    /// <summary>Registers a tool descriptor, throwing if the same tool ID is already registered.</summary>
     public void RegisterDescriptor(ToolDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
-        _tools[descriptor.Id] = descriptor;
+        if (!_tools.TryAdd(descriptor.Id, descriptor))
+            throw new InvalidOperationException($"Tool '{descriptor.Id.Value}' is already registered.");
     }
 
     public ToolDescriptor? Get(ToolId toolId) => _tools.GetValueOrDefault(toolId);
@@ -699,9 +911,9 @@ public sealed class CoreToolRegistry : IToolCatalog
 
     public IReadOnlyList<ToolDescriptor> GetAuthorized(AgentId agentId, PrincipalId principal, TenantId tenant)
     {
-        if (principal.Value == default || tenant.Value == default)
-            return Array.Empty<ToolDescriptor>();
-        return GetForAgent(agentId);
+        // Fail closed: this registry holds no per-principal policy, so it never grants tools by itself.
+        // Use an IToolDiscovery implementation (for example ToolCatalog) for policy-filtered discovery.
+        return Array.Empty<ToolDescriptor>();
     }
 }
 

@@ -1,19 +1,28 @@
 # Framework Compatibility Matrix
 
-_Generated 2026-11-09 19:52 UTC by `build/scripts/render-compatibility-matrix.py` (schema `openconnect.compatibility/v1`). Do not hand-edit cells; re-run the script. Cells marked `pending` are evidence placeholders, not results._
+_Generated 2026-12-14 06:33 UTC by `build/scripts/render-compatibility-matrix.py` (schema `openconnect.compatibility/v1`). Do not hand-edit cells; re-run the script. Cells marked `pending` are evidence placeholders, not results._
 
-Repo default TFM(s) (Directory.Build.props): `net8.0`.
+Repo default TFM(s) (Directory.Build.props): `net10.0`.
 See `docs/compatibility/runtime-support-policy.md` for the support policy.
 
 | Package | net8.0 | net9.0 | net10.0 | Notes |
 |---|---|---|---|---|
 | `OpenConnect.Abstractions` | supported (consumer smoke: pass) | supported (consumer smoke: pass) | supported (consumer smoke: pass) |  |
 | `OpenConnect.Agents` | supported (tests: 480x3) | supported (tests: 480x3) | supported (tests: 480x3) |  |
+| `OpenConnect.Analytics` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
 | `OpenConnect.Client` | supported (consumer smoke: pass) | supported (consumer smoke: pass) | supported (consumer smoke: pass) |  |
 | `OpenConnect.Components.Blazor` | supported (tests: 14x3) | supported (tests: 14x3) | supported (tests: 14x3) |  |
 | `OpenConnect.Components.Contracts` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
 | `OpenConnect.Core` | supported (consumer smoke: pass) | supported (consumer smoke: pass) | supported (consumer smoke: pass) |  |
+| `OpenConnect.Documents` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
 | `OpenConnect.Hosting.AspNetCore` | supported (tests: 121x3) | supported (tests: 121x3) | supported (tests: 121x3) |  |
+| `OpenConnect.IMessaging` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.Knowledge` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.LiveUI` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.LiveUI.Agents` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.LiveUI.Blazor` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.LiveUI.Hosting` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
+| `OpenConnect.LiveUI.Inference` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
 | `OpenConnect.Metering` | supported (tests: 12x3) | supported (tests: 12x3) | supported (tests: 12x3) |  |
 | `OpenConnect.Navigator` | supported (tests: 44x3) | supported (tests: 44x3) | supported (tests: 44x3) |  |
 | `OpenConnect.Navigator.AspNetCore` | supported (tests: 68x3) | supported (tests: 68x3) | supported (tests: 68x3) |  |
@@ -24,6 +33,7 @@ See `docs/compatibility/runtime-support-policy.md` for the support policy.
 | `OpenConnect.Persistence.EFCore` | supported (tests: 105x3) | supported (tests: 105x3) | supported (tests: 105x3) |  |
 | `OpenConnect.Privacy` | supported (tests: 3x3) | supported (tests: 3x3) | supported (tests: 3x3) |  |
 | `OpenConnect.QdrantVactor` | supported (tests: 24x3) | supported (tests: 24x3) | supported (tests: 24x3) |  |
+| `OpenConnect.Storage.Minio` | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) | targeted — evidence: pending (CF-IMP-003) |  |
 | `OpenConnect.Tools` | supported (tests: 4x3) | supported (tests: 4x3) | supported (tests: 4x3) |  |
 | `OpenConnect.Transport.Nats` | supported (tests: 9x3) | supported (tests: 9x3) | supported (tests: 9x3) |  |
 

@@ -214,10 +214,10 @@ OpenConnect.Components.Contracts.Messaging.MessagingApprovalRequest.ResourceScop
 OpenConnect.Components.Contracts.Messaging.MessagingApprovalRequest.ResourceScope.init -> void
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.<Clone>$() -> OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation!
-OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallerDisplayName.get -> string!
-OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallerDisplayName.init -> void
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallId.get -> string!
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallId.init -> void
+OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallerDisplayName.get -> string!
+OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.CallerDisplayName.init -> void
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.ConversationId.get -> string!
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.ConversationId.init -> void
 OpenConnect.Components.Contracts.Messaging.MessagingCallInvitation.ConversationTitle.get -> string!
@@ -399,18 +399,42 @@ OpenConnect.Components.Contracts.OpenConnectComponentDescriptor
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.<Clone>$() -> OpenConnect.Components.Contracts.OpenConnectComponentDescriptor!
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Category.get -> string?
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Category.init -> void
-OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Deconstruct(out string! Name, out string! Title, out string! Description, out string? Category, out System.Collections.Generic.IReadOnlyList<string!>? Tags) -> void
+OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Deconstruct(out string! Name, out string! Title, out string! Description, out string? Category, out System.Collections.Generic.IReadOnlyList<string!>? Tags, out System.Collections.Generic.IReadOnlyList<OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor!>? Parameters) -> void
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Description.get -> string!
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Description.init -> void
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Equals(OpenConnect.Components.Contracts.OpenConnectComponentDescriptor? other) -> bool
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.IsValid.get -> bool
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Name.get -> string!
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Name.init -> void
-OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.OpenConnectComponentDescriptor(string! Name, string! Title, string! Description, string? Category = null, System.Collections.Generic.IReadOnlyList<string!>? Tags = null) -> void
+OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.OpenConnectComponentDescriptor(string! Name, string! Title, string! Description, string? Category = null, System.Collections.Generic.IReadOnlyList<string!>? Tags = null, System.Collections.Generic.IReadOnlyList<OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor!>? Parameters = null) -> void
+OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Parameters.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor!>?
+OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Parameters.init -> void
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>?
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Tags.init -> void
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Title.get -> string!
 OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Title.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.<Clone>$() -> OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor!
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.AllowNull.get -> bool
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.AllowNull.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Deconstruct(out string! Name, out OpenConnect.Components.Contracts.OpenConnectComponentParameterKind Kind, out bool Required, out bool AllowNull, out int MaxLength) -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Equals(OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor? other) -> bool
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.IsValid.get -> bool
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Kind.get -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Kind.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.MaxLength.get -> int
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.MaxLength.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Name.get -> string!
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Name.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.OpenConnectComponentParameterDescriptor(string! Name, OpenConnect.Components.Contracts.OpenConnectComponentParameterKind Kind = OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.String, bool Required = false, bool AllowNull = false, int MaxLength = 2000) -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Required.get -> bool
+OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Required.init -> void
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.Boolean = 3 -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.Integer = 1 -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.Number = 2 -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.String = 0 -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
+OpenConnect.Components.Contracts.OpenConnectComponentParameterKind.Url = 4 -> OpenConnect.Components.Contracts.OpenConnectComponentParameterKind
 OpenConnect.Components.Contracts.OpenConnectComposerOptions
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.<Clone>$() -> OpenConnect.Components.Contracts.OpenConnectComposerOptions!
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.Appearance.get -> OpenConnect.Components.Contracts.ComposerAppearanceOptions!
@@ -421,14 +445,14 @@ OpenConnect.Components.Contracts.OpenConnectComposerOptions.CloseBehavior.get ->
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.CloseBehavior.set -> void
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableComponentDiscovery.get -> bool
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableComponentDiscovery.set -> void
-OpenConnect.Components.Contracts.OpenConnectComposerOptions.Enabled.get -> bool
-OpenConnect.Components.Contracts.OpenConnectComposerOptions.Enabled.set -> void
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableTaskProgress.get -> bool
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableTaskProgress.set -> void
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableVoiceInput.get -> bool
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableVoiceInput.set -> void
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableVoiceOutput.get -> bool
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.EnableVoiceOutput.set -> void
+OpenConnect.Components.Contracts.OpenConnectComposerOptions.Enabled.get -> bool
+OpenConnect.Components.Contracts.OpenConnectComposerOptions.Enabled.set -> void
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.Equals(OpenConnect.Components.Contracts.OpenConnectComposerOptions? other) -> bool
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.History.get -> OpenConnect.Components.Contracts.ComposerHistoryPresentation
 OpenConnect.Components.Contracts.OpenConnectComposerOptions.History.set -> void
@@ -496,6 +520,9 @@ override OpenConnect.Components.Contracts.Messaging.MessagingUiOptions.ToString(
 override OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.Equals(object? obj) -> bool
 override OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.GetHashCode() -> int
 override OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.ToString() -> string!
+override OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.Equals(object? obj) -> bool
+override OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.GetHashCode() -> int
+override OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.ToString() -> string!
 override OpenConnect.Components.Contracts.OpenConnectComposerOptions.Equals(object? obj) -> bool
 override OpenConnect.Components.Contracts.OpenConnectComposerOptions.GetHashCode() -> int
 override OpenConnect.Components.Contracts.OpenConnectComposerOptions.ToString() -> string!
@@ -538,5 +565,8 @@ static OpenConnect.Components.Contracts.Messaging.MessagingUiOptions.operator ==
 static OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.IsValidName(string! name) -> bool
 static OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.operator !=(OpenConnect.Components.Contracts.OpenConnectComponentDescriptor? left, OpenConnect.Components.Contracts.OpenConnectComponentDescriptor? right) -> bool
 static OpenConnect.Components.Contracts.OpenConnectComponentDescriptor.operator ==(OpenConnect.Components.Contracts.OpenConnectComponentDescriptor? left, OpenConnect.Components.Contracts.OpenConnectComponentDescriptor? right) -> bool
+static OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.IsAllowedUrl(string? value) -> bool
+static OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.operator !=(OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor? left, OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor? right) -> bool
+static OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor.operator ==(OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor? left, OpenConnect.Components.Contracts.OpenConnectComponentParameterDescriptor? right) -> bool
 static OpenConnect.Components.Contracts.OpenConnectComposerOptions.operator !=(OpenConnect.Components.Contracts.OpenConnectComposerOptions? left, OpenConnect.Components.Contracts.OpenConnectComposerOptions? right) -> bool
 static OpenConnect.Components.Contracts.OpenConnectComposerOptions.operator ==(OpenConnect.Components.Contracts.OpenConnectComposerOptions? left, OpenConnect.Components.Contracts.OpenConnectComposerOptions? right) -> bool

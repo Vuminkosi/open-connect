@@ -122,7 +122,11 @@ public sealed record DelegationGrant(
     string ChildDefinitionRevision = "1");
 public sealed record ToolDescriptor(ToolId Id, string Name, AgentId AgentId);
 public sealed record CapabilityDescriptor(CapabilityId Id, CapabilityKind Kind, DetectorState State);
-public sealed record TaskAcceptance(TaskId TaskId, TenantId TenantId, PrincipalId PrincipalId, string IdempotencyKey);
+public sealed record TaskAcceptance(TaskId TaskId, TenantId TenantId, PrincipalId PrincipalId, string IdempotencyKey)
+{
+    /// <summary>Session bound to the task, when supplied by the accepting host.</summary>
+    public SessionId? SessionId { get; init; }
+}
 // AgentRunState is the canonical public enum name used by the abstractions contract.
 public sealed record TaskRecord(TaskId Id, TenantId TenantId, PrincipalId PrincipalId, AgentRunState State);
 public sealed record EventRecord(SessionId SessionId, long Sequence, string Type, string Data)
@@ -130,8 +134,23 @@ public sealed record EventRecord(SessionId SessionId, long Sequence, string Type
     /// <summary>Identifies the originating task when the event is task-scoped.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TaskId { get; init; }
+
+    /// <summary>Stored event identity, when supplied by the journal.</summary>
+    [JsonIgnore]
+    public Guid? StoredEventId { get; init; }
+
+    /// <summary>Stored occurrence time, when supplied by the journal.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? StoredOccurredAt { get; init; }
 }
-public sealed record OutboxEntry(Guid Id, string Type, string Payload);
+public sealed record OutboxEntry(Guid Id, string Type, string Payload)
+{
+    /// <summary>Tenant scope owning this outbox entry, when supplied by the caller.</summary>
+    public TenantId? TenantId { get; init; }
+
+    /// <summary>Semantic event identifier used for per-tenant deduplication; defaults to <see cref="Id"/> when omitted.</summary>
+    public string? EventId { get; init; }
+}
 
 /// <summary>Stable, server-defined policy associated with a tool.</summary>
 public sealed record ToolPolicy(ToolId ToolId, ToolImpact Impact, ToolIdempotency Idempotency,

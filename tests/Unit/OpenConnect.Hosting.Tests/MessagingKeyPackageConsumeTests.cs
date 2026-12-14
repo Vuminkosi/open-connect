@@ -26,7 +26,7 @@ public sealed class MessagingKeyPackageConsumeTests
     {
         using var h = Harness.Create(authorizer: null);
         var status = await h.ConsumeAsync(TenantA, Caller, $"principalId={Other}");
-        Assert.Equal(StatusCodes.Status403Forbidden, status);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, status);
         Assert.Equal(0, h.Store.ConsumeCalls);
     }
 
@@ -77,8 +77,10 @@ public sealed class MessagingKeyPackageConsumeTests
     [Fact]
     public async Task Consume_OwnPrincipal_DoesNotRequireAuthorizer()
     {
-        using var h = Harness.Create(authorizer: null, hasPackage: true);
+        var authorizer = new FakeAuthorizer(allow: false);
+        using var h = Harness.Create(authorizer, hasPackage: true);
         Assert.Equal(StatusCodes.Status200OK, await h.ConsumeAsync(TenantA, Caller, $"principalId={Caller}"));
+        Assert.Empty(authorizer.Calls);
     }
 
     [Fact]

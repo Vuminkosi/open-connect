@@ -61,11 +61,31 @@ def _parse_json(data: bytes) -> object:
 
 
 def execute_cloud(
-    body: bytes, client: CloudConsumptionClient | None, execute: Callable[[ExecuteRequest], ExecuteResponse],
+    body: bytes,
+    client: CloudConsumptionClient | None,
+    execute: Callable[[ExecuteRequest], ExecuteResponse],
     max_text_chars: int,
+    *,
+    served_label_set: str,
+    model_revision: str,
+    model_digest: str,
 ) -> ExecuteResponse | None:
-    """Validate and bind the exact bytes before invoking the engine once."""
-    if client is None:
+    """Validate envelope, payload, and served label set before consuming the claim once.
+
+    Post-consume failure semantics:
+    Single-use claims cannot be refunded once consumed. If execution fails or returns a
+    non-completed, fake-engine, or mismatched response after ``consume`` succeeds, this
+    function fails closed by returning ``None`` (HTTP 503) without releasing any result.
+    """
+    if (
+        client is None
+        or not isinstance(served_label_set, str)
+        or not served_label_set
+        or not isinstance(model_revision, str)
+        or not model_revision.strip()
+        or not isinstance(model_digest, str)
+        or not model_digest.strip()
+    ):
         return None
     try:
         envelope = CloudEnvelope.model_validate(_parse_json(body), strict=False)
@@ -76,14 +96,41 @@ def execute_cloud(
         if len(key) != 32 or not 0 < len(payload) <= 131072:
             return None
         request = ExecuteRequest.model_validate(_parse_json(payload))
-        if (request.input.text is None or len(request.input.text) > max_text_chars or
-                request.input.inputRef is not None or request.leaseId is not None):
+        if (
+            request.input.text is None
+            or len(request.input.text) > max_text_chars
+            or request.input.inputRef is not None
+            or request.leaseId is not None
+        ):
             return None
         if UUID(request.taskId).int == 0:
             return None
-        get_label_set(request.input.labelSetVersion)
+        effective_label_set = request.input.labelSetVersion or served_label_set
+        get_label_set(effective_label_set)
+        if effective_label_set != served_label_set:
+            return None
         if client.consume(str(envelope.reservationId), str(envelope.claimId), payload, key) != "consumed":
             return None
     except (ValueError, TypeError, UnicodeError, binascii.Error, ValidationError, RecursionError, KeyError):
         return None
-    return execute(request)
+    try:
+        response = execute(request)
+    except Exception:
+        return None
+    if not isinstance(response, ExecuteResponse):
+        return None
+    result = response.result
+    if (
+        response.schemaVersion != "openconnect.v1"
+        or response.taskId != request.taskId
+        or response.status != "completed"
+        or response.error is not None
+        or result is None
+        or result.engine != "real"
+        or result.engineWarning is not None
+        or result.labelSetVersion != effective_label_set
+        or result.modelRevision != model_revision
+        or result.modelDigest != model_digest
+    ):
+        return None
+    return response

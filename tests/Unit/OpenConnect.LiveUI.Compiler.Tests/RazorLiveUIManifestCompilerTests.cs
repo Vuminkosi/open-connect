@@ -1,6 +1,6 @@
+using Microsoft.Extensions.Options;
 using OpenConnect.LiveUI;
 using OpenConnect.LiveUI.Compiler;
-using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace OpenConnect.LiveUI.Compiler.Tests;
@@ -51,7 +51,10 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
                 <MudTabPanel Text="Completed" />
             </MudTabs>
             <MudTextField Placeholder="Search tasks..." />
-            <MudList T="Task"><MudListItem>Report ready</MudListItem></MudList>
+            <MudList T="Task" Label="Todo tasks"><MudListItem>Report ready</MudListItem></MudList>
+            <MudList T="Task"><MudListItem>Unlabelled Mud list</MudListItem></MudList>
+            <ul aria-label="Native tasks"><li>Report ready</li></ul>
+            <ol><li>Unlabelled native list</li></ol>
             <MudPaper data-oc-target="results" aria-label="Results"><MudButton>Save results</MudButton></MudPaper>
             <input type="password" aria-label="Secret" />
             """);
@@ -69,18 +72,61 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
                                                 target.Capabilities.Contains(LiveUICapability.WaitForState));
         Assert.Contains(route.Targets, target => target.Kind == LiveUITargetKind.Input && target.Label == "Search tasks..." &&
                                                 target.Capabilities.Contains(LiveUICapability.Filter));
-        Assert.Contains(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Task list" &&
-                                                target.Selector == ".mud-list" && target.Capabilities.Contains(LiveUICapability.WaitForState));
+        var mudList = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Todo tasks");
+        Assert.Equal(".mud-list", mudList.Selector);
+        Assert.Contains(LiveUICapability.WaitForState, mudList.Capabilities);
+        var nativeList = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Native tasks");
+        Assert.Null(nativeList.Selector);
+        Assert.Contains(LiveUICapability.WaitForState, nativeList.Capabilities);
+        Assert.DoesNotContain(route.Targets, target => target.Kind == LiveUITargetKind.List && target.Label == "Task list");
         var resultRegion = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.Region && target.Label == "Results");
         Assert.False(resultRegion.RequiresConfirmation);
         Assert.Equal("[data-oc-target=\"results\"]", resultRegion.Selector);
         Assert.Contains(LiveUICapability.WaitForState, resultRegion.Capabilities);
-        Assert.False(Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.List).RequiresConfirmation);
+        Assert.False(mudList.RequiresConfirmation);
+        Assert.False(nativeList.RequiresConfirmation);
         var saveButton = Assert.Single(route.Targets, target => target.Kind == LiveUITargetKind.Button && target.Label == "Save results");
         Assert.Equal(resultRegion.Id, saveButton.ParentId);
         Assert.DoesNotContain(route.Targets, target => target.Label == "Secret");
         Assert.Empty(new LiveUIManifestValidator().Validate(manifest));
         Assert.True(File.Exists(output));
+    }
+
+    [Fact]
+    public void Compile_UsesExplicitLabelsForNativeListsInStaticAndConditionalMarkup()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <ul aria-label="Static tasks"><li>One</li></ul>
+            <ol><li>Unlabelled list</li></ol>
+            """);
+        Write("Conditional.razor", """
+            @page "/conditional"
+            @if (true)
+            {
+                <ul aria-label="Conditional tasks">
+                    @foreach (var item in new[] { "One" })
+                    {
+                        <li>@item</li>
+                    }
+                </ul>
+                <ol><li>Unlabelled list</li></ol>
+            }
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var routes = Assert.IsType<LiveUIManifest>(result.Manifest).Routes;
+        foreach (var (path, label) in new[] { ("/static", "Static tasks"), ("/conditional", "Conditional tasks") })
+        {
+            var targets = routes.Single(route => route.Path == path).Targets;
+            var list = Assert.Single(targets, target => target.Kind == LiveUITargetKind.List);
+            Assert.Equal(label, list.Label);
+            Assert.Null(list.Selector);
+            Assert.Contains(LiveUICapability.WaitForState, list.Capabilities);
+            Assert.DoesNotContain(targets, target => target.Label == "Task list");
+        }
     }
 
     [Fact]
@@ -130,6 +176,136 @@ public sealed class RazorLiveUIManifestCompilerTests : IDisposable
         {
             Assert.True(Assert.Single(staticTargets, target => target.Label == label).RequiresConfirmation);
             Assert.True(Assert.Single(conditionalTargets, target => target.Label == label).RequiresConfirmation);
+        }
+    }
+
+    [Fact]
+    public void Compile_DiscoversControlsNestedInsideStaticNonFormContainers()
+    {
+        Write("Pages/StaticContainers.razor", """
+            @page "/static-containers"
+            <header><a href="/home">Home</a></header>
+            <nav><a href="/tasks">Tasks</a><a href="/reports">Reports</a></nav>
+            <section>
+                <div class="toolbar"><button>Export</button></div>
+                <ul><li><button>Row action</button></li></ul>
+                <p><a href="/help">Help</a></p>
+            </section>
+            <footer><button>Feedback</button></footer>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Home" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Region && t.Label == "Navigation" && !t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Tasks" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Reports" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Export" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Row action" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Help" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Feedback" && t.RequiresConfirmation);
+    }
+
+    [Fact]
+    public void Compile_PairsNestedSameNameStaticContainersCorrectly()
+    {
+        Write("Pages/Nested.razor", """
+            @page "/nested"
+            <div class="outer"><div class="inner"></div><button>Export</button></div>
+            <div title="a > b"><div><a href="/next">Next page</a></div><button>Apply</button></div>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Export" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Link && t.Label == "Next page" && t.RequiresConfirmation);
+        Assert.Contains(targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Apply" && t.RequiresConfirmation);
+    }
+
+    [Fact]
+    public void Compile_MatchesStaticAndDynamicTargetsForNestedContainers()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <nav><a href="/tasks">Tasks</a></nav>
+            <div class="toolbar"><button>Export</button></div>
+            <section><p><input aria-label="Filter" /></p></section>
+            """);
+        Write("Dynamic.razor", """
+            @page "/dynamic"
+            <nav>@("")<a href="/tasks">Tasks</a></nav>
+            <div class="toolbar">@("")<button>Export</button></div>
+            <section><p>@("")<input aria-label="Filter" /></p></section>
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var routes = Assert.IsType<LiveUIManifest>(result.Manifest).Routes;
+        var staticSet = routes.Single(r => r.Path == "/static").Targets
+            .Select(t => (t.Kind, t.Label, t.RequiresConfirmation))
+            .OrderBy(t => t.Kind).ThenBy(t => t.Label, StringComparer.Ordinal).ToArray();
+        var dynamicSet = routes.Single(r => r.Path == "/dynamic").Targets
+            .Select(t => (t.Kind, t.Label, t.RequiresConfirmation))
+            .OrderBy(t => t.Kind).ThenBy(t => t.Label, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(dynamicSet, staticSet);
+        Assert.Equal(4, staticSet.Length);
+    }
+
+    [Fact]
+    public void Compile_ExcludesControlsInsidePreAndCodeInStaticAndDynamicMarkup()
+    {
+        Write("Static.razor", """
+            @page "/static"
+            <pre><pre>nested</pre><button>Hidden pre button</button></pre>
+            <code><a href="/hidden">Hidden code link</a></code>
+            <div><button>Visible button</button></div>
+            """);
+        Write("Dynamic.razor", """
+            @page "/dynamic"
+            @if (true)
+            {
+                <pre><button>Hidden pre button</button></pre>
+                <code><a href="/hidden">Hidden code link</a></code>
+                <div><button>Visible button</button></div>
+            }
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        foreach (var route in Assert.IsType<LiveUIManifest>(result.Manifest).Routes)
+        {
+            Assert.DoesNotContain(route.Targets, t => t.Label is "Hidden pre button" or "Hidden code link");
+            Assert.Contains(route.Targets, t => t.Kind == LiveUITargetKind.Button && t.Label == "Visible button" && t.RequiresConfirmation);
+        }
+    }
+
+    [Fact]
+    public void Compile_RequiresConfirmationForEditFormSubmitAndBoundInputs()
+    {
+        Write("Pages/Account.razor", """
+            @page "/account"
+            <EditForm Model="model" OnValidSubmit="Save">
+                <button type="submit">Delete account</button>
+            </EditForm>
+            <form><button type="submit">Pay</button></form>
+            <input type="checkbox" aria-label="Approve" @onchange="Toggle" />
+            <input aria-label="Notes" @bind="notes" />
+            """);
+
+        var result = new RazorLiveUIManifestCompiler().Compile(_root, Path.Combine(_root, "manifest.json"));
+
+        Assert.True(result.Success);
+        var targets = Assert.Single(Assert.IsType<LiveUIManifest>(result.Manifest).Routes).Targets;
+        foreach (var label in new[] { "Delete account", "Pay", "Approve", "Notes" })
+        {
+            Assert.True(Assert.Single(targets, t => t.Label == label).RequiresConfirmation, label);
         }
     }
 

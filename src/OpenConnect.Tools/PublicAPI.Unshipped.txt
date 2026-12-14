@@ -1,25 +1,15 @@
-﻿#nullable enable
-const OpenConnect.Tools.Messaging.MessagingToolIds.CancelFollowUp = "messaging_cancel_followup" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.Escalate = "messaging_escalate" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.GetHistory = "messaging_get_history" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.GetStatus = "messaging_get_status" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.RequestApproval = "messaging_request_approval" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.RequestResponse = "messaging_request_response" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.ResolveRecipient = "messaging_resolve_recipient" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.ScheduleFollowUp = "messaging_schedule_followup" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.Send = "messaging_send" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.SendVoiceNote = "messaging_send_voice_note" -> string!
-const OpenConnect.Tools.Messaging.MessagingToolIds.StartCall = "messaging_start_call" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.CheckDataAccess = "security_check_data_access" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.CheckDestination = "security_check_destination" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.ExplainEvent = "security_explain_event" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.RedactContent = "security_redact_content" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.ScanFile = "security_scan_file" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.ScanImage = "security_scan_image" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.ScanPrompt = "security_scan_prompt" -> string!
-const OpenConnect.Tools.Security.SecurityToolIds.ScanText = "security_scan_text" -> string!
+#nullable enable
 OpenConnect.Tools.IToolAccessPolicy
 OpenConnect.Tools.IToolAccessPolicy.IsAllowedAsync(OpenConnect.Tools.ToolAccessRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Tools.IToolApprovalLedger
+OpenConnect.Tools.IToolApprovalLedger.TryConsume(string! approvalId, System.DateTimeOffset expiresAt, System.DateTimeOffset utcNow) -> bool
+OpenConnect.Tools.IToolApprovalLedger.TryConsumeAsync(string! approvalId, System.DateTimeOffset expiresAt, System.DateTimeOffset utcNow, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Tools.InMemoryToolApprovalLedger
+OpenConnect.Tools.InMemoryToolApprovalLedger.Count.get -> int
+OpenConnect.Tools.InMemoryToolApprovalLedger.InMemoryToolApprovalLedger(System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Tools.InMemoryToolApprovalLedger.PurgeExpired() -> int
+OpenConnect.Tools.InMemoryToolApprovalLedger.TryConsume(string! approvalId, System.DateTimeOffset expiresAt, System.DateTimeOffset utcNow) -> bool
+OpenConnect.Tools.InMemoryToolApprovalLedger.TryConsumeAsync(string! approvalId, System.DateTimeOffset expiresAt, System.DateTimeOffset utcNow, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Tools.Messaging.IMessagingApprovalStore
 OpenConnect.Tools.Messaging.IMessagingApprovalStore.SaveRequestAsync(OpenConnect.Tools.Messaging.TypedApprovalDescriptor! descriptor, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Tools.Messaging.TypedApprovalDescriptor!>
 OpenConnect.Tools.Messaging.IMessagingEscalationHandler
@@ -329,9 +319,10 @@ OpenConnect.Tools.ToolAuthorizationException.ErrorCode.get -> string!
 OpenConnect.Tools.ToolAuthorizationException.ToolAuthorizationException(string! errorCode) -> void
 OpenConnect.Tools.ToolAuthorizationService
 OpenConnect.Tools.ToolAuthorizationService.ConsumeApproval(OpenConnect.Tools.ToolApproval? approval, OpenConnect.Tools.ToolAccessRequest! request, System.Text.Json.JsonElement arguments) -> bool
+OpenConnect.Tools.ToolAuthorizationService.ConsumeApprovalAsync(OpenConnect.Tools.ToolApproval? approval, OpenConnect.Tools.ToolAccessRequest! request, System.Text.Json.JsonElement arguments, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Tools.ToolAuthorizationService.CreateApproval(OpenConnect.Tools.ToolAccessRequest! request, System.Text.Json.JsonElement arguments, System.TimeSpan lifetime) -> OpenConnect.Tools.ToolApproval!
 OpenConnect.Tools.ToolAuthorizationService.IsAllowedAsync(OpenConnect.Tools.ToolAccessRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-OpenConnect.Tools.ToolAuthorizationService.ToolAuthorizationService(OpenConnect.Tools.IToolAccessPolicy! policy, System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Tools.ToolAuthorizationService.ToolAuthorizationService(OpenConnect.Tools.IToolAccessPolicy! policy, System.TimeProvider? timeProvider = null, OpenConnect.Tools.IToolApprovalLedger? approvalLedger = null) -> void
 OpenConnect.Tools.ToolBroker
 OpenConnect.Tools.ToolBroker.InvokeAsync(OpenConnect.Tools.ToolAccessRequest! request, System.Text.Json.JsonElement arguments, OpenConnect.Tools.ToolApproval? approval = null, System.Func<bool>? tryReserveToolCall = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Text.Json.JsonElement>
 OpenConnect.Tools.ToolBroker.MaxOutputBytes.get -> int
@@ -360,6 +351,25 @@ OpenConnect.Tools.ToolRegistration.ToolRegistration(OpenConnect.Abstractions.Too
 OpenConnect.Tools.ToolRetryClassifier
 OpenConnect.Tools.ToolValidationException
 OpenConnect.Tools.ToolValidationException.ToolValidationException(string! message) -> void
+const OpenConnect.Tools.Messaging.MessagingToolIds.CancelFollowUp = "messaging_cancel_followup" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.Escalate = "messaging_escalate" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.GetHistory = "messaging_get_history" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.GetStatus = "messaging_get_status" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.RequestApproval = "messaging_request_approval" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.RequestResponse = "messaging_request_response" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.ResolveRecipient = "messaging_resolve_recipient" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.ScheduleFollowUp = "messaging_schedule_followup" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.Send = "messaging_send" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.SendVoiceNote = "messaging_send_voice_note" -> string!
+const OpenConnect.Tools.Messaging.MessagingToolIds.StartCall = "messaging_start_call" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.CheckDataAccess = "security_check_data_access" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.CheckDestination = "security_check_destination" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.ExplainEvent = "security_explain_event" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.RedactContent = "security_redact_content" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.ScanFile = "security_scan_file" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.ScanImage = "security_scan_image" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.ScanPrompt = "security_scan_prompt" -> string!
+const OpenConnect.Tools.Security.SecurityToolIds.ScanText = "security_scan_text" -> string!
 override OpenConnect.Tools.Messaging.MessagingEscalationResult.Equals(object? obj) -> bool
 override OpenConnect.Tools.Messaging.MessagingEscalationResult.GetHashCode() -> int
 override OpenConnect.Tools.Messaging.MessagingEscalationResult.ToString() -> string!

@@ -1,3 +1,4 @@
+import pytest
 import openconnect_nllb.app as app_module
 from openconnect_nllb.app import app
 from openconnect_nllb.config import Settings
@@ -192,6 +193,32 @@ def test_execute_model_unavailable_real_mode(monkeypatch, tmp_path) -> None:
     assert response.json()["error"]["code"] == "model_unavailable"
 
 
+@pytest.mark.parametrize("blank", ["   ", "\t\n"])
+def test_execute_rejects_whitespace_only_input_with_422(monkeypatch, blank: str) -> None:
+    _auth(monkeypatch)
+    response = _execute(blank)
+    assert response.status_code == 422
+
+
+def test_execute_output_too_long_returns_413_and_keeps_worker_ready(monkeypatch) -> None:
+    _auth(monkeypatch)
+
+    class _OverLongEngine:
+        def translate(self, text: str, *, source_lang: str, target_lang: str):
+            raise app_module.OutputTooLongError("translation output exceeded limit")
+
+    monkeypatch.setattr(app_module, "_engine", lambda: _OverLongEngine())
+    response = _execute("hello world")
+    assert response.status_code == 413
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == "output_too_long"
+    # Worker stays ready; deterministic over-long output is not a readiness failure.
+    ready = client.get("/health/ready")
+    assert ready.status_code == 200
+    assert ready.json()["ready"] is True
+
+
 def test_execute_input_ref_unresolved(monkeypatch) -> None:
     _auth(monkeypatch)
     payload = {
@@ -246,3 +273,19 @@ def test_supported_pair_table() -> None:
     assert is_supported_pair("eng_Latn", "fra_Latn")
     assert not is_supported_pair("eng_Latn", "xx_Yyyy")
     assert not is_supported_pair("eng_Latn", "eng_Latn")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Bearer t\u00f6k\u00e9n".encode("latin-1"),
+        "Bearer t\u00f6k\u00e9n".encode("utf-8"),
+        b"Bearer ",
+        b"Bearer " + b"x" * 70_000,
+    ],
+)
+def test_non_ascii_empty_or_oversized_bearer_is_unauthorized(monkeypatch, raw) -> None:
+    _auth(monkeypatch)
+    response = client.get("/internal/v1/capabilities", headers={"Authorization": raw})
+    assert response.status_code == 401
+    assert response.json() == {"detail": "unauthorized"}

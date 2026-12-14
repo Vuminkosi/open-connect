@@ -10,8 +10,8 @@ The endpoint consumes a single-use public key package. Previously any authentica
 
 ## Decision
 
-1. **Authorization hook.** The host's `IMessagingAuthorizer` decides with `MessagingPermission.Initiate`, the caller as actor and the package owner as `target`. Agent and principal owners are each authorized. Fail closed: no registered authorizer means denial.
-2. **Self-service.** A caller consuming only its own `principalId` needs no authorizer decision.
+1. **Authorization hook.** The host's `IMessagingAuthorizer` decides with `MessagingPermission.Initiate`, the caller as actor and the package owner as `target`. Agent and principal owners are each authorized. Fail closed: no registered authorizer returns 503 Service Unavailable (consistent with all other messaging routes).
+2. **Self-service.** A caller consuming only its own `principalId` needs no authorizer allow decision.
 3. **Device-only lookups are denied** because the owner cannot be authorized.
 4. **Uniform denial.** Authorization runs before the store is touched. Denied callers always get 403 with a fixed message, so package existence is not disclosed.
 5. **Quota.** `MessagingHostingOptions.KeyPackageConsumeLimitPerCaller` (default 30), `KeyPackageConsumeLimitPerTarget` (default 60) and `KeyPackageConsumeWindow` (default 1 minute) bound consumption. Denied attempts count against the caller. Exceeding a limit returns 429 with `Retry-After`. Non-positive values deny all. The in-memory fixed-window counter caps tracked keys at 10,000 and rejects new keys when full. Multi-instance hosts get per-instance limits.
@@ -19,4 +19,4 @@ The endpoint consumes a single-use public key package. Previously any authentica
 
 ## Consequences
 
-Hosts must register an `IMessagingAuthorizer` that permits initiators to fetch key packages for allowed targets, otherwise cross-principal consumption returns 403.
+Hosts must register an `IMessagingAuthorizer` (otherwise messaging routes fail closed with 503) that permits initiators to fetch key packages for allowed targets, otherwise cross-principal consumption returns 403.

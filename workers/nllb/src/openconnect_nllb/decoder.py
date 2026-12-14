@@ -11,6 +11,7 @@ from openconnect_nllb.languages import SUPPORTED_LANGUAGES, is_supported_pair
 
 _MAX_INPUT_TOKENS = 1024
 _MAX_NEW_TOKENS = 256
+_MAX_NEW_TOKENS_CAP = 1024
 
 
 class DecoderUnavailable(RuntimeError):
@@ -19,6 +20,10 @@ class DecoderUnavailable(RuntimeError):
 
 class DecoderInputError(ValueError):
     """Input exceeds the decoder's supported bounds."""
+
+
+class DecoderOutputTooLongError(ValueError):
+    """Generated translation output exceeded the decoder's configured limit."""
 
 
 def _runtime_versions_valid() -> bool:
@@ -62,27 +67,33 @@ class OfflineNllbDecoder:
         self._lock = threading.Lock()
 
     def translate(self, text: str, source_lang: str, target_lang: str) -> str:
-        if not text or not is_supported_pair(source_lang, target_lang):
+        if not text or not text.strip() or not is_supported_pair(source_lang, target_lang):
             raise DecoderInputError("invalid translation input")
         try:
             with self._lock, self._torch.inference_mode():
                 self._tokenizer.src_lang = source_lang
                 inputs = self._tokenizer(text, return_tensors="pt", truncation=False)
-                if inputs["input_ids"].shape[-1] > _MAX_INPUT_TOKENS:
+                input_token_count = int(inputs["input_ids"].shape[-1])
+                if input_token_count > _MAX_INPUT_TOKENS:
                     raise DecoderInputError("translation input exceeds token limit")
+                max_new_tokens = min(
+                    _MAX_NEW_TOKENS_CAP, max(_MAX_NEW_TOKENS, input_token_count * 2)
+                )
                 target_id = self._tokenizer.convert_tokens_to_ids(target_lang)
                 output = self._model.generate(
-                    **inputs, forced_bos_token_id=target_id, max_new_tokens=_MAX_NEW_TOKENS,
+                    **inputs, forced_bos_token_id=target_id, max_new_tokens=max_new_tokens,
                     num_beams=1, num_return_sequences=1, do_sample=False,
                 )
                 tokens = output[0]
-                if len(tokens) >= _MAX_NEW_TOKENS and int(tokens[-1]) != self._tokenizer.eos_token_id:
-                    raise DecoderUnavailable("translation output exceeded limit")
+                if len(tokens) >= max_new_tokens and int(tokens[-1]) != self._tokenizer.eos_token_id:
+                    raise DecoderOutputTooLongError("translation output exceeded limit")
                 result = self._tokenizer.decode(tokens, skip_special_tokens=True)
-                if not isinstance(result, str) or not result.strip() or len(result) > 20000:
+                if not isinstance(result, str) or not result.strip():
                     raise DecoderUnavailable("invalid translation output")
+                if len(result) > 20000:
+                    raise DecoderOutputTooLongError("translation output exceeded limit")
                 return result
-        except (DecoderUnavailable, DecoderInputError):
+        except (DecoderUnavailable, DecoderInputError, DecoderOutputTooLongError):
             raise
         except Exception:
             raise DecoderUnavailable("local translation failed") from None

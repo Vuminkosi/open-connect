@@ -98,6 +98,14 @@ class InputTokenLimitError(RuntimeError):
     pass
 
 
+class LabelSetUnavailableError(ValueError):
+    """Raised when a known label set is not served by the loaded bundle."""
+
+    def __init__(self, message: str, *, served_label_sets: tuple[str, ...]) -> None:
+        super().__init__(message)
+        self.served_label_sets = served_label_sets
+
+
 class OnnxEngine:
     """Classifier backed by a verified local ONNX bundle."""
 
@@ -106,8 +114,12 @@ class OnnxEngine:
 
     def classify(self, text: str, *, label_set_version: str, threshold: float, max_labels: int,
                  locale_hint: str | None = None) -> ClassifyOutcome:  # noqa: ARG002
-        if label_set_version != self._classifier.contract.labelSetVersion:
-            raise ModelUnavailableError("requested label set is unavailable")
+        served = self._classifier.contract.labelSetVersion
+        if label_set_version != served:
+            raise LabelSetUnavailableError(
+                f"labelSetVersion '{label_set_version}' is not served by this bundle (served: {served})",
+                served_label_sets=(served,),
+            )
         try:
             scores = self._classifier.scores(text)
         except TokenLimitError as exc:

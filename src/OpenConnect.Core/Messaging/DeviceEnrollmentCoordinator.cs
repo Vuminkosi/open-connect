@@ -358,7 +358,10 @@ public sealed class DeviceEnrollmentCoordinator : IDeviceEnrollmentCoordinator
             throw new MessagingDomainException(ErrorCodes.Unauthorized, "Refresh grant has been revoked.", 401);
 
         var device = await _store.GetDeviceAsync(grant.TenantId, deviceId, cancellationToken).ConfigureAwait(false);
-        if (device is null || device.Status == DeviceStatus.Revoked)
+        if (device is null || device.Status != DeviceStatus.Verified || device.RevokedAt is not null ||
+            device.TenantId != grant.TenantId || device.DeviceId != grant.DeviceId ||
+            device.PrincipalId != grant.PrincipalId ||
+            !string.Equals(device.ApplicationId, grant.ApplicationId, StringComparison.Ordinal))
         {
             await _store.RevokeRefreshFamilyAsync(grant.TenantId, grant.FamilyId, now, cancellationToken).ConfigureAwait(false);
             throw new MessagingDomainException(ErrorCodes.DeviceRevoked, "Device has been revoked.", 401);
@@ -425,6 +428,8 @@ public sealed class DeviceEnrollmentCoordinator : IDeviceEnrollmentCoordinator
             throw new MessagingDomainException(ErrorCodes.Unauthorized, "Cannot revoke another principal's device.", 403);
 
         var now = _timeProvider.GetUtcNow();
+        if (_store is IAtomicDeviceRevocationStore atomicStore)
+            return await atomicStore.RevokeDeviceAtomicallyAsync(device, now, cancellationToken).ConfigureAwait(false);
         var revoked = device with
         {
             Status = DeviceStatus.Revoked,

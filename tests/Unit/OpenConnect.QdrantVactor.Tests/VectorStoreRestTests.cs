@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
-using OpenConnect.QdrantVactor;
 using OpenConnect.Abstractions;
+using OpenConnect.QdrantVactor;
 using Xunit;
 
 namespace OpenConnect.QdrantVactor.Tests;
@@ -37,10 +37,13 @@ public sealed class VectorStoreRestTests
                 return new HttpResponseMessage(HttpStatusCode.OK);
             using var upsert = JsonDocument.Parse(handler.Requests[0].Body!);
             var point = upsert.RootElement.GetProperty("points")[0];
-            var body = JsonSerializer.Serialize(new { result = new[] { new {
+            var body = JsonSerializer.Serialize(new
+            {
+                result = new[] { new {
                 id = point.GetProperty("id").GetGuid(), vector = new float[] { 1, 0 }, score = 0.9,
                 payload = point.GetProperty("payload").Clone()
-            } } });
+            } }
+            });
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
         });
         var provider = new SemanticMemorySearchProvider(new FixedEmbeddings(), Create(handler), new AllowScope());
@@ -49,6 +52,107 @@ public sealed class VectorStoreRestTests
         var match = Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "query", 10))).Matches);
         Assert.Equal("document:one", match.Document.Id);
         Assert.Equal("content", match.Document.Content);
+    }
+
+    [Fact]
+    public async Task IndexerCreatedMemoryCanBeDeletedViaRestSemanticMemoryAndCrossScopeDeleteDoesNotRemove()
+    {
+        var points = new Dictionary<Guid, (string Tenant, string Agent, float[] Vector, JsonElement Payload)>();
+        var handler = new RecordingHandler(request =>
+        {
+            var uri = request.RequestUri!.AbsolutePath;
+            var rawBody = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = JsonDocument.Parse(rawBody);
+            if (request.Method == HttpMethod.Put && uri.EndsWith("/points", StringComparison.Ordinal))
+            {
+                foreach (var point in doc.RootElement.GetProperty("points").EnumerateArray())
+                {
+                    var id = point.GetProperty("id").GetGuid();
+                    var vector = point.GetProperty("vector").EnumerateArray().Select(v => v.GetSingle()).ToArray();
+                    var payload = point.GetProperty("payload").Clone();
+                    points[id] = (payload.GetProperty("tenant").GetString()!, payload.GetProperty("agent").GetString()!, vector, payload);
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+
+            if (uri.EndsWith("/points/search", StringComparison.Ordinal))
+            {
+                var must = doc.RootElement.GetProperty("filter").GetProperty("must");
+                var tenant = must[0].GetProperty("match").GetProperty("value").GetString();
+                var agent = must[1].GetProperty("match").GetProperty("value").GetString();
+                var matches = points
+                    .Where(kv => kv.Value.Tenant == tenant && kv.Value.Agent == agent)
+                    .Select(kv => new { id = kv.Key, vector = kv.Value.Vector, score = 0.95, payload = kv.Value.Payload })
+                    .ToArray();
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { result = matches }))
+                };
+            }
+
+            if (uri.EndsWith("/points/delete", StringComparison.Ordinal))
+            {
+                var must = doc.RootElement.GetProperty("filter").GetProperty("must");
+                var tenant = must[0].GetProperty("match").GetProperty("value").GetString();
+                var agent = must[1].GetProperty("match").GetProperty("value").GetString();
+                var ids = must[2].GetProperty("has_id").EnumerateArray().Select(e => e.GetGuid()).ToHashSet();
+                foreach (var key in points.Where(kv => kv.Value.Tenant == tenant && kv.Value.Agent == agent && ids.Contains(kv.Key)).Select(kv => kv.Key).ToArray())
+                    points.Remove(key);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var store = Create(handler);
+        var committedEvent = new CommittedAgentEvent(
+            Guid.Parse("22222222-2222-2222-2222-222222222222"), "tenant-a", "session-1", "exec-1", "agent-a",
+            AgentExecutionMode.Interactive, "task.completed", 3, "proj-ref", DateTimeOffset.UtcNow);
+        var indexer = new QdrantVactorIndexer(
+            new SingleProjectionReader("projected sanitized content"),
+            new FixedEmbeddings(),
+            store,
+            Microsoft.Extensions.Options.Options.Create(new QdrantVactorOptions
+            {
+                Enabled = true,
+                Endpoint = new Uri("http://qdrant.test:6333"),
+                VectorSize = 2
+            }),
+            new SingleEventSubscription(committedEvent));
+        await indexer.RunAsync();
+
+        var provider = new SemanticMemorySearchProvider(new FixedEmbeddings(), store, new AllowScope());
+        var found = Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "query", 10))).Matches);
+        Assert.Equal("projected sanitized content", found.Document.Content);
+
+        // Cross-scope delete does not remove the point.
+        await provider.DeleteAsync(new("tenant-b", "agent-a", found.Document.Id));
+        await provider.DeleteAsync(new("tenant-a", "agent-b", found.Document.Id));
+        Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "query", 10))).Matches);
+
+        // Same-scope delete removes the indexer-created point.
+        var result = await provider.DeleteWithResultAsync(new("tenant-a", "agent-a", found.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.Acknowledged, result.Outcome);
+        Assert.Empty((await provider.SearchAsync(new("tenant-a", "agent-a", "query", 10))).Matches);
+    }
+
+    private sealed class SingleProjectionReader(string content) : IProjectionReader
+    {
+        public Task<string?> ReadSanitizedAsync(string projectionReference, string tenantId, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(content);
+    }
+
+    private sealed class SingleEventSubscription(CommittedAgentEvent committedEvent) : IAgentEventSubscriptionV2
+    {
+        public async IAsyncEnumerable<CommittedEventDelivery> SubscribeAsync(AgentEventSubscriptionOptions options, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            yield return new CommittedEventDelivery(
+                committedEvent,
+                _ => ValueTask.CompletedTask,
+                (_, _) => ValueTask.CompletedTask,
+                false);
+        }
     }
 
     private sealed class FixedEmbeddings : IEmbeddingGenerator

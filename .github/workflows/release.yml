@@ -123,25 +123,29 @@ jobs:
           if ($bad) { Write-Error ("Packages outside the OpenConnect.* pattern: " + (($bad | ForEach-Object { $_.Name }) -join ', ')); exit 1 }
           $pkgs | ForEach-Object { Write-Host ("PACKED: " + $_.Name) }
 
-      # Optional SBOM: runs only when scripts/generate-sbom.py exists.
-      # Absence is informational (exit 0), never a failure.
-      - name: Generate SBOM (optional, if script exists)
+      - name: Verify every eligible nupkg carries net8.0+net9.0+net10.0 lib assets
         shell: pwsh
-        run: |
-          if (Test-Path scripts/generate-sbom.py) { python scripts/generate-sbom.py }
-          else { Write-Host 'SBOM script scripts/generate-sbom.py not present; skipping (informational).' }
+        run: ./build/scripts/verify-tfm-assets.ps1 -PackageDir ./artifacts/packages
 
-      # Optional NuGet dependency-group audit: same existence guard.
-      - name: Verify NuGet dependency groups (optional, if script exists)
-        shell: pwsh
-        run: |
-          if (Test-Path scripts/verify-nuget-dependency-groups.py) { python scripts/verify-nuget-dependency-groups.py }
-          else { Write-Host 'Audit script scripts/verify-nuget-dependency-groups.py not present; skipping (informational).' }
+      - name: Verify per-TFM NuGet dependency groups
+        run: python3 build/scripts/verify-nuget-dependency-groups.py ./artifacts/packages
+
+      - name: Generate SBOM
+        run: python3 build/scripts/generate-sbom.py --feed ./artifacts/packages --out ./artifacts/sbom
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openconnect-sbom-${{ steps.resolve-version.outputs.version }}
+          path: artifacts/sbom/
+          if-no-files-found: error
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: 'artifacts/packages/*'
+          subject-path: |
+            artifacts/packages/*
+            artifacts/sbom/*.cdx.json
 
       # OIDC exchange ONLY. Exchanges the job OIDC token for a short-lived
       # nuget.org API key. The key is masked and lives only in this job.

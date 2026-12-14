@@ -105,3 +105,43 @@ def test_concurrent_requests_keep_language_state_isolated(runtime):
     assert {(event[1], event[2]) for event in operations if event[0] == "input"} == {
         ("eng_Latn", "hello"), ("swh_Latn", "jambo")
     }
+
+
+def test_decoder_output_exceeding_cap_raises_output_too_long_not_unavailable(runtime) -> None:
+    bundle, _ = runtime
+    decoder = OfflineNllbDecoder(bundle)
+    decoder._model.generate = lambda **kwargs: [[1, 3] * (kwargs["max_new_tokens"] // 2)]
+    with pytest.raises(decoder_module.DecoderOutputTooLongError):
+        decoder.translate("hello", "eng_Latn", "fra_Latn")
+
+
+def test_decoder_scales_max_new_tokens_with_input_length(runtime) -> None:
+    bundle, events = runtime
+    decoder = OfflineNllbDecoder(bundle)
+    original_tokenizer = decoder._tokenizer
+
+    class LongInputTokenizer:
+        src_lang = None
+        eos_token_id = 2
+
+        def __call__(self, text, return_tensors, truncation):
+            return {"input_ids": type("T", (), {"shape": (1, 300)})()}
+
+        def convert_tokens_to_ids(self, token):
+            return original_tokenizer.convert_tokens_to_ids(token)
+
+        def decode(self, tokens, skip_special_tokens):
+            return "bonjour"
+
+    decoder._tokenizer = LongInputTokenizer()
+    assert decoder.translate("a long sentence", "eng_Latn", "fra_Latn") == "bonjour"
+    generation = [event[1] for event in events if event[0] == "generate"][-1]
+    assert generation["max_new_tokens"] == 600
+
+
+def test_decoder_rejects_whitespace_only_input_as_input_error(runtime) -> None:
+    bundle, _ = runtime
+    decoder = OfflineNllbDecoder(bundle)
+    with pytest.raises(DecoderInputError):
+        decoder.translate("   \t\n  ", "eng_Latn", "fra_Latn")
+

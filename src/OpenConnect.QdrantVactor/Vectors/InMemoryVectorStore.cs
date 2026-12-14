@@ -31,11 +31,21 @@ public sealed class InMemoryVectorStore : IVectorStore
 
     public Task DeleteAsync(string tenantId, string agentId, string documentId, CancellationToken cancellationToken)
     {
+        TryDelete(tenantId, agentId, documentId, cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    internal bool TryDelete(string tenantId, string agentId, string documentId, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         // Fake-store deletion is immediate. A persistent adapter must use tombstones/expiry and revision guards.
+        var removed = false;
         foreach (var pair in _points.Where(pair => pair.Value.TenantId == tenantId && pair.Value.AgentId == agentId && pair.Key == documentId).ToArray())
-            _points.TryRemove(pair.Key, out _);
-        return Task.CompletedTask;
+        {
+            if (_points.TryRemove(pair.Key, out _))
+                removed = true;
+        }
+        return removed;
     }
 
     private static double Similarity(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
