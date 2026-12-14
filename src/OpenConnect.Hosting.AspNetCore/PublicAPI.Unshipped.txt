@@ -563,6 +563,18 @@ OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.Reche
 OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.SessionStreamAuthorizationOptions() -> void
 OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.ValidatorTimeout.get -> System.TimeSpan
 OpenConnect.Hosting.AspNetCore.Streaming.SessionStreamAuthorizationOptions.ValidatorTimeout.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.AllowMissingOrigin.get -> bool
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.AllowMissingOrigin.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.AllowedOrigins.get -> System.Collections.Generic.IList<string!>!
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.AllowedOrigins.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.KeepAliveInterval.get -> System.TimeSpan
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.KeepAliveInterval.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.MaxIncomingMessageSize.get -> int
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.MaxIncomingMessageSize.set -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.SessionWebSocketOptions() -> void
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.SubProtocol.get -> string!
+OpenConnect.Hosting.AspNetCore.Streaming.SessionWebSocketOptions.SubProtocol.set -> void
 OpenConnect.Hosting.AspNetCore.TaskRequest
 OpenConnect.Hosting.AspNetCore.TaskRequest.<Clone>$() -> OpenConnect.Hosting.AspNetCore.TaskRequest!
 OpenConnect.Hosting.AspNetCore.TaskRequest.ClientConnectionId.get -> string?

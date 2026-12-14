@@ -21,8 +21,17 @@ public sealed class OpenConnectVoiceBridgeOptions
     /// </summary>
     public bool AllowInsecureHttp { get; set; }
 
+    /// <summary>
+    /// Maximum inclusive size in bytes of a single relayed WebSocket message in <c>openconnect.voice.v2</c>.
+    /// Messages of exactly <see cref="MaxFrameBytes"/> bytes (single-chunk or multi-chunk) are accepted;
+    /// larger messages close both sockets with <c>MessageTooBig</c> (1009).
+    /// </summary>
     public int MaxFrameBytes { get; set; } = 96 * 1024;
 
+    /// <summary>
+    /// Maximum cumulative client-to-gateway binary audio bytes allowed for an <c>openconnect.voice.v1</c> session.
+    /// Exceeding this limit closes both sockets with <c>PolicyViolation</c> (1008).
+    /// </summary>
     public long MaxAudioBytes { get; set; } = 32 * 1024 * 1024;
 
     /// <summary>

@@ -54,6 +54,8 @@ public sealed class PlaywrightToolAllowlistTests
     [InlineData("apiKey")]
     [InlineData("Enter OTP")]
     [InlineData("  CVV  ")]
+    [InlineData("CVV2")]
+    [InlineData("CVC2")]
     [InlineData("Passphrase")]
     [InlineData("Pass phrase")]
     [InlineData("Verification code")]
@@ -81,13 +83,65 @@ public sealed class PlaywrightToolAllowlistTests
     }
 
     [Fact]
-    public void FillWithBenignTargetResolvesAndSelectIsUnaffected()
+    public void FillWithNeutralTargetIntoPasswordElementIsDenied()
     {
-        Assert.True(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Email\",\"value\":\"a@b.c\"}"), null, false, out var tool, out _, out var denial));
+        var passwordElement = new PlaywrightElementMetadata(Type: "password");
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Email\",\"value\":\"a@b.c\"}"),
+            null, false, passwordElement, out var tool, out _, out var denial));
+        Assert.Equal(string.Empty, tool);
+        Assert.Equal("sensitive_input_denied", denial);
+
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Next field\",\"value\":\"hello\"}"),
+            null, false, new PlaywrightElementMetadata(Type: "text", Autocomplete: "section-login current-password"), out _, out _, out denial));
+        Assert.Equal("sensitive_input_denied", denial);
+
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Next field\",\"value\":\"hello\"}"),
+            null, false, new PlaywrightElementMetadata(Type: "text", Autocomplete: "cc-csc"), out _, out _, out denial));
+        Assert.Equal("sensitive_input_denied", denial);
+
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Next field\",\"value\":\"hello\"}"),
+            null, false, new PlaywrightElementMetadata(Type: "text", Name: "user_passwd"), out _, out _, out denial));
+        Assert.Equal("sensitive_input_denied", denial);
+
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Next field\",\"value\":\"hello\"}"),
+            null, false, new PlaywrightElementMetadata(Type: "text", Id: "api_key_input"), out _, out _, out denial));
+        Assert.Equal("sensitive_input_denied", denial);
+    }
+
+    [Theory]
+    [InlineData("sk_live_1234567890abcdef1234")]
+    [InlineData("ghp_1234567890abcdefghij1234567890")]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----")]
+    [InlineData("123-45-6789")]
+    [InlineData("4111 1111 1111 1111")]
+    public void FillWithSecretLookingValueIsDenied(string secretValue)
+    {
+        var json = JsonSerializer.Serialize(new { target = "Notes", value = secretValue });
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args(json), null, false, out _, out _, out var denial));
+        Assert.Equal("sensitive_input_denied", denial);
+    }
+
+    [Fact]
+    public void SelectIntoCredentialFieldOrSensitiveElementIsDenied()
+    {
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Select, Args("{\"target\":\"Password hint\",\"value\":\"x\"}"), null, false, out _, out _, out var denial));
+        Assert.Equal("sensitive_input_denied", denial);
+        Assert.False(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Select, Args("{\"target\":\"Option\",\"value\":\"x\"}"),
+            null, false, new PlaywrightElementMetadata(Autocomplete: "cc-exp-month"), out _, out _, out denial));
+        Assert.Equal("sensitive_input_denied", denial);
+    }
+
+    [Fact]
+    public void FillAndSelectWithBenignTargetAndElementResolve()
+    {
+        var benignElement = new PlaywrightElementMetadata(Type: "email", Autocomplete: "email", Name: "user_email", Id: "email");
+        Assert.True(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Email\",\"value\":\"a@b.c\"}"),
+            null, false, benignElement, out var tool, out _, out var denial));
         Assert.Equal("browser_type", tool);
         Assert.Equal(string.Empty, denial);
         Assert.True(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Fill, Args("{\"target\":\"Carbon footprint\",\"value\":\"1\"}"), null, false, out _, out _, out _));
-        Assert.True(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Select, Args("{\"target\":\"Password hint\",\"value\":\"x\"}"), null, false, out _, out _, out _));
+        Assert.True(PlaywrightToolAllowlist.TryResolve(NavigatorActionType.Select, Args("{\"target\":\"Country\",\"value\":\"SZ\"}"), null, false, out _, out _, out _));
     }
 
     [Fact]

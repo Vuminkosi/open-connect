@@ -208,6 +208,310 @@ public sealed class OpenConnectVoiceBridgeTests
         await upstreamApp.StopAsync(closeCts.Token);
     }
 
+    [Fact]
+    public async Task InvokeAsync_RejectsWrongOriginWith403()
+    {
+        var sessionId = Ulid.NewUlid().ToString();
+        var tickets = new OpenConnectVoiceTicketStore();
+        var ticket = tickets.Issue(sessionId, "secret-token");
+        var bridge = CreateLoopbackBridge(tickets);
+
+        var context = CreateHttpContext(
+            scheme: "http",
+            host: new HostString("127.0.0.1", 5001),
+            sessionId: sessionId,
+            origin: "https://evil.example",
+            protocols: [OpenConnectVoiceBridge.VoiceSubProtocol, $"{OpenConnectVoiceBridge.TicketSubProtocolPrefix}{ticket}"]);
+
+        await bridge.InvokeAsync(context, _ => Task.CompletedTask);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_RejectsWrongSessionIdWith403()
+    {
+        var issuedSession = Ulid.NewUlid().ToString();
+        var differentSession = Ulid.NewUlid().ToString();
+        var tickets = new OpenConnectVoiceTicketStore();
+        var ticket = tickets.Issue(issuedSession, "secret-token");
+        var bridge = CreateLoopbackBridge(tickets);
+
+        var context = CreateHttpContext(
+            scheme: "http",
+            host: new HostString("127.0.0.1", 5001),
+            sessionId: differentSession,
+            origin: "http://127.0.0.1:5001",
+            protocols: [OpenConnectVoiceBridge.VoiceSubProtocol, $"{OpenConnectVoiceBridge.TicketSubProtocolPrefix}{ticket}"]);
+
+        await bridge.InvokeAsync(context, _ => Task.CompletedTask);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_RejectsTicketReplayWith403()
+    {
+        var sessionId = Ulid.NewUlid().ToString();
+        var tickets = new OpenConnectVoiceTicketStore();
+        var ticket = tickets.Issue(sessionId, "secret-token");
+        Assert.True(tickets.TryConsume(ticket, sessionId, out _));
+        var bridge = CreateLoopbackBridge(tickets);
+
+        var context = CreateHttpContext(
+            scheme: "http",
+            host: new HostString("127.0.0.1", 5001),
+            sessionId: sessionId,
+            origin: "http://127.0.0.1:5001",
+            protocols: [OpenConnectVoiceBridge.VoiceSubProtocol, $"{OpenConnectVoiceBridge.TicketSubProtocolPrefix}{ticket}"]);
+
+        await bridge.InvokeAsync(context, _ => Task.CompletedTask);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_RejectsNonHttpsNonLoopbackWith403()
+    {
+        var sessionId = Ulid.NewUlid().ToString();
+        var tickets = new OpenConnectVoiceTicketStore();
+        var ticket = tickets.Issue(sessionId, "secret-token");
+        var bridge = CreateLoopbackBridge(tickets);
+
+        var context = CreateHttpContext(
+            scheme: "http",
+            host: new HostString("app.example.com", 80),
+            sessionId: sessionId,
+            origin: "http://app.example.com:80",
+            protocols: [OpenConnectVoiceBridge.VoiceSubProtocol, $"{OpenConnectVoiceBridge.TicketSubProtocolPrefix}{ticket}"]);
+
+        await bridge.InvokeAsync(context, _ => Task.CompletedTask);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_V1AudioCap_ClosesBrowserAndUpstreamWithPolicyViolation1008()
+    {
+        var upstreamClose = new TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = await StartLoopbackHarnessAsync(
+            new OpenConnectVoiceBridgeOptions
+            {
+                MaxFrameBytes = 2048,
+                MaxAudioBytes = 1024
+            },
+            upstreamClose);
+
+        using var client = await harness.ConnectAsync(OpenConnectVoiceBridge.VoiceSubProtocol);
+        await client.SendAsync(new byte[600], WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+        var echo = new byte[1024];
+        var first = await client.ReceiveAsync(echo, CancellationToken.None);
+        Assert.Equal(600, first.Count);
+
+        // Second chunk pushes cumulative v1 binary bytes to 1200 > 1024.
+        await client.SendAsync(new byte[600], WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var closeResult = await client.ReceiveAsync(echo, cts.Token);
+        Assert.Equal(WebSocketMessageType.Close, closeResult.MessageType);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, closeResult.CloseStatus);
+        Assert.Equal("Voice audio limit exceeded.", closeResult.CloseStatusDescription);
+
+        var upstreamClosed = await upstreamClose.Task.WaitAsync(cts.Token);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, upstreamClosed.Status);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_V2FrameExactlyAtMaxFrameBytes_AcceptedForSingleAndMultiChunk()
+    {
+        await using var harness = await StartLoopbackHarnessAsync(
+            new OpenConnectVoiceBridgeOptions
+            {
+                MaxFrameBytes = 1024,
+                MaxRollingSessionAudioBytes = 64 * 1024,
+                RollingSessionWindowSeconds = 60
+            });
+
+        using var client = await harness.ConnectAsync(OpenConnectVoiceBridge.VoiceV2SubProtocol);
+
+        // Single-chunk message of exactly MaxFrameBytes (1024) must be accepted.
+        var single = Enumerable.Repeat((byte)0x2A, 1024).ToArray();
+        await client.SendAsync(single, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+        var receivedSingle = await ReceiveFullMessageAsync(client);
+        Assert.Equal(single, receivedSingle);
+
+        // Multi-chunk message totaling exactly MaxFrameBytes (512 + 512) must be accepted.
+        var part1 = Enumerable.Repeat((byte)0x11, 512).ToArray();
+        var part2 = Enumerable.Repeat((byte)0x22, 512).ToArray();
+        await client.SendAsync(part1, WebSocketMessageType.Binary, endOfMessage: false, CancellationToken.None);
+        await client.SendAsync(part2, WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+        var receivedMulti = await ReceiveFullMessageAsync(client);
+        Assert.Equal(1024, receivedMulti.Length);
+        Assert.Equal(part1, receivedMulti[..512]);
+        Assert.Equal(part2, receivedMulti[512..]);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_V2FrameExceedingMaxFrameBytes_ClosesWithMessageTooBig1009()
+    {
+        var upstreamClose = new TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = await StartLoopbackHarnessAsync(
+            new OpenConnectVoiceBridgeOptions
+            {
+                MaxFrameBytes = 1024,
+                MaxRollingSessionAudioBytes = 64 * 1024,
+                RollingSessionWindowSeconds = 60
+            },
+            upstreamClose);
+
+        using var client = await harness.ConnectAsync(OpenConnectVoiceBridge.VoiceV2SubProtocol);
+        await client.SendAsync(new byte[1025], WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var closeResult = await client.ReceiveAsync(new byte[64], cts.Token);
+        Assert.Equal(WebSocketMessageType.Close, closeResult.MessageType);
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, closeResult.CloseStatus);
+        Assert.Equal("Voice frame exceeds limit.", closeResult.CloseStatusDescription);
+
+        var upstreamClosed = await upstreamClose.Task.WaitAsync(cts.Token);
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, upstreamClosed.Status);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_V2RollingBudgetExceeded_ClosesWithPolicyViolation1008()
+    {
+        var upstreamClose = new TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = await StartLoopbackHarnessAsync(
+            new OpenConnectVoiceBridgeOptions
+            {
+                MaxFrameBytes = 2048,
+                MaxRollingSessionAudioBytes = 1024,
+                RollingSessionWindowSeconds = 60
+            },
+            upstreamClose);
+
+        using var client = await harness.ConnectAsync(OpenConnectVoiceBridge.VoiceV2SubProtocol);
+        await client.SendAsync(new byte[600], WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+        var echoed = await ReceiveFullMessageAsync(client);
+        Assert.Equal(600, echoed.Length);
+
+        await client.SendAsync(new byte[600], WebSocketMessageType.Binary, endOfMessage: true, CancellationToken.None);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var closeResult = await client.ReceiveAsync(new byte[64], cts.Token);
+        Assert.Equal(WebSocketMessageType.Close, closeResult.MessageType);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, closeResult.CloseStatus);
+        Assert.Equal("Rolling voice audio budget exceeded.", closeResult.CloseStatusDescription);
+
+        var upstreamClosed = await upstreamClose.Task.WaitAsync(cts.Token);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, upstreamClosed.Status);
+    }
+
+    private static OpenConnectVoiceBridge CreateLoopbackBridge(OpenConnectVoiceTicketStore tickets) =>
+        new(tickets, new OpenConnectVoiceBridgeOptions { GatewayBaseAddress = new Uri("http://127.0.0.1:5000") });
+
+    private static DefaultHttpContext CreateHttpContext(
+        string scheme,
+        HostString host,
+        string sessionId,
+        string origin,
+        IList<string> protocols)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Scheme = scheme;
+        context.Request.Host = host;
+        context.Request.Path = $"{OpenConnectVoiceBridge.RoutePrefix}{sessionId}";
+        context.Request.Headers.Origin = origin;
+        context.Features.Set<IHttpWebSocketFeature>(new StubWebSocketFeature(protocols));
+        return context;
+    }
+
+    private static async Task<byte[]> ReceiveFullMessageAsync(ClientWebSocket client)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[2048];
+        while (true)
+        {
+            var result = await client.ReceiveAsync(buffer, CancellationToken.None);
+            Assert.NotEqual(WebSocketMessageType.Close, result.MessageType);
+            ms.Write(buffer, 0, result.Count);
+            if (result.EndOfMessage)
+                return ms.ToArray();
+        }
+    }
+
+    private static async Task<LoopbackBridgeHarness> StartLoopbackHarnessAsync(
+        OpenConnectVoiceBridgeOptions bridgeOptions,
+        TaskCompletionSource<(WebSocketCloseStatus? Status, string? Description)>? upstreamClose = null)
+    {
+        var upstreamBuilder = WebApplication.CreateSlimBuilder();
+        upstreamBuilder.Logging.ClearProviders();
+        upstreamBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        var upstreamApp = upstreamBuilder.Build();
+        upstreamApp.UseWebSockets();
+        upstreamApp.Map($"{OpenConnectVoiceBridge.RoutePrefix}{{sessionId}}", async context =>
+        {
+            var protocol = context.WebSockets.WebSocketRequestedProtocols.FirstOrDefault();
+            using var ws = await context.WebSockets.AcceptWebSocketAsync(protocol);
+            var buf = new byte[4096];
+            while (ws.State == WebSocketState.Open)
+            {
+                var received = await ws.ReceiveAsync(buf, context.RequestAborted);
+                if (received.MessageType == WebSocketMessageType.Close)
+                {
+                    upstreamClose?.TrySetResult((received.CloseStatus, received.CloseStatusDescription));
+                    await ws.CloseOutputAsync(received.CloseStatus ?? WebSocketCloseStatus.NormalClosure, received.CloseStatusDescription ?? string.Empty, context.RequestAborted);
+                    break;
+                }
+
+                await ws.SendAsync(buf.AsMemory(0, received.Count), received.MessageType, received.EndOfMessage, context.RequestAborted);
+            }
+        });
+        await upstreamApp.StartAsync();
+        var upstreamAddress = new Uri(upstreamApp.Urls.Single());
+
+        bridgeOptions.GatewayBaseAddress = upstreamAddress;
+        var tickets = new OpenConnectVoiceTicketStore();
+        var bridgeBuilder = WebApplication.CreateSlimBuilder();
+        bridgeBuilder.Logging.ClearProviders();
+        bridgeBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        var bridgeApp = bridgeBuilder.Build();
+        bridgeApp.UseWebSockets();
+        var bridge = new OpenConnectVoiceBridge(tickets, bridgeOptions);
+        bridgeApp.Use((ctx, next) => bridge.InvokeAsync(ctx, next));
+        await bridgeApp.StartAsync();
+
+        return new LoopbackBridgeHarness(upstreamApp, bridgeApp, tickets, new Uri(bridgeApp.Urls.Single()));
+    }
+
+    private sealed class LoopbackBridgeHarness(
+        WebApplication upstreamApp,
+        WebApplication bridgeApp,
+        OpenConnectVoiceTicketStore tickets,
+        Uri bridgeAddress) : IAsyncDisposable
+    {
+        public async Task<ClientWebSocket> ConnectAsync(string subProtocol)
+        {
+            var sessionId = Ulid.NewUlid().ToString();
+            var ticket = tickets.Issue(sessionId, "gateway-bearer-token");
+            var client = new ClientWebSocket();
+            client.Options.AddSubProtocol(subProtocol);
+            client.Options.AddSubProtocol($"{OpenConnectVoiceBridge.TicketSubProtocolPrefix}{ticket}");
+            client.Options.SetRequestHeader("Origin", $"{bridgeAddress.Scheme}://{bridgeAddress.Authority}");
+            await client.ConnectAsync(new Uri($"ws://{bridgeAddress.Authority}{OpenConnectVoiceBridge.RoutePrefix}{sessionId}"), CancellationToken.None);
+            return client;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await bridgeApp.StopAsync(cts.Token);
+            await upstreamApp.StopAsync(cts.Token);
+            await bridgeApp.DisposeAsync();
+            await upstreamApp.DisposeAsync();
+        }
+    }
+
     private sealed class StubWebSocketFeature(IList<string> requestedProtocols) : IHttpWebSocketFeature
     {
         public bool IsWebSocketRequest => true;
