@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed `InMemoryBudgetGuard.Settle` and `Release` (#99) to use the stored reservation's scope and amount instead of the caller-supplied `BudgetReservation`. A forged or inflated `Amount` or an unknown `ScopeKey` can no longer corrupt reserved/spent totals, throw `KeyNotFoundException`, or block the wrong scope under `MissingCostPolicy.Deny`. Calls with an unknown reservation Id remain idempotent no-ops. No public API shape change.
+
 - OpenConnect Cloud options are no longer inert (#186). With the default `RequirePrivacyEgressApproval = true`, content-bearing Cloud calls now throw `OpenConnectCloudException` before any HTTP request unless an `IOpenConnectCloudEgressApproval` is registered (`AddOpenConnectCloudEgressApproval`); set the option to `false` to opt out. `CloudAuthenticationMode.WorkloadCredential` now sends a bearer token from the new `IOpenConnectCloudCredentialProvider` (`AddOpenConnectCloudWorkloadCredential`) and fails at startup or client construction when none is registered. `OpenConnectCloudOptions.Routing` is marked `[Obsolete]` and remains reserved with no effect. Existing callers of text-bearing Cloud methods must register an approval or opt out.
 
 - Messaging attachment routes (#166) now fail closed with 503 when `IMessagingConversationStore` is not registered (previously the membership check was skipped), and `complete` re-checks that the initiator is still an active conversation participant. Hosts that wire an attachment store without a conversation store must register one. Missing `IMessagingAuthorizer` already returned 503.
