@@ -1,4 +1,4 @@
-@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Web
 @using OpenConnect.Components.Contracts
 @if (!string.IsNullOrEmpty(_error))
 {
@@ -6,7 +6,14 @@
 }
 else if (_componentType is not null)
 {
-    <div class="oc-proposal">
-        <DynamicComponent Type="_componentType" Parameters="_parameters" />
-    </div>
+    <ErrorBoundary @ref="_errorBoundary">
+        <ChildContent>
+            <div class="oc-proposal">
+                <DynamicComponent Type="_componentType" Parameters="_parameters" />
+            </div>
+        </ChildContent>
+        <ErrorContent>
+            <p class="oc-proposal-unavailable" role="note">This suggestion isn't available.</p>
+        </ErrorContent>
+    </ErrorBoundary>
 }

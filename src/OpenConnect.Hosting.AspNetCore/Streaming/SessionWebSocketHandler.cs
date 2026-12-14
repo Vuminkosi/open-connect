@@ -15,32 +15,39 @@ namespace OpenConnect.Hosting.AspNetCore.Streaming;
 
 /// <summary>
 /// Configuration options for OpenConnect full-duplex session WebSocket event streaming.
+/// Configure with <c>services.Configure&lt;SessionWebSocketOptions&gt;(...)</c>.
 /// </summary>
-internal sealed class SessionWebSocketOptions
+public sealed class SessionWebSocketOptions
 {
     /// <summary>
-    /// Gets or sets the allowed origins for WebSocket connections.
-    /// An empty list allows any origin (or non-browser clients without Origin header).
+    /// Gets or sets the allowed origins for WebSocket connections (matched by scheme and authority).
+    /// An empty list allows any origin. When non-empty, requests with a non-matching <c>Origin</c>
+    /// header are rejected with HTTP 403.
     /// </summary>
     public IList<string> AllowedOrigins { get; set; } = new List<string>();
 
     /// <summary>
-    /// Gets or sets the maximum size in bytes of an incoming WebSocket message frame (default: 64 KB).
+    /// Gets or sets whether requests without an <c>Origin</c> header (for example non-browser or
+    /// server-to-server clients) are permitted when <see cref="AllowedOrigins"/> is non-empty.
+    /// Defaults to <see langword="true"/>; set to <see langword="false"/> to reject missing-origin
+    /// requests with HTTP 403.
+    /// </summary>
+    public bool AllowMissingOrigin { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the maximum size in bytes of an incoming WebSocket message (default: 64 KB).
+    /// Messages exceeding this limit close the connection with <see cref="WebSocketCloseStatus.MessageTooBig"/>.
     /// </summary>
     public int MaxIncomingMessageSize { get; set; } = 64 * 1024;
 
     /// <summary>
-    /// Gets or sets the send buffer capacity for bounded backpressure (default: 256 events).
-    /// </summary>
-    public int SendQueueCapacity { get; set; } = 256;
-
-    /// <summary>
-    /// Gets or sets the keep-alive ping interval (default: 30 seconds).
+    /// Gets or sets the WebSocket keep-alive ping interval passed to <see cref="WebSocketAcceptContext"/>
+    /// (default: 30 seconds).
     /// </summary>
     public TimeSpan KeepAliveInterval { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Gets or sets the supported WebSocket subprotocol (default: "openconnect.v1").
+    /// Gets or sets the supported WebSocket subprotocol (default: <c>openconnect.v1</c>).
     /// </summary>
     public string SubProtocol { get; set; } = "openconnect.v1";
 }
@@ -129,7 +136,16 @@ internal static class SessionWebSocketHandler
         if (options.AllowedOrigins.Count > 0)
         {
             var origin = context.Request.Headers["Origin"].ToString();
-            if (!string.IsNullOrEmpty(origin))
+            if (string.IsNullOrEmpty(origin))
+            {
+                if (!options.AllowMissingOrigin)
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsync("Missing Origin header.", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+            }
+            else
             {
                 var originUri = Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ? parsedOrigin : null;
                 var originAllowed = false;
@@ -253,7 +269,12 @@ internal static class SessionWebSocketHandler
             : SessionStreamAuthorizationOptions.DefaultValidatorTimeout;
         var validator = context.RequestServices.GetService<ISessionStreamAuthorizationValidator>();
 
-        using var webSocket = await context.WebSockets.AcceptWebSocketAsync(agreedSubProtocol).ConfigureAwait(false);
+        var acceptContext = new WebSocketAcceptContext
+        {
+            SubProtocol = agreedSubProtocol,
+            KeepAliveInterval = options.KeepAliveInterval > TimeSpan.Zero ? options.KeepAliveInterval : null
+        };
+        using var webSocket = await context.WebSockets.AcceptWebSocketAsync(acceptContext).ConfigureAwait(false);
         var authenticatedSession = sessionStore.Get(sessionUlid)!;
         using var connection = sessionStore.RegisterBoundConnection(authenticatedSession);
         if (connection is null)
@@ -366,7 +387,9 @@ internal static class SessionWebSocketHandler
             }
 
             // Stream new events as they appear or incoming control messages
-            var incomingBuffer = new byte[Math.Min(options.MaxIncomingMessageSize, 4096)];
+            var maxIncomingMessageSize = options.MaxIncomingMessageSize > 0 ? options.MaxIncomingMessageSize : 64 * 1024;
+            var incomingBuffer = new byte[Math.Min(maxIncomingMessageSize, 4096)];
+            var incomingMessageBytes = 0;
             var pollDelay = TimeSpan.FromMilliseconds(50);
             Task<WebSocketReceiveResult>? pendingReceive = null;
 
@@ -395,6 +418,22 @@ internal static class SessionWebSocketHandler
                         }
                         break;
                     }
+
+                    incomingMessageBytes += receiveResult.Count;
+                    if (incomingMessageBytes > maxIncomingMessageSize)
+                    {
+                        if (webSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                        {
+                            await webSocket.CloseOutputAsync(
+                                WebSocketCloseStatus.MessageTooBig,
+                                "Incoming message exceeds maximum allowed size.",
+                                CancellationToken.None).ConfigureAwait(false);
+                        }
+                        return;
+                    }
+
+                    if (receiveResult.EndOfMessage)
+                        incomingMessageBytes = 0;
                     // Handle client messages if needed (e.g. ping/ack)
                 }
 
@@ -504,8 +543,23 @@ internal static class SessionWebSocketHandler
         {
             if (!CanonicalEventEndpointAdapter.TryToCanonical(record, sessionUuid, out var canonical) || canonical is null)
             {
-                // Non-projectable legacy record on canonical route
-                return true; // Skip non-canonical records safely or send raw if appropriate
+                // Non-projectable legacy record on canonical route: never skip silently (contract EVENT-V1-PUBLIC).
+                // Emit an explicit error control frame carrying the withheld sequence and the same problem type as HTTP 422.
+                var errorFrame = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    type = "error",
+                    problemType = "https://openconnect.dev/problems/legacy-event-without-canonical-identity",
+                    status = StatusCodes.Status422UnprocessableEntity,
+                    title = "A stored event lacks genuine canonical identity and cannot be projected.",
+                    sessionId = sessionUuid.ToString("D"),
+                    sequence = record.Sequence
+                }, OpenConnectHttpJson.CreateOptions());
+                await webSocket.SendAsync(
+                    new ArraySegment<byte>(errorFrame),
+                    WebSocketMessageType.Text,
+                    endOfMessage: true,
+                    token).ConfigureAwait(false);
+                return true;
             }
             var json = JsonSerializer.Serialize(canonical, CanonicalJsonOptions);
             payloadBytes = Encoding.UTF8.GetBytes(json);

@@ -4,6 +4,10 @@
 
 - Fixed Navigator `EgressGuard` (#135): it now denies IPv4 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 192.88.99.0/24 and 240.0.0.0/4, and IPv6 NAT64 local-use, Teredo, documentation and IPv4-compatible ranges. IPv4 embedded in NAT64, SIIT (::ffff:0:0:0/96) and 6to4 addresses is evaluated with the IPv4 rules. Public API is unchanged.
 
+- Worker capability descriptors registered by the `AddOpenConnect*Worker` helpers (#142) no longer expire one hour after startup. They use `DateTimeOffset.MaxValue` as a non-expiring registration, `WorkerCapabilityRegistry.UpdateReadiness` keeps non-expiring descriptors non-expiring and never shortens a finite expiry, and the mirrored `worker.*` entries in `ICapabilityRegistry` live as long as their descriptor and are marked stale when it lapses. `WorkerCapabilityRegistry` now uses the `TimeProvider` registered in DI. Hosts that relied on descriptors lapsing after one hour must register finite `ExpiresAt` values themselves.
+
+- `POST /openconnect/v1/messaging/followups` (#165) now requires the caller to be an active human participant of the conversation (otherwise 404, nothing stored) and requires `IMessagingAuthorizer` approval of `MessagingPermission.FollowUp` for the agent id named in the request (otherwise 403). Hosts whose authorizer approved follow-ups without inspecting the target agent should validate it.
+
 - `WorkerEventConsumer` now records a `(tenantId, eventId)` as processed only after the handler succeeds (#164), rejects null handlers and concurrent in-flight duplicates with `InvalidOperationException`, rejects conflicting payloads for the same event ID with `409 conflict`, and documents its process-local, bounded 1-hour retention deduplication scope; handlers must be idempotent.
 
 - `PrivacyOptions.DefaultTokenTtl` is now applied to vault tokens created by the rules detector registered with `AddOpenConnectRulesDetector` (#153). Previously the detector always used 30 minutes. The default is still 30 minutes. `RulesSecurityDetector` now has an optional `tokenTtl` constructor parameter.

@@ -4,6 +4,8 @@ public sealed class NavigatorOptions
 {
     public bool Enabled { get; set; } = true;
     public NavigatorMode Mode { get; set; } = NavigatorMode.Interactive;
+    public bool RequireDurableStore { get; set; }
+    public TimeSpan SessionTtl { get; set; } = TimeSpan.FromHours(1);
     public NavigatorBrowserOptions Browser { get; set; } = new();
     public NavigatorOnboardingOptions Onboarding { get; set; } = new();
     public NavigatorCaptureOptions Capture { get; set; } = new();

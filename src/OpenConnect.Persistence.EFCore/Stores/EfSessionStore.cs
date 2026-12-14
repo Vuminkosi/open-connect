@@ -18,17 +18,54 @@ internal sealed class EfSessionStore<TContext>(TContext context) : ISessionStore
 
     public async Task<SessionRecord> UpsertAsync(SessionRecord record, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(record);
         var id = UlidGuidMapper.ToGuid(record.Id.Value);
         var tenant = UlidGuidMapper.Scope(record.TenantId.Value);
         var principal = UlidGuidMapper.Scope(record.PrincipalId.Value);
         var entity = await context.Set<SessionEntity>().SingleOrDefaultAsync(x => x.SessionId == id && x.TenantScope == tenant && x.PrincipalScope == principal, ct).ConfigureAwait(false);
         // DateTime.UtcNow is the approved interim clock; no IClock dependency is introduced.
         var now = DateTime.UtcNow;
+        SessionEntity target;
         if (entity is null)
-            context.Add(new SessionEntity { SessionId = id, TenantScope = tenant, PrincipalScope = principal, Version = record.Version, CreatedUtc = record.CreatedAt?.UtcDateTime ?? now, UpdatedUtc = now });
+        {
+            target = new SessionEntity
+            {
+                SessionId = id,
+                TenantScope = tenant,
+                PrincipalScope = principal,
+                Version = record.Version,
+                CreatedUtc = record.CreatedAt?.UtcDateTime ?? now,
+                UpdatedUtc = now
+            };
+            context.Add(target);
+        }
         else
-        { entity.Version = record.Version; entity.UpdatedUtc = now; }
-        await context.SaveChangesAsync(ct).ConfigureAwait(false);
-        return record;
+        {
+            if (record.Version < entity.Version)
+                throw new InvalidOperationException($"{ErrorCodes.Conflict}: session version cannot regress from {entity.Version} to {record.Version}.");
+            entity.Version = record.Version;
+            entity.UpdatedUtc = now;
+            target = entity;
+        }
+
+        try
+        {
+            await context.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            context.Entry(target).State = EntityState.Detached;
+            throw new InvalidOperationException($"{ErrorCodes.EfConcurrencyConflict}: concurrent session update detected.");
+        }
+        catch (DbUpdateException ex) when (EfProviderErrors.IsUniqueConstraintViolation(ex))
+        {
+            context.Entry(target).State = EntityState.Detached;
+            throw new InvalidOperationException($"{ErrorCodes.Conflict}: session already exists or collided with a concurrent create.");
+        }
+
+        return new(record.Id, record.TenantId, record.PrincipalId, target.Version)
+        {
+            CreatedAt = new DateTimeOffset(DateTime.SpecifyKind(target.CreatedUtc, DateTimeKind.Utc))
+        };
     }
 }

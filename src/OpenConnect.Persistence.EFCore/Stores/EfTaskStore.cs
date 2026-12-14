@@ -27,9 +27,28 @@ internal sealed class EfTaskStore<TContext>(TContext context) : ITaskStore, ITas
                 throw new InvalidOperationException($"{ErrorCodes.Conflict}: idempotency key already belongs to another task.");
             return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, Enum.Parse<AgentRunState>(existing.State));
         }
-        context.Add(new TaskEntity { TaskId = id, TenantScope = tenant, PrincipalScope = principal, SessionId = session, ClientTaskId = acceptance.IdempotencyKey, WorkloadScope = "", AgentId = "unassigned", State = nameof(AgentRunState.Accepted), Version = 1, CanonicalHash = hash, CreatedUtc = DateTime.UtcNow });
-        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, AgentRunState.Accepted);
+        var entity = new TaskEntity { TaskId = id, TenantScope = tenant, PrincipalScope = principal, SessionId = session, ClientTaskId = acceptance.IdempotencyKey, WorkloadScope = "", AgentId = "unassigned", State = nameof(AgentRunState.Accepted), Version = 1, CanonicalHash = hash, CreatedUtc = DateTime.UtcNow };
+        context.Add(entity);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, AgentRunState.Accepted);
+        }
+        catch (DbUpdateException ex) when (EfProviderErrors.IsUniqueConstraintViolation(ex))
+        {
+            context.Entry(entity).State = EntityState.Detached;
+            // Inside an ambient transaction a unique-index violation can abort the surrounding transaction
+            // (for example on PostgreSQL), so callers must retry the whole unit of work.
+            if (context.Database.CurrentTransaction is not null)
+                throw new InvalidOperationException($"{ErrorCodes.EfConcurrencyConflict}: concurrent task acceptance inside an ambient transaction; retry the whole unit of work.");
+
+            var raced = await context.Set<TaskEntity>().AsNoTracking()
+                .SingleOrDefaultAsync(x => x.ClientTaskId == acceptance.IdempotencyKey && x.TenantScope == tenant && x.PrincipalScope == principal, cancellationToken)
+                .ConfigureAwait(false);
+            if (raced is null || raced.TaskId != id || (acceptance.SessionId is not null && raced.SessionId != session))
+                throw new InvalidOperationException($"{ErrorCodes.Conflict}: idempotency key already belongs to another task.");
+            return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, Enum.Parse<AgentRunState>(raced.State));
+        }
     }
 
     public async Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default)

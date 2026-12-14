@@ -118,7 +118,9 @@ public sealed class OpenConnectVoiceBridge
         bool isDuplexV2,
         CancellationToken cancellationToken)
     {
-        var buffer = new byte[_options.MaxFrameBytes];
+        // Allocate one extra byte so a message of exactly MaxFrameBytes fits with EndOfMessage=true,
+        // while any single-chunk or multi-chunk message exceeding MaxFrameBytes is detected before forwarding.
+        var buffer = new byte[_options.MaxFrameBytes + 1];
         long audioBytes = 0;
         long currentMessageBytes = 0;
         var rollingBudget = isDuplexV2 && limitAudio
@@ -146,10 +148,9 @@ public sealed class OpenConnectVoiceBridge
             if (isDuplexV2)
             {
                 currentMessageBytes += result.Count;
-                if (currentMessageBytes > _options.MaxFrameBytes || (!result.EndOfMessage && currentMessageBytes >= _options.MaxFrameBytes))
+                if (currentMessageBytes > _options.MaxFrameBytes)
                 {
-                    if (source.State == WebSocketState.Open)
-                        await source.CloseOutputAsync(WebSocketCloseStatus.MessageTooBig, "Voice frame exceeds limit.", cancellationToken).ConfigureAwait(false);
+                    await CloseBothAsync(source, destination, WebSocketCloseStatus.MessageTooBig, "Voice frame exceeds limit.", cancellationToken).ConfigureAwait(false);
                     return;
                 }
 
@@ -163,18 +164,44 @@ public sealed class OpenConnectVoiceBridge
                 {
                     if (!rollingBudget.TryConsume(result.Count))
                     {
-                        if (source.State == WebSocketState.Open)
-                            await source.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Rolling voice audio budget exceeded.", cancellationToken).ConfigureAwait(false);
+                        await CloseBothAsync(source, destination, WebSocketCloseStatus.PolicyViolation, "Rolling voice audio budget exceeded.", cancellationToken).ConfigureAwait(false);
                         return;
                     }
                 }
                 else if ((audioBytes += result.Count) > _options.MaxAudioBytes)
                 {
+                    await CloseBothAsync(source, destination, WebSocketCloseStatus.PolicyViolation, "Voice audio limit exceeded.", cancellationToken).ConfigureAwait(false);
                     return;
                 }
             }
 
             await destination.SendAsync(buffer.AsMemory(0, result.Count), result.MessageType, result.EndOfMessage, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CloseBothAsync(
+        WebSocket source,
+        WebSocket destination,
+        WebSocketCloseStatus status,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        if (source.State is WebSocketState.Open or WebSocketState.CloseReceived)
+        {
+            try
+            {
+                await source.CloseOutputAsync(status, reason, cancellationToken).ConfigureAwait(false);
+            }
+            catch (WebSocketException) { }
+        }
+
+        if (destination.State is WebSocketState.Open or WebSocketState.CloseReceived)
+        {
+            try
+            {
+                await destination.CloseOutputAsync(status, reason, cancellationToken).ConfigureAwait(false);
+            }
+            catch (WebSocketException) { }
         }
     }
 
