@@ -20,7 +20,8 @@ public sealed class OpenConnectCloudStreamingTests
         {
             Endpoint = new Uri("https://cloud.example.test/"),
             Authentication = CloudAuthenticationMode.ApiKey,
-            ApiKey = "test-cloud-key"
+            ApiKey = "test-cloud-key",
+            RequirePrivacyEgressApproval = false,
         });
         return new OpenConnectCloudClient(httpClient, options);
     }

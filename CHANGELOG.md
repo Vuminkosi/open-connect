@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- OpenConnect Cloud options are no longer inert (#186). With the default `RequirePrivacyEgressApproval = true`, content-bearing Cloud calls now throw `OpenConnectCloudException` before any HTTP request unless an `IOpenConnectCloudEgressApproval` is registered (`AddOpenConnectCloudEgressApproval`); set the option to `false` to opt out. `CloudAuthenticationMode.WorkloadCredential` now sends a bearer token from the new `IOpenConnectCloudCredentialProvider` (`AddOpenConnectCloudWorkloadCredential`) and fails at startup or client construction when none is registered. `OpenConnectCloudOptions.Routing` is marked `[Obsolete]` and remains reserved with no effect. Existing callers of text-bearing Cloud methods must register an approval or opt out.
+
 - Messaging attachment routes (#166) now fail closed with 503 when `IMessagingConversationStore` is not registered (previously the membership check was skipped), and `complete` re-checks that the initiator is still an active conversation participant. Hosts that wire an attachment store without a conversation store must register one. Missing `IMessagingAuthorizer` already returned 503.
 
 - The TypeScript client (#216) now rejects a 2xx response with an empty, non-JSON, or truncated JSON body with an `OpenConnectError` (`invalid_request`, response status, not retryable) instead of leaking a raw `SyntaxError`. The message never includes body text. 204 responses still resolve to `undefined`.

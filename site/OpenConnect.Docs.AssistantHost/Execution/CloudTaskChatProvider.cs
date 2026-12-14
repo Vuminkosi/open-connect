@@ -46,7 +46,23 @@ internal sealed class CloudTaskChatProvider(Func<CloudDelegatedCredentialClient>
             throw new UnauthorizedAccessException("Task authorization is unavailable.");
         if (task.Authorization.ExpiresAtUtc < deadline)
             deadline = task.Authorization.ExpiresAtUtc;
-        return new CloudGatewayChatClient(new OpenConnectCloudClient(gateway, options), model.ModelId, deadline, clock);
+        return new CloudGatewayChatClient(
+            new OpenConnectCloudClient(gateway, options, egressApproval: new ScopedChatEgressApproval(origin, deadline, clock)),
+            model.ModelId,
+            deadline,
+            clock);
+    }
+
+    internal sealed class ScopedChatEgressApproval(Uri origin, DateTimeOffset deadline, TimeProvider clock) : IOpenConnectCloudEgressApproval
+    {
+        public ValueTask<bool> ApproveAsync(CloudEgressRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var approved = string.Equals(request.Capability, "inference.chat", StringComparison.Ordinal) &&
+                Uri.Compare(request.Endpoint, origin, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0 &&
+                clock.GetUtcNow() < deadline;
+            return ValueTask.FromResult(approved);
+        }
     }
 
     public async ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken)
