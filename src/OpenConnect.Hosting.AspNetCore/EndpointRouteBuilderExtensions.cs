@@ -111,15 +111,34 @@ public static class EndpointRouteBuilderExtensions
             return Results.Ok(new { vadConfigured = vad is not null || onnxVad is not null });
         }).RequireAuthorization();
 
-        group.MapPost("/audio", (HttpContext context) =>
+        group.MapPost("/audio", async (HttpContext context, CancellationToken cancellationToken) =>
         {
-            if (!context.Request.HasFormContentType && !context.Request.ContentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            const long maxAudioBytes = 10 * 1024 * 1024;
+            var isAudio = context.Request.ContentType is { Length: > 0 } contentType &&
+                contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+            if (!context.Request.HasFormContentType && !isAudio)
             {
                 return Results.Problem(statusCode: StatusCodes.Status415UnsupportedMediaType, title: "Audio payload must be audio/* or multipart form.");
             }
-            if (context.Request.ContentLength > 10 * 1024 * 1024)
+            if (context.Request.ContentLength is { } contentLength && contentLength > maxAudioBytes)
             {
                 return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Audio payload exceeds maximum allowed size.");
+            }
+            if (context.Request.ContentLength is null && context.Request.Body is { CanRead: true } body)
+            {
+                var buffer = new byte[16 * 1024];
+                long totalRead = 0;
+                while (true)
+                {
+                    var read = await body.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+                    totalRead += read;
+                    if (totalRead > maxAudioBytes)
+                    {
+                        return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge, title: "Audio payload exceeds maximum allowed size.");
+                    }
+                }
             }
             return Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,

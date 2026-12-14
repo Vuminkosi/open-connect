@@ -91,10 +91,17 @@ describe('policy', () => {
     assert.equal(origin, 'https://example.com');
   });
 
-  it('blocks secret fills', () => {
+  it('blocks secret fills by element attributes, autocomplete, vocabulary, and value', () => {
     assert.equal(policy.isSecretFill({ targetId: 'fld-password', value: 'x' }), true);
     assert.equal(policy.isSecretFill({ targetId: 'fld-x', value: 'x', fieldType: 'password' }), true);
     assert.equal(policy.isSecretFill({ targetId: 'fld-x', value: 'x', isSecret: true }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-cvv2', value: '123' }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-cvc2', value: '123' }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-email', value: 'x', element: { type: 'password' } }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-next', value: 'x', element: { autocomplete: 'current-password' } }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-next', value: 'x', element: { autocomplete: 'cc-csc' } }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-next', value: 'x', element: { name: 'user_secret' } }), true);
+    assert.equal(policy.isSecretFill({ targetId: 'fld-notes', value: 'sk_live_1234567890abcdef1234' }), true);
     assert.equal(policy.isSecretFill({ targetId: 'fld-search', value: 'hello' }), false);
   });
 
@@ -333,6 +340,30 @@ describe('http facade', () => {
     });
     assert.equal(secret.status, 403);
     assert.equal(secret.json.error.code, 'privacy_blocked');
+
+    const neutralToPassword = await postExecute({
+      tool: 'fill',
+      args: {
+        targetId: 'fld-email',
+        value: 'user@example.com',
+        approvedTargets: ['fld-email'],
+        element: { type: 'password' },
+      },
+    });
+    assert.equal(neutralToPassword.status, 403);
+    assert.equal(neutralToPassword.json.error.code, 'sensitive_input_denied');
+
+    const selectSensitive = await postExecute({
+      tool: 'select',
+      args: {
+        targetId: 'fld-next',
+        value: '01',
+        approvedTargets: ['fld-next'],
+        element: { autocomplete: 'cc-exp-month' },
+      },
+    });
+    assert.equal(selectSensitive.status, 403);
+    assert.equal(selectSensitive.json.error.code, 'sensitive_input_denied');
 
     const ok = await postExecute({
       tool: 'fill',

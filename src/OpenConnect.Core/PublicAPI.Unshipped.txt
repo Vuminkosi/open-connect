@@ -267,6 +267,19 @@ OpenConnect.Core.Configuration.OpenConnectNatsOptions.MaxMessageBytes.set -> voi
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.OpenConnectNatsOptions() -> void
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.Url.get -> string!
 OpenConnect.Core.Configuration.OpenConnectNatsOptions.Url.set -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.<Clone>$() -> OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration!
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Deconstruct(out bool EnableTracing, out bool EnableMetrics, out bool EnableModelUsageMetering, out bool RecordSensitiveContent) -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableMetrics.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableMetrics.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableModelUsageMetering.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableModelUsageMetering.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableTracing.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.EnableTracing.init -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Equals(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? other) -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.OpenConnectObservabilityConfiguration(bool EnableTracing, bool EnableMetrics, bool EnableModelUsageMetering, bool RecordSensitiveContent) -> void
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.RecordSensitiveContent.get -> bool
+OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.RecordSensitiveContent.init -> void
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions.EnableMetrics.get -> bool
 OpenConnect.Core.Configuration.OpenConnectObservabilityOptions.EnableMetrics.set -> void
@@ -961,6 +974,9 @@ override OpenConnect.Core.AdaptiveEndpointResult.ToString() -> string!
 override OpenConnect.Core.CloudTranscriptionRouteDecision.Equals(object? obj) -> bool
 override OpenConnect.Core.CloudTranscriptionRouteDecision.GetHashCode() -> int
 override OpenConnect.Core.CloudTranscriptionRouteDecision.ToString() -> string!
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.Equals(object? obj) -> bool
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.GetHashCode() -> int
+override OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.ToString() -> string!
 override OpenConnect.Core.DuplexCaptureResult.Equals(object? obj) -> bool
 override OpenConnect.Core.DuplexCaptureResult.GetHashCode() -> int
 override OpenConnect.Core.DuplexCaptureResult.ToString() -> string!
@@ -1017,6 +1033,8 @@ static OpenConnect.Core.CloudTranscriptionRouteDecision.operator !=(OpenConnect.
 static OpenConnect.Core.CloudTranscriptionRouteDecision.operator ==(OpenConnect.Core.CloudTranscriptionRouteDecision? left, OpenConnect.Core.CloudTranscriptionRouteDecision? right) -> bool
 static OpenConnect.Core.Configuration.AgentOptionsMapping.ToRunBudget(OpenConnect.Core.Configuration.AgentRegistryOptions! options) -> OpenConnect.Abstractions.AgentBudget!
 static OpenConnect.Core.Configuration.OpenConnectConfigurationBinder.Bind(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string?>>! configurationValues, string! sectionPrefix = "OpenConnect") -> OpenConnect.Core.Configuration.OpenConnectOptions!
+static OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.operator !=(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? left, OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? right) -> bool
+static OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration.operator ==(OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? left, OpenConnect.Core.Configuration.OpenConnectObservabilityConfiguration? right) -> bool
 static OpenConnect.Core.DuplexCaptureResult.operator !=(OpenConnect.Core.DuplexCaptureResult? left, OpenConnect.Core.DuplexCaptureResult? right) -> bool
 static OpenConnect.Core.DuplexCaptureResult.operator ==(OpenConnect.Core.DuplexCaptureResult? left, OpenConnect.Core.DuplexCaptureResult? right) -> bool
 static OpenConnect.Core.DuplexConnectionFenceResult.operator !=(OpenConnect.Core.DuplexConnectionFenceResult? left, OpenConnect.Core.DuplexConnectionFenceResult? right) -> bool

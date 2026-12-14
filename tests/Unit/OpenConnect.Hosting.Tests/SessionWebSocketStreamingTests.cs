@@ -180,6 +180,162 @@ public sealed class SessionWebSocketStreamingTests
     }
 
     [Fact]
+    public async Task Public_SessionWebSocketOptions_configures_AllowedOrigins_and_AllowMissingOrigin()
+    {
+        Assert.True(typeof(SessionWebSocketOptions).IsPublic);
+
+        // AllowMissingOrigin defaults to true: missing Origin is permitted even when AllowedOrigins is non-empty.
+        await using (var allowMissingServer = await HostFixture.StartAsync(configureServices: services =>
+        {
+            services.Configure<SessionWebSocketOptions>(o =>
+            {
+                o.AllowedOrigins = ["https://trusted.example.test"];
+                o.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            });
+        }))
+        {
+            var store = allowMissingServer.App.Services.GetRequiredService<InMemorySessionStore>();
+            var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+
+            // Allowed origin succeeds
+            using var trusted = new ClientWebSocket();
+            trusted.Options.AddSubProtocol("openconnect.v1");
+            trusted.Options.SetRequestHeader("Origin", "https://trusted.example.test");
+            trusted.Options.SetRequestHeader("Authorization", $"{FixtureScheme} {Tenant}:{Principal}");
+            await trusted.ConnectAsync(allowMissingServer.GetWebSocketUri(session.Id.Value.ToString(), 0), CancellationToken.None);
+            using (var reg = await ReceiveJsonAsync(trusted).WaitAsync(TimeSpan.FromSeconds(5)))
+                Assert.Equal("registered", reg.RootElement.GetProperty("type").GetString());
+            await trusted.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+
+            // Missing origin also succeeds by default (AllowMissingOrigin == true)
+            using var noOrigin = await allowMissingServer.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
+            using (var reg = await ReceiveJsonAsync(noOrigin).WaitAsync(TimeSpan.FromSeconds(5)))
+                Assert.Equal("registered", reg.RootElement.GetProperty("type").GetString());
+            await noOrigin.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+
+        // AllowMissingOrigin = false rejects requests without Origin header with HTTP 403.
+        await using (var strictOriginServer = await HostFixture.StartAsync(configureServices: services =>
+        {
+            services.Configure<SessionWebSocketOptions>(o =>
+            {
+                o.AllowedOrigins = ["https://trusted.example.test"];
+                o.AllowMissingOrigin = false;
+            });
+        }))
+        {
+            var store = strictOriginServer.App.Services.GetRequiredService<InMemorySessionStore>();
+            var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+
+            using var noOrigin = new ClientWebSocket();
+            noOrigin.Options.AddSubProtocol("openconnect.v1");
+            noOrigin.Options.SetRequestHeader("Authorization", $"{FixtureScheme} {Tenant}:{Principal}");
+            await Assert.ThrowsAsync<WebSocketException>(() =>
+                noOrigin.ConnectAsync(strictOriginServer.GetWebSocketUri(session.Id.Value.ToString(), 0), CancellationToken.None));
+        }
+    }
+
+    [Fact]
+    public async Task WebSocket_closes_with_MessageTooBig_when_incoming_message_exceeds_MaxIncomingMessageSize()
+    {
+        await using var server = await HostFixture.StartAsync(configureServices: services =>
+        {
+            services.Configure<SessionWebSocketOptions>(o => o.MaxIncomingMessageSize = 64);
+        });
+        var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
+        var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+
+        using var socket = await server.ConnectWebSocketAsync(session.Id.Value.ToString(), 0, Tenant, Principal);
+        using (var reg = await ReceiveJsonAsync(socket).WaitAsync(TimeSpan.FromSeconds(5)))
+            Assert.Equal("registered", reg.RootElement.GetProperty("type").GetString());
+
+        var oversized = Encoding.UTF8.GetBytes(new string('a', 128));
+        await socket.SendAsync(oversized, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+
+        var (_, status, _) = await DrainAsync(socket);
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, status);
+    }
+
+    [Fact]
+    public async Task Canonical_uuid_WebSocket_emits_explicit_error_frame_for_non_projectable_records_and_matches_http_422()
+    {
+        await using var server = await HostFixture.StartAsync();
+        var store = server.App.Services.GetRequiredService<InMemorySessionStore>();
+        var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
+
+        var sessionUuid = Guid.Parse("123e4567-e89b-12d3-a456-426614174190");
+        server.App.Services.GetRequiredService<InMemorySessionUuidResolver>().Register(sessionUuid, session.Id.Value);
+
+        // Seq 1: legacy non-projectable record (no eventId / occurredAt)
+        await store.AppendEventAsync(session.Id.Value, "legacy.note", """{"text":"no-identity"}""");
+        // Seq 2: valid canonical record
+        var event2Uuid = Guid.Parse("123e4567-e89b-12d3-a456-426614174192");
+        await store.AppendEventAsync(session.Id.Value, "agent.step", $$"""{"eventId":"{{event2Uuid:D}}","occurredAt":"2026-03-01T12:00:00Z","step":2}""");
+
+        // HTTP parity check: GET /openconnect/v1/sessions/{uuid}/events returns 422 with the same problem type
+        using (var http = new HttpClient { BaseAddress = server.BaseUri })
+        {
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(FixtureScheme, $"{Tenant}:{Principal}");
+            var httpResp = await http.GetAsync($"/openconnect/v1/sessions/{sessionUuid:D}/events?afterSequence=0");
+            Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, httpResp.StatusCode);
+            var httpBody = await httpResp.Content.ReadAsStringAsync();
+            Assert.Contains("https://openconnect.dev/problems/legacy-event-without-canonical-identity", httpBody, StringComparison.Ordinal);
+        }
+
+        // Initial replay + live delivery on canonical UUID WebSocket
+        using (var ws = await server.ConnectWebSocketAsync(sessionUuid.ToString("D"), afterSequence: 0, Tenant, Principal))
+        {
+            using (var reg = await ReceiveJsonAsync(ws).WaitAsync(TimeSpan.FromSeconds(5)))
+                Assert.Equal("registered", reg.RootElement.GetProperty("type").GetString());
+
+            // Seq 1: explicit error control frame (never silently skipped, never fabricates eventId/occurredAt)
+            using (var err1 = await ReceiveJsonAsync(ws).WaitAsync(TimeSpan.FromSeconds(5)))
+            {
+                Assert.Equal("error", err1.RootElement.GetProperty("type").GetString());
+                Assert.Equal("https://openconnect.dev/problems/legacy-event-without-canonical-identity", err1.RootElement.GetProperty("problemType").GetString());
+                Assert.Equal(422, err1.RootElement.GetProperty("status").GetInt32());
+                Assert.Equal(1, err1.RootElement.GetProperty("sequence").GetInt64());
+                Assert.False(err1.RootElement.TryGetProperty("eventId", out _));
+                Assert.False(err1.RootElement.TryGetProperty("occurredAt", out _));
+            }
+
+            // Seq 2: canonical event follows cleanly
+            using (var ev2 = await ReceiveJsonAsync(ws).WaitAsync(TimeSpan.FromSeconds(5)))
+            {
+                Assert.Equal(event2Uuid.ToString("D"), ev2.RootElement.GetProperty("eventId").GetString());
+                Assert.Equal(2, ev2.RootElement.GetProperty("sequence").GetInt64());
+            }
+
+            // Live delivery of Seq 3: another non-projectable legacy record
+            await store.AppendEventAsync(session.Id.Value, "legacy.live", """{"text":"live-no-identity"}""");
+            using (var err3 = await ReceiveJsonAsync(ws).WaitAsync(TimeSpan.FromSeconds(5)))
+            {
+                Assert.Equal("error", err3.RootElement.GetProperty("type").GetString());
+                Assert.Equal("https://openconnect.dev/problems/legacy-event-without-canonical-identity", err3.RootElement.GetProperty("problemType").GetString());
+                Assert.Equal(422, err3.RootElement.GetProperty("status").GetInt32());
+                Assert.Equal(3, err3.RootElement.GetProperty("sequence").GetInt64());
+            }
+
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+
+        // Deterministic reconnect: afterSequence=1 skips withheld seq 1 and resumes at canonical seq 2
+        using (var wsResume = await server.ConnectWebSocketAsync(sessionUuid.ToString("D"), afterSequence: 1, Tenant, Principal))
+        {
+            using (var reg = await ReceiveJsonAsync(wsResume).WaitAsync(TimeSpan.FromSeconds(5)))
+                Assert.Equal("registered", reg.RootElement.GetProperty("type").GetString());
+
+            using (var resumed = await ReceiveJsonAsync(wsResume).WaitAsync(TimeSpan.FromSeconds(5)))
+            {
+                Assert.Equal(event2Uuid.ToString("D"), resumed.RootElement.GetProperty("eventId").GetString());
+                Assert.Equal(2, resumed.RootElement.GetProperty("sequence").GetInt64());
+            }
+
+            await wsResume.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task WebSocket_conceals_foreign_tenant_session_with_404()
     {
         await using var server = await HostFixture.StartAsync();

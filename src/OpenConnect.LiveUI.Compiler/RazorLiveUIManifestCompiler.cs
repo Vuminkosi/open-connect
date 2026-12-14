@@ -78,6 +78,8 @@ public sealed class RazorLiveUIManifestCompiler
                 var regionIds = new Dictionary<IntermediateNode, string>();
                 foreach (var item in componentElements)
                 {
+                    if (HasExcludedAncestor(item.Ancestors))
+                        continue;
                     foreach (var descriptor in Describe(item.Node, component.Source))
                     {
                         var key = Slug($"{component.File}:{descriptor.Kind}:{descriptor.Label}");
@@ -423,18 +425,17 @@ public sealed class RazorLiveUIManifestCompiler
             var text = string.Empty;
             if (!selfClosing && !IsVoidElement(tag))
             {
-                var closingTag = "</" + tag;
-                var closeStart = markup.IndexOf(closingTag, cursor, StringComparison.OrdinalIgnoreCase);
-                if (closeStart >= 0)
+                if (IsExcludedContainer(tag))
                 {
-                    text = StripMarkup(markup[cursor..closeStart]);
-                    var closeEnd = markup.IndexOf('>', closeStart);
-                    position = tag.Equals("form", StringComparison.OrdinalIgnoreCase) || tag.Equals("EditForm", StringComparison.OrdinalIgnoreCase)
-                        ? cursor
-                        : closeEnd < 0 ? closeStart + closingTag.Length : closeEnd + 1;
+                    position = TryFindMatchingClosingTag(markup, tag, cursor, out _, out var closeEnd)
+                        ? closeEnd
+                        : markup.Length;
+                    continue;
                 }
-                else
-                    position = cursor;
+
+                if (TryFindMatchingClosingTag(markup, tag, cursor, out var closeStart, out _))
+                    text = StripMarkup(markup[cursor..closeStart]);
+                position = cursor;
             }
             else
                 position = cursor;
@@ -443,15 +444,141 @@ public sealed class RazorLiveUIManifestCompiler
         }
     }
 
+    private static bool IsExcludedContainer(string tag) =>
+        tag.Equals("pre", StringComparison.OrdinalIgnoreCase) ||
+        tag.Equals("code", StringComparison.OrdinalIgnoreCase) ||
+        tag.Equals("script", StringComparison.OrdinalIgnoreCase) ||
+        tag.Equals("style", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasExcludedAncestor(IReadOnlyList<IntermediateNode> ancestors) =>
+        ancestors.Any(ancestor =>
+            ancestor.GetType().Name == "MarkupElementIntermediateNode" &&
+            IsExcludedContainer(GetProperty(ancestor, "TagName")?.ToString() ?? string.Empty));
+
+    private static bool TryFindMatchingClosingTag(string markup, string tag, int startIndex, out int closeStart, out int closeEnd)
+    {
+        var depth = 1;
+        var position = startIndex;
+        while ((position = markup.IndexOf('<', position)) >= 0)
+        {
+            if (markup.AsSpan(position).StartsWith("<!--", StringComparison.Ordinal))
+            {
+                var commentEnd = markup.IndexOf("-->", position + 4, StringComparison.Ordinal);
+                position = commentEnd < 0 ? markup.Length : commentEnd + 3;
+                continue;
+            }
+
+            var cursor = position + 1;
+            if (cursor >= markup.Length)
+                break;
+
+            var isClosing = markup[cursor] == '/';
+            if (isClosing)
+                cursor++;
+
+            if (cursor >= markup.Length || markup[cursor] is '!' or '?')
+            {
+                position = cursor;
+                continue;
+            }
+
+            var nameStart = cursor;
+            while (cursor < markup.Length && IsTagCharacter(markup[cursor]))
+                cursor++;
+
+            if (cursor == nameStart)
+            {
+                position = cursor;
+                continue;
+            }
+
+            var currentTag = markup[nameStart..cursor];
+            var tagEnd = SkipTagToEnd(markup, cursor, out var selfClosing);
+
+            if (currentTag.Equals(tag, StringComparison.OrdinalIgnoreCase))
+            {
+                if (isClosing)
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        closeStart = position;
+                        closeEnd = tagEnd;
+                        return true;
+                    }
+                }
+                else if (!selfClosing && !IsVoidElement(currentTag))
+                {
+                    depth++;
+                }
+            }
+
+            position = tagEnd;
+        }
+
+        closeStart = -1;
+        closeEnd = markup.Length;
+        return false;
+    }
+
+    private static int SkipTagToEnd(string markup, int cursor, out bool selfClosing)
+    {
+        selfClosing = false;
+        while (cursor < markup.Length)
+        {
+            var ch = markup[cursor];
+            if (ch == '>')
+                return cursor + 1;
+            if (ch is '"' or '\'')
+            {
+                var quote = ch;
+                cursor++;
+                while (cursor < markup.Length && markup[cursor] != quote)
+                    cursor++;
+                if (cursor < markup.Length)
+                    cursor++;
+                continue;
+            }
+            if (ch == '/')
+            {
+                var next = cursor + 1;
+                SkipWhitespace(markup, ref next);
+                if (next < markup.Length && markup[next] == '>')
+                {
+                    selfClosing = true;
+                    return next + 1;
+                }
+            }
+            cursor++;
+        }
+
+        return markup.Length;
+    }
+
     private static IEnumerable<TargetDescriptor> DescribeRaw(RawMarkupElement element)
     {
         var lower = element.Tag.ToLowerInvariant();
         var label = First(element.Attributes, "aria-label", "placeholder", "title");
         if (string.IsNullOrWhiteSpace(label) && lower is "button" or "a" or "summary")
             label = element.Text;
+        var explicitTarget = First(element.Attributes, "data-oc-target");
         var requiresConfirmation = element.Attributes.Keys.Any(name =>
             name.Equals("onclick", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("onsubmit", StringComparison.OrdinalIgnoreCase));
+
+        if (lower is "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
+        {
+            if (!string.IsNullOrWhiteSpace(element.Text))
+                yield return new(LiveUITargetKind.Heading, element.Text, "heading", Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll));
+            yield break;
+        }
+        if (!string.IsNullOrWhiteSpace(explicitTarget))
+        {
+            var escaped = explicitTarget.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+            yield return new(LiveUITargetKind.Region, string.IsNullOrWhiteSpace(label) ? explicitTarget : label, "region",
+                Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll, LiveUICapability.WaitForState), $"[data-oc-target=\"{escaped}\"]");
+        }
+
         switch (lower)
         {
             case "button":
@@ -501,6 +628,10 @@ public sealed class RazorLiveUIManifestCompiler
             case "table":
                 if (!string.IsNullOrWhiteSpace(label))
                     yield return new(LiveUITargetKind.Table, label, "table", Caps(LiveUICapability.Inspect, LiveUICapability.Highlight, LiveUICapability.Scroll, LiveUICapability.WaitForState));
+                break;
+            case "details":
+                if (!string.IsNullOrWhiteSpace(label))
+                    yield return new(LiveUITargetKind.Region, label, "group", Caps(LiveUICapability.Activate, LiveUICapability.Highlight, LiveUICapability.Inspect));
                 break;
         }
     }

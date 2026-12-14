@@ -18,7 +18,8 @@ public enum DocumentLifecycleState
     ScannedClean = 1,
     Blocked = 2,
     StoredAuthorized = 3,
-    Deleted = 4
+    Deleted = 4,
+    Deleting = 5
 }
 
 /// <summary>Durable lifecycle state of an asynchronous document analysis/extraction job.</summary>
@@ -111,7 +112,11 @@ public sealed record DocumentJobSubmissionOutcome(
     DocumentJobRecord Job,
     bool Deduplicated,
     bool FingerprintConflict,
-    string? ConflictReason = null);
+    string? ConflictReason = null)
+{
+    /// <summary>True when the target document is no longer in <see cref="DocumentLifecycleState.StoredAuthorized"/> at insert time.</summary>
+    public bool DocumentUnavailable { get; init; }
+}
 
 /// <summary>Outcome of scanning and storing exact document bytes in private object storage.</summary>
 public sealed record DocumentStorageWriteOutcome(

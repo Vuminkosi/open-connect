@@ -25,6 +25,14 @@ services.AddOpenConnect(options => options.Privacy.Enabled = true);
 registers `IAgentDefinitionRegistry`, validates `OpenConnectOptions` on start, and keeps
 privacy enforcement on by default (disabling it only logs a warning).
 
+`AddOpenConnectObservability` registers and validates `OpenConnectObservabilityOptions`
+(rejecting `RecordSensitiveContent = true` at startup) and publishes a validated
+`OpenConnectObservabilityConfiguration` snapshot in DI for host-layer wiring. Because
+`OpenConnect.Core` has no package dependency on `OpenConnect.Observability` or
+`OpenConnect.Metering`, it does not install `SafeActivityListener`, OpenTelemetry
+exporters, or usage ledgers; hosts must instantiate `SafeActivityListener` (before
+exporters) and register metering services explicitly.
+
 ## License
 
 Same terms as the OpenConnect repository.

@@ -134,7 +134,7 @@ public sealed class QdrantVectorStoreRest : IVectorStore
     private void ValidateVector(ReadOnlySpan<float> vector)
     {
         if (vector.Length != _vectorSize)
-            throw new ArgumentException("Vector dimension does not match configured collection size.", nameof(vector));
+            throw new ArgumentException($"Embedding vector dimension ({vector.Length}) does not match configured VectorSize ({_vectorSize}).", nameof(vector));
         foreach (var value in vector)
             if (!float.IsFinite(value))
                 throw new ArgumentException("Vector values must be finite.", nameof(vector));

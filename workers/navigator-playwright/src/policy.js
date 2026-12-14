@@ -60,7 +60,23 @@ const BLOCKED_HOST_SUFFIXES = Object.freeze([
   '.metadata.google.internal',
 ]);
 
-const SECRET_FIELD_PATTERN = /(passw|passwd|pwd|secret|token|api[-_]?key|ssn|social|card|ccnum|cvv|cvc|pin|otp|private[-_]?key)/i;
+const SECRET_FIELD_PATTERN = /(passw|passcode|passphrase|passwd|pwd|secret|token|credential|api[-_]?key|ssn|social|card|ccnum|cvv2?|cvc2?|pin|otp|2fa|mfa|private[-_]?key|verification[-_ ]?code|auth(?:entication)?[-_ ]?code|recovery[-_ ]?code|security[-_ ]?(?:code|answer))/i;
+const SENSITIVE_AUTOCOMPLETE_TOKENS = new Set([
+  'current-password',
+  'new-password',
+  'one-time-code',
+  'cc-number',
+  'cc-csc',
+  'cc-exp',
+  'cc-exp-month',
+  'cc-exp-year',
+  'cc-name',
+  'cc-given-name',
+  'cc-additional-name',
+  'cc-family-name',
+  'cc-type',
+]);
+const SECRET_VALUE_PATTERN = /(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}|\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b|\b\d{3}-\d{2}-\d{4}\b)/;
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CARD_PATTERN = /\b(?:\d[ -]?){13,19}\b/g;
 
@@ -529,13 +545,74 @@ function assertApprovedTarget(targetId, approvedTargets) {
   }
 }
 
+function passesLuhn(digits) {
+  let sum = 0;
+  let alternate = false;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    let n = Number(digits[i]);
+    if (alternate) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alternate = !alternate;
+  }
+  return sum % 10 === 0;
+}
+
+function isSecretValue(value) {
+  if (typeof value !== 'string' || value.trim().length === 0) return false;
+  if (SECRET_VALUE_PATTERN.test(value)) return true;
+  const matches = value.match(CARD_PATTERN);
+  if (matches) {
+    for (const m of matches) {
+      const digits = m.replace(/\D/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && passesLuhn(digits)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isSensitiveElement(element) {
+  if (!element || typeof element !== 'object') return false;
+  if (typeof element.type === 'string' && element.type.trim().toLowerCase() === 'password') {
+    return true;
+  }
+  if (typeof element.autocomplete === 'string' && element.autocomplete.trim().length > 0) {
+    for (const token of element.autocomplete.trim().toLowerCase().split(/\s+/)) {
+      if (SENSITIVE_AUTOCOMPLETE_TOKENS.has(token)) {
+        return true;
+      }
+    }
+  }
+  const attrs = [element.name, element.id, element.ariaLabel]
+    .filter((v) => typeof v === 'string' && v.length > 0)
+    .join(' ');
+  return attrs.length > 0 && SECRET_FIELD_PATTERN.test(attrs);
+}
+
 function isSecretFill(args) {
-  if (args && args.isSecret === true) return true;
-  const haystack = [args && args.fieldName, args && args.fieldLabel, args && args.targetId]
+  if (!args || typeof args !== 'object') return false;
+  if (args.isSecret === true) return true;
+  if (isSensitiveElement(args.element)) return true;
+  if (
+    isSensitiveElement({
+      type: args.fieldType,
+      autocomplete: args.autocomplete,
+      name: args.fieldName,
+      id: args.fieldId,
+      ariaLabel: args.ariaLabel,
+    })
+  ) {
+    return true;
+  }
+  const haystack = [args.fieldName, args.fieldLabel, args.targetId]
     .filter((v) => typeof v === 'string')
     .join(' ');
   if (SECRET_FIELD_PATTERN.test(haystack)) return true;
-  if (args && typeof args.fieldType === 'string' && args.fieldType.toLowerCase() === 'password') return true;
+  if (isSecretValue(args.value)) return true;
   return false;
 }
 
@@ -561,6 +638,8 @@ module.exports = {
   assertNavigationAllowed,
   assertRedirectChainAllowed,
   assertApprovedTarget,
+  isSensitiveElement,
+  isSecretValue,
   isSecretFill,
   redactText,
   createSolidPng,

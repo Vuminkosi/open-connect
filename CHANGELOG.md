@@ -4,6 +4,8 @@
 
 - Worker capability descriptors registered by the `AddOpenConnect*Worker` helpers (#142) no longer expire one hour after startup. They use `DateTimeOffset.MaxValue` as a non-expiring registration, `WorkerCapabilityRegistry.UpdateReadiness` keeps non-expiring descriptors non-expiring and never shortens a finite expiry, and the mirrored `worker.*` entries in `ICapabilityRegistry` live as long as their descriptor and are marked stale when it lapses. `WorkerCapabilityRegistry` now uses the `TimeProvider` registered in DI. Hosts that relied on descriptors lapsing after one hour must register finite `ExpiresAt` values themselves.
 
+- `POST /openconnect/v1/messaging/followups` (#165) now requires the caller to be an active human participant of the conversation (otherwise 404, nothing stored) and requires `IMessagingAuthorizer` approval of `MessagingPermission.FollowUp` for the agent id named in the request (otherwise 403). Hosts whose authorizer approved follow-ups without inspecting the target agent should validate it.
+
 - `WorkerEventConsumer` now records a `(tenantId, eventId)` as processed only after the handler succeeds (#164), rejects null handlers and concurrent in-flight duplicates with `InvalidOperationException`, rejects conflicting payloads for the same event ID with `409 conflict`, and documents its process-local, bounded 1-hour retention deduplication scope; handlers must be idempotent.
 
 - `PrivacyOptions.DefaultTokenTtl` is now applied to vault tokens created by the rules detector registered with `AddOpenConnectRulesDetector` (#153). Previously the detector always used 30 minutes. The default is still 30 minutes. `RulesSecurityDetector` now has an optional `tokenTtl` constructor parameter.
