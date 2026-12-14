@@ -421,3 +421,265 @@ describe("successful response body handling", () => {
     expect(typed.retryable).toBe(true);
   });
 });
+
+describe("HTTP error code mapping (#71)", () => {
+  it.each([
+    [400, "invalid_request", false],
+    [401, "unauthorized", false],
+    [403, "forbidden", false],
+    [404, "task_not_found", false],
+    [409, "conflict", false],
+    [422, "unprocessable_entity", false],
+    [429, "rate_limited", true],
+    [500, "invalid_request", true],
+    [503, "capability_unavailable", true],
+  ] as const)("maps status %i without body code to %s (retryable=%s)", async (status, expectedCode, retryable) => {
+    const client = clientWith(
+      async () =>
+        new Response(JSON.stringify({ type: "about:blank", title: "Error", status }), {
+          status,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+    );
+    const error = (await client.getTask(TASK_ULID).catch((e: unknown) => e)) as OpenConnectError;
+    expect(error).toBeInstanceOf(OpenConnectError);
+    expect(error.code).toBe(expectedCode);
+    expect(error.status).toBe(status);
+    expect(error.retryable).toBe(retryable);
+  });
+
+  it("maps non-JSON 403 body to forbidden", async () => {
+    const client = clientWith(async () => new Response("Forbidden", { status: 403 }));
+    const error = (await client.getTask(TASK_ULID).catch((e: unknown) => e)) as OpenConnectError;
+    expect(error.code).toBe("forbidden");
+    expect(error.status).toBe(403);
+    expect(error.retryable).toBe(false);
+  });
+
+  it.each([
+    "unauthorized",
+    "forbidden",
+    "privacy_blocked",
+    "tool_not_allowed",
+    "approval_required",
+    "capability_unavailable",
+    "session_not_found",
+    "task_not_found",
+    "conflict",
+    "rate_limited",
+  ] as const)("preserves machine-readable server code %s", async (serverCode) => {
+    const client = clientWith(
+      async () =>
+        new Response(JSON.stringify({ type: "about:blank", title: "Denied", status: 403, code: serverCode }), {
+          status: 403,
+          headers: { "Content-Type": "application/problem+json" },
+        }),
+    );
+    const error = (await client.getTask(TASK_ULID).catch((e: unknown) => e)) as OpenConnectError;
+    expect(error.code).toBe(serverCode);
+  });
+});
+
+describe("subscribeEvents close handling & ticket auth (#70, #215)", () => {
+  function makeFakeSocket() {
+    const listeners: Record<string, Array<(ev: unknown) => void>> = { message: [], error: [], close: [] };
+    let closed = false;
+    const socket = {
+      addEventListener: (type: "message" | "error" | "close", l: (ev: unknown) => void) => {
+        listeners[type]?.push(l);
+      },
+      close: vi.fn(() => {
+        closed = true;
+      }),
+    };
+    return {
+      socket,
+      isClosed: () => closed,
+      emit: (type: "message" | "error" | "close", ev: unknown) => {
+        for (const l of listeners[type] ?? []) l(ev);
+      },
+    };
+  }
+
+  it("delivers normal close (1000) to onClose without calling onError", () => {
+    const fake = makeFakeSocket();
+    const onClose = vi.fn();
+    const onError = vi.fn();
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      fetchImpl: vi.fn(),
+      websocketImpl: () => fake.socket,
+    });
+    client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onClose, onError });
+    fake.emit("close", { code: 1000, reason: "normal", wasClean: true });
+    expect(onClose).toHaveBeenCalledWith({ code: 1000, reason: "normal", wasClean: true });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports code 1008 close via onClose and onError as unauthorized with closeCode", () => {
+    const fake = makeFakeSocket();
+    const onClose = vi.fn();
+    const onError = vi.fn();
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      fetchImpl: vi.fn(),
+      websocketImpl: () => fake.socket,
+    });
+    client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onClose, onError });
+    const longReason = "r".repeat(200);
+    fake.emit("close", { code: 1008, reason: longReason, wasClean: false });
+    expect(onClose).toHaveBeenCalledWith({
+      code: 1008,
+      reason: "r".repeat(123),
+      wasClean: false,
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    const err = onError.mock.calls[0]?.[0] as OpenConnectError;
+    expect(err.code).toBe("unauthorized");
+    expect(err.closeCode).toBe(1008);
+    expect(err.retryable).toBe(false);
+  });
+
+  it("does not call onError when client unsubscribes", () => {
+    const fake = makeFakeSocket();
+    const onClose = vi.fn();
+    const onError = vi.fn();
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      fetchImpl: vi.fn(),
+      websocketImpl: () => fake.socket,
+    });
+    const unsubscribe = client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onClose, onError });
+    unsubscribe();
+    fake.emit("close", { code: 1006, reason: "", wasClean: false });
+    expect(fake.socket.close).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports unauthorized on stream error when no token is configured", () => {
+    const fake = makeFakeSocket();
+    const onError = vi.fn();
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      fetchImpl: vi.fn(),
+      websocketImpl: () => fake.socket,
+    });
+    client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onError });
+    fake.emit("error", {});
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0]?.[0] as OpenConnectError).code).toBe("unauthorized");
+  });
+
+  it("exchanges bearer token for a single-use ticket and never puts token in WebSocket URL", async () => {
+    const fake = makeFakeSocket();
+    const openedUrls: string[] = [];
+    const secretToken = "super-secret-bearer-token-value";
+    const fetchImpl = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(
+        `https://api.example.test/openconnect/v1/sessions/${SESSION_ID}/events/ticket`,
+      );
+      expect(init?.method).toBe("POST");
+      expect((init?.headers as Record<string, string>)["Authorization"]).toBe(`Bearer ${secretToken}`);
+      return jsonResponse(201, {
+        ticket: "ws_ticket_12345",
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+      });
+    });
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      token: secretToken,
+      fetchImpl,
+      websocketImpl: (url) => {
+        openedUrls.push(url);
+        return fake.socket;
+      },
+    });
+    const onError = vi.fn();
+    client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onError });
+    await vi.waitFor(() => {
+      expect(openedUrls).toHaveLength(1);
+    });
+    expect(openedUrls[0]).toContain("ticket=ws_ticket_12345");
+    expect(openedUrls[0]).not.toContain(secretToken);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("AbortSignal and timeoutMs (#217)", () => {
+  it("rejects immediately with request_aborted when signal is already aborted", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, []));
+    const client = clientWith(fetchImpl);
+    const ac = new AbortController();
+    ac.abort();
+    const error = (await client
+      .listCapabilities({ signal: ac.signal })
+      .catch((e: unknown) => e)) as OpenConnectError;
+    expect(error).toBeInstanceOf(OpenConnectError);
+    expect(error.code).toBe("request_aborted");
+    expect(error.retryable).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("passes AbortSignal to fetch and rejects mid-flight abort with request_aborted", async () => {
+    let receivedSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn(
+      (_input: string | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          receivedSignal = init?.signal;
+          init?.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        }),
+    );
+    const client = clientWith(fetchImpl);
+    const ac = new AbortController();
+    const pending = client.getTask(TASK_ULID, { signal: ac.signal });
+    ac.abort();
+    const error = (await pending.catch((e: unknown) => e)) as OpenConnectError;
+    expect(receivedSignal?.aborted).toBe(true);
+    expect(error.code).toBe("request_aborted");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("rejects with retryable request_timeout when timeoutMs elapses", async () => {
+    const fetchImpl = vi.fn(
+      (_input: string | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            const err = new Error("Timed out");
+            err.name = "AbortError";
+            reject(err);
+          });
+        }),
+    );
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      timeoutMs: 25,
+      fetchImpl,
+    });
+    const error = (await client.getTask(TASK_ULID).catch((e: unknown) => e)) as OpenConnectError;
+    expect(error).toBeInstanceOf(OpenConnectError);
+    expect(error.code).toBe("request_timeout");
+    expect(error.retryable).toBe(true);
+  });
+
+  it("closes subscribeEvents socket on signal abort without calling onError", () => {
+    const close = vi.fn();
+    const socket = { addEventListener: vi.fn(), close };
+    const onError = vi.fn();
+    const client = new OpenConnectClient({
+      baseUrl: "https://api.example.test/openconnect/v1",
+      fetchImpl: vi.fn(),
+      websocketImpl: () => socket,
+    });
+    const ac = new AbortController();
+    client.subscribeEvents(SESSION_ID, { onEvent: () => {}, onError, signal: ac.signal });
+    ac.abort();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});
+

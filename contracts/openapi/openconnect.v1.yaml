@@ -274,6 +274,29 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /sessions/{id}/events/ticket:
+    post:
+      operationId: createSessionEventTicket
+      summary: Issue a short-lived single-use WebSocket ticket for session event streaming
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '201':
+          description: Single-use WebSocket ticket issued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, expiresAt]
+                properties:
+                  ticket: { type: string }
+                  expiresAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /sessions/{id}/liveui/responses:
     post:
       operationId: postClientInteractionResponse
@@ -711,6 +734,9 @@ components:
         type: { type: string }
         title: { type: string }
         status: { type: integer }
+        code:
+          type: string
+          description: Stable snake_case machine-readable error code (e.g. unauthorized, forbidden, privacy_blocked, tool_not_allowed, approval_required, capability_unavailable, session_not_found, task_not_found, conflict, rate_limited, invalid_request).
         detail: { type: string }
         instance: { type: string }
         errors:
