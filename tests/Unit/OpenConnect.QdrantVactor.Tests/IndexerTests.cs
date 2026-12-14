@@ -318,6 +318,33 @@ public sealed class IndexerTests
     }
 
     [Fact]
+    public async Task IndexerCreatedMemoryCanBeDeletedInScopeAndReportsNotFoundWhenAbsent()
+    {
+        var store = new InMemoryVectorStore();
+        var embedding = new DeterministicEmbeddingStub();
+        var item = Event("task.completed", 5) with { TenantId = "tenant-a", AgentId = "agent-a" };
+        await Create(new FakeSubscription([Delivery(item)]), new FakeReader("sanitized event memory"), store, enabled: true).RunAsync();
+
+        var provider = new SemanticMemorySearchProvider(embedding, store, new FakeAuthorizer(true));
+        var match = Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        // Cross-tenant and cross-agent deletes must never remove the indexed point.
+        var wrongTenant = await provider.DeleteWithResultAsync(new("tenant-b", "agent-a", match.Document.Id));
+        var wrongAgent = await provider.DeleteWithResultAsync(new("tenant-a", "agent-b", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.NotFound, wrongTenant.Outcome);
+        Assert.Equal(MemoryDeletionOutcome.NotFound, wrongAgent.Outcome);
+        Assert.Single((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        // Same-scope delete removes the indexer-created point and subsequent delete observes NotFound.
+        var deleted = await provider.DeleteWithResultAsync(new("tenant-a", "agent-a", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.Deleted, deleted.Outcome);
+        Assert.Empty((await provider.SearchAsync(new("tenant-a", "agent-a", "sanitized event memory", 10))).Matches);
+
+        var secondDelete = await provider.DeleteWithResultAsync(new("tenant-a", "agent-a", match.Document.Id));
+        Assert.Equal(MemoryDeletionOutcome.NotFound, secondDelete.Outcome);
+    }
+
+    [Fact]
     public async Task SemanticMemoryRejectsInvalidUnicodeRatherThanCollidingWithReplacementCharacters()
     {
         var store = new InMemoryVectorStore();
