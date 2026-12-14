@@ -810,7 +810,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                         continue;
                     }
 
-                    var capabilityName = TryGetString(entry, "capability") ?? TryGetString(entry, "name");
+                    var capabilityName = TryGetString(entry, "id") ?? TryGetString(entry, "capability") ?? TryGetString(entry, "name");
                     if (string.IsNullOrWhiteSpace(capabilityName))
                     {
                         continue;

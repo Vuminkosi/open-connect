@@ -321,7 +321,7 @@ public sealed class OpenConnectCloudClientTests
             {
                 "/cloud/v1/capabilities" => JsonResponse(
                     HttpStatusCode.OK,
-                    """{"capabilities":[{"capability":"inference.chat","status":"available","streamingSupported":false},{"capability":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""",
+                    """{"traceId":"11111111111111111111111111111111","capabilities":[{"id":"inference.chat","status":"available","streamingSupported":false},{"id":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""",
                     "11111111111111111111111111111111"),
                 "/cloud/v1/classification" => JsonResponse(
                     HttpStatusCode.OK,
@@ -434,6 +434,253 @@ public sealed class OpenConnectCloudClientTests
         var ex = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<OpenConnectCloudOptions>>().Value);
 
         Assert.DoesNotContain(secretKey, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_ContractShapedPayload_ReturnsAllEntries()
+    {
+        // Arrange: gateway emits { id, status, streamingSupported } per CapabilityStatus contract
+        const string traceId = "aabbccddeeff00112233445566778899";
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                $$"""{"traceId":"{{traceId}}","capabilities":[{"id":"inference.chat","status":"available","streamingSupported":true},{"id":"voice.synthesize","status":"unavailable","streamingSupported":false},{"id":"classification.classify","status":"available","streamingSupported":false}]}""",
+                traceId);
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        // Act
+        var result = await client.GetCapabilitiesAsync();
+
+        // Assert: all three entries parsed, none dropped
+        Assert.Equal(3, result.Capabilities.Count);
+        var chat = result.Capabilities.Single(c => c.Capability == "inference.chat");
+        Assert.Equal("available", chat.Status);
+        Assert.True(chat.StreamingSupported);
+        var voice = result.Capabilities.Single(c => c.Capability == "voice.synthesize");
+        Assert.Equal("unavailable", voice.Status);
+        Assert.False(voice.StreamingSupported);
+        var classify = result.Capabilities.Single(c => c.Capability == "classification.classify");
+        Assert.Equal("available", classify.Status);
+        Assert.Equal(traceId, result.TraceId);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_LegacyAliasPayload_StillParses()
+    {
+        // Backward-compat: "capability" and "name" keys still accepted
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                """{"traceId":"00000000000000000000000000000001","capabilities":[{"capability":"inference.chat","status":"available","streamingSupported":false},{"name":"voice.synthesize","status":"unavailable","streamingSupported":false}]}""");
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        var result = await client.GetCapabilitiesAsync();
+
+        Assert.Equal(2, result.Capabilities.Count);
+        Assert.Equal("inference.chat", result.Capabilities[0].Capability);
+        Assert.Equal("voice.synthesize", result.Capabilities[1].Capability);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_MalformedEntryWithNoIdentifier_IsSkipped()
+    {
+        // Entries with no id/capability/name are silently skipped; valid entries still returned
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var response = JsonResponse(
+                HttpStatusCode.OK,
+                """{"traceId":"00000000000000000000000000000002","capabilities":[{"status":"available","streamingSupported":false},{"id":"inference.chat","status":"available","streamingSupported":false}]}""");
+            return Task.FromResult(response);
+        });
+
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        var result = await client.GetCapabilitiesAsync();
+
+        // The entry without an identifier key is skipped; the valid entry is returned
+        var single = Assert.Single(result.Capabilities);
+        Assert.Equal("inference.chat", single.Capability);
+    }
+
+    [Fact]
+    public async Task GetCapabilitiesAsync_MatchesOpenApiCapabilityStatusSchemaAndGatewayShape()
+    {
+        var repoRoot = FindRepositoryRoot();
+        var openApiYaml = File.ReadAllText(Path.Combine(repoRoot, "contracts", "openapi", "openconnect-cloud.v1.yaml"));
+        var gatewayJs = File.ReadAllText(Path.Combine(repoRoot, "cloud", "gateway", "gateway.mjs"));
+
+        var capabilityStatusMatch = Regex.Match(
+            openApiYaml,
+            @"(?ms)^(?<indent>[ ]+)CapabilityStatus:\r?\n(?<body>.*?)(?=^\k<indent>[A-Za-z0-9_]+:|\z)");
+        Assert.True(capabilityStatusMatch.Success, "CapabilityStatus schema not found in OpenAPI contract.");
+        var capabilityStatusBlock = capabilityStatusMatch.Groups["body"].Value;
+
+        var requiredKeys = ParseYamlStringList(capabilityStatusBlock, "required");
+        Assert.Equal(new[] { "id", "status", "streamingSupported" }, requiredKeys);
+
+        var idBlockMatch = Regex.Match(
+            capabilityStatusBlock,
+            @"(?ms)^(?<indent>[ ]+)id:\r?\n(?<body>.*?)(?=^\k<indent>[A-Za-z0-9_]+:|\z)");
+        Assert.True(idBlockMatch.Success, "CapabilityStatus.properties.id not found in OpenAPI contract.");
+
+        var capabilityIds = ParseYamlStringList(idBlockMatch.Groups["body"].Value, "enum");
+        Assert.NotEmpty(capabilityIds);
+        Assert.Contains("inference.chat", capabilityIds);
+
+        var buildFnMatch = Regex.Match(
+            gatewayJs,
+            @"(?ms)function\s+buildCapabilityStatus\b.*?\r?\n\}");
+        Assert.True(buildFnMatch.Success, "buildCapabilityStatus function not found in gateway.mjs.");
+
+        var emittedObjectMatch = Regex.Match(
+            buildFnMatch.Value,
+            @"\{\s*id\s*(?:,|:)[^}]*status\s*:[^}]*streamingSupported\s*:[^}]*\}",
+            RegexOptions.CultureInvariant);
+        Assert.True(emittedObjectMatch.Success, "buildCapabilityStatus object shape does not match CapabilityStatus contract.");
+        foreach (var requiredKey in requiredKeys)
+        {
+            Assert.Contains(requiredKey, emittedObjectMatch.Value, StringComparison.Ordinal);
+        }
+
+        var gatewayCapsMatch = Regex.Match(
+            gatewayJs,
+            @"(?s)const\s+logicalCapabilities\s*=\s*\[(?<items>.*?)\]",
+            RegexOptions.CultureInvariant);
+        Assert.True(gatewayCapsMatch.Success, "logicalCapabilities not found in gateway.mjs.");
+        var gatewayCapIds = Regex.Matches(gatewayCapsMatch.Groups["items"].Value, "'([^']+)'|\"([^\"]+)\"")
+            .Select(static m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
+            .ToArray();
+        Assert.NotEmpty(gatewayCapIds);
+        foreach (var gatewayCapId in gatewayCapIds)
+        {
+            Assert.Contains(gatewayCapId, capabilityIds);
+        }
+
+        const string traceId = "00000000000000000000000000000099";
+        var capabilitiesJson = string.Join(
+            ",",
+            capabilityIds.Select((id, index) =>
+            {
+                var status = index % 2 == 0 ? "available" : "unavailable";
+                return $$"""{"{{requiredKeys[0]}}":"{{id}}","{{requiredKeys[1]}}":"{{status}}","{{requiredKeys[2]}}":false}""";
+            }));
+        var payloadJson = $$"""{"traceId":"{{traceId}}","capabilities":[{{capabilitiesJson}}]}""";
+
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, payloadJson)));
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.example.test/") };
+        var client = new OpenConnectCloudClient(httpClient, Options.Create(new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+        }));
+
+        var result = await client.GetCapabilitiesAsync();
+
+        Assert.Equal(traceId, result.TraceId);
+        Assert.Equal(capabilityIds.Length, result.Capabilities.Count);
+        for (var i = 0; i < capabilityIds.Length; i++)
+        {
+            Assert.Equal(capabilityIds[i], result.Capabilities[i].Capability);
+            Assert.Equal(i % 2 == 0 ? "available" : "unavailable", result.Capabilities[i].Status);
+            Assert.False(result.Capabilities[i].StreamingSupported);
+        }
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "OpenConnect.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException($"Could not locate OpenConnect.slnx above '{AppContext.BaseDirectory}'.");
+    }
+
+    private static string[] ParseYamlStringList(string yamlBlock, string key)
+    {
+        var lines = yamlBlock.Split('\n');
+        var prefix = key + ":";
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var rawLine = lines[i].TrimEnd('\r');
+            var trimmed = rawLine.TrimStart();
+            if (!trimmed.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var keyIndent = rawLine.Length - trimmed.Length;
+            var remainder = trimmed[prefix.Length..].Trim();
+            if (remainder.StartsWith('[') && remainder.EndsWith(']'))
+            {
+                return remainder[1..^1]
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(static s => s.Trim('\'', '"'))
+                    .ToArray();
+            }
+
+            var items = new List<string>();
+            for (var j = i + 1; j < lines.Length; j++)
+            {
+                var nextRaw = lines[j].TrimEnd('\r');
+                var nextTrimmed = nextRaw.TrimStart();
+                if (string.IsNullOrWhiteSpace(nextTrimmed) || nextTrimmed.StartsWith('#'))
+                {
+                    continue;
+                }
+
+                var nextIndent = nextRaw.Length - nextTrimmed.Length;
+                if (nextIndent <= keyIndent)
+                {
+                    break;
+                }
+
+                if (nextTrimmed.StartsWith("- ", StringComparison.Ordinal))
+                {
+                    var item = nextTrimmed[2..].Trim();
+                    var commentIndex = item.IndexOf(" #", StringComparison.Ordinal);
+                    if (commentIndex >= 0)
+                    {
+                        item = item[..commentIndex].Trim();
+                    }
+
+                    items.Add(item.Trim('\'', '"'));
+                }
+            }
+
+            return items.ToArray();
+        }
+
+        throw new InvalidOperationException($"YAML key '{key}' not found.");
     }
 
     private static HttpResponseMessage JsonResponse(HttpStatusCode statusCode, string json, string? traceId = null)
