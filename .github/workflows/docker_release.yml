@@ -208,7 +208,7 @@ jobs:
 
       - name: Upload published image digest
         if: ${{ inputs.publish == true }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-digest-${{ matrix.image.name }}
           path: image-digests/${{ matrix.image.name }}.json
@@ -240,7 +240,7 @@ jobs:
       - name: Render immutable Compose
         run: python3 scripts/beta/render_release_bundle.py --compose docker-compose-beta-prod.yml --records image-digests --environment-template .env.beta-prod.example --revision "$GITHUB_SHA" --output beta-release
       - name: Upload Compose and release metadata
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openconnect-beta-compose-${{ github.run_id }}
           path: beta-release/
