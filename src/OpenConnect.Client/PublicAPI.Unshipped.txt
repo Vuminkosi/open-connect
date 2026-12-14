@@ -46,6 +46,187 @@ OpenConnect.Client.ClientVadSession.ProcessPcmFrame(System.ReadOnlySpan<float> p
 OpenConnect.Client.ClientVadSession.RecurrentStateLength.get -> int
 OpenConnect.Client.ClientVadSession.ResetState() -> void
 OpenConnect.Client.ClientVadSession.TotalSourceSamples.get -> long
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsAnomaly!
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.CloudAnalyticsAnomaly(int Index, double Value, double RobustScore) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Deconstruct(out int Index, out double Value, out double RobustScore) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Equals(OpenConnect.Client.Cloud.CloudAnalyticsAnomaly? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Index.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Index.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.RobustScore.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.RobustScore.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Value.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Value.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.CloudAnalyticsForecastBacktest(int Samples, double MeanAbsoluteError, double NaiveMeanAbsoluteError, double ResidualLower, double ResidualUpper) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.Deconstruct(out int Samples, out double MeanAbsoluteError, out double NaiveMeanAbsoluteError, out double ResidualLower, out double ResidualUpper) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.Equals(OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.MeanAbsoluteError.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.MeanAbsoluteError.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.NaiveMeanAbsoluteError.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.NaiveMeanAbsoluteError.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.ResidualLower.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.ResidualLower.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.ResidualUpper.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.ResidualUpper.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.Samples.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.Samples.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsForecastInput!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.CloudAnalyticsForecastInput(System.Collections.Generic.IReadOnlyList<string!>! Timestamps, int IntervalSeconds, int SeasonalPeriod, int Horizon) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Deconstruct(out System.Collections.Generic.IReadOnlyList<string!>! Timestamps, out int IntervalSeconds, out int SeasonalPeriod, out int Horizon) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Equals(OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Horizon.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Horizon.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.IntervalSeconds.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.IntervalSeconds.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.SeasonalPeriod.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.SeasonalPeriod.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Timestamps.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Timestamps.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.CloudAnalyticsForecastPoint(string! Timestamp, double Value, double Lower, double Upper) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Deconstruct(out string! Timestamp, out double Value, out double Lower, out double Upper) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Equals(OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Lower.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Lower.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Timestamp.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Timestamp.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Upper.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Upper.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Value.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Value.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsForecastResult!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.AlgorithmVersion.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.AlgorithmVersion.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Backtest.get -> OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest?
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Backtest.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.CloudAnalyticsForecastResult(string! AlgorithmVersion, int IntervalSeconds, int SeasonalPeriod, int SampleSize, int ObservedCount, double Coverage, System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint!>! Points, OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? Backtest, System.Collections.Generic.IReadOnlyList<string!>! Warnings) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Coverage.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Coverage.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Deconstruct(out string! AlgorithmVersion, out int IntervalSeconds, out int SeasonalPeriod, out int SampleSize, out int ObservedCount, out double Coverage, out System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint!>! Points, out OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? Backtest, out System.Collections.Generic.IReadOnlyList<string!>! Warnings) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Equals(OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.IntervalSeconds.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.IntervalSeconds.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.ObservedCount.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.ObservedCount.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Points.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint!>!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Points.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.SampleSize.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.SampleSize.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.SeasonalPeriod.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.SeasonalPeriod.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Warnings.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput
+OpenConnect.Client.Cloud.CloudAnalyticsInput.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsInput!
+OpenConnect.Client.Cloud.CloudAnalyticsInput.CloudAnalyticsInput(string! Feature, string! Unit, string! Lineage, System.Collections.Generic.IReadOnlyList<double?>! Values, double? Threshold = null, OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? Forecast = null, bool? Trend = null) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Deconstruct(out string! Feature, out string! Unit, out string! Lineage, out System.Collections.Generic.IReadOnlyList<double?>! Values, out double? Threshold, out OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? Forecast, out bool? Trend) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Equals(OpenConnect.Client.Cloud.CloudAnalyticsInput? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Feature.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Feature.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Forecast.get -> OpenConnect.Client.Cloud.CloudAnalyticsForecastInput?
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Forecast.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Lineage.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Lineage.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Threshold.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Threshold.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Trend.get -> bool?
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Trend.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Unit.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Unit.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Values.get -> System.Collections.Generic.IReadOnlyList<double?>!
+OpenConnect.Client.Cloud.CloudAnalyticsInput.Values.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsRequest
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsRequest!
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.CloudAnalyticsRequest(OpenConnect.Client.Cloud.CloudAnalyticsInput! Input, string? RequestId = null, System.DateTimeOffset? ExpiresAtUtc = null) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.Deconstruct(out OpenConnect.Client.Cloud.CloudAnalyticsInput! Input, out string? RequestId, out System.DateTimeOffset? ExpiresAtUtc) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.Equals(OpenConnect.Client.Cloud.CloudAnalyticsRequest? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.ExpiresAtUtc.get -> System.DateTimeOffset?
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.ExpiresAtUtc.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.Input.get -> OpenConnect.Client.Cloud.CloudAnalyticsInput!
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.Input.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.RequestId.get -> string?
+OpenConnect.Client.Cloud.CloudAnalyticsRequest.RequestId.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsResponse!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.CloudAnalyticsResponse(string! SchemaVersion, string! RequestId, string! TraceId, OpenConnect.Client.Cloud.CloudAnalyticsResult! Result, OpenConnect.Client.Cloud.CloudAnalyticsUsage! Usage) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Deconstruct(out string! SchemaVersion, out string! RequestId, out string! TraceId, out OpenConnect.Client.Cloud.CloudAnalyticsResult! Result, out OpenConnect.Client.Cloud.CloudAnalyticsUsage! Usage) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Equals(OpenConnect.Client.Cloud.CloudAnalyticsResponse? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.RequestId.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.RequestId.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Result.get -> OpenConnect.Client.Cloud.CloudAnalyticsResult!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Result.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.SchemaVersion.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.SchemaVersion.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.TraceId.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.TraceId.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Usage.get -> OpenConnect.Client.Cloud.CloudAnalyticsUsage!
+OpenConnect.Client.Cloud.CloudAnalyticsResponse.Usage.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult
+OpenConnect.Client.Cloud.CloudAnalyticsResult.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsResult!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.AlgorithmVersion.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.AlgorithmVersion.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Anomalies.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsAnomaly!>!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Anomalies.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.CloudAnalyticsResult(string! Feature, string! Unit, string! Lineage, int SampleSize, int ObservedCount, int MissingCount, double Coverage, double? Minimum, double? Maximum, double? Median, double? MedianAbsoluteDeviation, double Threshold, System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsAnomaly!>! Anomalies, System.Collections.Generic.IReadOnlyList<string!>! Warnings, string! AlgorithmVersion, OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? Forecast = null, OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? Trend = null) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Coverage.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Coverage.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Deconstruct(out string! Feature, out string! Unit, out string! Lineage, out int SampleSize, out int ObservedCount, out int MissingCount, out double Coverage, out double? Minimum, out double? Maximum, out double? Median, out double? MedianAbsoluteDeviation, out double Threshold, out System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudAnalyticsAnomaly!>! Anomalies, out System.Collections.Generic.IReadOnlyList<string!>! Warnings, out string! AlgorithmVersion, out OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? Forecast, out OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? Trend) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Equals(OpenConnect.Client.Cloud.CloudAnalyticsResult? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Feature.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Feature.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Forecast.get -> OpenConnect.Client.Cloud.CloudAnalyticsForecastResult?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Forecast.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Lineage.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Lineage.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Maximum.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Maximum.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Median.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Median.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.MedianAbsoluteDeviation.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.MedianAbsoluteDeviation.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Minimum.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Minimum.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.MissingCount.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsResult.MissingCount.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.ObservedCount.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsResult.ObservedCount.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.SampleSize.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsResult.SampleSize.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Threshold.get -> double
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Threshold.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Trend.get -> OpenConnect.Client.Cloud.CloudAnalyticsTrendResult?
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Trend.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Unit.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Unit.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudAnalyticsResult.Warnings.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsTrendResult!
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.AlgorithmVersion.get -> string!
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.AlgorithmVersion.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.CloudAnalyticsTrendResult(string! AlgorithmVersion, int SampleSize, int ObservedCount, double? SlopePerSample, System.Collections.Generic.IReadOnlyList<string!>! Warnings) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.Deconstruct(out string! AlgorithmVersion, out int SampleSize, out int ObservedCount, out double? SlopePerSample, out System.Collections.Generic.IReadOnlyList<string!>! Warnings) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.Equals(OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? other) -> bool
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.ObservedCount.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.ObservedCount.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.SampleSize.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.SampleSize.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.SlopePerSample.get -> double?
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.SlopePerSample.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.Warnings.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsUsage
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.<Clone>$() -> OpenConnect.Client.Cloud.CloudAnalyticsUsage!
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.CloudAnalyticsUsage(int ComputeMilliseconds) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.ComputeMilliseconds.get -> int
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.ComputeMilliseconds.init -> void
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.Deconstruct(out int ComputeMilliseconds) -> void
+OpenConnect.Client.Cloud.CloudAnalyticsUsage.Equals(OpenConnect.Client.Cloud.CloudAnalyticsUsage? other) -> bool
 OpenConnect.Client.Cloud.CloudAuthenticationMode
 OpenConnect.Client.Cloud.CloudAuthenticationMode.ApiKey = 0 -> OpenConnect.Client.Cloud.CloudAuthenticationMode
 OpenConnect.Client.Cloud.CloudAuthenticationMode.WorkloadCredential = 1 -> OpenConnect.Client.Cloud.CloudAuthenticationMode
@@ -284,6 +465,65 @@ OpenConnect.Client.Cloud.CloudEgressRequest.Deconstruct(out string! Capability, 
 OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.get -> System.Uri!
 OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.init -> void
 OpenConnect.Client.Cloud.CloudEgressRequest.Equals(OpenConnect.Client.Cloud.CloudEgressRequest? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.<Clone>$() -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.CloudKnowledgeEmbedInput(string! InputKind, System.Collections.Generic.IReadOnlyList<string!>! Texts) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.Deconstruct(out string! InputKind, out System.Collections.Generic.IReadOnlyList<string!>! Texts) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.Equals(OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.InputKind.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.InputKind.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.Texts.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.Texts.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.CloudKnowledgeEmbedRequest(OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput! Input, string? RequestId = null, System.DateTimeOffset? ExpiresAtUtc = null) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.Deconstruct(out OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput! Input, out string? RequestId, out System.DateTimeOffset? ExpiresAtUtc) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.Equals(OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.ExpiresAtUtc.get -> System.DateTimeOffset?
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.ExpiresAtUtc.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.Input.get -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.Input.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.RequestId.get -> string?
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.RequestId.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.<Clone>$() -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.CloudKnowledgeEmbedResponse(string! SchemaVersion, string! RequestId, string! TraceId, OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult! Result) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.Deconstruct(out string! SchemaVersion, out string! RequestId, out string! TraceId, out OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult! Result) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.Equals(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.RequestId.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.RequestId.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.Result.get -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.Result.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.SchemaVersion.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.SchemaVersion.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.TraceId.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.TraceId.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.<Clone>$() -> OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.CloudKnowledgeEmbedResult(System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem!>! Items, string! ModelId, string! Fingerprint, int Dimension, string! SpaceId) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Deconstruct(out System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem!>! Items, out string! ModelId, out string! Fingerprint, out int Dimension, out string! SpaceId) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Dimension.get -> int
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Dimension.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Equals(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Fingerprint.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Fingerprint.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Items.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem!>!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Items.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.ModelId.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.ModelId.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.SpaceId.get -> string!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.SpaceId.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.<Clone>$() -> OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.CloudKnowledgeEmbeddingItem(System.Collections.Generic.IReadOnlyList<double>! Vector, bool Truncated, double Norm) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Deconstruct(out System.Collections.Generic.IReadOnlyList<double>! Vector, out bool Truncated, out double Norm) -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Equals(OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem? other) -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Norm.get -> double
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Norm.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Truncated.get -> bool
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Truncated.init -> void
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Vector.get -> System.Collections.Generic.IReadOnlyList<double>!
+OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Vector.init -> void
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.<Clone>$() -> OpenConnect.Client.Cloud.CloudLiveUIAvailableAction!
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.Action.get -> string!
@@ -473,8 +713,10 @@ OpenConnect.Client.Cloud.CloudTokenUsage.InputTokens.init -> void
 OpenConnect.Client.Cloud.CloudTokenUsage.OutputTokens.get -> int
 OpenConnect.Client.Cloud.CloudTokenUsage.OutputTokens.init -> void
 OpenConnect.Client.Cloud.IOpenConnectCloudClient
+OpenConnect.Client.Cloud.IOpenConnectCloudClient.AnalyzeAsync(OpenConnect.Client.Cloud.CloudAnalyticsRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudAnalyticsResponse!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.ChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudChatResponse!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.ClassifyAsync(OpenConnect.Client.Cloud.CloudClassificationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudClassificationResponse!>!
+OpenConnect.Client.Cloud.IOpenConnectCloudClient.EmbedKnowledgeAsync(OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.GetCapabilitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudCapabilitiesResult!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.GetHealthReadyAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudReadinessResult!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.PlanLiveUIAsync(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudLiveUIPlanResponse!>!
@@ -485,8 +727,10 @@ OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider.GetTokenAsync(Syste
 OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval
 OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval.ApproveAsync(OpenConnect.Client.Cloud.CloudEgressRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Client.Cloud.OpenConnectCloudClient
+OpenConnect.Client.Cloud.OpenConnectCloudClient.AnalyzeAsync(OpenConnect.Client.Cloud.CloudAnalyticsRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudAnalyticsResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.ChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudChatResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.ClassifyAsync(OpenConnect.Client.Cloud.CloudClassificationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudClassificationResponse!>!
+OpenConnect.Client.Cloud.OpenConnectCloudClient.EmbedKnowledgeAsync(OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.GetCapabilitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudCapabilitiesResult!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.GetHealthReadyAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudReadinessResult!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.OpenConnectCloudClient(System.Net.Http.HttpClient! httpClient, Microsoft.Extensions.Options.IOptions<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! options) -> void
@@ -1086,6 +1330,39 @@ const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.MaxPayloadByte
 const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.SupportedVersion = 1 -> int
 const OpenConnect.Client.Messaging.MessagingRealtimeConnectionService.SubProtocol = "openconnect.messaging.v1" -> string!
 const OpenConnect.Client.RealtimeVoiceSession.SubProtocol = "openconnect.voice.v2" -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsInput.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsInput.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsInput.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsRequest.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsRequest.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsRequest.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsResponse.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsResponse.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsResponse.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsResult.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsResult.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsResult.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudAnalyticsUsage.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudAnalyticsUsage.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudAnalyticsUsage.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.ToString() -> string!
@@ -1137,6 +1414,21 @@ override OpenConnect.Client.Cloud.CloudClassificationResult.ToString() -> string
 override OpenConnect.Client.Cloud.CloudEgressRequest.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudEgressRequest.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudEgressRequest.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.ToString() -> string!
@@ -1212,6 +1504,28 @@ override OpenConnect.Client.SpeechSynthesisResult.ToString() -> string!
 override OpenConnect.Client.VadFrameObservation.Equals(object? obj) -> bool
 override OpenConnect.Client.VadFrameObservation.GetHashCode() -> int
 override OpenConnect.Client.VadFrameObservation.ToString() -> string!
+static OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsAnomaly? left, OpenConnect.Client.Cloud.CloudAnalyticsAnomaly? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsAnomaly? left, OpenConnect.Client.Cloud.CloudAnalyticsAnomaly? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastBacktest? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastInput.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastPoint? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsForecastResult.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? left, OpenConnect.Client.Cloud.CloudAnalyticsForecastResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsInput.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsInput? left, OpenConnect.Client.Cloud.CloudAnalyticsInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsInput.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsInput? left, OpenConnect.Client.Cloud.CloudAnalyticsInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsRequest.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsRequest? left, OpenConnect.Client.Cloud.CloudAnalyticsRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsRequest.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsRequest? left, OpenConnect.Client.Cloud.CloudAnalyticsRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsResponse.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsResponse? left, OpenConnect.Client.Cloud.CloudAnalyticsResponse? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsResponse.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsResponse? left, OpenConnect.Client.Cloud.CloudAnalyticsResponse? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsResult.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsResult? left, OpenConnect.Client.Cloud.CloudAnalyticsResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsResult.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsResult? left, OpenConnect.Client.Cloud.CloudAnalyticsResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? left, OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsTrendResult.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? left, OpenConnect.Client.Cloud.CloudAnalyticsTrendResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsUsage.operator !=(OpenConnect.Client.Cloud.CloudAnalyticsUsage? left, OpenConnect.Client.Cloud.CloudAnalyticsUsage? right) -> bool
+static OpenConnect.Client.Cloud.CloudAnalyticsUsage.operator ==(OpenConnect.Client.Cloud.CloudAnalyticsUsage? left, OpenConnect.Client.Cloud.CloudAnalyticsUsage? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator !=(OpenConnect.Client.Cloud.CloudCapabilitiesResult? left, OpenConnect.Client.Cloud.CloudCapabilitiesResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator ==(OpenConnect.Client.Cloud.CloudCapabilitiesResult? left, OpenConnect.Client.Cloud.CloudCapabilitiesResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilityDescriptor.operator !=(OpenConnect.Client.Cloud.CloudCapabilityDescriptor? left, OpenConnect.Client.Cloud.CloudCapabilityDescriptor? right) -> bool
@@ -1246,6 +1560,16 @@ static OpenConnect.Client.Cloud.CloudClassificationResult.operator !=(OpenConnec
 static OpenConnect.Client.Cloud.CloudClassificationResult.operator ==(OpenConnect.Client.Cloud.CloudClassificationResult? left, OpenConnect.Client.Cloud.CloudClassificationResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudEgressRequest.operator !=(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
 static OpenConnect.Client.Cloud.CloudEgressRequest.operator ==(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.operator !=(OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput.operator ==(OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedInput? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.operator !=(OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest.operator ==(OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.operator !=(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse.operator ==(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedResponse? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.operator !=(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult.operator ==(OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbedResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.operator !=(OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem? right) -> bool
+static OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem.operator ==(OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem? left, OpenConnect.Client.Cloud.CloudKnowledgeEmbeddingItem? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.operator !=(OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? left, OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.operator ==(OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? left, OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIContext.operator !=(OpenConnect.Client.Cloud.CloudLiveUIContext? left, OpenConnect.Client.Cloud.CloudLiveUIContext? right) -> bool

@@ -202,3 +202,115 @@ public sealed record CloudSpeechSynthesisResponse(
     string RequestId,
     string TraceId,
     CloudSpeechSynthesisResult Result);
+
+public sealed record CloudAnalyticsForecastInput(
+    IReadOnlyList<string> Timestamps,
+    int IntervalSeconds,
+    int SeasonalPeriod,
+    int Horizon);
+
+public sealed record CloudAnalyticsInput(
+    string Feature,
+    string Unit,
+    string Lineage,
+    IReadOnlyList<double?> Values,
+    double? Threshold = null,
+    CloudAnalyticsForecastInput? Forecast = null,
+    bool? Trend = null);
+
+public sealed record CloudAnalyticsRequest(
+    CloudAnalyticsInput Input,
+    string? RequestId = null,
+    DateTimeOffset? ExpiresAtUtc = null);
+
+public sealed record CloudAnalyticsAnomaly(
+    int Index,
+    double Value,
+    [property: System.Text.Json.Serialization.JsonPropertyName("robust_score")] double RobustScore);
+
+public sealed record CloudAnalyticsForecastPoint(
+    string Timestamp,
+    double Value,
+    double Lower,
+    double Upper);
+
+public sealed record CloudAnalyticsForecastBacktest(
+    int Samples,
+    [property: System.Text.Json.Serialization.JsonPropertyName("mean_absolute_error")] double MeanAbsoluteError,
+    [property: System.Text.Json.Serialization.JsonPropertyName("naive_mean_absolute_error")] double NaiveMeanAbsoluteError,
+    [property: System.Text.Json.Serialization.JsonPropertyName("residual_lower")] double ResidualLower,
+    [property: System.Text.Json.Serialization.JsonPropertyName("residual_upper")] double ResidualUpper);
+
+public sealed record CloudAnalyticsForecastResult(
+    [property: System.Text.Json.Serialization.JsonPropertyName("algorithm_version")] string AlgorithmVersion,
+    [property: System.Text.Json.Serialization.JsonPropertyName("interval_seconds")] int IntervalSeconds,
+    [property: System.Text.Json.Serialization.JsonPropertyName("seasonal_period")] int SeasonalPeriod,
+    [property: System.Text.Json.Serialization.JsonPropertyName("sample_size")] int SampleSize,
+    [property: System.Text.Json.Serialization.JsonPropertyName("observed_count")] int ObservedCount,
+    double Coverage,
+    IReadOnlyList<CloudAnalyticsForecastPoint> Points,
+    CloudAnalyticsForecastBacktest? Backtest,
+    IReadOnlyList<string> Warnings);
+
+public sealed record CloudAnalyticsTrendResult(
+    [property: System.Text.Json.Serialization.JsonPropertyName("algorithm_version")] string AlgorithmVersion,
+    [property: System.Text.Json.Serialization.JsonPropertyName("sample_size")] int SampleSize,
+    [property: System.Text.Json.Serialization.JsonPropertyName("observed_count")] int ObservedCount,
+    [property: System.Text.Json.Serialization.JsonPropertyName("slope_per_sample")] double? SlopePerSample,
+    IReadOnlyList<string> Warnings);
+
+public sealed record CloudAnalyticsResult(
+    string Feature,
+    string Unit,
+    string Lineage,
+    [property: System.Text.Json.Serialization.JsonPropertyName("sample_size")] int SampleSize,
+    [property: System.Text.Json.Serialization.JsonPropertyName("observed_count")] int ObservedCount,
+    [property: System.Text.Json.Serialization.JsonPropertyName("missing_count")] int MissingCount,
+    double Coverage,
+    double? Minimum,
+    double? Maximum,
+    double? Median,
+    [property: System.Text.Json.Serialization.JsonPropertyName("median_absolute_deviation")] double? MedianAbsoluteDeviation,
+    double Threshold,
+    IReadOnlyList<CloudAnalyticsAnomaly> Anomalies,
+    IReadOnlyList<string> Warnings,
+    [property: System.Text.Json.Serialization.JsonPropertyName("algorithm_version")] string AlgorithmVersion,
+    CloudAnalyticsForecastResult? Forecast = null,
+    CloudAnalyticsTrendResult? Trend = null);
+
+public sealed record CloudAnalyticsUsage(
+    int ComputeMilliseconds);
+
+public sealed record CloudAnalyticsResponse(
+    string SchemaVersion,
+    string RequestId,
+    string TraceId,
+    CloudAnalyticsResult Result,
+    CloudAnalyticsUsage Usage);
+
+public sealed record CloudKnowledgeEmbedInput(
+    string InputKind,
+    IReadOnlyList<string> Texts);
+
+public sealed record CloudKnowledgeEmbedRequest(
+    CloudKnowledgeEmbedInput Input,
+    string? RequestId = null,
+    DateTimeOffset? ExpiresAtUtc = null);
+
+public sealed record CloudKnowledgeEmbeddingItem(
+    IReadOnlyList<double> Vector,
+    bool Truncated,
+    double Norm);
+
+public sealed record CloudKnowledgeEmbedResult(
+    IReadOnlyList<CloudKnowledgeEmbeddingItem> Items,
+    [property: System.Text.Json.Serialization.JsonPropertyName("model_id")] string ModelId,
+    string Fingerprint,
+    int Dimension,
+    [property: System.Text.Json.Serialization.JsonPropertyName("space_id")] string SpaceId);
+
+public sealed record CloudKnowledgeEmbedResponse(
+    string SchemaVersion,
+    string RequestId,
+    string TraceId,
+    CloudKnowledgeEmbedResult Result);

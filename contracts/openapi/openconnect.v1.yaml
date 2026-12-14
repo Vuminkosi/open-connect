@@ -137,7 +137,13 @@ paths:
       summary: Replay a finite HTTP snapshot after an exclusive cursor
       description: >
         A mapped public UUID returns canonical event envelopes; an existing runtime ULID returns the legacy event record array.
-        Use afterSequence or its legacy alias after, not both. WebSocket upgrade is a separate transport contract.
+        Use afterSequence or its legacy alias after, not both. WebSocket upgrade is a separate transport contract: on the
+        canonical UUID WebSocket route, if a stored event lacks genuine canonical identity (`eventId`/`occurredAt`), the server
+        never skips it silently or fabricates metadata; instead it emits an explicit text control frame
+        `{"type":"error","problemType":"https://openconnect.dev/problems/legacy-event-without-canonical-identity","status":422,"title":"...","sessionId":"<uuid>","sequence":<seq>}`
+        and advances the stream cursor past `<seq>`. Reconnecting with `afterSequence` before `<seq>` deterministically re-emits
+        the error frame; reconnecting with `afterSequence=<seq>` resumes with subsequent canonical events. The legacy ULID
+        WebSocket route is unchanged.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
