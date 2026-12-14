@@ -238,6 +238,10 @@ OpenConnect.Navigator.NavigatorOptions.Mode.set -> void
 OpenConnect.Navigator.NavigatorOptions.NavigatorOptions() -> void
 OpenConnect.Navigator.NavigatorOptions.Onboarding.get -> OpenConnect.Navigator.NavigatorOnboardingOptions!
 OpenConnect.Navigator.NavigatorOptions.Onboarding.set -> void
+OpenConnect.Navigator.NavigatorOptions.RequireDurableStore.get -> bool
+OpenConnect.Navigator.NavigatorOptions.RequireDurableStore.set -> void
+OpenConnect.Navigator.NavigatorOptions.SessionTtl.get -> System.TimeSpan
+OpenConnect.Navigator.NavigatorOptions.SessionTtl.set -> void
 OpenConnect.Navigator.NavigatorOptions.Speech.get -> OpenConnect.Navigator.NavigatorSpeechOptions!
 OpenConnect.Navigator.NavigatorOptions.Speech.set -> void
 OpenConnect.Navigator.NavigatorOptionsValidator

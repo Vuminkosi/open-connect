@@ -11,6 +11,21 @@ namespace OpenConnect.Navigator.AspNetCore;
 /// </summary>
 public sealed class NavigatorMemoryStore : INavigatorSessionStore
 {
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _sessionTtl;
+    private readonly TimeSpan _receiptTtl = TimeSpan.FromHours(1);
+
+    public NavigatorMemoryStore() : this(TimeProvider.System, TimeSpan.FromHours(1)) { }
+
+    public NavigatorMemoryStore(TimeProvider timeProvider, TimeSpan? sessionTtl = null)
+    {
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        var ttl = sessionTtl ?? TimeSpan.FromHours(1);
+        if (ttl <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(sessionTtl), "Session TTL must be positive.");
+        _sessionTtl = ttl;
+    }
+
     /// <inheritdoc />
     public bool IsDurable => false;
 
@@ -24,17 +39,40 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
     CommandGrant? INavigatorSessionStore.IssueGrant(string id, NavigatorCommand command, string tenant, string principal, NavigatorRegisteredTarget target, DateTimeOffset now) => IssueGrant(id, command, tenant, principal, target, now);
     bool INavigatorSessionStore.Execute(string id, NavigatorCommand command, CommandGrant grant, DateTimeOffset now) => Execute(id, command, grant, now);
     IReadOnlyList<NavigatorEvent> INavigatorSessionStore.Events(string id, long after) => Events(id, after);
+    bool INavigatorSessionStore.TransitionState(string id, string tenant, string principal, NavigatorSessionState nextState, DateTimeOffset now) => TransitionState(id, tenant, principal, nextState, now);
+    bool INavigatorSessionStore.AppendEvent(string id, string tenant, string principal, NavigatorEvent value) => Get(id, tenant, principal) is not null && AppendEvent(id, value);
+    long INavigatorSessionStore.NextEventSequence(string id, string tenant, string principal) => NextEventSequence(id, tenant, principal);
+    bool INavigatorSessionStore.AcceptTour(string id, string tenant, string principal, NavigatorTourPlan plan, DateTimeOffset now) => AcceptTour(id, tenant, principal, plan, now);
+    IReadOnlyList<NavigatorTourPlan> INavigatorSessionStore.GetTours(string id, string tenant, string principal) => GetTours(id, tenant, principal);
+    NavigatorExecutionReceipt? INavigatorSessionStore.GetReceipt(string tenant, string principal, string idempotencyKey, DateTimeOffset now) => GetReceipt(tenant, principal, idempotencyKey, now);
+    NavigatorExecutionReceipt? INavigatorSessionStore.SaveReceipt(string id, string tenant, string principal, NavigatorCommand command, CommandGrant grant, DateTimeOffset now) => SaveReceipt(id, tenant, principal, command, grant, now);
+    void INavigatorSessionStore.EvictExpired(DateTimeOffset now) => EvictExpired(now);
 
-    private static NavigatorSession ToPublicSession(SessionEntry session) =>
-        new(session.Id, session.Tenant, session.Principal, session.ClientInstance, session.RouteId);
+    private static NavigatorSession ToPublicSession(SessionEntry session)
+    {
+        lock (session.Gate)
+        {
+            return new NavigatorSession(session.Id, session.Tenant, session.Principal, session.ClientInstance, session.RouteId)
+            {
+                State = session.StateMachine.State,
+                Revision = session.StateMachine.Revision,
+                ExpiresAt = session.ExpiresAt
+            };
+        }
+    }
 
     private readonly ConcurrentDictionary<string, SessionEntry> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, NavigatorApproval> _approvals = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, NavigatorCommandOutcome> _commands = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, PendingCommand> _pendingCommands = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string Tenant, string Principal, string IdempotencyKey), StoredReceipt> _receipts = new();
+
+    internal int PendingCommandCount => _pendingCommands.Count;
+    internal int ReceiptCount => _receipts.Count;
 
     internal bool AddPending(string id, NavigatorCommand command, string tenant, string principal, DateTimeOffset expiresAt)
     {
+        var now = _timeProvider.GetUtcNow();
+        EvictExpired(now);
         if (Get(id, tenant, principal) is null || command.NavigatorSessionId != id || string.IsNullOrWhiteSpace(command.CommandId))
             return false;
         var key = $"{id}:{command.CommandId}";
@@ -43,12 +81,18 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
 
     internal bool ApprovePending(string id, string commandId, string digest, string tenant, string principal, DateTimeOffset now)
     {
-        if (!_pendingCommands.TryGetValue($"{id}:{commandId}", out var pending))
+        EvictExpired(now);
+        var key = $"{id}:{commandId}";
+        if (!_pendingCommands.TryGetValue(key, out var pending))
             return false;
         lock (pending.Gate)
         {
-            if (pending.Consumed || pending.ExpiresAt <= now || pending.Tenant != tenant || pending.Principal != principal ||
-                !DigestMatches(pending.ArgsHash, digest))
+            if (pending.Consumed || pending.ExpiresAt <= now)
+            {
+                _pendingCommands.TryRemove(key, out _);
+                return false;
+            }
+            if (pending.Tenant != tenant || pending.Principal != principal || !DigestMatches(pending.ArgsHash, digest))
                 return false;
             pending.Approved = true;
             pending.ApprovalId ??= Ulid.NewUlid().ToString();
@@ -59,13 +103,21 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
 
     internal NavigatorCommand? ConsumeApproved(string id, string commandId, string tenant, string principal, DateTimeOffset now)
     {
-        if (!_pendingCommands.TryGetValue($"{id}:{commandId}", out var pending))
+        EvictExpired(now);
+        var key = $"{id}:{commandId}";
+        if (!_pendingCommands.TryGetValue(key, out var pending))
             return null;
         lock (pending.Gate)
         {
-            if (!pending.Approved || pending.Consumed || pending.ExpiresAt <= now || pending.Tenant != tenant || pending.Principal != principal)
+            if (pending.Consumed || pending.ExpiresAt <= now)
+            {
+                _pendingCommands.TryRemove(key, out _);
+                return null;
+            }
+            if (!pending.Approved || pending.Tenant != tenant || pending.Principal != principal)
                 return null;
             pending.Consumed = true;
+            _pendingCommands.TryRemove(key, out _);
             return pending.Command;
         }
     }
@@ -90,15 +142,130 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
         internal bool Consumed { get; set; }
     }
 
-    internal SessionEntry? Get(string id, string tenant, string principal) =>
-        _sessions.TryGetValue(id, out var item) && item.Tenant == tenant && item.Principal == principal ? item : null;
+    private sealed record StoredReceipt(NavigatorExecutionReceipt Receipt, DateTimeOffset ExpiresAt);
+
+    internal SessionEntry? Get(string id, string tenant, string principal)
+    {
+        if (!_sessions.TryGetValue(id, out var item) || item.Tenant != tenant || item.Principal != principal)
+            return null;
+        CheckExpiry(item, _timeProvider.GetUtcNow());
+        return item;
+    }
 
     internal SessionEntry Create(string tenant, string principal, string clientInstance, string routeId)
     {
         var id = Ulid.NewUlid().ToString();
-        var item = new SessionEntry(id, tenant, principal, clientInstance, routeId);
+        var now = _timeProvider.GetUtcNow();
+        var item = new SessionEntry(id, tenant, principal, clientInstance, routeId, now.Add(_sessionTtl));
         _sessions[id] = item;
         return item;
+    }
+
+    internal bool TransitionState(string id, string tenant, string principal, NavigatorSessionState nextState, DateTimeOffset now)
+    {
+        var session = Get(id, tenant, principal);
+        if (session is null)
+            return false;
+        var currentTime = _timeProvider.GetUtcNow();
+        lock (session.Gate)
+        {
+            CheckExpiryLocked(session, currentTime);
+            var current = session.StateMachine.State;
+            if (current == nextState)
+                return true;
+            try
+            {
+                if (nextState == NavigatorSessionState.Running)
+                {
+                    if (current is NavigatorSessionState.Created or NavigatorSessionState.Pairing)
+                        session.StateMachine.TransitionTo(NavigatorSessionState.Ready);
+                    session.StateMachine.TransitionTo(NavigatorSessionState.Running);
+                    return true;
+                }
+                if (nextState == NavigatorSessionState.AwaitingApproval)
+                {
+                    if (current is NavigatorSessionState.Created or NavigatorSessionState.Pairing)
+                        session.StateMachine.TransitionTo(NavigatorSessionState.Ready);
+                    if (session.StateMachine.State is NavigatorSessionState.Ready or NavigatorSessionState.Paused)
+                        session.StateMachine.TransitionTo(NavigatorSessionState.Running);
+                    session.StateMachine.TransitionTo(NavigatorSessionState.AwaitingApproval);
+                    return true;
+                }
+                session.StateMachine.TransitionTo(nextState);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
+    internal bool AcceptTour(string id, string tenant, string principal, NavigatorTourPlan plan, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var session = Get(id, tenant, principal);
+        if (session is null)
+            return false;
+        var currentTime = _timeProvider.GetUtcNow();
+        lock (session.Gate)
+        {
+            CheckExpiryLocked(session, currentTime);
+            if (IsTerminal(session.StateMachine.State))
+                return false;
+            session.Tours.Add(plan);
+            return true;
+        }
+    }
+
+    internal IReadOnlyList<NavigatorTourPlan> GetTours(string id, string tenant, string principal)
+    {
+        var session = Get(id, tenant, principal);
+        if (session is null)
+            return [];
+        lock (session.Gate)
+            return session.Tours.ToArray();
+    }
+
+    internal NavigatorExecutionReceipt? GetReceipt(string tenant, string principal, string idempotencyKey, DateTimeOffset now)
+    {
+        EvictExpired(now);
+        if (!_receipts.TryGetValue((tenant, principal, idempotencyKey), out var stored))
+            return null;
+        if (stored.ExpiresAt <= now)
+        {
+            _receipts.TryRemove((tenant, principal, idempotencyKey), out _);
+            return null;
+        }
+        return stored.Receipt;
+    }
+
+    internal NavigatorExecutionReceipt? SaveReceipt(string id, string tenant, string principal, NavigatorCommand command, CommandGrant grant, DateTimeOffset now)
+    {
+        EvictExpired(now);
+        var key = (tenant, principal, command.IdempotencyKey);
+        if (_receipts.TryGetValue(key, out var existing))
+        {
+            if (existing.ExpiresAt > now)
+            {
+                return existing.Receipt.CommandId == command.CommandId && existing.Receipt.ArgumentsHash == grant.ArgsHash
+                    ? existing.Receipt
+                    : null;
+            }
+            _receipts.TryRemove(key, out _);
+        }
+        var receipt = new NavigatorExecutionReceipt(
+            Ulid.NewUlid().ToString(),
+            command.CommandId,
+            id,
+            principal,
+            tenant,
+            grant.ArgsHash,
+            "succeeded",
+            now,
+            command.IdempotencyKey);
+        _receipts[key] = new StoredReceipt(receipt, now.Add(_receiptTtl));
+        return receipt;
     }
 
     internal IReadOnlyList<NavigatorEvent> Events(string id, long after)
@@ -108,6 +275,15 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
             return [];
         lock (entry.Gate)
             return entry.Events.Where(e => e.Sequence > after).ToArray();
+    }
+
+    internal long NextEventSequence(string id, string tenant, string principal)
+    {
+        var entry = Get(id, tenant, principal);
+        if (entry is null)
+            return 1;
+        lock (entry.Gate)
+            return entry.Events.Count == 0 ? 1 : entry.Events[^1].Sequence + 1;
     }
 
     internal bool AppendEvent(string id, NavigatorEvent value)
@@ -140,12 +316,13 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
 
     internal bool Execute(string id, NavigatorCommand command, CommandGrant grant, DateTimeOffset now)
     {
+        EvictExpired(now);
         var session = GetAny(id);
         if (session is null || !session.Grants.TryGetValue(command.CommandId, out var current) || !ReferenceEquals(current, grant) ||
             !grant.IsValidFor(id, session.Tenant, session.Principal, session.ClientInstance, command.CommandId,
                 command.Sequence, command.Action, command.TargetId, command.TargetRevision, command.ExpectedVersion, command.Args, now))
             return false;
-        return session.Consumed.TryAdd(grant.Nonce, 0);
+        return session.Consumed.TryAdd(grant.Nonce, grant.ExpiresAt);
     }
 
     internal bool IssueGrant(string id, CommandGrant grant)
@@ -153,12 +330,13 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
         var session = GetAny(id);
         return session is not null && grant.NavigatorSessionId == id && grant.Tenant == session.Tenant &&
             grant.Principal == session.Principal && grant.ClientInstance == session.ClientInstance &&
-            grant.ExpiresAt > DateTimeOffset.UtcNow && session.Grants.TryAdd(grant.CommandId, grant);
+            grant.ExpiresAt > _timeProvider.GetUtcNow() && session.Grants.TryAdd(grant.CommandId, grant);
     }
 
     internal CommandGrant? IssueGrant(string id, NavigatorCommand command, string tenant, string principal,
         NavigatorRegisteredTarget target, DateTimeOffset now)
     {
+        EvictExpired(now);
         var session = Get(id, tenant, principal);
         if (session is null || command.NavigatorSessionId != id || command.Sequence < 0 ||
             string.IsNullOrWhiteSpace(command.CommandId) || command.CommandId.Length > 128 ||
@@ -171,6 +349,57 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
         return session.Grants[command.CommandId];
     }
 
+    public void EvictExpired(DateTimeOffset now)
+    {
+        foreach (var (key, pending) in _pendingCommands)
+        {
+            bool remove;
+            lock (pending.Gate)
+                remove = pending.Consumed || pending.ExpiresAt <= now;
+            if (remove)
+                _pendingCommands.TryRemove(key, out _);
+        }
+
+        foreach (var (key, stored) in _receipts)
+        {
+            if (stored.ExpiresAt <= now)
+                _receipts.TryRemove(key, out _);
+        }
+
+        foreach (var (_, session) in _sessions)
+        {
+            foreach (var (commandId, grant) in session.Grants)
+            {
+                if (grant.ExpiresAt <= now)
+                    session.Grants.TryRemove(commandId, out _);
+            }
+            foreach (var (nonce, expiresAt) in session.Consumed)
+            {
+                if (expiresAt <= now)
+                    session.Consumed.TryRemove(nonce, out _);
+            }
+        }
+    }
+
+    private static void CheckExpiry(SessionEntry session, DateTimeOffset now)
+    {
+        lock (session.Gate)
+            CheckExpiryLocked(session, now);
+    }
+
+    private static void CheckExpiryLocked(SessionEntry session, DateTimeOffset now)
+    {
+        if (now >= session.ExpiresAt && !IsTerminal(session.StateMachine.State))
+        {
+            try
+            { session.StateMachine.TransitionTo(NavigatorSessionState.Expired); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private static bool IsTerminal(NavigatorSessionState state) =>
+        state is NavigatorSessionState.Completed or NavigatorSessionState.Failed or NavigatorSessionState.Cancelled or NavigatorSessionState.Expired;
+
     private static CommandGrant CreateGrant(SessionEntry session, NavigatorCommand command, string tenant,
         string principal, DateTimeOffset now) => new(command.CommandId, session.Id, command.Sequence,
         command.Action, command.TargetId, command.TargetRevision, CommandGrant.ComputeArgsHash(command.Args),
@@ -178,16 +407,19 @@ public sealed class NavigatorMemoryStore : INavigatorSessionStore
 
     internal SessionEntry? GetAny(string id) => _sessions.GetValueOrDefault(id);
 
-    internal sealed class SessionEntry(string id, string tenant, string principal, string clientInstance, string routeId)
+    internal sealed class SessionEntry(string id, string tenant, string principal, string clientInstance, string routeId, DateTimeOffset expiresAt)
     {
         internal string Id { get; } = id;
         internal string Tenant { get; } = tenant;
         internal string Principal { get; } = principal;
         internal string ClientInstance { get; } = clientInstance;
         internal string RouteId { get; } = routeId;
+        internal DateTimeOffset ExpiresAt { get; } = expiresAt;
+        internal OpenConnect.Navigator.NavigatorSession StateMachine { get; } = new(tenant, principal);
         internal object Gate { get; } = new();
         internal List<NavigatorEvent> Events { get; } = [];
+        internal List<NavigatorTourPlan> Tours { get; } = [];
         internal ConcurrentDictionary<string, CommandGrant> Grants { get; } = new(StringComparer.Ordinal);
-        internal ConcurrentDictionary<string, byte> Consumed { get; } = new(StringComparer.Ordinal);
+        internal ConcurrentDictionary<string, DateTimeOffset> Consumed { get; } = new(StringComparer.Ordinal);
     }
 }
