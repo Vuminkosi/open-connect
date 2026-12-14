@@ -2850,5 +2850,54 @@ assert opener.open(base, timeout=5).status == 200
                     self.assertNotIn(secret, combined)
 
 
+@unittest.skipUnless(shutil.which("sh"), "Beta preflight requires a POSIX shell")
+class BetaMetaPreflightTests(unittest.TestCase):
+    def test_example_meta_defaults_pass_preflight(self) -> None:
+        fixture = tempfile.TemporaryDirectory(prefix="oc-meta-preflight-test-")
+        self.addCleanup(fixture.cleanup)
+        tmp_path = Path(fixture.name)
+        values = dict(
+            line.split("=", 1)
+            for line in ENV_EXAMPLE_FILE.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith("#") and "=" in line
+        )
+        contract = json.loads((ROOT / "infra/beta/meta-provider-contract.json").read_text(encoding="utf-8"))
+        compose = COMPOSE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("CLOUD_INFERENCE_MODEL_ID", values)
+        self.assertNotIn("OpenConnect__ReasoningModel", values)
+        self.assertIn(
+            "CLOUD_INFERENCE_MODEL_ID: ${CLOUD_INFERENCE_MODEL_ID:-${OpenConnect__ReasoningModel:-"
+            + contract["modelId"] + "}}",
+            compose,
+        )
+        values.update(
+            OC_BETA_PUBLIC_HOST="beta.openconnect.internal",
+            CLOUD_OIDC_AUTHORITY="https://id.openconnect.internal",
+            CLOUD_OIDC_CLIENT_ID="openconnect-beta",
+            CLOUD_OIDC_CLIENT_SECRET="synthetic-oidc-secret",
+            OpenConnect__Meta__ApiKey="synthetic-meta-key",
+            OC_BETA_RELEASE_INFERENCE_IMAGE_DIGEST="sha256:" + "1a" * 32,
+            OC_BETA_RELEASE_LIVEUI_IMAGE_DIGEST="sha256:" + "2b" * 32,
+            OC_BETA_RELEASE_VOICE_IMAGE_DIGEST="sha256:" + "3c" * 32,
+        )
+        env_file = tmp_path / "beta.env"
+        write_env_file(env_file, values)
+        command = ["sh", "scripts/beta/preflight.sh", "--env-file", str(env_file)]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        values["OpenConnect__Meta__ApiKey"] = ""
+        write_env_file(env_file, values)
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("OpenConnect__Meta__ApiKey must be set and non-empty", result.stderr)
+
+        values["OC_BETA_META_API_KEY_FILE"] = str(tmp_path / "legacy-key")
+        write_env_file(env_file, values)
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("OC_BETA_META_API_KEY_FILE is no longer supported", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
