@@ -117,7 +117,7 @@ public sealed class WorkerEnvelopeContractTests
         var dir = AppContext.BaseDirectory;
         for (var i = 0; i < 8; i++)
         {
-            if (Directory.Exists(Path.Combine(dir, "contracts")))
+            if (File.Exists(Path.Combine(dir, "contracts", "fixtures", "valid", "worker-envelope.json")))
                 return dir;
             dir = Directory.GetParent(dir)?.FullName ?? dir;
         }
