@@ -450,7 +450,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         // Update the authoritative store directly, without invoking this process's hub revocation method.
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var buffer = new byte[1024];
@@ -477,7 +478,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var envelope = new MessagingEventEnvelope(1, "after-revocation", MessagingEventTypes.MessageCommitted, tenant, new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
         await host.RealtimeHub.PublishToPrincipalAsync(tenant, principal, envelope);
@@ -503,7 +505,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         host.DeviceStore.FailReads = true;
         var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
         Assert.Equal(WebSocketMessageType.Close, close.MessageType);
@@ -528,7 +531,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         var stalled = new TaskCompletionSource<DeviceRecord?>(TaskCreationOptions.RunContinuationsAsynchronously);
         host.DeviceStore.StalledRead = stalled;
         try
@@ -812,6 +816,81 @@ public sealed class MessagingSdkHostRoundTripTests
             "openconnect/v1/messaging/attachments/complete",
             new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String([1])), WireJson);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, complete.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.TotalCalls);
+    }
+
+    [Fact]
+    public async Task AttachmentRoutes_DenyCrossTenantAndCrossApplicationCallers()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+
+        var tenantA = new TenantId(Ulid.NewUlid());
+        var tenantB = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var crossTenantCaller = new PrincipalId(Ulid.NewUlid());
+        var crossAppCaller = new PrincipalId(Ulid.NewUlid());
+        var aliceDevice = new DeviceId(Ulid.NewUlid());
+        var crossTenantDevice = new DeviceId(Ulid.NewUlid());
+        var crossAppDevice = new DeviceId(Ulid.NewUlid());
+        const string otherAppId = "other-app";
+
+        await host.SeedVerifiedDeviceAsync(tenantA, AppId, alice, aliceDevice, "Alice Device");
+        await host.SeedVerifiedDeviceAsync(tenantB, AppId, crossTenantCaller, crossTenantDevice, "Cross-Tenant Device");
+        await host.SeedVerifiedDeviceAsync(tenantA, otherAppId, crossAppCaller, crossAppDevice, "Other-App Device");
+
+        var convId = new ConversationId(Ulid.NewUlid());
+        var conversation = new ConversationRecord(
+            tenantA, AppId, convId, ConversationSecurityProfile.AgentE2EE, ConversationState.Active, 1, 1, 1, DateTimeOffset.UtcNow,
+            [new ConversationParticipant(convId, ParticipantKind.Human, alice, null, ParticipantRole.Owner, ParticipantStatus.Active, 1)]);
+        await host.ConversationStore.CreateConversationAsync(conversation);
+
+        var payload = Encoding.UTF8.GetBytes("cross-scope-ciphertext");
+        var digest = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+
+        using var aliceHttp = host.CreateAuthenticatedHttpClient(tenantA, alice, aliceDevice, AppId);
+        using var crossTenantHttp = host.CreateAuthenticatedHttpClient(tenantB, crossTenantCaller, crossTenantDevice, AppId);
+        using var crossAppHttp = host.CreateAuthenticatedHttpClient(tenantA, crossAppCaller, crossAppDevice, otherAppId);
+
+        // Cross-tenant and cross-application callers cannot reserve uploads on Alice's conversation.
+        var crossTenantInit = await crossTenantHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, crossTenantInit.StatusCode);
+
+        var crossAppInit = await crossAppHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, crossAppInit.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        // Alice reserves an upload; neither cross-tenant nor cross-application callers can complete it.
+        var aliceInit = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.Created, aliceInit.StatusCode);
+        var reserved = (await aliceInit.Content.ReadFromJsonAsync<AttachmentRecord>(WireJson))!;
+
+        var crossTenantComplete = await crossTenantHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.True(crossTenantComplete.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var crossAppComplete = await crossAppHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.True(crossAppComplete.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        // Alice completes the upload; neither cross-tenant nor cross-application callers can download it.
+        var aliceComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.OK, aliceComplete.StatusCode);
+        Assert.Equal(AttachmentState.Committed, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var crossTenantDownload = await crossTenantHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, crossTenantDownload.StatusCode);
+
+        var crossAppDownload = await crossAppHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, crossAppDownload.StatusCode);
     }
 
     [Fact]
@@ -997,7 +1076,8 @@ public sealed class MessagingSdkHostRoundTripTests
             builder.WebHost.ConfigureKestrel(k =>
             {
                 k.Listen(IPAddress.Loopback, 0);
-                if (maxServerBodyBytes is { } serverLimit) k.Limits.MaxRequestBodySize = serverLimit;
+                if (maxServerBodyBytes is { } serverLimit)
+                    k.Limits.MaxRequestBodySize = serverLimit;
             });
             builder.Services.AddAuthentication(FixtureScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestBearerAuthHandler>(FixtureScheme, _ => { });
@@ -1014,9 +1094,12 @@ public sealed class MessagingSdkHostRoundTripTests
                 o.Issuer = "https://auth.company.example";
                 o.Audience = "openconnect-messaging";
                 o.MaxKeyPackageConsumptionsPerMinute = maxKeyPackageConsumptionsPerMinute;
-                if (maxRequestBodyBytes is { } bodyLimit) o.MaxRequestBodyBytes = bodyLimit;
-                if (maxAttachmentBytes is { } attachmentLimit) o.MaxAttachmentBytes = attachmentLimit;
-                if (deviceValidationInterval is { } interval) o.WebSocketDeviceValidationInterval = interval;
+                if (maxRequestBodyBytes is { } bodyLimit)
+                    o.MaxRequestBodyBytes = bodyLimit;
+                if (maxAttachmentBytes is { } attachmentLimit)
+                    o.MaxAttachmentBytes = attachmentLimit;
+                if (deviceValidationInterval is { } interval)
+                    o.WebSocketDeviceValidationInterval = interval;
             });
 
             builder.Services.AddSingleton<IMessagingWorkerClient>(new ReadyWorkerClient());
@@ -1116,17 +1199,29 @@ public sealed class MessagingSdkHostRoundTripTests
             return DeviceStore.UpsertDeviceAsync(record);
         }
 
-        public HttpClient CreateAuthenticatedHttpClient(TenantId tenantId, PrincipalId principalId, DeviceId? deviceId)
+        public HttpClient CreateAuthenticatedHttpClient(
+            TenantId tenantId,
+            PrincipalId principalId,
+            DeviceId? deviceId,
+            string? applicationId = null)
         {
+            if (applicationId is not null && !deviceId.HasValue)
+                throw new ArgumentException("DeviceId is required when specifying an explicit applicationId.", nameof(deviceId));
+
+            var token = applicationId is null
+                ? FormatToken(tenantId, principalId, deviceId)
+                : FormatToken(tenantId, principalId, deviceId) + ":" + applicationId;
+
             var client = new HttpClient { BaseAddress = BaseAddress };
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(FixtureScheme, FormatToken(tenantId, principalId, deviceId));
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(FixtureScheme, token);
             return client;
         }
 
         public async ValueTask DisposeAsync()
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await _app.StopAsync(cts.Token); }
+            try
+            { await _app.StopAsync(cts.Token); }
             finally { await _app.DisposeAsync(); }
         }
     }
@@ -1227,7 +1322,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public void AddAgent(TenantId tenantId, string appId, OperationalAgentDiscoveryItem item)
         {
             var list = _items.GetOrAdd((tenantId, appId), _ => []);
-            lock (list) list.Add(item);
+            lock (list)
+                list.Add(item);
         }
 
         public ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> GetAuthorizedAgentsAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default) =>
@@ -1469,11 +1565,16 @@ public sealed class MessagingSdkHostRoundTripTests
     private sealed class InMemoryAttachmentStore : IMessagingAttachmentStore
     {
         private readonly ConcurrentDictionary<AttachmentId, (AttachmentRecord Meta, byte[]? Bytes)> _items = new();
+        private int _initCalls;
+        private int _completeCalls;
+        private int _downloadCalls;
         public int Count => _items.Count;
+        public int TotalCalls => Volatile.Read(ref _initCalls) + Volatile.Read(ref _completeCalls) + Volatile.Read(ref _downloadCalls);
         public AttachmentState GetState(AttachmentId id) => _items[id].Meta.State;
 
         public ValueTask<AttachmentRecord> InitUploadAsync(TenantId tenantId, ConversationId conversationId, long encryptedSizeBytes, string encryptedDigestSha256, TimeSpan expiry, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _initCalls);
             var now = DateTimeOffset.UtcNow;
             var id = new AttachmentId(Ulid.NewUlid());
             var record = new AttachmentRecord(tenantId, id, conversationId, $"{tenantId.Value}/{id.Value}", "v1", encryptedSizeBytes, encryptedDigestSha256, AttachmentState.Reserved, now, now.Add(expiry));
@@ -1483,6 +1584,7 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<AttachmentRecord> CompleteUploadAsync(TenantId tenantId, AttachmentId attachmentId, ReadOnlyMemory<byte> encryptedBytes, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _completeCalls);
             if (!_items.TryGetValue(attachmentId, out var entry) || entry.Meta.TenantId != tenantId)
                 throw new MessagingDomainException(ErrorCodes.ConversationNotFound, "Attachment reservation not found.", 404);
             var committed = entry.Meta with { State = AttachmentState.Committed };
@@ -1492,6 +1594,7 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<MessagingAttachmentDownload?> DownloadAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _downloadCalls);
             if (!_items.TryGetValue(attachmentId, out var entry) || entry.Meta.TenantId != tenantId || entry.Bytes is null)
                 return ValueTask.FromResult<MessagingAttachmentDownload?>(null);
             return ValueTask.FromResult<MessagingAttachmentDownload?>(new MessagingAttachmentDownload(entry.Meta, entry.Bytes));
@@ -1506,7 +1609,8 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<DeviceKeyPackage> PublishAsync(DeviceKeyPackage keyPackage, CancellationToken cancellationToken = default)
         {
-            lock (_packages) _packages.Add(keyPackage);
+            lock (_packages)
+                _packages.Add(keyPackage);
             return ValueTask.FromResult(keyPackage);
         }
 

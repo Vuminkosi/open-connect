@@ -3,10 +3,10 @@ namespace OpenConnect.Docs.Services;
 // The factory owns the underlying handler pool; the circuit owns only its clients.
 internal sealed class DocumentationAssistantGatewayTransport : IDisposable
 {
-    internal DocumentationAssistantGatewayTransport(IHttpMessageHandlerFactory factory, IDocumentationAssistantTokenSource session, Uri gateway)
+    internal DocumentationAssistantGatewayTransport(IHttpMessageHandlerFactory factory, IDocumentationAssistantTokenSource session, Uri gateway, bool allowInsecureHttp)
     {
         var inner = new HttpMessageInvoker(factory.CreateHandler(nameof(OpenConnect.Client.IOpenConnectClient)), disposeHandler: false);
-        var authorization = new DocumentationAssistantAuthorizationHandler(session, gateway)
+        var authorization = new DocumentationAssistantAuthorizationHandler(session, gateway, allowInsecureHttp)
         {
             InnerHandler = new ForwardingHandler(inner)
         };
@@ -22,7 +22,8 @@ internal sealed class DocumentationAssistantGatewayTransport : IDisposable
             client.SendAsync(request, cancellationToken);
         protected override void Dispose(bool disposing)
         {
-            if (disposing) client.Dispose();
+            if (disposing)
+                client.Dispose();
             base.Dispose(disposing);
         }
     }

@@ -32,9 +32,12 @@ public static class CloudLocalPasswordPolicy
 
     public static CloudLocalPasswordPolicyResult Evaluate(string? password, string? email, string? organizationName)
     {
-        if (string.IsNullOrEmpty(password)) return CloudLocalPasswordPolicyResult.Missing;
-        if (password.Length < MinimumLength) return CloudLocalPasswordPolicyResult.TooShort;
-        if (RejectedValues.Contains(password)) return CloudLocalPasswordPolicyResult.IsCommon;
+        if (string.IsNullOrEmpty(password))
+            return CloudLocalPasswordPolicyResult.Missing;
+        if (password.Length < MinimumLength)
+            return CloudLocalPasswordPolicyResult.TooShort;
+        if (RejectedValues.Contains(password))
+            return CloudLocalPasswordPolicyResult.IsCommon;
 
         // Compare against the identity values a caller can trivially discover.
         if (Matches(password, email) || Matches(password, organizationName))

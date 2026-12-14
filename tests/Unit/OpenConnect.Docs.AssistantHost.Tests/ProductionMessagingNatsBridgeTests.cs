@@ -98,10 +98,17 @@ public sealed class ProductionMessagingNatsBridgeTests
             await db.Database.EnsureCreatedAsync();
             db.MessagingDevices.Add(new MessagingDeviceEntity
             {
-                TenantId = tenant.Value.ToString(), ApplicationId = application, PrincipalId = principal.Value.ToString(),
-                DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test device",
-                PublicKeyBase64 = "YQ==", KeyFingerprint = "test-fingerprint", Status = nameof(DeviceStatus.Verified),
-                CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = application,
+                PrincipalId = principal.Value.ToString(),
+                DeviceId = device.Value.ToString(),
+                Platform = "Android",
+                DisplayName = "test device",
+                PublicKeyBase64 = "YQ==",
+                KeyFingerprint = "test-fingerprint",
+                Status = nameof(DeviceStatus.Verified),
+                CreatedAtUtc = now.UtcDateTime,
+                LastSeenAtUtc = now.UtcDateTime
             });
             await db.SaveChangesAsync();
             var member = new ConversationParticipant(conversation, ParticipantKind.Human, principal, null,
@@ -123,7 +130,8 @@ public sealed class ProductionMessagingNatsBridgeTests
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 first = hub.TryRegisterConnection(tenant, principal, device, timeout.Token, application);
-                if (first is null) await Task.Delay(100, timeout.Token);
+                if (first is null)
+                    await Task.Delay(100, timeout.Token);
             }
             Assert.True(bridge.IsReady);
             proxy.Interrupt();
@@ -144,15 +152,19 @@ public sealed class ProductionMessagingNatsBridgeTests
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 recovered = hub.TryRegisterConnection(tenant, principal, device, timeout.Token, application);
-                if (recovered is null) await Task.Delay(100, timeout.Token);
+                if (recovered is null)
+                    await Task.Delay(100, timeout.Token);
             }
             Assert.False(recovered.Token.IsCancellationRequested);
             Assert.True(bridge.IsReady);
             await using var replayScope = provider.CreateAsyncScope();
-            var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+            var context = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim("tenant_id", tenant.Value.ToString()), new Claim("cloud_tenant_id", cloud.ToString("D")),
                 new Claim("application_id", application), new Claim(ClaimTypes.NameIdentifier, principal.Value.ToString()),
-                new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName)) };
+                new Claim("device_id", device.Value.ToString()), new Claim("scope", "messaging.device")], ProductionAuthenticationHandler.SchemeName))
+            };
             var replay = new ProductionMessagingCompositeReplayStore(replayScope.ServiceProvider.GetRequiredService<OpenConnectDbContext>(),
                 new HttpContextAccessor { HttpContext = context });
             var events = await replay.ReplayAsync(tenant, application, principal, device, new Dictionary<string, long>(), 20, timeout.Token);
@@ -163,8 +175,10 @@ public sealed class ProductionMessagingNatsBridgeTests
         }
         finally
         {
-            if (first is not null) hub.UnregisterConnection(first.ConnectionId);
-            if (recovered is not null) hub.UnregisterConnection(recovered.ConnectionId);
+            if (first is not null)
+                hub.UnregisterConnection(first.ConnectionId);
+            if (recovered is not null)
+                hub.UnregisterConnection(recovered.ConnectionId);
             await bridge.StopAsync(CancellationToken.None);
         }
     }
@@ -214,7 +228,8 @@ public sealed class ProductionMessagingNatsBridgeTests
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 callerConnection = hub.TryRegisterConnection(tenant, caller, null, timeout.Token, app);
-                if (callerConnection is null) await Task.Delay(100, timeout.Token);
+                if (callerConnection is null)
+                    await Task.Delay(100, timeout.Token);
             }
             using var outsiderConnection = hub.RegisterConnection(tenant, outsider, null, timeout.Token, app);
             await using var publisher = new NatsConnection(NatsOpts.Default with { Url = url });
@@ -232,7 +247,8 @@ public sealed class ProductionMessagingNatsBridgeTests
         }
         finally
         {
-            if (callerConnection is not null) hub.UnregisterConnection(callerConnection.ConnectionId);
+            if (callerConnection is not null)
+                hub.UnregisterConnection(callerConnection.ConnectionId);
             await bridge.StopAsync(CancellationToken.None);
         }
     }
@@ -267,7 +283,8 @@ public sealed class ProductionMessagingNatsBridgeTests
             lock (_gate)
             {
                 _interrupted = true;
-                foreach (var pair in _connections) { pair.Key.Dispose(); pair.Value.Dispose(); }
+                foreach (var pair in _connections)
+                { pair.Key.Dispose(); pair.Value.Dispose(); }
             }
         }
         internal void Resume() { lock (_gate) _interrupted = false; }
@@ -296,7 +313,8 @@ public sealed class ProductionMessagingNatsBridgeTests
                     await upstream.ConnectAsync(_host, _port, _stop.Token);
                     lock (_gate)
                     {
-                        if (_interrupted) return;
+                        if (_interrupted)
+                            return;
                         _connections.TryAdd(client, upstream);
                     }
                     var first = client.GetStream().CopyToAsync(upstream.GetStream(), _stop.Token);

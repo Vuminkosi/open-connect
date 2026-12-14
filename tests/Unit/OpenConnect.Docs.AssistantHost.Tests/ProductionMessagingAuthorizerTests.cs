@@ -32,10 +32,20 @@ public sealed class ProductionMessagingAuthorizerTests
         var conversation = new ConversationId(Ulid.NewUlid());
         var now = DateTimeOffset.UtcNow;
         var expiry = DateTimeOffset.FromUnixTimeSeconds(now.AddMinutes(5).ToUnixTimeSeconds());
-        db.MessagingDevices.Add(new MessagingDeviceEntity { TenantId = tenant.Value.ToString(), ApplicationId = app,
-            PrincipalId = principal.Value.ToString(), DeviceId = device.Value.ToString(), Platform = "Android", DisplayName = "test",
-            PublicKeyBase64 = "YQ==", KeyFingerprint = "fingerprint", Status = nameof(DeviceStatus.Verified),
-            CreatedAtUtc = now.UtcDateTime, LastSeenAtUtc = now.UtcDateTime });
+        db.MessagingDevices.Add(new MessagingDeviceEntity
+        {
+            TenantId = tenant.Value.ToString(),
+            ApplicationId = app,
+            PrincipalId = principal.Value.ToString(),
+            DeviceId = device.Value.ToString(),
+            Platform = "Android",
+            DisplayName = "test",
+            PublicKeyBase64 = "YQ==",
+            KeyFingerprint = "fingerprint",
+            Status = nameof(DeviceStatus.Verified),
+            CreatedAtUtc = now.UtcDateTime,
+            LastSeenAtUtc = now.UtcDateTime
+        });
         await db.SaveChangesAsync();
         var store = new EfMessagingConversationStore<OpenConnectDbContext>(db);
         var member = new ConversationParticipant(conversation, ParticipantKind.Human, principal, null,
@@ -49,8 +59,12 @@ public sealed class ProductionMessagingAuthorizerTests
         var authorizer = new ProductionMessagingAuthorizer(new HttpContextAccessor { HttpContext = context }, new Authority(), revocations,
             new ProductionIdentityExchange("test-signing-key-with-at-least-32-bytes", revocations), store, TimeProvider.System);
         var services = new ServiceCollection();
-        services.AddOpenConnectMessagingHosting(options => { options.Enabled = true; options.UseAuthenticatedApplicationId = true;
-            options.RequireRealtimeCredentialValidation = true; });
+        services.AddOpenConnectMessagingHosting(options =>
+        {
+            options.Enabled = true;
+            options.UseAuthenticatedApplicationId = true;
+            options.RequireRealtimeCredentialValidation = true;
+        });
         services.AddSingleton<IMessagingAuthorizer>(authorizer);
         services.AddSingleton<IDeviceEnrollmentStore>(new EfDeviceEnrollmentStore<OpenConnectDbContext>(db));
         services.AddSingleton<IMessagingRealtimeCredentialValidator>(new AllowRealtime());
@@ -203,9 +217,11 @@ public sealed class ProductionMessagingAuthorizerTests
         public ValueTask<bool> IsReadyAsync(CancellationToken cancellationToken) => ValueTask.FromResult(true);
         public async ValueTask<bool> IsAuthorizedAsync(ScopedIdentityGrant grant, HttpContext context, CancellationToken cancellationToken)
         {
-            if (Throw) throw new InvalidOperationException("authority unavailable");
+            if (Throw)
+                throw new InvalidOperationException("authority unavailable");
             Calls++;
-            if (Calls == 2 && OnSecondCheck is not null) await OnSecondCheck();
+            if (Calls == 2 && OnSecondCheck is not null)
+                await OnSecondCheck();
             return Calls == 1 || !DenyAfterFirst;
         }
         public ValueTask<bool> IsTaskAuthorizedAsync(ScopedIdentityGrant grant, HostTaskExecution task, CancellationToken cancellationToken) => ValueTask.FromResult(false);

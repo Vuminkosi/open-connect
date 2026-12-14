@@ -73,10 +73,13 @@ public sealed class CloudAuthorityTransportTests
         {
             await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = server, ClientCertificateRequired = true, CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                ServerCertificate = server,
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
             });
             var buffer = new byte[4096];
-            if (await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10)) == 0) return false;
+            if (await tls.ReadAsync(buffer).AsTask().WaitAsync(TimeSpan.FromSeconds(10)) == 0)
+                return false;
             await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
             return true;
         }

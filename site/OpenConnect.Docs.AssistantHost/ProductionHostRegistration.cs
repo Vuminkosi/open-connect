@@ -103,7 +103,8 @@ internal static class ProductionHostRegistration
             }
             catch
             {
-                foreach (var certificate in decryptionCertificates) certificate.Dispose();
+                foreach (var certificate in decryptionCertificates)
+                    certificate.Dispose();
                 throw;
             }
         }
@@ -389,7 +390,8 @@ internal static class ProductionHostRegistration
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            if (required) throw new InvalidOperationException("Replay cursor key is unavailable.");
+            if (required)
+                throw new InvalidOperationException("Replay cursor key is unavailable.");
             return null;
         }
         try
@@ -397,7 +399,8 @@ internal static class ProductionHostRegistration
             var file = new FileInfo(path);
             if (!file.Exists)
             {
-                if (required || file.LinkTarget is not null) throw new InvalidOperationException("Replay cursor key is unavailable.");
+                if (required || file.LinkTarget is not null)
+                    throw new InvalidOperationException("Replay cursor key is unavailable.");
                 return null;
             }
             if (file.LinkTarget is not null || file.Length != 43)

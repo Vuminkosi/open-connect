@@ -86,7 +86,11 @@ public sealed class CloudLocalCapabilityBootstrapTests
         var entitlements = new FakeEntitlementStore();
         entitlements.Values[(Tenant, "inference.chat")] = new CloudTenantEntitlement
         {
-            TenantId = Tenant, CapabilityId = "inference.chat", PlanGranted = false, ExpiresAt = null, Revision = 7,
+            TenantId = Tenant,
+            CapabilityId = "inference.chat",
+            PlanGranted = false,
+            ExpiresAt = null,
+            Revision = 7,
         };
         var audit = new FakeAuditStore();
         var seed = Create(reader, availability, entitlements, audit, entitleAll: true);
@@ -182,7 +186,8 @@ public sealed class CloudLocalCapabilityBootstrapTests
         public FakeAvailabilityStore(IReadOnlyList<CloudCapabilityAvailabilityView>? initial, IEnumerable<string>? enabledDeploymentCapabilities = null)
         {
             if (initial is not null)
-                foreach (var view in initial) Values[view.CapabilityId] = view;
+                foreach (var view in initial)
+                    Values[view.CapabilityId] = view;
             _enabledDeploymentCapabilities = new HashSet<string>(enabledDeploymentCapabilities ?? [], StringComparer.Ordinal);
         }
 
@@ -284,7 +289,11 @@ public sealed class CloudLocalCapabilityBootstrapTests
                     return Task.FromResult(new CloudEntitlementResult("conflict"));
                 var created = new CloudTenantEntitlement
                 {
-                    TenantId = tenantId, CapabilityId = capabilityId, PlanGranted = change.PlanGranted, ExpiresAt = change.ExpiresAt, Revision = 1,
+                    TenantId = tenantId,
+                    CapabilityId = capabilityId,
+                    PlanGranted = change.PlanGranted,
+                    ExpiresAt = change.ExpiresAt,
+                    Revision = 1,
                 };
                 Values[key] = created;
                 return Task.FromResult(new CloudEntitlementResult("succeeded", created));
@@ -293,7 +302,11 @@ public sealed class CloudLocalCapabilityBootstrapTests
                 return Task.FromResult(new CloudEntitlementResult("conflict"));
             var updated = new CloudTenantEntitlement
             {
-                TenantId = tenantId, CapabilityId = capabilityId, PlanGranted = change.PlanGranted, ExpiresAt = change.ExpiresAt, Revision = current.Revision + 1,
+                TenantId = tenantId,
+                CapabilityId = capabilityId,
+                PlanGranted = change.PlanGranted,
+                ExpiresAt = change.ExpiresAt,
+                Revision = current.Revision + 1,
             };
             Values[key] = updated;
             return Task.FromResult(new CloudEntitlementResult("succeeded", updated));

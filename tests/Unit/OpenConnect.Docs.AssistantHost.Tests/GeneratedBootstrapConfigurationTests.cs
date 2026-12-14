@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
-using OpenConnect.Docs.Cloud;
-using OpenConnect.Bootstrap;
 using Npgsql;
+using OpenConnect.Bootstrap;
+using OpenConnect.Docs.Cloud;
 using Xunit;
 
 namespace OpenConnect.Docs.AssistantHost.Tests;

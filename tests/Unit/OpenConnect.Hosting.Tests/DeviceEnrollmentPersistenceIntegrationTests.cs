@@ -116,7 +116,8 @@ public sealed class DeviceEnrollmentPersistenceIntegrationTests
         {
             Issued++;
             IssueStarted.TrySetResult();
-            if (BlockIssue) await ResumeIssue.Task.WaitAsync(TimeSpan.FromSeconds(10), c);
+            if (BlockIssue)
+                await ResumeIssue.Task.WaitAsync(TimeSpan.FromSeconds(10), c);
             var now = DateTimeOffset.UtcNow;
             return new MobileTokenBundle("access", now.AddMinutes(5), "refresh", now.AddHours(1), new RefreshGrantId(Ulid.NewUlid()), "family", d);
         }

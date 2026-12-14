@@ -150,7 +150,8 @@ public sealed class CloudLocalAuthenticatorTests
 
         public FakeStore(params CloudLocalAccountAuthSnapshot[] accounts)
         {
-            foreach (var account in accounts) _accounts[account.Id] = account;
+            foreach (var account in accounts)
+                _accounts[account.Id] = account;
         }
 
         public IReadOnlyCollection<CloudLocalAccountAuthSnapshot> Accounts
@@ -163,7 +164,8 @@ public sealed class CloudLocalAuthenticatorTests
 
         public CloudLocalAccountAuthSnapshot Get(Guid id)
         {
-            lock (_gate) return _accounts[id];
+            lock (_gate)
+                return _accounts[id];
         }
 
         public Task<CloudLocalAccountAuthSnapshot?> FindByNormalizedEmailAsync(string normalizedEmail,

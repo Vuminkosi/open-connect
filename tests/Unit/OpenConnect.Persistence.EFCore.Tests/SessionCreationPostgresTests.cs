@@ -90,7 +90,8 @@ public sealed class SessionCreationPostgresTests
             {
                 await sessions.UpsertAsync(new(session, tenant, principal, 1), ct);
                 var accepted = await tasks.AcceptAsync(new(attempted, tenant, principal, key), ct);
-                if (accepted.Id != attempted) throw new InvalidOperationException("conflicting task identity");
+                if (accepted.Id != attempted)
+                    throw new InvalidOperationException("conflicting task identity");
                 return true;
             }));
         }

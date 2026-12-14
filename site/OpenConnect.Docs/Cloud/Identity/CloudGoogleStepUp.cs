@@ -15,7 +15,8 @@ internal static class CloudGoogleStepUp
 
     internal static AuthenticationProperties? Create(ClaimsPrincipal principal, string? returnUrl)
     {
-        if (principal.Identity?.IsAuthenticated != true || !CloudIdentity.IsGoogle(principal) || !TrySubject(principal, out var subject)) return null;
+        if (principal.Identity?.IsAuthenticated != true || !CloudIdentity.IsGoogle(principal) || !TrySubject(principal, out var subject))
+            return null;
         var properties = new AuthenticationProperties { RedirectUri = CloudIdentityEndpoints.CloudReturnUrl(returnUrl) };
         properties.Items[SubjectKey] = subject;
         return properties;
@@ -48,7 +49,8 @@ internal static class CloudGoogleStepUp
         if (context.Principal is not null)
         {
             foreach (var identity in context.Principal.Identities)
-                foreach (var claim in identity.FindAll(EvidenceClaim).ToArray()) identity.RemoveClaim(claim);
+                foreach (var claim in identity.FindAll(EvidenceClaim).ToArray())
+                    identity.RemoveClaim(claim);
             if (stepUp && context.Principal.Identity is ClaimsIdentity targetIdentity)
                 targetIdentity.AddClaim(new Claim(EvidenceClaim, context.Principal.FindFirst("auth_time")!.Value, ClaimValueTypes.Integer64, LocalIssuer));
         }
@@ -57,10 +59,12 @@ internal static class CloudGoogleStepUp
 
     internal static long? GetEvidence(ClaimsPrincipal principal, DateTimeOffset now)
     {
-        if (principal.Identity?.IsAuthenticated != true || !CloudIdentity.IsGoogle(principal)) return null;
+        if (principal.Identity?.IsAuthenticated != true || !CloudIdentity.IsGoogle(principal))
+            return null;
         var claims = principal.FindAll(EvidenceClaim).ToArray();
         if (claims.Length != 1 || claims[0].Issuer != LocalIssuer ||
-            !long.TryParse(claims[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return null;
+            !long.TryParse(claims[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return null;
         try
         {
             var at = DateTimeOffset.FromUnixTimeSeconds(seconds);
@@ -72,13 +76,17 @@ internal static class CloudGoogleStepUp
     internal static bool Valid(ClaimsPrincipal principal, string? expectedSubject, DateTimeOffset now)
     {
         if (principal.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(expectedSubject) ||
-            !TrySubject(principal, out var subject) || subject != expectedSubject) return false;
+            !TrySubject(principal, out var subject) || subject != expectedSubject)
+            return false;
         var times = principal.FindAll("auth_time").Select(claim => claim.Value).ToArray();
-        if (times.Length != 1 || !long.TryParse(times[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)) return false;
+        if (times.Length != 1 || !long.TryParse(times[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+            return false;
         DateTimeOffset authenticatedAt;
-        try { authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds); }
+        try
+        { authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds); }
         catch (ArgumentOutOfRangeException) { return false; }
-        if (authenticatedAt > now.AddSeconds(30) || authenticatedAt < now.Subtract(MaximumAge)) return false;
+        if (authenticatedAt > now.AddSeconds(30) || authenticatedAt < now.Subtract(MaximumAge))
+            return false;
         return principal.Claims.Any(claim => (claim.Type == "amr" || claim.Type == AuthenticationMethods) && claim.Value == "mfa");
     }
 
@@ -86,7 +94,8 @@ internal static class CloudGoogleStepUp
     {
         subject = string.Empty;
         var values = principal.Claims.Where(claim => claim.Type is ClaimTypes.NameIdentifier or "sub").Select(claim => claim.Value).Distinct(StringComparer.Ordinal).ToArray();
-        if (values.Length != 1 || string.IsNullOrWhiteSpace(values[0]) || values[0].Length > 255 || values[0].Any(char.IsControl)) return false;
+        if (values.Length != 1 || string.IsNullOrWhiteSpace(values[0]) || values[0].Length > 255 || values[0].Any(char.IsControl))
+            return false;
         subject = values[0];
         return true;
     }

@@ -1,17 +1,17 @@
-using OpenConnect.Abstractions;
-using OpenConnect.Client;
-using OpenConnect.Components.Blazor;
-using OpenConnect.Core;
-using OpenConnect.Docs.Services;
-using OpenConnect.Docs.Cloud;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using System.Threading.RateLimiting;
+using OpenConnect.Abstractions;
+using OpenConnect.Client;
+using OpenConnect.Components.Blazor;
+using OpenConnect.Core;
+using OpenConnect.Docs.Cloud;
+using OpenConnect.Docs.Services;
 using OpenConnect.Privacy.Rules;
 using OpenConnect.Privacy.Worker;
 
@@ -37,13 +37,16 @@ if (validateBetaCatalog || args.Contains("--bootstrap-beta-catalog", StringCompa
     while (length < buffer.Length)
     {
         var read = await stream.ReadAsync(buffer.AsMemory(length));
-        if (read == 0) break;
+        if (read == 0)
+            break;
         length += read;
     }
     var deployments = CloudBetaCatalogBootstrap.Parse(buffer.AsMemory(0, length), CloudBetaCatalogBootstrap.Expectations(builder.Configuration));
     var connection = CloudBetaCatalogBootstrap.ValidateCloudConnection(builder.Configuration, required: !validateBetaCatalog);
-    if (validateBetaAll) CloudBetaCatalogBootstrap.ValidateBootstrapDatabaseTargets(builder.Configuration);
-    if (validateBetaCatalog) return;
+    if (validateBetaAll)
+        CloudBetaCatalogBootstrap.ValidateBootstrapDatabaseTargets(builder.Configuration);
+    if (validateBetaCatalog)
+        return;
     var options = new DbContextOptionsBuilder<CloudControlPlaneDbContext>().UseNpgsql(connection).Options;
     await using var db = new CloudControlPlaneDbContext(options);
     if ((await db.Database.GetPendingMigrationsAsync()).Any())

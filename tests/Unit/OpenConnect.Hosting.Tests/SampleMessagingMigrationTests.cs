@@ -1,3 +1,4 @@
+#if NET10_0_OR_GREATER
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -41,3 +42,4 @@ public sealed class SampleMessagingMigrationTests
         await Assert.ThrowsAsync<NotSupportedException>(() => db.GetService<IMigrator>().MigrateAsync("20261125164035_MessagingAndOperationalTasks"));
     }
 }
+#endif

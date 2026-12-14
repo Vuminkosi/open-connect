@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Abstractions.Messaging;
-using OpenConnect.Docs.AssistantHost.Identity;
+using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Docs.AssistantHost.Execution;
+using OpenConnect.Docs.AssistantHost.Identity;
 using OpenConnect.Docs.AssistantHost.Sessions;
 using OpenConnect.Hosting.AspNetCore.Messaging;
 using OpenConnect.Persistence.EFCore.Context;

@@ -29,26 +29,49 @@ public sealed class SampleMessagingReplayStoreTests
         {
             var conversation = new MessagingConversationEntity
             {
-                TenantId = tenant.Value.ToString(), ApplicationId = "app", ConversationId = id,
-                SecurityProfile = "AgentE2EE", State = "Active", MembershipVersion = 1,
-                CryptoEpoch = 1, NextSequence = 2, CreatedAtUtc = DateTime.UtcNow
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = "app",
+                ConversationId = id,
+                SecurityProfile = "AgentE2EE",
+                State = "Active",
+                MembershipVersion = 1,
+                CryptoEpoch = 1,
+                NextSequence = 2,
+                CreatedAtUtc = DateTime.UtcNow
             };
             conversation.Participants.Add(new MessagingParticipantEntity
             {
-                Id = Guid.NewGuid(), TenantId = tenant.Value.ToString(), ApplicationId = "app",
-                ConversationId = id, Kind = "Human", PrincipalId = principal.Value.ToString(),
-                ParticipantKey = principal.Value.ToString(), Role = "Member", Status = "Active",
-                JoinVersion = 1, JoinedAtUtc = DateTime.UtcNow
+                Id = Guid.NewGuid(),
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = "app",
+                ConversationId = id,
+                Kind = "Human",
+                PrincipalId = principal.Value.ToString(),
+                ParticipantKey = principal.Value.ToString(),
+                Role = "Member",
+                Status = "Active",
+                JoinVersion = 1,
+                JoinedAtUtc = DateTime.UtcNow
             });
             db.Add(conversation);
             db.Add(new MessagingMessageEntity
             {
-                TenantId = tenant.Value.ToString(), ApplicationId = "app", ConversationId = id,
-                MessageId = Ulid.NewUlid().ToString(), Sequence = 1, SenderKind = "Human",
-                SenderPrincipalId = principal.Value.ToString(), SenderKey = principal.Value.ToString(),
-                Protocol = "v1", CryptoEpoch = 1, CiphertextBase64 = "YQ==", NonceBase64 = "Yg==",
-                AuthTagBase64 = "Yw==", ClientOperationId = Guid.NewGuid().ToString(),
-                PayloadDigestSha256 = new string('a', 64), CreatedAtUtc = DateTime.UtcNow
+                TenantId = tenant.Value.ToString(),
+                ApplicationId = "app",
+                ConversationId = id,
+                MessageId = Ulid.NewUlid().ToString(),
+                Sequence = 1,
+                SenderKind = "Human",
+                SenderPrincipalId = principal.Value.ToString(),
+                SenderKey = principal.Value.ToString(),
+                Protocol = "v1",
+                CryptoEpoch = 1,
+                CiphertextBase64 = "YQ==",
+                NonceBase64 = "Yg==",
+                AuthTagBase64 = "Yw==",
+                ClientOperationId = Guid.NewGuid().ToString(),
+                PayloadDigestSha256 = new string('a', 64),
+                CreatedAtUtc = DateTime.UtcNow
             });
         }
         await db.SaveChangesAsync();

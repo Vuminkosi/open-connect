@@ -690,7 +690,8 @@ internal static class MessagingEndpoints
         long maxBodyBytes;
         try
         {
-            if (options!.MaxAttachmentBytes <= 0) throw new OverflowException();
+            if (options!.MaxAttachmentBytes <= 0)
+                throw new OverflowException();
             maxBodyBytes = checked(((options.MaxAttachmentBytes + 2) / 3) * 4 + 4096);
         }
         catch (OverflowException)
@@ -708,7 +709,8 @@ internal static class MessagingEndpoints
             return BadRequest(context, ErrorCodes.InvalidRequest, "Valid attachmentId and encryptedPayloadBase64 are required.");
 
         byte[] bytes;
-        try { bytes = Convert.FromBase64String(request.EncryptedPayloadBase64); }
+        try
+        { bytes = Convert.FromBase64String(request.EncryptedPayloadBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid base64 payload."); }
 
         if (bytes.Length == 0 || bytes.Length > options!.MaxAttachmentBytes)
@@ -1033,7 +1035,8 @@ internal static class MessagingEndpoints
         if (deviceId is { } device)
         {
             var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
-            if (deviceError is not null) return deviceError;
+            if (deviceError is not null)
+                return deviceError;
         }
 
         MessagingReplayCursorCodec codec;
@@ -1092,7 +1095,8 @@ internal static class MessagingEndpoints
         if (deviceId is { } device)
         {
             var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
-            if (deviceError is not null) return deviceError;
+            if (deviceError is not null)
+                return deviceError;
         }
 
         if (!MessagingIdentityBinding.TryGetCredentialExpiry(context.User, out var credentialExpiry) ||
@@ -1122,7 +1126,8 @@ internal static class MessagingEndpoints
                 issued = await authenticated.IssueAuthenticatedAsync(tenantId, options.ApplicationId, principalId, deviceId,
                     origin, credentialExpiry, context.User, cancellationToken).ConfigureAwait(false);
             }
-            else issued = ticketService is IMessagingBoundWebSocketTicketService bound
+            else
+                issued = ticketService is IMessagingBoundWebSocketTicketService bound
                 ? await bound.IssueBoundAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, credentialExpiry, cancellationToken).ConfigureAwait(false)
                 : await ticketService.IssueAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, cancellationToken).ConfigureAwait(false);
             return JsonResult(context, new MessagingWebSocketTicketResponse(issued.Ticket, issued.ExpiresAtUtc), StatusCodes.Status201Created);
@@ -1197,7 +1202,8 @@ internal static class MessagingEndpoints
             return BadRequest(context, ErrorCodes.InvalidRequest, "Enrollment token, deviceId, public key, display name, and proof signature are required.");
 
         byte[] signature;
-        try { signature = Convert.FromBase64String(request.ChallengeProofSignatureBase64); }
+        try
+        { signature = Convert.FromBase64String(request.ChallengeProofSignatureBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid proof signature encoding."); }
 
         var coordinator = context.RequestServices.GetService<IDeviceEnrollmentCoordinator>();
@@ -1260,7 +1266,8 @@ internal static class MessagingEndpoints
             return BadRequest(context, ErrorCodes.InvalidRequest, "Valid tenantId, deviceId, and completionProofSignatureBase64 are required.");
 
         byte[] signature;
-        try { signature = Convert.FromBase64String(request.CompletionProofSignatureBase64); }
+        try
+        { signature = Convert.FromBase64String(request.CompletionProofSignatureBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid proof signature encoding."); }
 
         var coordinator = context.RequestServices.GetService<IDeviceEnrollmentCoordinator>();
@@ -1498,7 +1505,8 @@ internal static class MessagingEndpoints
             var permitted = remaining >= buffer.Length ? buffer.Length : (int)remaining + 1;
             var count = await inner.ReadAsync(buffer[..permitted], cancellationToken).ConfigureAwait(false);
             _read += count;
-            if (_read > limit) throw new BodyLimitExceededException();
+            if (_read > limit)
+                throw new BodyLimitExceededException();
             return count;
         }
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>

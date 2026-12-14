@@ -6,8 +6,8 @@ using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Agents.Execution;
-using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Hosting.AspNetCore;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Agents;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Privacy;
@@ -169,7 +169,8 @@ public sealed class MafHostTaskExecutorTests
         var sessions = new InMemorySessionStore();
         var createdAt = DateTimeOffset.UtcNow.AddMinutes(-5);
         var durable = new OpenConnect.Abstractions.Persistence.SessionRecord(
-            fixture.Input.SessionId, fixture.Input.TenantId, fixture.Input.PrincipalId, 1) { CreatedAt = createdAt };
+            fixture.Input.SessionId, fixture.Input.TenantId, fixture.Input.PrincipalId, 1)
+        { CreatedAt = createdAt };
         var services = new ServiceCollection();
         services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
         services.AddSingleton(sessions);
@@ -190,7 +191,8 @@ public sealed class MafHostTaskExecutorTests
         var fixture = new Fixture();
         var sessions = new InMemorySessionStore();
         var durable = new OpenConnect.Abstractions.Persistence.SessionRecord(fixture.Input.SessionId,
-            fixture.Input.TenantId, new PrincipalId(Ulid.NewUlid()), 1) { CreatedAt = DateTimeOffset.UtcNow };
+            fixture.Input.TenantId, new PrincipalId(Ulid.NewUlid()), 1)
+        { CreatedAt = DateTimeOffset.UtcNow };
         var services = new ServiceCollection();
         services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
         services.AddSingleton(sessions);
@@ -226,8 +228,10 @@ public sealed class MafHostTaskExecutorTests
         using var scope = provider.CreateScope();
         var executor = scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>();
 
-        if (succeeds) await executor.ExecuteAsync(fixture.Input, default);
-        else await Assert.ThrowsAsync<PrivacyBlockedException>(() => executor.ExecuteAsync(fixture.Input, default));
+        if (succeeds)
+            await executor.ExecuteAsync(fixture.Input, default);
+        else
+            await Assert.ThrowsAsync<PrivacyBlockedException>(() => executor.ExecuteAsync(fixture.Input, default));
 
         if (succeeds)
         {
@@ -485,7 +489,11 @@ public sealed class MafHostTaskExecutorTests
         public ChatClientMetadata Metadata { get; } = new("host-executor-test");
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested(); Calls++; LastOptions = options; OnCall?.Invoke(cancellationToken); cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            LastOptions = options;
+            OnCall?.Invoke(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (UseLiveUI && Calls == 1)
             {
                 var function = Assert.IsAssignableFrom<AIFunction>(options!.Tools!.Single(tool => tool.Name == "liveui_get_current_page"));

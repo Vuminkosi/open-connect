@@ -1,20 +1,20 @@
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using OpenConnect.Client;
 using OpenConnect.Components.Blazor;
 using OpenConnect.Components.Blazor.Voice;
 using OpenConnect.Components.Contracts;
+using OpenConnect.Docs.Cloud;
+using OpenConnect.Docs.Components.AssistantShowcase;
+using OpenConnect.Docs.Services.AnalyticsDemo;
+using OpenConnect.Docs.Services.DocumentDemo;
+using OpenConnect.Docs.Services.KnowledgeDemo;
+using OpenConnect.Docs.Services.Voice;
 using OpenConnect.LiveUI;
 using OpenConnect.LiveUI.Blazor;
 using OpenConnect.LiveUI.Inference;
-using Microsoft.Extensions.Options;
-using OpenConnect.Docs.Services.Voice;
-using OpenConnect.Docs.Components.AssistantShowcase;
-using OpenConnect.Docs.Services.DocumentDemo;
-using OpenConnect.Docs.Services.KnowledgeDemo;
-using OpenConnect.Docs.Services.AnalyticsDemo;
-using Microsoft.AspNetCore.Components.Authorization;
-using OpenConnect.Docs.Cloud;
 
 namespace OpenConnect.Docs.Services;
 
@@ -123,7 +123,7 @@ public static class DocumentationAssistant
                             cancellation)));
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantHostAccessSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
-                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
                     services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
                         Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
@@ -140,7 +140,7 @@ public static class DocumentationAssistant
                             provider.GetRequiredService<CloudApplicationGrantIssuer>().IssueAsync(subject, tenant, application, cancellation)));
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantGrantSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
-                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!));
+                        provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
                     services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
                         Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
@@ -192,13 +192,15 @@ public static class DocumentationAssistant
 
     private static Uri? ResolveGateway(IConfiguration configuration, IHostEnvironment environment, bool allowInsecureHttp)
     {
-        if (!configuration.GetValue<bool>("OpenConnect:Assistant:Enabled")) return null;
+        if (!configuration.GetValue<bool>("OpenConnect:Assistant:Enabled"))
+            return null;
         if (!Uri.TryCreate(configuration["OpenConnect:Assistant:GatewayUrl"], UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && !((environment.IsDevelopment() || allowInsecureHttp) && uri.Scheme == Uri.UriSchemeHttp)) ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
             throw new InvalidOperationException("The documentation assistant requires a valid application gateway URL.");
         var path = uri.AbsolutePath.TrimEnd('/');
-        if (path.Length == 0) return new Uri(uri, "/openconnect/v1/");
+        if (path.Length == 0)
+            return new Uri(uri, "/openconnect/v1/");
         if (!path.EndsWith("/openconnect/v1", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The documentation assistant requires an OpenConnect application gateway endpoint.");
         return new Uri(uri.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);

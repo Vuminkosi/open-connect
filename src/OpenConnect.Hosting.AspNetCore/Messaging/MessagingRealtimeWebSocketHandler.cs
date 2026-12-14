@@ -87,7 +87,8 @@ public static class MessagingRealtimeWebSocketHandler
             deviceId = ticket.DeviceId;
             credentialExpiry = ticket.CredentialExpiresAtUtc;
             authorizationPrincipal = ticket.AuthorizationPrincipal;
-            if (options.UseAuthenticatedApplicationId) options = options.ForApplication(ticket.ApplicationId);
+            if (options.UseAuthenticatedApplicationId)
+                options = options.ForApplication(ticket.ApplicationId);
         }
         else
         {
@@ -325,7 +326,8 @@ public static class MessagingRealtimeWebSocketHandler
         MessagingHostingOptions options, IServiceScopeFactory scopeFactory, ClaimsPrincipal principal, TimeProvider clock, CancellationToken token)
     {
         var interval = options.WebSocketDeviceValidationInterval;
-        if (interval < TimeSpan.FromMilliseconds(100) || interval > TimeSpan.FromSeconds(30)) interval = TimeSpan.FromSeconds(5);
+        if (interval < TimeSpan.FromMilliseconds(100) || interval > TimeSpan.FromSeconds(30))
+            interval = TimeSpan.FromSeconds(5);
         try
         {
             while (!token.IsCancellationRequested)
@@ -344,11 +346,13 @@ public static class MessagingRealtimeWebSocketHandler
     private static async ValueTask<bool> CheckAuthorizationAsync(IServiceScopeFactory scopeFactory, ClaimsPrincipal principal, CancellationToken token)
     {
         var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
-        if (permit is null) return false;
+        if (permit is null)
+            return false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
         var check = ReadAuthorizationAsync(scopeFactory, principal, timeout.Token, permit);
-        try { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        try
+        { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { ObserveFailure(check); throw; }
         catch { ObserveFailure(check); return false; }
     }
@@ -406,9 +410,11 @@ public static class MessagingRealtimeWebSocketHandler
     private static async ValueTask<string?> CheckDeviceAsync(
         MessagingRealtimeHub.RealtimeConnection connection, string applicationId, IServiceScopeFactory scopeFactory, CancellationToken token)
     {
-        if (connection.DeviceId is not { } deviceId) return null;
+        if (connection.DeviceId is not { } deviceId)
+            return null;
         var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
-        if (permit is null) return "authorization_unavailable";
+        if (permit is null)
+            return "authorization_unavailable";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
         var check = ReadDeviceAsync(connection.TenantId, deviceId, connection.PrincipalId, applicationId, scopeFactory, timeout.Token, permit);
@@ -438,13 +444,15 @@ public static class MessagingRealtimeWebSocketHandler
         MessagingRealtimeHub.RealtimeConnection connection, string applicationId, MessagingEventEnvelope envelope, CancellationToken token)
     {
         var permit = MessagingDeviceValidationGate.Shared.TryAcquire();
-        if (permit is null) return false;
+        if (permit is null)
+            return false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
         var actor = new MessagingActor(connection.TenantId, applicationId, ParticipantKind.Human,
             connection.PrincipalId, null, connection.DeviceId);
         var check = CheckEventWithPermitAsync(scopes, actor, envelope, timeout.Token, permit);
-        try { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
+        try
+        { return await check.WaitAsync(timeout.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { ObserveFailure(check); throw; }
         catch { ObserveFailure(check); return false; }
     }
@@ -463,7 +471,8 @@ public static class MessagingRealtimeWebSocketHandler
         using var lease = permit;
         await using var scope = scopeFactory.CreateAsyncScope();
         var store = scope.ServiceProvider.GetService<IDeviceEnrollmentStore>();
-        if (store is null) return "authorization_unavailable";
+        if (store is null)
+            return "authorization_unavailable";
         var device = await store.GetDeviceAsync(tenantId, deviceId, token).ConfigureAwait(false);
         return device is not null && device.TenantId == tenantId && device.ApplicationId == applicationId &&
             device.PrincipalId == principalId && device.Status == DeviceStatus.Verified ? null : "device_revoked";
