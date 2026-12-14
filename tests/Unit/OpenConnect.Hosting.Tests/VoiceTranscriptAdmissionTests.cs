@@ -82,7 +82,7 @@ public sealed class VoiceTranscriptAdmissionTests
         var relay = Relay(services, worker, browser);
         try
         {
-            worker.Enqueue(Frame("  keep this longer provider transcript  ", false));
+            worker.Enqueue(Frame("  keep this longer provider transcript  "));
             await browser.WaitForSendAsync();
             worker.Enqueue(Frame("transcript"));
             await browser.WaitForSendAsync();

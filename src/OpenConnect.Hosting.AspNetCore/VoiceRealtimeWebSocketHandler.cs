@@ -432,7 +432,6 @@ internal static class VoiceRealtimeWebSocketHandler
         var admissionPolicy = context.RequestServices.GetService<IVoiceTranscriptAdmissionPolicy>();
         string? bestFinalTranscript = null;
         string? accumulatedFinalTranscript = null;
-        string? longestProviderTranscript = null;
         var admitted = false;
         var providerFailed = false;
         try
@@ -454,8 +453,6 @@ internal static class VoiceRealtimeWebSocketHandler
                 LogProviderEvent(logger, type);
                 var text = root.TryGetProperty("text", out var textValue) ? textValue.GetString() : root.TryGetProperty("transcript", out var transcript) ? transcript.GetString() : null;
                 var isFinal = root.TryGetProperty("final", out var finalValue) && finalValue.ValueKind == JsonValueKind.True;
-                if (!string.IsNullOrWhiteSpace(text) && text.Trim().Length > (longestProviderTranscript?.Length ?? 0))
-                    longestProviderTranscript = text.Trim();
                 var speechComplete = string.Equals(type, "speechComplete", StringComparison.OrdinalIgnoreCase);
                 var providerError = string.Equals(type, "error", StringComparison.OrdinalIgnoreCase);
                 providerFailed |= providerError;
@@ -467,10 +464,7 @@ internal static class VoiceRealtimeWebSocketHandler
                 var outgoingText = providerError ? "Voice transcription provider unavailable." : text?.Trim() ?? string.Empty;
                 if (isFinal && !string.IsNullOrWhiteSpace(text))
                 {
-                    var finalSegment = longestProviderTranscript is not null && longestProviderTranscript.Length > text.Trim().Length
-                        ? longestProviderTranscript
-                        : text.Trim();
-                    accumulatedFinalTranscript = MergeTranscriptSegment(accumulatedFinalTranscript, finalSegment);
+                    accumulatedFinalTranscript = MergeTranscriptSegment(accumulatedFinalTranscript, text.Trim());
                     outgoingText = accumulatedFinalTranscript;
                     if (outgoingText.Length > (bestFinalTranscript?.Length ?? 0))
                         bestFinalTranscript = outgoingText;

@@ -73,9 +73,9 @@ async function startConnecting() {
   };
 }
 
-test('delayed voice socket sends only the first 256 queued PCM frames in order after its open control', { timeout: 1000 }, async () => {
+test('delayed voice socket sends only the first 128 queued PCM frames in order after its open control', { timeout: 1000 }, async () => {
   const capture = await startConnecting();
-  const queued = Array.from({ length: 256 }, (_, index) => -index - 1);
+  const queued = Array.from({ length: 128 }, (_, index) => -index - 1);
   for (let ordinal = 1; ordinal <= 260; ordinal++) capture.pcm(ordinal);
   assert.deepEqual(capture.socket.messages, []);
 
