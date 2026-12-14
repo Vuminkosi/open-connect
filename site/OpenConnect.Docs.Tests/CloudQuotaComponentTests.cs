@@ -36,14 +36,15 @@ public sealed class CloudQuotaComponentTests : BunitContext
     private sealed class TestAuthentication : AuthenticationStateProvider
     {
         public override Task<AuthenticationState> GetAuthenticationStateAsync() => Task.FromResult(
-            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "owner")], "test"))));
+            new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "owner"), new Claim(CloudIdentity.IssuerClaim, "https://issuer.example", ClaimValueTypes.String, "OpenConnect.Cloud")], "test"))));
     }
 
     private sealed class Reader(Guid tenant) : ICloudQuotaReader
     {
         public Task<CloudQuotaPage?> GetTenantAsync(CloudSubject subject, Guid tenantId, int offset, int limit, CancellationToken cancellationToken)
         {
-            if (tenantId != tenant) return Task.FromResult<CloudQuotaPage?>(null);
+            if (tenantId != tenant)
+                return Task.FromResult<CloudQuotaPage?>(null);
             var quota = new CloudQuotaView(Guid.NewGuid(), Guid.NewGuid(), offset == 0 ? "inference.chat" : "classification.classify",
                 "request", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(1), 10, 2, 3);
             return Task.FromResult<CloudQuotaPage?>(new([quota], offset, offset == 0 ? limit : null));

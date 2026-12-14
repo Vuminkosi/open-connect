@@ -7,15 +7,19 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Security) {
-    # The .NET CLI reports advisories in text but may exit successfully when findings exist.
-    $securityReport = dotnet list OpenConnect.slnx package --vulnerable --include-transitive 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
+    # Use NuGetAudit (VulnerabilityInfo v3 feed) in locked mode across all direct and transitive
+    # packages at every severity (NU1901-NU1904) and fail closed on audit-source errors (NU1900).
+    $securityReport = dotnet restore OpenConnect.slnx --locked-mode --force `
+        '-p:NuGetAudit=true' `
+        '-p:NuGetAuditMode=all' `
+        '-p:NuGetAuditLevel=low' `
+        '-p:WarningsAsErrors=NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904' `
+        '-p:WarningsNotAsErrors=' 2>&1 | Out-String
+    $exitCode = $LASTEXITCODE
     $securityReport | Write-Output
-    if ($securityReport -match '(?i)has the following vulnerable packages') {
-        Write-Error 'Vulnerable dependencies were reported; resolve the advisories before merging.'
-        exit 1
+    if ($exitCode -ne 0 -or $securityReport -match '\bNU190[0-4]\b') {
+        Write-Error 'Vulnerable dependencies or NuGet audit errors were reported; resolve the advisories before merging.'
+        exit $(if ($exitCode -ne 0) { $exitCode } else { 1 })
     }
 }
 

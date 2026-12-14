@@ -13,16 +13,21 @@ internal sealed class EfTaskStore<TContext>(TContext context) : ITaskStore, ITas
         var id = UlidGuidMapper.ToGuid(acceptance.TaskId.Value);
         var tenant = UlidGuidMapper.Scope(acceptance.TenantId.Value);
         var principal = UlidGuidMapper.Scope(acceptance.PrincipalId.Value);
+        if (acceptance.SessionId is { } suppliedSession && suppliedSession.Value == default)
+            throw new ArgumentException("The task session must be non-default.", nameof(acceptance));
+        var session = acceptance.SessionId is { } sessionId ? UlidGuidMapper.ToGuid(sessionId.Value) : Guid.Empty;
+        if (acceptance.SessionId is not null && !await context.Set<SessionEntity>().AsNoTracking()
+            .AnyAsync(x => x.SessionId == session && x.TenantScope == tenant && x.PrincipalScope == principal, cancellationToken).ConfigureAwait(false))
+            throw new InvalidOperationException("The task session is unavailable for this scope.");
         var existing = await context.Set<TaskEntity>().AsNoTracking().SingleOrDefaultAsync(x => x.ClientTaskId == acceptance.IdempotencyKey && x.TenantScope == tenant && x.PrincipalScope == principal, cancellationToken).ConfigureAwait(false);
         var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{acceptance.TaskId}:{acceptance.IdempotencyKey}"))).ToLowerInvariant();
         if (existing is not null)
         {
-            if (existing.TaskId != id)
+            if (existing.TaskId != id || (acceptance.SessionId is not null && existing.SessionId != session))
                 throw new InvalidOperationException($"{ErrorCodes.Conflict}: idempotency key already belongs to another task.");
             return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, Enum.Parse<AgentRunState>(existing.State));
         }
-        // EF-02D master-approved interim mapping: no session is carried; payload-free canonical binding.
-        context.Add(new TaskEntity { TaskId = id, TenantScope = tenant, PrincipalScope = principal, SessionId = Guid.Empty, ClientTaskId = acceptance.IdempotencyKey, WorkloadScope = "", AgentId = "unassigned", State = nameof(AgentRunState.Accepted), Version = 1, CanonicalHash = hash, CreatedUtc = DateTime.UtcNow });
+        context.Add(new TaskEntity { TaskId = id, TenantScope = tenant, PrincipalScope = principal, SessionId = session, ClientTaskId = acceptance.IdempotencyKey, WorkloadScope = "", AgentId = "unassigned", State = nameof(AgentRunState.Accepted), Version = 1, CanonicalHash = hash, CreatedUtc = DateTime.UtcNow });
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new(acceptance.TaskId, acceptance.TenantId, acceptance.PrincipalId, AgentRunState.Accepted);
     }
@@ -51,9 +56,15 @@ internal sealed class EfTaskStore<TContext>(TContext context) : ITaskStore, ITas
         var taskGuid = UlidGuidMapper.ToGuid(taskId.Value);
         var tenant = UlidGuidMapper.Scope(tenantId.Value);
         var principal = UlidGuidMapper.Scope(principalId.Value);
+        DateTime? completedUtc = newState is AgentRunState.Completed or AgentRunState.Failed or AgentRunState.Cancelled
+            ? DateTime.UtcNow
+            : null;
         var affected = await context.Set<TaskEntity>()
             .Where(x => x.TaskId == taskGuid && x.TenantScope == tenant && x.PrincipalScope == principal && x.State == expectedState.ToString())
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.State, newState.ToString()), cancellationToken)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.State, newState.ToString())
+                .SetProperty(x => x.Version, x => x.Version + 1)
+                .SetProperty(x => x.CompletedUtc, x => x.CompletedUtc ?? completedUtc), cancellationToken)
             .ConfigureAwait(false);
 
         if (affected == 0)
@@ -72,6 +83,6 @@ internal sealed class EfTaskStore<TContext>(TContext context) : ITaskStore, ITas
     }
 
     private static bool IsAllowedTransition(AgentRunState current, AgentRunState next) =>
-        (current, next) is (AgentRunState.Accepted, AgentRunState.Running or AgentRunState.Cancelled)
+        (current, next) is (AgentRunState.Accepted, AgentRunState.Running or AgentRunState.Cancelled or AgentRunState.Failed)
             or (AgentRunState.Running, AgentRunState.Completed or AgentRunState.Failed or AgentRunState.Cancelled);
 }

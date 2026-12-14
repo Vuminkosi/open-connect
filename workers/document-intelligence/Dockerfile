@@ -24,5 +24,6 @@ ENV PATH="/app/workers/document-intelligence/.venv/bin:$PATH" \
     PYTHONPATH=/app/workers/document-intelligence/src
 COPY --from=dependencies /app/workers/document-intelligence/.venv ./.venv
 COPY workers/document-intelligence/src/ ./src/
+COPY workers/document-intelligence/config/beta.json ./config/beta.json
 USER 10001:10001
 CMD ["uvicorn", "openconnect_document_intelligence.app:app", "--uds", "/run/openconnect/worker.sock", "--no-access-log", "--limit-concurrency", "16"]

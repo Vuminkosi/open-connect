@@ -85,6 +85,27 @@ def _no_network(_asset: RuntimeModelAsset, _target: Path) -> None:
     raise AssertionError("network must not be called")
 
 
+@pytest.mark.parametrize(("size", "digest"), [
+    (0, hashlib.sha256(b"").hexdigest()),
+    (1, hashlib.sha256(b"").hexdigest()),
+    (1, "0" * 64),
+])
+def test_placeholder_assets_cannot_be_provisioned_or_accepted_from_cache(tmp_path, size, digest):
+    manager = RuntimeModelCacheManager(tmp_path, "security")
+    manifest, _ = _make_manifest()
+    manifest = manifest.model_copy(update={"assets": [
+        manifest.assets[0].model_copy(update={"sizeBytes": size, "sha256": digest})
+    ]})
+
+    provision = manager.provision_or_verify(manifest, enabled=True, asset_fetcher=_no_network)
+    existing = manager.verify_revision(manifest)
+
+    assert not provision.ready and provision.reason == "invalid_model_manifest"
+    assert provision.downloads_attempted == 0
+    assert not existing.ready and existing.reason == "invalid_model_manifest"
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_scenario_01_dockerfile_no_model_downloads() -> None:
     dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile"
     assert verify_dockerfile_no_model_downloads(dockerfile.read_text(encoding="utf-8")) == []
