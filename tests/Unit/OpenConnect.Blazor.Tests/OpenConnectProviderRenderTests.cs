@@ -157,6 +157,45 @@ public sealed class OpenConnectProviderRenderTests : OpenConnectBunitContext
         await context.DisposeAsync();
     }
 
+    [Fact]
+    public async Task Provider_uses_configured_reconnect_initial_and_max_delay_with_fake_time_provider()
+    {
+        var timeProvider = new RecordingTimeProvider();
+        var options = new OpenConnectClientOptions
+        {
+            ApiBaseAddress = new Uri("https://gateway.example.test/openconnect/v1/")
+        };
+        options.Reconnect.Enabled = true;
+        options.Reconnect.InitialDelay = TimeSpan.FromMilliseconds(100);
+        options.Reconnect.MaxDelay = TimeSpan.FromMilliseconds(200);
+
+        var session = new ComposerSession();
+        var context = new OpenConnectBunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddOpenConnectMudServices();
+        context.Services.AddSingleton<IKeyInterceptorService, NoopKeyInterceptorService>();
+        context.Services.AddSingleton<IOpenConnectClient>(new AlwaysFailingOpenConnectClient());
+        context.Services.AddSingleton(options);
+        context.Services.AddSingleton<TimeProvider>(timeProvider);
+        context.Services.AddSingleton(new OpenConnectComponentRegistry());
+        context.Services.AddSingleton(session);
+        context.AddPopoverHost();
+
+        var cut = context.Render<OpenConnectProvider>(parameters => parameters
+            .Add(p => p.SessionId, Ulid.NewUlid().ToString())
+            .Add(p => p.AutoSubscribe, true)
+            .Add(p => p.PollInterval, TimeSpan.FromHours(1)));
+
+        await timeProvider.WaitForDelaysAsync(3, TimeSpan.FromSeconds(5));
+        await context.DisposeAsync();
+
+        var recorded = timeProvider.RecordedDelays;
+        Assert.True(recorded.Count >= 3);
+        Assert.Equal(TimeSpan.FromMilliseconds(100), recorded[0]);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), recorded[1]);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), recorded[2]);
+    }
+
     private static ComposerSession NewSession(string sessionId = "S1")
     {
         var session = new ComposerSession();
@@ -321,6 +360,102 @@ public sealed class OpenConnectProviderRenderTests : OpenConnectBunitContext
         {
             await Task.CompletedTask.ConfigureAwait(false);
             yield break;
+        }
+    }
+
+    private sealed class AlwaysFailingOpenConnectClient : IOpenConnectClient
+    {
+        public Task<TaskRecord> CreateTaskAsync(CreateTaskRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TaskRecord> CancelTaskAsync(TaskId taskId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<TaskRecord> GetTaskAsync(TaskId taskId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<SessionRecord> GetSessionAsync(SessionId sessionId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<CapabilityDescriptor>> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<CapabilityDescriptor>>(Array.Empty<CapabilityDescriptor>());
+
+        public IAsyncEnumerable<EventRecord> SubscribeEventsAsync(
+            SessionId sessionId,
+            long afterSequence = 0,
+            CancellationToken cancellationToken = default)
+            => throw new HttpRequestException("simulated transient failure");
+
+        public IAsyncEnumerable<CanonicalAgentEvent> ReplayEventsAsync(
+            Guid sessionId,
+            long afterSequence = 0,
+            CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class RecordingTimeProvider : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<TimeSpan> _delays = new();
+        private TaskCompletionSource? _waiter;
+        private int _waitTarget;
+
+        public IReadOnlyList<TimeSpan> RecordedDelays
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _delays.ToArray();
+                }
+            }
+        }
+
+        public async Task WaitForDelaysAsync(int count, TimeSpan timeout)
+        {
+            Task waitTask;
+            lock (_gate)
+            {
+                if (_delays.Count >= count)
+                    return;
+                _waitTarget = count;
+                _waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waitTask = _waiter.Task;
+            }
+
+            await waitTask.WaitAsync(timeout);
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var shouldFire = false;
+            lock (_gate)
+            {
+                if (_delays.Count < 3)
+                {
+                    _delays.Add(dueTime);
+                    shouldFire = true;
+                    if (_waiter is not null && _delays.Count >= _waitTarget)
+                    {
+                        _waiter.TrySetResult();
+                    }
+                }
+            }
+
+            if (shouldFire)
+            {
+                _ = Task.Run(() => callback(state));
+            }
+
+            return NoopTimer.Instance;
+        }
+
+        private sealed class NoopTimer : ITimer
+        {
+            public static readonly NoopTimer Instance = new();
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }
