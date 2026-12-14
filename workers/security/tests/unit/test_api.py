@@ -130,6 +130,62 @@ def test_duplicate_rules_are_attributed_to_the_rules_detector(monkeypatch):
     Draft202012Validator(schema).validate(payload)
 
 
+def test_scan_gliner_pii_runs_real_adapter_and_multi_detector_fails_closed(monkeypatch):
+    from openconnect_security.schemas import TextSpanFinding
+
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        Settings(scan_token="local-test-token", rules_enabled=True, gliner_enabled=True),
+    )
+
+    def _fake_gliner(text: str) -> list[TextSpanFinding]:
+        start = text.index("Thandi Mokoena")
+        return [
+            TextSpanFinding(
+                detectorId="gliner-pii",
+                category="PERSON",
+                start=start,
+                end=start + len("Thandi Mokoena"),
+                confidence=0.95,
+                recommendedAction="mask",
+            )
+        ]
+
+    monkeypatch.setitem(app_module._text_detectors, "gliner-pii", ("gliner-rev-42", _fake_gliner))
+    single = client.post(
+        "/scan",
+        json={
+            "schemaVersion": "openconnect.v1",
+            "requestId": "123e4567-e89b-42d3-a456-426614174000",
+            "text": "Contact Thandi Mokoena at home",
+            "detectors": ["gliner-pii"],
+        },
+        headers={"Authorization": "Bearer local-test-token"},
+    )
+    assert single.status_code == 200
+    payload = single.json()
+    assert payload["detectorId"] == "gliner-pii"
+    assert payload["detectorVersion"] == "gliner-rev-42"
+    assert len(payload["spans"]) == 1
+    assert payload["spans"][0]["entityType"] == "PERSON"
+    schema = json.loads((ROOT / "contracts/jsonschema/security-scan-response.json").read_text())
+    Draft202012Validator(schema).validate(payload)
+
+    # Multi-detector /scan cannot attribute spans per detector in the legacy schema; must fail closed.
+    multi = client.post(
+        "/scan",
+        json={
+            "schemaVersion": "openconnect.v1",
+            "requestId": "123e4567-e89b-42d3-a456-426614174000",
+            "text": "Contact Thandi Mokoena at a@example.org",
+            "detectors": ["rules", "gliner-pii"],
+        },
+        headers={"Authorization": "Bearer local-test-token"},
+    )
+    assert multi.status_code == 503
+
+
 @pytest.mark.parametrize(
     "raw",
     [

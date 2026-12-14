@@ -14,7 +14,7 @@ class ClassifyInput(BaseModel):
 
     text: str | None = Field(default=None, max_length=20000)
     inputRef: str | None = Field(default=None, max_length=2048)
-    labelSetVersion: str = Field(default="v1", max_length=32)
+    labelSetVersion: str | None = Field(default=None, max_length=32)
     localeHint: str | None = Field(default=None, max_length=16)
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     maxLabels: int = Field(default=3, ge=1, le=10)

@@ -31,6 +31,7 @@ from openconnect_nllb.engine import (
     LanguageUnsupportedError,
     LicenseDeniedError,
     ModelUnavailableError,
+    OutputTooLongError,
     RealEngine,
 )
 from openconnect_nllb.decoder import DecoderInputError, DecoderUnavailable, OfflineNllbDecoder
@@ -252,6 +253,19 @@ def run_translation(request: ExecuteRequest) -> ExecuteResponse:
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             content={"schemaVersion": "openconnect.v1", "taskId": request.taskId,
                      "status": "failed", "error": {"code": "input_too_long", "message": "input exceeds worker limit"}},
+        )  # type: ignore[return-value]
+    except OutputTooLongError:
+        return JSONResponse(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            content={
+                "schemaVersion": "openconnect.v1",
+                "taskId": request.taskId,
+                "status": "failed",
+                "error": {
+                    "code": "output_too_long",
+                    "message": "translation output exceeds worker limit",
+                },
+            },
         )  # type: ignore[return-value]
     except LicenseDeniedError:
         return JSONResponse(

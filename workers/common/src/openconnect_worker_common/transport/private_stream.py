@@ -4,20 +4,16 @@ Payload bytes travel on private reply subjects; only the opaque ``payloadRef``
 (a bounded string) is carried inside envelopes and results.
 """
 
-import re
 from dataclasses import dataclass
 
-from openconnect_worker_common.transport.nats import SUBJECT_PREFIX
+from openconnect_worker_common.transport.nats import SUBJECT_PREFIX, validate_subject_token
 
-_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _MAX_PAYLOAD_REF_LENGTH = 2048
 
 
 def sanitize_token(value: str) -> str:
     """Validate a task/worker id for safe embedding in a NATS subject."""
-    if not _TOKEN_RE.match(value):
-        raise ValueError(f"value is not a valid subject token: {value!r}")
-    return value
+    return validate_subject_token(value)
 
 
 def private_subject(task_id: str, worker_id: str) -> str:
