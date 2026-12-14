@@ -12,10 +12,14 @@
 @using System.Security.Cryptography
 @using Microsoft.Extensions.Options
 @using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
 @inject LiveUIManifestState ManifestState
 @inject IServiceProvider Services
 @inject IOptions<LiveUIOptions> LiveUIOptions
 @inject ILogger<OpenConnectLiveUIProvider> Logger
+@inject LiveUIInteractionReplayFence InteractionReplayFence
+@inject LiveUIManifestValidator ManifestValidator
+@inject Microsoft.AspNetCore.Components.NavigationManager NavigationManager
 @implements IDisposable
 
 @ChildContent
@@ -38,9 +42,15 @@
 
     private ComposerSession? _boundSession;
     private string? _observedSessionId;
+    private string? _installedManifestHash;
+    private string? _installedSessionId;
+    private ComposerSession? _installedSession;
+    private LiveUIManifest? _installedManifest;
     private LiveUIAgentTools? _agentTools;
-    private string? _lastRequestId;
     private string? _lastHandledCancellationId;
+    private ComposerSession? _capacityRejectedSession;
+    private long _capacityRejectedGeneration;
+    private string? _capacityRejectedCorrelation;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeInteractions = new(StringComparer.Ordinal);
     private sealed record LiveUISpeechCue(string TargetId, string? MatchText, int StartCharacter, int EndCharacter);
 
@@ -71,7 +81,19 @@
 
         var manifest = Manifest ?? LiveUICompiledManifestLoader.LoadFromEntryAssembly()
             ?? throw new InvalidOperationException("No embedded LiveUI manifest was found. Enable the LiveUI Razor compiler for this application.");
-        ManifestState.SetManifest(manifest);
+        var errors = ManifestValidator.Validate(manifest);
+        if (errors.Count != 0)
+            throw new ArgumentException($"The LiveUI manifest is invalid ({errors[0]}).", nameof(Manifest));
+        if (!string.Equals(_installedManifestHash, manifest.ContentHash, StringComparison.Ordinal) ||
+            !ReferenceEquals(_installedSession, ComposerSession) ||
+            !string.Equals(_installedSessionId, ComposerSession?.SessionId, StringComparison.Ordinal))
+        {
+            ManifestState.SetManifest(manifest);
+            _installedManifestHash = manifest.ContentHash;
+            _installedManifest = manifest;
+            _installedSession = ComposerSession;
+            _installedSessionId = ComposerSession?.SessionId;
+        }
     }
 
     private void OnComposerSessionChanged()
@@ -82,6 +104,11 @@
         {
             _observedSessionId = sessionId;
             CancelActiveInteractions();
+            if (_installedManifest is not null)
+            {
+                ManifestState.SetManifest(_installedManifest);
+                _installedSessionId = sessionId;
+            }
             if (_agentTools is not null) _ = InvokeAsync(() => ClearHighlightsAfterCancellationAsync(sessionId));
         }
 
@@ -99,18 +126,72 @@
         }
 
         var request = session?.PendingClientInteraction;
-        if (request is null || request.CorrelationId == _lastRequestId ||
+        if (request is null || string.IsNullOrWhiteSpace(sessionId) ||
+            string.IsNullOrWhiteSpace(session?.ConnectionId) ||
+            !string.Equals(request.ConnectionId, session.ConnectionId, StringComparison.Ordinal) ||
             Services.GetService(typeof(IOpenConnectClient)) is not IOpenConnectClient client)
             return;
 
-        _lastRequestId = request.CorrelationId;
+        if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty)
+            return;
+        var connectionId = session!.ConnectionId!;
+        var connectionGeneration = session.ConnectionGeneration;
+        if (!InteractionReplayFence.TryBegin(sessionId, correlationId, session, connectionGeneration, out var fenceOutcome))
+        {
+            if (fenceOutcome != LiveUIReplayFenceOutcome.CapacityExceeded)
+                return;
+            if (!ReferenceEquals(_capacityRejectedSession, session) || _capacityRejectedGeneration != connectionGeneration)
+            {
+                _capacityRejectedSession = session;
+                _capacityRejectedGeneration = connectionGeneration;
+                _capacityRejectedCorrelation = null;
+            }
+            if (!string.Equals(_capacityRejectedCorrelation, request.CorrelationId, StringComparison.Ordinal))
+            {
+                _capacityRejectedCorrelation = request.CorrelationId;
+                _ = InvokeAsync(() => RejectCapacityAsync(session, sessionId, connectionId, connectionGeneration, request, client));
+            }
+            return;
+        }
         var cancellation = new CancellationTokenSource();
         if (!_activeInteractions.TryAdd(request.CorrelationId, cancellation))
         {
+            InteractionReplayFence.Complete(sessionId, correlationId);
             cancellation.Dispose();
             return;
         }
-        _ = InvokeAsync(() => ProcessClientInteractionAsync(session!, request, client, cancellation));
+        _ = InvokeAsync(() => ProcessClientInteractionAsync(session, sessionId, correlationId,
+            connectionId, connectionGeneration, request, client, cancellation));
+    }
+
+    private async Task RejectCapacityAsync(ComposerSession session, string sessionId, string connectionId,
+        long connectionGeneration, ClientInteractionRequest request, IOpenConnectClient client)
+    {
+        try
+        {
+            if (!IsCurrentSession(session, sessionId) || !IsCurrentConnection(session, connectionId, connectionGeneration))
+                return;
+            var parsedSessionId = Ulid.Parse(sessionId);
+            var resultKind = request.Operation switch
+            {
+                "infer_plan" => "plan",
+                "get_current_page" or "get_alert" or "get_select_options" => "page",
+                _ => "action"
+            };
+            var payload = resultKind switch
+            {
+                "plan" => JsonSerializer.Serialize(new { outcome = "capacity_exceeded", plan = (object?)null, code = "client_replay_capacity_exceeded" }, JsonOptions),
+                "page" => JsonSerializer.Serialize(new { error = "client_replay_capacity_exceeded" }, JsonOptions),
+                _ => JsonSerializer.Serialize(new { outcome = "Denied", postconditionVerified = false, code = "client_replay_capacity_exceeded" }, JsonOptions)
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client.PostClientInteractionResponseAsync(new SessionId(parsedSessionId),
+                new ClientInteractionResponse(request.CorrelationId, resultKind, payload) { ConnectionId = connectionId }, timeout.Token);
+        }
+        catch (Exception)
+        {
+            // Keep this circuit closed even if the denial could not be delivered.
+        }
     }
 
     private void CancelActiveInteractions()
@@ -193,15 +274,26 @@
 
     private async Task<bool> ApplySpeechCuesAsync(ComposerSpeechPlaybackEvent playbackEvent)
     {
-        if (_speechCues.Count == 0 || playbackEvent.EndCharacter <= playbackEvent.StartCharacter) return false;
+        if (playbackEvent.EndCharacter <= playbackEvent.StartCharacter) return false;
 
-        var responseLength = GetCurrentAssistantResponseLength();
-        var targets = _speechCues
-            .Where(cue => cue.EndCharacter <= responseLength &&
-                          cue.StartCharacter < playbackEvent.EndCharacter &&
-                          cue.EndCharacter > playbackEvent.StartCharacter)
-            .Select(cue => (cue.TargetId, cue.MatchText))
-            .ToHashSet();
+        var responseText = GetCurrentAssistantResponseText();
+        var responseLength = responseText.Length;
+        HashSet<(string TargetId, string? MatchText)> targets;
+        if (_speechCues.Count > 0)
+        {
+            targets = _speechCues
+                .Where(cue => cue.EndCharacter <= responseLength &&
+                              cue.StartCharacter < playbackEvent.EndCharacter &&
+                              cue.EndCharacter > playbackEvent.StartCharacter)
+                .Select(cue => (cue.TargetId, cue.MatchText))
+                .ToHashSet();
+        }
+        else
+        {
+            targets = InferSpokenTargetsForCurrentRoute(responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
+            if (targets.Count == 0)
+                return false;
+        }
         if (targets.Count == 0)
         {
             if (_activeSpeechCueTargets.Count > 0)
@@ -213,6 +305,7 @@
         }
         if (_activeSpeechCueTargets.SetEquals(targets))
         {
+            await UpdateSpotlightCaptionForSpeechAsync(targets, responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
             LiveUISpeechMetrics.SpeechHighlightOffset.Record(0);
             return false;
         }
@@ -231,7 +324,11 @@
                 _activeSpeechCueTargets.Add((targetId, matchText));
         }
 
-        if (_activeSpeechCueTargets.SetEquals(targets)) return true;
+        if (_activeSpeechCueTargets.SetEquals(targets))
+        {
+            await UpdateSpotlightCaptionForSpeechAsync(targets, responseText, playbackEvent.StartCharacter, playbackEvent.EndCharacter);
+            return true;
+        }
 
         // A timeline segment is valid only when every requested target is highlighted.
         // Remove any successful subset so narration cannot continue with a misleading partial cue.
@@ -240,11 +337,66 @@
         return false;
     }
 
-    private int GetCurrentAssistantResponseLength()
+    private HashSet<(string TargetId, string? MatchText)> InferSpokenTargetsForCurrentRoute(
+        string responseText, int startCharacter, int endCharacter)
     {
-        if (_boundSession is null) return 0;
-        if (_boundSession.StreamingText.Length > 0) return _boundSession.StreamingText.Length;
-        return _boundSession.Messages.LastOrDefault(message => message.Role == "assistant")?.Text.Length ?? 0;
+        var matched = new HashSet<(string TargetId, string? MatchText)>();
+        if (_installedManifest is null || string.IsNullOrEmpty(responseText))
+            return matched;
+        var clampedStart = Math.Clamp(startCharacter, 0, responseText.Length);
+        var clampedEnd = Math.Clamp(endCharacter, clampedStart, responseText.Length);
+        if (clampedEnd <= clampedStart)
+            return matched;
+
+        var currentPath = new Uri(NavigationManager.Uri).AbsolutePath.TrimEnd('/');
+        if (currentPath.Length == 0) currentPath = "/";
+        var route = _installedManifest.Routes.FirstOrDefault(candidate =>
+        {
+            var routePath = candidate.Path.TrimEnd('/');
+            if (routePath.Length == 0) routePath = "/";
+            return string.Equals(routePath, currentPath, StringComparison.OrdinalIgnoreCase);
+        });
+        if (route is null)
+            return matched;
+
+        var segment = responseText.Substring(clampedStart, clampedEnd - clampedStart);
+        var best = route.Targets
+            .Where(target => target.Capabilities.Contains(LiveUICapability.Highlight) &&
+                             !string.IsNullOrWhiteSpace(target.Label) &&
+                             target.Label.Length >= 4 &&
+                             segment.Contains(target.Label, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(target => target.Label.Length)
+            .FirstOrDefault();
+        if (best is not null)
+            matched.Add((best.Id, null));
+        return matched;
+    }
+
+    private async Task UpdateSpotlightCaptionForSpeechAsync(
+        HashSet<(string TargetId, string? MatchText)> targets,
+        string responseText,
+        int startCharacter,
+        int endCharacter)
+    {
+        if (Services.GetService(typeof(ILiveUIRuntime)) is not LiveUIBrowserRuntime runtime)
+            return;
+        var clampedStart = Math.Clamp(startCharacter, 0, responseText.Length);
+        var clampedEnd = Math.Clamp(endCharacter, clampedStart, responseText.Length);
+        var spoken = clampedEnd > clampedStart
+            ? responseText.Substring(clampedStart, clampedEnd - clampedStart).Trim()
+            : string.Empty;
+        var firstTargetId = targets.FirstOrDefault().TargetId;
+        var label = _installedManifest?.Routes
+            .SelectMany(r => r.Targets)
+            .FirstOrDefault(t => string.Equals(t.Id, firstTargetId, StringComparison.Ordinal))?.Label;
+        await runtime.SetSpotlightCaptionAsync(label, spoken);
+    }
+
+    private string GetCurrentAssistantResponseText()
+    {
+        if (_boundSession is null) return string.Empty;
+        if (_boundSession.StreamingText.Length > 0) return _boundSession.StreamingText;
+        return _boundSession.Messages.LastOrDefault(message => message.Role == "assistant")?.Text ?? string.Empty;
     }
 
     private static bool IsValidSpeechRange(ClientInteractionRequest request) =>
@@ -252,28 +404,6 @@
         request.SpeechStartCharacter is >= 0 and < 32_000 &&
         request.SpeechEndCharacter is > 0 and <= 32_000 &&
         request.SpeechStartCharacter < request.SpeechEndCharacter;
-
-    private static string? BoundedInferenceLabel(string? label) =>
-        string.IsNullOrWhiteSpace(label) ? null : label.Length <= 256 ? label : label[..256];
-
-    private static IEnumerable<string> ToInferenceActions(LiveUICapability capability, string targetKind)
-    {
-        if (!Enum.TryParse<LiveUITargetKind>(targetKind, ignoreCase: true, out var kind)) return [];
-        return capability switch
-    {
-        LiveUICapability.Activate => ["activate"],
-        LiveUICapability.Filter when kind == LiveUITargetKind.Tab => ["activate"],
-        LiveUICapability.Filter when kind == LiveUITargetKind.Select => ["select"],
-        LiveUICapability.Filter when kind is LiveUITargetKind.Input or LiveUITargetKind.Checkbox => ["setValue"],
-        LiveUICapability.SetValue => ["setValue"],
-        LiveUICapability.Select => ["select"],
-        LiveUICapability.Highlight => ["highlight"],
-        LiveUICapability.Focus => ["focus"],
-        LiveUICapability.Scroll => ["scroll"],
-        LiveUICapability.Inspect => ["inspect"],
-        _ => []
-        };
-    }
 
     private async Task<LiveUIActionReceipt> HandleHighlightRequestAsync(
         ClientInteractionRequest request,
@@ -292,18 +422,17 @@
     }
 
     private async Task ProcessClientInteractionAsync(ComposerSession originatingSession,
-        ClientInteractionRequest request, IOpenConnectClient client,
-        CancellationTokenSource interactionCancellation)
+        string fenceSessionId, Guid fenceCorrelationId, string connectionId, long connectionGeneration,
+        ClientInteractionRequest request, IOpenConnectClient client, CancellationTokenSource interactionCancellation)
     {
         try
         {
             var cancellationToken = interactionCancellation.Token;
-            var sessionText = originatingSession.SessionId;
-            var connectionId = originatingSession.ConnectionId;
-            var connectionGeneration = originatingSession.ConnectionGeneration;
-            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId == Guid.Empty ||
-                string.IsNullOrWhiteSpace(sessionText) || string.IsNullOrWhiteSpace(connectionId) ||
-                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal))
+            var sessionText = fenceSessionId;
+            if (!Guid.TryParseExact(request.CorrelationId, "D", out var correlationId) || correlationId != fenceCorrelationId ||
+                !string.Equals(request.ConnectionId, connectionId, StringComparison.Ordinal) ||
+                !IsCurrentSession(originatingSession, sessionText) ||
+                !IsCurrentConnection(originatingSession, connectionId, connectionGeneration))
                 return;
             Ulid sessionId;
             try { sessionId = Ulid.Parse(sessionText); }
@@ -329,25 +458,22 @@
                         ? await _agentTools.GetCurrentPageForDirectAgentAsync(cancellationToken)
                         : await _agentTools.GetCurrentPageAsync(cancellationToken);
                     var manifest = await ManifestState.GetCurrentAsync(cancellationToken);
-                    if (router is null || page is null || manifest is null ||
-                        page.ContentHash != manifest.ContentHash || manifest.SchemaVersion != LiveUISchema.CurrentVersion ||
+                    var pageFailure = router is null ? "router_unavailable" :
+                        page is null ? "page_missing" :
+                        manifest is null ? "manifest_missing" :
+                        page.ContentHash != manifest.ContentHash ? "manifest_changed" :
+                        manifest.SchemaVersion != LiveUISchema.CurrentVersion ? "manifest_schema_unsupported" :
                         request.ScreenedPageDigest is { } digest &&
                         (digest.Length != 64 || !string.Equals(digest,
                             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(page, JsonOptions)))),
-                            StringComparison.Ordinal)))
+                            StringComparison.Ordinal)) ? "screened_page_changed" : null;
+                    if (pageFailure is not null)
                     {
-                        payloadJson = JsonSerializer.Serialize(new { outcome = "page_unavailable", plan = (LiveUIActionPlan?)null }, JsonOptions);
+                        payloadJson = JsonSerializer.Serialize(new { outcome = "page_unavailable", code = pageFailure, plan = (LiveUIActionPlan?)null }, JsonOptions);
                     }
-                    else
+                    else if (router is not null && page is not null && manifest is not null)
                     {
-                        var capabilities = page.Targets.Select(target => new LiveUIInferenceCapability(
-                                target.TargetId,
-                                target.Capabilities.SelectMany(capability => ToInferenceActions(capability, target.Kind)).Distinct(StringComparer.Ordinal).ToArray())
-                                { Label = BoundedInferenceLabel(target.Label) })
-                            .Where(capability => capability.Actions.Count > 0)
-                            .Concat(page.NavigableRoutes.Select(route => new LiveUIInferenceCapability(route.RouteId, ["navigate"])
-                                { Label = BoundedInferenceLabel(route.Title) }))
-                            .ToArray();
+                        var capabilities = LiveUIInferenceCapabilities.FromPage(page);
                         var inferenceRequest = new LiveUIInferenceRequest(request.Value, sessionText, page.RouteId,
                             manifest.SchemaVersion, capabilities, manifest.ContentHash)
                         {
@@ -357,12 +483,56 @@
                         var result = await router.GeneratePlanAsync(inferenceRequest, cancellationToken);
                         payloadJson = JsonSerializer.Serialize(result, JsonOptions);
                     }
+                    else
+                    {
+                        payloadJson = JsonSerializer.Serialize(new { outcome = "page_unavailable", code = "page_missing", plan = (LiveUIActionPlan?)null }, JsonOptions);
+                    }
                 }
                 else if (request.Operation == "get_current_page")
                 {
                     responseKind = "page";
                     var page = await _agentTools.GetCurrentPageAsync(cancellationToken);
                     payloadJson = page is null ? "{\"error\":\"page_unavailable\"}" : JsonSerializer.Serialize(page, JsonOptions);
+                }
+                else if (request.Operation == "get_alert" && request.TargetId is { Length: > 0 and <= 256 } alertId)
+                {
+                    responseKind = "page";
+                    var page = await _agentTools.GetCurrentPageAsync(cancellationToken);
+                    var manifest = await ManifestState.GetCurrentAsync(cancellationToken);
+                    var allowed = page?.Targets.SingleOrDefault(target => target.TargetId == alertId &&
+                        target.Kind == "Region" && target.Capabilities.Contains(LiveUICapability.Inspect));
+                    var route = manifest?.Routes.SingleOrDefault(candidate => candidate.Id == page?.RouteId);
+                    var target = route?.Targets.SingleOrDefault(candidate => candidate.Id == alertId &&
+                        candidate.Role == "alert" && candidate.Id.StartsWith("oc.runtime.alert.", StringComparison.Ordinal));
+                    string? alertText = null;
+                    if (allowed is not null && route is not null && target is not null &&
+                        Services.GetService(typeof(IJSRuntime)) is IJSRuntime js)
+                    {
+                        await using var module = await js.InvokeAsync<IJSObjectReference>("import", cancellationToken,
+                            "./_content/OpenConnect.LiveUI.Blazor/liveui.js");
+                        alertText = await module.InvokeAsync<string?>("readApplicationAlert", cancellationToken, route, target);
+                    }
+                    payloadJson = alertText is { Length: > 0 and <= 256 }
+                        ? JsonSerializer.Serialize(new { alertText }, JsonOptions)
+                        : "{\"error\":\"alert_unavailable\"}";
+                }
+                else if (request.Operation == "get_select_options" && request.TargetId is { Length: > 0 and <= 256 } selectId)
+                {
+                    responseKind = "page";
+                    var page = await _agentTools.GetCurrentPageAsync(cancellationToken);
+                    var manifest = await ManifestState.GetCurrentAsync(cancellationToken);
+                    var allowed = page?.Targets.SingleOrDefault(target => target.TargetId == selectId && target.Kind == "Select" &&
+                        target.Capabilities.Contains(LiveUICapability.Inspect) && target.Capabilities.Contains(LiveUICapability.Select));
+                    var route = manifest?.Routes.SingleOrDefault(candidate => candidate.Id == page?.RouteId);
+                    var target = route?.Targets.SingleOrDefault(candidate => candidate.Id == selectId && candidate.Kind == LiveUITargetKind.Select);
+                    object? choices = null;
+                    if (allowed is not null && route is not null && target is not null && Services.GetService(typeof(IJSRuntime)) is IJSRuntime js)
+                    {
+                        await using var module = await js.InvokeAsync<IJSObjectReference>("import", cancellationToken,
+                            "./_content/OpenConnect.LiveUI.Blazor/liveui.js");
+                        choices = await module.InvokeAsync<JsonElement?>("readSelectOptions", cancellationToken, route, target);
+                    }
+                    payloadJson = choices is not null ? JsonSerializer.Serialize(new { options = choices }, JsonOptions) : "{\"error\":\"options_unavailable\"}";
                 }
                 else if (request.Operation == "navigate" && request.RouteId is { Length: > 0 and <= 128 })
                 {
@@ -377,10 +547,15 @@
                 else if (request.Operation == "execute" &&
                          request.TargetId is { Length: > 0 and <= 256 } &&
                          request.Value is not { Length: > 2_000 } &&
+                         request.StateName is not { Length: > 32 } && request.StateValue is not { Length: > 256 } &&
                          request.Action is { Length: > 0 and <= 32 })
                 {
-                    var receipt = await _agentTools.ExecuteAsync(request.TargetId, request.Action, request.Value, cancellationToken);
-                    payloadJson = JsonSerializer.Serialize(receipt, JsonOptions);
+                    var receipt = request.StateName is null && request.StateValue is null
+                        ? await _agentTools.ExecuteAsync(request.TargetId, request.Action, request.Value, cancellationToken)
+                        : request.StateName is not null && request.Value is null
+                            ? await _agentTools.ExecuteWithPostconditionAsync(request.TargetId, request.Action, request.StateName, request.StateValue, cancellationToken)
+                            : null;
+                    payloadJson = receipt is null ? "{\"error\":\"invalid_request\"}" : JsonSerializer.Serialize(receipt, JsonOptions);
                 }
                 else if (request.Operation == "await_state" &&
                          request.TargetId is { Length: > 0 and <= 256 } &&
@@ -438,6 +613,7 @@
         finally
         {
             _activeInteractions.TryRemove(request.CorrelationId, out _);
+            InteractionReplayFence.Complete(fenceSessionId, fenceCorrelationId);
             interactionCancellation.Dispose();
         }
     }

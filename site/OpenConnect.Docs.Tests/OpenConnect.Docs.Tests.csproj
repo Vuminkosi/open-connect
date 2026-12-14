@@ -11,8 +11,10 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="bunit" />
+    <PackageReference Include="Microsoft.Extensions.Validation" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../../cloud/gateway/*.mjs" Exclude="../../cloud/gateway/*.test.mjs" Link="gateway/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../OpenConnect.Docs/Content/**/*.md" Link="Content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

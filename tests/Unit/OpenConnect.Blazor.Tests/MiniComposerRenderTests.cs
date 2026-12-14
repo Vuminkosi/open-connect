@@ -39,6 +39,67 @@ public sealed class MiniComposerRenderTests : OpenConnectBunitContext
     }
 
     [Fact]
+    public void HostCanDisableUnavailableVoiceInputWithoutDisablingText()
+    {
+        var cut = RenderMiniComposer(this, NewSession(), startOpen: true, voiceInputAvailable: false);
+        Assert.NotNull(cut.Find("button.oc-speech-item[title='Turn on microphone']").GetAttribute("disabled"));
+        Assert.Contains("Voice input is unavailable", cut.Markup);
+        Assert.NotEmpty(cut.FindAll(".oc-bubble__input-row input, .oc-bubble__input-row textarea"));
+    }
+
+    [Fact]
+    public void VoiceInputIsDisabledWhileHostChecksReadiness()
+    {
+        var cut = RenderMiniComposer(this, NewSession(), startOpen: true, voiceInputChecking: true);
+        Assert.NotNull(cut.Find("button.oc-speech-item[title='Turn on microphone']").GetAttribute("disabled"));
+        Assert.Contains("Checking voice input availability", cut.Markup);
+    }
+
+    [Fact]
+    public void HostCanEnableAvailableVoiceInput()
+    {
+        var cut = RenderMiniComposer(this, NewSession(), startOpen: true, voiceInputAvailable: true);
+        Assert.Null(cut.Find("button.oc-speech-item[title='Turn on microphone']").GetAttribute("disabled"));
+        Assert.DoesNotContain("Voice input is unavailable", cut.Markup);
+    }
+
+    [Fact]
+    public void LosingVoiceAvailabilityInvalidatesTheActiveSpeechEpoch()
+    {
+        var session = NewSession();
+        var cut = RenderMiniComposer(this, session, startOpen: true, voiceInputAvailable: true);
+        cut.Find("button.oc-speech-item[title='Turn on microphone']").Click();
+        var epoch = session.StartLiveListening(permissionGranted: true);
+        cut.FindComponent<MiniComposer>().Render(parameters => parameters.Add(item => item.VoiceInputAvailable, false));
+        Assert.Equal(ComposerMicrophoneState.Failed, session.MicrophoneState);
+        Assert.False(session.UpdateLiveHypothesis("late transcript", epoch));
+        Assert.NotNull(cut.Find("button.oc-speech-item[title='Turn on microphone']").GetAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task VoiceFailureTurnsMicrophoneOffAndKeepsTextInputAvailable()
+    {
+        var session = NewSession();
+        var cut = RenderMiniComposer(this, session, startOpen: true);
+        var microphone = cut.Find("button.oc-speech-item[title='Turn on microphone']");
+        Assert.Equal("false", microphone.GetAttribute("aria-pressed"));
+        microphone.Click();
+        Assert.Equal("true", cut.Find("button.oc-speech-item[title='Turn off microphone']").GetAttribute("aria-pressed"));
+        var speechEpoch = session.StartLiveListening(permissionGranted: true);
+        var connection = session.Connection;
+
+        var composer = cut.FindComponent<MiniComposer>();
+        await composer.InvokeAsync(() => composer.Instance.OnVoiceError("Voice transcription is unavailable. Text input remains available."));
+
+        Assert.Equal("false", cut.Find("button.oc-speech-item[title='Turn on microphone']").GetAttribute("aria-pressed"));
+        Assert.Contains("Voice transcription is unavailable", cut.Markup);
+        Assert.NotEmpty(cut.FindAll(".oc-bubble__input-row input, .oc-bubble__input-row textarea"));
+        Assert.Equal(connection, session.Connection);
+        Assert.Equal(ComposerMicrophoneState.Failed, session.MicrophoneState);
+        Assert.False(session.UpdateLiveHypothesis("late transcript", speechEpoch));
+    }
+
+    [Fact]
     public void Closed_renders_fab_only_without_bubble()
     {
         var cut = RenderMiniComposer(this, NewSession());
@@ -195,6 +256,30 @@ public sealed class MiniComposerRenderTests : OpenConnectBunitContext
         Assert.Equal(1, notifications);
     }
 
+    [Fact]
+    public async Task ReadAloudSkipsFencedCodeSamplesAndSummarizesInstead()
+    {
+        using var context = new OpenConnectBunitContext();
+        var client = new FakeOpenConnectClient();
+        Configure(context, client);
+        var session = NewSession();
+        var sessionId = new SessionId(Ulid.NewUlid());
+        RenderMiniComposer(context, session, startOpen: true);
+
+        session.BeginSend("How do I register voice?");
+        session.ApplyEvent(new EventRecord(
+            sessionId,
+            1,
+            "message.delta",
+            "Register voice on your host.\n\n```csharp\nbuilder.Services.AddOpenConnectSpeechToText(builder.Configuration);\n```\n\nWant me to open LiveUI next?"));
+        session.ApplyEvent(new EventRecord(sessionId, 2, "message.completed", string.Empty));
+
+        await Task.Delay(100);
+        var spoken = string.Join(" ", client.SynthesizedTexts);
+        Assert.DoesNotContain("builder.Services.AddOpenConnectSpeechToText", spoken, StringComparison.Ordinal);
+        Assert.Contains("See the highlighted code sample", spoken, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static ComposerSession NewSession(string sessionId = "S1")
     {
         var session = new ComposerSession();
@@ -207,7 +292,9 @@ public sealed class MiniComposerRenderTests : OpenConnectBunitContext
         ComposerSession session,
         bool startOpen = false,
         ComposerPlacement placement = ComposerPlacement.BottomRight,
-        IReadOnlyList<string>? suggestions = null)
+        IReadOnlyList<string>? suggestions = null,
+        bool? voiceInputAvailable = null,
+        bool voiceInputChecking = false)
     {
         context.JSInterop.SetupVoid("mudPopover.dispose").SetVoidResult();
         context.JSInterop.Setup<int>("mudpopoverHelper.countProviders").SetResult(1);
@@ -221,6 +308,8 @@ public sealed class MiniComposerRenderTests : OpenConnectBunitContext
                 builder.AddAttribute(2, nameof(MiniComposer.StartOpen), startOpen);
                 builder.AddAttribute(3, nameof(MiniComposer.Placement), placement);
                 builder.AddAttribute(4, nameof(MiniComposer.Suggestions), suggestions);
+                builder.AddAttribute(5, nameof(MiniComposer.VoiceInputAvailable), voiceInputAvailable);
+                builder.AddAttribute(6, nameof(MiniComposer.VoiceInputChecking), voiceInputChecking);
                 builder.CloseComponent();
             })));
     }
@@ -253,12 +342,14 @@ public sealed class MiniComposerRenderTests : OpenConnectBunitContext
     private sealed class FakeOpenConnectClient : IOpenConnectClient
     {
         public List<string> CreatedTaskMessages { get; } = new();
+        public List<string> SynthesizedTexts { get; } = new();
         public Exception? SpeechSynthesisFailure { get; init; }
         public int SpeechSynthesisCallCount { get; private set; }
 
         public Task<SpeechSynthesisResult> SynthesizeSpeechAsync(SpeechSynthesisRequest request, CancellationToken cancellationToken = default)
         {
             SpeechSynthesisCallCount++;
+            SynthesizedTexts.Add(request.Text);
             return SpeechSynthesisFailure is null
                 ? Task.FromResult(new SpeechSynthesisResult("af_heart", "pcm", 24_000, 1, string.Empty))
                 : Task.FromException<SpeechSynthesisResult>(SpeechSynthesisFailure);

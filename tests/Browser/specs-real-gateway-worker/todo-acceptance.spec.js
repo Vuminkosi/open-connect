@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const plannerKind = process.env.OPENCONNECT_ACCEPTANCE_PLANNER_KIND ?? 'LocalWorker';
+const gatewayUrl = process.env.OPENCONNECT_ACCEPTANCE_GATEWAY_URL ?? 'http://127.0.0.1:5120';
 
 const cases = [
   { name: 'open Todo', prompt: 'Open my Todo list.', route: '/workspace-guide',
@@ -12,6 +13,8 @@ const cases = [
   { name: 'completed tasks', prompt: 'Show completed tasks.',
     actions: [{ type: 'activate', targetSuffix: '-tab-completed' }] },
   { name: 'active tasks', prompt: 'Show active tasks.',
+    actions: [{ type: 'activate', targetSuffix: '-tab-active' }] },
+  { name: 'incomplete tasks', prompt: 'Show me only incomplete tasks.',
     actions: [{ type: 'activate', targetSuffix: '-tab-active' }] },
   { name: 'search report', prompt: 'Search for report.',
     actions: [{ type: 'setValue', targetSuffix: '-input-search-tasks-by-title-or-description', value: 'report' }] },
@@ -33,7 +36,7 @@ async function verifyPlan(page, request, expectedActions) {
   const sessionText = await page.getByText(/^Session:/).textContent();
   const sessionId = sessionText?.match(/[0-9A-HJKMNP-TV-Z]{26}/)?.[0];
   expect(sessionId).toBeTruthy();
-  const response = await request.get(`http://127.0.0.1:5120/openconnect/v1/sessions/${sessionId}/events`, {
+  const response = await request.get(`${gatewayUrl}/openconnect/v1/sessions/${sessionId}/events`, {
     headers: { authorization: `Bearer ${process.env.OPENCONNECT_ACCEPTANCE_GATEWAY_BEARER}` },
   });
   expect(response.status()).toBe(200);
@@ -98,8 +101,13 @@ for (const scenario of cases) {
       await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true', { timeout: 120_000 });
     if (scenario.name === 'all tasks')
       await expect(page.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true', { timeout: 120_000 });
-    if (scenario.name === 'active tasks')
+    if (scenario.name === 'active tasks' || scenario.name === 'incomplete tasks') {
       await expect(page.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true', { timeout: 120_000 });
+      await expect(page.getByText('Gather feedback for report', { exact: true })).toBeVisible();
+      await expect(page.getByText('Prepare a launch checklist', { exact: true })).toBeVisible();
+      await expect(page.getByText('Review the quarterly report', { exact: true })).toHaveCount(0);
+      await expect(page.getByText('Draft the annual report', { exact: true })).toHaveCount(0);
+    }
     if (scenario.name === 'search report' || scenario.name === 'completed report tasks' || scenario.searchValue)
       await expect(page.getByRole('textbox', { name: 'Search tasks by title or description...' })).toHaveValue(scenario.searchValue ?? 'report', { timeout: 120_000 });
     await expect(page.locator('.oc-status__text')).toHaveText('Ready', { timeout: 170_000 });
@@ -133,7 +141,7 @@ test('real conversation does not substitute a Todo action for an unsupported acc
   const sessionText = await page.getByText(/^Session:/).textContent();
   const sessionId = sessionText?.match(/[0-9A-HJKMNP-TV-Z]{26}/)?.[0];
   expect(sessionId).toBeTruthy();
-  const response = await request.get(`http://127.0.0.1:5120/openconnect/v1/sessions/${sessionId}/events`, {
+  const response = await request.get(`${gatewayUrl}/openconnect/v1/sessions/${sessionId}/events`, {
     headers: { authorization: `Bearer ${process.env.OPENCONNECT_ACCEPTANCE_GATEWAY_BEARER}` },
   });
   expect(response.status()).toBe(200);

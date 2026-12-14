@@ -1,0 +1,16 @@
+**
+!workers
+!workers/common
+!workers/common/pyproject.toml
+!workers/common/verify_install.py
+!workers/common/src
+!workers/common/src/**
+!workers/knowledge
+!workers/knowledge/pyproject.toml
+!workers/knowledge/uv.lock
+!workers/knowledge/src
+!workers/knowledge/src/**
+!workers/knowledge/migrations
+!workers/knowledge/migrations/**
+**/__pycache__
+**/*.pyc

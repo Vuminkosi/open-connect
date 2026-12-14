@@ -1,7 +1,7 @@
 # Pin this major-minor image to its registry digest in release builds.
 FROM python:3.12-slim AS base
 
-COPY --from=ghcr.io/astral-sh/uv:0.7.12 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -14,8 +14,13 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 FROM base AS dependencies
+ARG OC_NLLB_INSTALL_DECODER=false
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN if [ "$OC_NLLB_INSTALL_DECODER" = "true" ]; then \
+      uv sync --locked --no-dev --no-install-project --extra local-decoder; \
+    elif [ "$OC_NLLB_INSTALL_DECODER" = "false" ]; then \
+      uv sync --locked --no-dev --no-install-project; \
+    else echo "OC_NLLB_INSTALL_DECODER must be true or false" >&2; exit 1; fi
 
 FROM base AS runtime
 ENV PATH="/app/.venv/bin:$PATH" \

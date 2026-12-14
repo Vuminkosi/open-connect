@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
+import threading
 import time
 import uuid
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from openconnect_nllb.config import Settings
@@ -23,14 +27,18 @@ from openconnect_nllb.engine import (
     FAKE_TOKENIZER_HASH,
     FAKE_WARNING,
     FakeEngine,
+    InputTooLongError,
     LanguageUnsupportedError,
     LicenseDeniedError,
     ModelUnavailableError,
     RealEngine,
-    decoder_available,
 )
+from openconnect_nllb.decoder import DecoderInputError, DecoderUnavailable, OfflineNllbDecoder
+from openconnect_nllb.decoder_bundle import resolve_decoder_bundle
+from openconnect_nllb.cloud_config import configured_client
+from openconnect_nllb.cloud_execution import execute_claimed_translation
 from openconnect_nllb.languages import SUPPORTED_LANGUAGES, SUPPORTED_PAIRS
-from openconnect_nllb.manifest import check_readiness
+from openconnect_nllb.manifest import ModelManifest, Readiness
 from openconnect_nllb.schemas import (
     CapabilitiesResponse,
     Capability,
@@ -53,13 +61,40 @@ _fake_engine = FakeEngine()
 # taskId -> {leaseId, fencingToken, expiresAtEpoch}
 _leases: dict[str, dict[str, object]] = {}
 LEASE_TTL_SECONDS = 60
+_decoder_lock = threading.Lock()
+_cached_decoder: OfflineNllbDecoder | None = None
+_cached_key: tuple[str, str] | None = None
 
 
 def _real_readiness():
-    result = check_readiness(settings.model_dir, license_accepted=settings.license_accepted)
-    if result.ready and not decoder_available():
-        return result, "model_unavailable"
-    return result, result.reason
+    global _cached_decoder, _cached_key
+    if (
+        not settings.model_id
+        or settings.model_device == "cuda"
+        or os.environ.get("HF_HUB_OFFLINE") != "1"
+    ):
+        return Readiness(False, "model_unavailable", None), "model_unavailable", None
+    bundle, reason = resolve_decoder_bundle(
+        settings.model_dir, settings.model_id, license_accepted=settings.license_accepted,
+        commercial_use=settings.commercial_use,
+    )
+    if bundle is None:
+        return Readiness(False, reason or "model_unavailable", None), reason or "model_unavailable", None
+    manifest = ModelManifest(bundle.model_id, bundle.revision, bundle.weights_hash,
+                             bundle.tokenizer_hash, bundle.license)
+    key = (str(bundle.assets_dir), bundle.fingerprint)
+    with _decoder_lock:
+        if _cached_key != key or _cached_decoder is None:
+            _cached_decoder = None
+            _cached_key = None
+            try:
+                decoder = OfflineNllbDecoder(bundle)
+                decoder.translate("Hello.", "eng_Latn", "fra_Latn")
+            except (DecoderUnavailable, DecoderInputError):
+                return Readiness(False, "model_unavailable", manifest), "model_unavailable", None
+            _cached_decoder = decoder
+            _cached_key = key
+        return Readiness(True, None, manifest), None, _cached_decoder
 
 
 @app.get("/health/live")
@@ -86,8 +121,8 @@ def ready() -> dict[str, object]:
             "device": info.effective,
             "deviceRequested": info.requested,
         }
-    result, reason = _real_readiness()
-    if result.ready and result.manifest is not None:
+    result, reason, _ = _real_readiness()
+    if result.ready and reason is None and result.manifest is not None:
         return {
             "status": "ready",
             "ready": True,
@@ -96,7 +131,7 @@ def ready() -> dict[str, object]:
             "tokenizerHash": result.manifest.tokenizer_hash,
             "provisioning": settings.provisioning,
             "modelCacheDir": settings.model_dir.as_posix(),
-            "device": info.effective,
+            "device": "cpu",
             "deviceRequested": info.requested,
         }
     return {"status": "unready", "ready": False, "reason": reason}
@@ -120,8 +155,8 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
 def _engine():
     if settings.fake_engine:
         return _fake_engine
-    result, reason = _real_readiness()
-    return RealEngine(result.manifest, ready=(result.ready and reason is None), reason=reason)
+    result, reason, decoder = _real_readiness()
+    return RealEngine(result.manifest, ready=(result.ready and reason is None), reason=reason, decoder=decoder)
 
 
 @app.get(
@@ -139,12 +174,12 @@ def capabilities() -> CapabilitiesResponse:
             capabilities=[Capability(languagePairs=pairs)],
             fakeEngineWarning=FAKE_WARNING,
         )
-    result, _ = _real_readiness()
+    result, reason, _ = _real_readiness()
     return CapabilitiesResponse(
         engine="real",
         modelRevision=result.manifest.revision if result.manifest else None,
         tokenizerHash=result.manifest.tokenizer_hash if result.manifest else None,
-        capabilities=[Capability(languagePairs=pairs)],
+        capabilities=[Capability(languagePairs=pairs)] if result.ready and reason is None else [],
     )
 
 
@@ -154,6 +189,17 @@ def capabilities() -> CapabilitiesResponse:
     dependencies=[Depends(authenticate)],
 )
 def execute(request: ExecuteRequest) -> ExecuteResponse:
+    try:
+        if configured_client() is not None:
+            raise HTTPException(status_code=503, detail="execution unavailable")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="execution unavailable") from None
+    return run_translation(request)
+
+
+def run_translation(request: ExecuteRequest) -> ExecuteResponse:
     _, status_code, code = engine_mode.rejection(settings.fake_engine, settings.model_device)
     if code is not None:
         return JSONResponse(
@@ -199,6 +245,12 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
                 "error": {"code": "language_unsupported", "message": str(exc)},
             },
         )  # type: ignore[return-value]
+    except InputTooLongError:
+        return JSONResponse(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            content={"schemaVersion": "openconnect.v1", "taskId": request.taskId,
+                     "status": "failed", "error": {"code": "input_too_long", "message": "input exceeds worker limit"}},
+        )  # type: ignore[return-value]
     except LicenseDeniedError:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -220,7 +272,7 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
             },
         )  # type: ignore[return-value]
     except Exception:
-        logger.exception("Translation failed task_id=%s", request.taskId)
+        logger.error("Translation failed unexpectedly")
         return ExecuteResponse(
             taskId=request.taskId,
             status="failed",
@@ -239,6 +291,59 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
             engineWarning=FAKE_WARNING if outcome.engine == "fake" else None,
         ),
     )
+
+
+def _cloud_runtime():
+    try:
+        client = configured_client()
+        deployment = UUID(os.environ.get("OPENCONNECT_CLOUD_DEPLOYMENT_ID", ""))
+        if client is None or deployment.int == 0 or settings.fake_engine:
+            return None
+        if client.translation_ready() != str(deployment):
+            return None
+        _, _, rejection = engine_mode.rejection(settings.fake_engine, settings.model_device)
+        result, reason, _ = _real_readiness()
+        if rejection is not None or not result.ready or reason is not None or result.manifest is None:
+            return None
+        return client, deployment, result.manifest
+    except Exception:
+        return None
+
+
+@app.get("/internal/cloud/v1/translation/ready", dependencies=[Depends(authenticate)])
+def cloud_ready() -> dict[str, str]:
+    runtime = _cloud_runtime()
+    if runtime is None:
+        raise HTTPException(status_code=503, detail="execution unavailable")
+    return {"status": "ready", "deploymentId": str(runtime[1])}
+
+
+@app.post("/internal/cloud/v1/translation/execute", dependencies=[Depends(authenticate)])
+async def cloud_execute(request: Request):
+    if request.headers.get("content-type", "").lower() != "application/json" or "content-encoding" in request.headers:
+        raise HTTPException(status_code=415, detail="unsupported media type")
+    runtime = await run_in_threadpool(_cloud_runtime)
+    if runtime is None:
+        raise HTTPException(status_code=503, detail="execution unavailable")
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 100000:
+                raise HTTPException(status_code=413, detail="request too large")
+            body.extend(chunk)
+        client, _, manifest = runtime
+        result = await run_in_threadpool(execute_claimed_translation, bytes(body), client, run_translation,
+                                         model_revision=manifest.revision, tokenizer_hash=manifest.tokenizer_hash,
+                                         max_text_chars=min(settings.max_text_chars, 5000))
+        if result is None:
+            raise HTTPException(status_code=503, detail="execution unavailable")
+        return result
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="execution unavailable") from None
+    finally:
+        body[:] = b"\0" * len(body)
 
 
 def _valid_lease(task_id: str, lease_id: str) -> bool:

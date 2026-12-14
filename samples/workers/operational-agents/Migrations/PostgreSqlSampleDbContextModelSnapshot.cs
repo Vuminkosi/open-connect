@@ -148,6 +148,11 @@ namespace OpenConnect.Samples.PostgreSql.Migrations
                     b.Property<Guid>("SessionId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(26)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(26)");
+
                     b.Property<string>("TenantScope")
                         .IsRequired()
                         .HasMaxLength(128)

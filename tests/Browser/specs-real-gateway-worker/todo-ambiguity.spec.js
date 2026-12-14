@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 test('asks which duplicate task to complete without changing either task', async ({ page, request }, testInfo) => {
   await page.goto('/');
@@ -29,7 +31,8 @@ test('asks which duplicate task to complete without changing either task', async
   const sessionText = await page.getByText(/^Session:/).textContent();
   const sessionId = sessionText?.match(/[0-9A-HJKMNP-TV-Z]{26}/)?.[0];
   expect(sessionId).toBeTruthy();
-  const eventsResponse = await request.get(`http://127.0.0.1:5120/openconnect/v1/sessions/${sessionId}/events`, {
+  const gatewayUrl = process.env.OPENCONNECT_ACCEPTANCE_GATEWAY_URL ?? 'http://127.0.0.1:5120';
+  const eventsResponse = await request.get(`${gatewayUrl}/openconnect/v1/sessions/${sessionId}/events`, {
     headers: { authorization: `Bearer ${process.env.OPENCONNECT_ACCEPTANCE_GATEWAY_BEARER}` },
   });
   expect(eventsResponse.status()).toBe(200);
@@ -43,12 +46,20 @@ test('asks which duplicate task to complete without changing either task', async
       outcome: result?.outcome ?? null, code: result?.code ?? null, verified: result?.postconditionVerified ?? null,
       verifiedState: result?.verifiedState ?? null };
   });
-  await testInfo.attach('sanitized-liveui-trace', { body: JSON.stringify(trace, null, 2), contentType: 'application/json' });
+  const tracePath = testInfo.outputPath('sanitized-liveui-trace.json');
+  await fs.mkdir(path.dirname(tracePath), { recursive: true });
+  await fs.writeFile(tracePath, JSON.stringify(trace, null, 2), 'utf8');
+  await testInfo.attach('sanitized-liveui-trace', { path: tracePath, contentType: 'application/json' });
   console.log(`Sanitized LiveUI trace: ${JSON.stringify(trace)}`);
   await page.reload();
   await expect(page.getByText('Submit report', { exact: true })).toHaveCount(2);
   await expect.poll(checkboxStates).toEqual(before);
   expect(trace.length).toBeGreaterThan(0);
+  expect(trace).toContainEqual(expect.objectContaining({
+    outcome: 'Ambiguous', code: 'text_match_ambiguous', verified: false,
+  }));
+  // A denied mutation would leave the data unchanged, so also inspect requests reaching the client.
+  expect(trace.filter((item) => item.operation === 'execute' && item.action !== 'SelectTab')).toEqual([]);
   expect(answer).toMatch(/\b(two|2|multiple|duplicate|more than one)\b/i);
   expect(answer).toMatch(/\b(which|clarif\w*|specify|choose|give me)\b/i);
   expect(answer).not.toMatch(/\b(no matching|couldn.t find|no report task appeared)\b/i);

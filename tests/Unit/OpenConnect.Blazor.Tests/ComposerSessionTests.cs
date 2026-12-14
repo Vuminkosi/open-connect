@@ -86,6 +86,35 @@ public sealed class ComposerSessionTests
     }
 
     [Fact]
+    public void Terminal_interaction_events_clear_only_the_matching_request()
+    {
+        var session = new ComposerSession();
+        session.AttachSession("S1");
+        var request = new ClientInteractionRequest(Guid.NewGuid().ToString("D"), "highlight", "todo.list")
+        { ConnectionId = "connection-1" };
+        var options = OpenConnectHttpJson.CreateOptions();
+        session.ApplyEvent(Event(1, ClientInteractionEventTypes.Request, System.Text.Json.JsonSerializer.Serialize(request, options)));
+        var unrelated = new ClientInteractionResponse(Guid.NewGuid().ToString("D"), "action", "{}") { ConnectionId = "connection-1" };
+        session.ApplyEvent(Event(2, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(unrelated, options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        var wrongConnection = unrelated with { CorrelationId = request.CorrelationId, ConnectionId = "connection-2" };
+        session.ApplyEvent(Event(3, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(wrongConnection, options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        var matching = wrongConnection with { ConnectionId = request.ConnectionId };
+        session.ApplyEvent(Event(4, ClientInteractionEventTypes.Response, System.Text.Json.JsonSerializer.Serialize(matching, options)));
+        Assert.Null(session.PendingClientInteraction);
+
+        session.ApplyEvent(Event(5, ClientInteractionEventTypes.Request, System.Text.Json.JsonSerializer.Serialize(request, options)));
+        session.ApplyEvent(Event(6, ClientInteractionEventTypes.Cancellation,
+            System.Text.Json.JsonSerializer.Serialize(new ClientInteractionCancellation(unrelated.CorrelationId), options)));
+        Assert.Equal(request, session.PendingClientInteraction);
+        session.ApplyEvent(Event(7, ClientInteractionEventTypes.Cancellation,
+            System.Text.Json.JsonSerializer.Serialize(new ClientInteractionCancellation(request.CorrelationId), options)));
+        Assert.Null(session.PendingClientInteraction);
+        Assert.Equal(request.CorrelationId, session.PendingClientInteractionCancellationId);
+    }
+
+    [Fact]
     public void Deltas_stream_then_complete_into_single_message()
     {
         var session = new ComposerSession();
@@ -104,6 +133,34 @@ public sealed class ComposerSessionTests
         Assert.Equal("Hello", session.Messages[1].Text);
         Assert.Equal(ComposerMessageState.Received, session.Messages[1].State);
         Assert.Equal(3, session.LastSequence);
+    }
+
+    [Fact]
+    public void Streamed_reply_followed_by_identical_final_message_is_not_repeated()
+    {
+        var session = new ComposerSession();
+        session.AttachSession("S1");
+        session.BeginSend("Hi");
+        session.ApplyEvent(Event(1, "message.delta", "Hel"));
+        session.ApplyEvent(Event(2, "message.delta", "lo"));
+        session.ApplyEvent(Event(3, "message", "Hello"));
+        session.ApplyEvent(Event(4, "message.completed", string.Empty));
+
+        Assert.Equal("Hello", session.Messages.Last().Text);
+    }
+
+    [Fact]
+    public void Early_streamed_reply_and_final_message_are_reconciled_after_task_binding()
+    {
+        var session = new ComposerSession();
+        var task = new TaskId(Ulid.NewUlid());
+        session.AttachSession("S1");
+        session.BeginTrackedSend("Hi");
+        session.ApplyEvent(Event(1, "message.delta", "Hello") with { TaskId = task.Value.ToString() });
+        session.ApplyEvent(Event(2, "message", "Hello") with { TaskId = task.Value.ToString() });
+        session.BindTrackedTask(task);
+
+        Assert.Equal("Hello", session.StreamingText);
     }
 
     [Fact]
@@ -200,6 +257,7 @@ public sealed class ComposerSessionTests
         Assert.Equal(ComposerConnectionState.Streaming, session.Connection);
         Assert.True(session.ApplyEvent(Event(3, "task.failed", $$"""{"taskId":"{{task.Value}}"}""")));
         Assert.Equal(ComposerConnectionState.Error, session.Connection);
+        Assert.Equal("The assistant could not complete the request. Some actions may have completed; check the current state before retrying.", session.LastError);
     }
 
     [Fact]

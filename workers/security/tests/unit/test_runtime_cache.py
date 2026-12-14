@@ -85,6 +85,27 @@ def _no_network(_asset: RuntimeModelAsset, _target: Path) -> None:
     raise AssertionError("network must not be called")
 
 
+@pytest.mark.parametrize(("size", "digest"), [
+    (0, hashlib.sha256(b"").hexdigest()),
+    (1, hashlib.sha256(b"").hexdigest()),
+    (1, "0" * 64),
+])
+def test_placeholder_assets_cannot_be_provisioned_or_accepted_from_cache(tmp_path, size, digest):
+    manager = RuntimeModelCacheManager(tmp_path, "security")
+    manifest, _ = _make_manifest()
+    manifest = manifest.model_copy(update={"assets": [
+        manifest.assets[0].model_copy(update={"sizeBytes": size, "sha256": digest})
+    ]})
+
+    provision = manager.provision_or_verify(manifest, enabled=True, asset_fetcher=_no_network)
+    existing = manager.verify_revision(manifest)
+
+    assert not provision.ready and provision.reason == "invalid_model_manifest"
+    assert provision.downloads_attempted == 0
+    assert not existing.ready and existing.reason == "invalid_model_manifest"
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_scenario_01_dockerfile_no_model_downloads() -> None:
     dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile"
     assert verify_dockerfile_no_model_downloads(dockerfile.read_text(encoding="utf-8")) == []
@@ -105,9 +126,7 @@ def test_scenario_02_disabled_detectors_no_init_or_advertisement(
     assert ready_body == {"status": "ready", "capabilities": ["rules"]}
 
 
-def test_scenarios_03_to_07_gliner_detector_cache_lifecycle(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_scenarios_03_to_07_gliner_detector_cache_lifecycle(monkeypatch, tmp_path: Path) -> None:
     mgr = RuntimeModelCacheManager(tmp_path, "security")
     manifest_v1, blobs_v1 = _make_manifest(revision="rev-1", weights=b"weights-v1")
     fp_v1 = compute_manifest_fingerprint(manifest_v1)
@@ -119,14 +138,26 @@ def test_scenarios_03_to_07_gliner_detector_cache_lifecycle(
     )
     assert r1.ready is True and r1.fingerprint == fp_v1 and len(calls) == 1
 
-    # Verify security worker reports ready for gliner-pii when cache is populated
+    # A verified cache does not make an unimplemented detector available.
     monkeypatch.setenv("OPENCONNECT_SCAN_TOKEN", "local-test-token")
     monkeypatch.setenv("OC_MODEL_CACHE_DIR", str(tmp_path))
     monkeypatch.setenv("OC_SECURITY_GLINER_ENABLED", "true")
     monkeypatch.setattr(app_module, "settings", Settings.from_environment())
     ready_body = client.get("/health/ready").json()
-    assert ready_body["status"] == "ready"
-    assert "gliner-pii" in ready_body["capabilities"]
+    assert ready_body["status"] == "unready"
+    assert ready_body["reason"] == "detector_not_implemented"
+    assert "gliner-pii" not in ready_body["capabilities"]
+    response = client.post(
+        "/scan",
+        json={
+            "schemaVersion": "openconnect.v1",
+            "requestId": "123e4567-e89b-42d3-a456-426614174000",
+            "text": "Contact Thandi Mokoena at her home",
+            "detectors": ["gliner-pii"],
+        },
+        headers=AUTH,
+    )
+    assert response.status_code == 503
 
     # Scenario 4: Offline restart cache hit (zero network calls)
     r_offline = mgr.provision_or_verify(

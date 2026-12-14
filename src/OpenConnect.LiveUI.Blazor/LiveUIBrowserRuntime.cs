@@ -75,6 +75,18 @@ public sealed class LiveUIBrowserRuntime(
         }
     }
 
+    internal async ValueTask SetSpotlightCaptionAsync(string? title, string? body, CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+            return;
+        try
+        {
+            _module ??= await jsRuntime.InvokeAsync<IJSObjectReference>("import", cancellationToken, ModulePath).ConfigureAwait(false);
+            await _module.InvokeVoidAsync("setSpotlightCaption", cancellationToken, title ?? string.Empty, body ?? string.Empty).ConfigureAwait(false);
+        }
+        catch (Exception) when (!_disposed) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -104,6 +116,8 @@ public sealed class LiveUIBrowserRuntime(
         {
             _module ??= await jsRuntime.InvokeAsync<IJSObjectReference>(
                 "import", cancellationToken, ModulePath).ConfigureAwait(false);
+            if (!await _module.InvokeAsync<bool>("canNavigate", cancellationToken).ConfigureAwait(false))
+                return new LiveUIRuntimeResult(LiveUIActionOutcome.Denied, "modal_open", false);
             string? observation = null;
             if (destination.Id.StartsWith(LiveUIRuntimeRouteIds.Prefix, StringComparison.Ordinal))
             {
