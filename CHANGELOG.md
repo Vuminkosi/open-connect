@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `WorkerEventConsumer` now records a `(tenantId, eventId)` as processed only after the handler succeeds (#164), rejects null handlers and concurrent in-flight duplicates with `InvalidOperationException`, rejects conflicting payloads for the same event ID with `409 conflict`, and documents its process-local, bounded 1-hour retention deduplication scope; handlers must be idempotent.
+
 - `PrivacyOptions.DefaultTokenTtl` is now applied to vault tokens created by the rules detector registered with `AddOpenConnectRulesDetector` (#153). Previously the detector always used 30 minutes. The default is still 30 minutes. `RulesSecurityDetector` now has an optional `tokenTtl` constructor parameter.
 
 - The TypeScript client's `subscribeEvents` no longer delivers the server `registered` control frame to `onEvent`. It is exposed through the new optional `onRegistered` callback (`SessionRegistration`), and malformed or unrecognized frames are reported to `onError` instead of `onEvent` (#106). Both the canonical (UUID route) and legacy `EventRecord` (ULID route) event shapes are still delivered to `onEvent`. This differs from the .NET client, which silently skips undeserializable records.
