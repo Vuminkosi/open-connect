@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import json
 import re
 import sys
@@ -28,6 +29,8 @@ REPO = Path(__file__).resolve().parents[2]
 DEFAULT_OUT = REPO / "docs" / "compatibility" / "framework-matrix.md"
 TFMS = ("net8.0", "net9.0", "net10.0")
 SCHEMA_VERSION = "openconnect.compatibility/v1"
+NON_PACKAGE_SDKS = ("Microsoft.NET.Sdk.Worker", "Microsoft.NET.Sdk.Web")
+GENERATED_LINE_RE = re.compile(r"^_Generated .* by `build/scripts/render-compatibility-matrix\.py`.*_$")
 
 
 def expand_props(value: str, props: dict[str, str]) -> str:
@@ -42,11 +45,11 @@ def expand_props(value: str, props: dict[str, str]) -> str:
     return cur
 
 
-def load_msbuild_props() -> dict[str, str]:
+def load_msbuild_props(repo_root: Path = REPO) -> dict[str, str]:
     """Read-only view of TFM-related MSBuild properties (owned by CF-IMP-003)."""
     props: dict[str, str] = {}
     for rel in ("build/supported-frameworks.props", "Directory.Build.props"):
-        p = REPO / rel
+        p = repo_root / rel
         if not p.is_file():
             continue
         try:
@@ -68,6 +71,24 @@ def load_msbuild_props() -> dict[str, str]:
     return props
 
 
+def is_packable_library(csproj: Path) -> bool:
+    """Return True iff the csproj represents a packable library (not IsPackable=false or an executable host)."""
+    try:
+        root = ET.parse(csproj).getroot()
+    except ET.ParseError:
+        return True
+    sdk = (root.attrib.get("Sdk") or "").strip()
+    if sdk in NON_PACKAGE_SDKS:
+        return False
+    is_packable = root.find(".//IsPackable")
+    if is_packable is not None and (is_packable.text or "").strip().lower() == "false":
+        return False
+    output_type = root.find(".//OutputType")
+    if output_type is not None and (output_type.text or "").strip().lower() in ("exe", "winexe"):
+        return False
+    return True
+
+
 def read_tfms(csproj: Path, props: dict[str, str], inherited: list[str]) -> list[str]:
     try:
         root = ET.parse(csproj).getroot()
@@ -82,8 +103,8 @@ def read_tfms(csproj: Path, props: dict[str, str], inherited: list[str]) -> list
     return list(inherited)
 
 
-def repo_default_tfms() -> list[str]:
-    props = REPO / "Directory.Build.props"
+def repo_default_tfms(repo_root: Path = REPO) -> list[str]:
+    props = repo_root / "Directory.Build.props"
     if not props.is_file():
         return ["net8.0"]
     try:
@@ -142,39 +163,30 @@ def tests_supported_label(manifest_pkg: dict) -> str | None:
     return f"supported (tests: {totals[0]}/{totals[1]}/{totals[2]})"
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
-        description="Render the framework compatibility matrix."
-    )
-    ap.add_argument(
-        "--manifest", default=None, help="Optional compatibility manifest JSON"
-    )
-    ap.add_argument("--out", default=str(DEFAULT_OUT), help="Markdown output path")
-    args = ap.parse_args(argv)
+def strip_timestamp_lines(text: str) -> list[str]:
+    """Normalize rendered markdown for drift comparison by ignoring the timestamp line."""
+    return [
+        "<GENERATED_TIMESTAMP>" if GENERATED_LINE_RE.match(line) else line
+        for line in text.splitlines()
+    ]
 
-    manifest: dict = {}
-    if args.manifest:
-        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
-        if manifest.get("schemaVersion") != SCHEMA_VERSION:
-            print(
-                f"ERROR: manifest schemaVersion must be {SCHEMA_VERSION!r}",
-                file=sys.stderr,
-            )
-            return 2
+
+def render_matrix(
+    repo_root: Path,
+    manifest: dict,
+    *,
+    stamp: str | None = None,
+) -> tuple[str, int]:
+    """Render the framework compatibility matrix markdown and return (markdown, row_count)."""
     manifest_pkgs = {p.get("id", ""): p for p in manifest.get("packages", [])}
 
-    inherited = repo_default_tfms()
-    props = load_msbuild_props()
-    lib_tfms = [
-        t.strip()
-        for t in expand_props(
-            props.get("OpenConnectLibraryTargetFrameworks", ";".join(inherited)), props
-        ).split(";")
-        if t.strip()
-    ]
-    projects = sorted((REPO / "src").glob("*/*.csproj"))
+    inherited = repo_default_tfms(repo_root)
+    props = load_msbuild_props(repo_root)
+    projects = sorted((repo_root / "src").glob("*/*.csproj"))
     rows: list[tuple[str, dict[str, str], str]] = []
     for csproj in projects:
+        if not is_packable_library(csproj):
+            continue
         pid = package_id(csproj)
         tfms = read_tfms(csproj, props, inherited)
         cells: dict[str, str] = {}
@@ -198,7 +210,8 @@ def main(argv: list[str] | None = None) -> int:
             note = f"TFMs ({', '.join(tfms)}) outside net8/9/10 matrix scope"
         rows.append((pid, cells, note))
 
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if stamp is None:
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
         "# Framework Compatibility Matrix",
         "",
@@ -254,10 +267,71 @@ def main(argv: list[str] | None = None) -> int:
         "- Nightly OS/RID matrix expansion is out of scope for CF-IMP-017.",
         "",
     ]
+    return "\n".join(lines), len(rows)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="Render the framework compatibility matrix."
+    )
+    ap.add_argument(
+        "--manifest", default=None, help="Optional compatibility manifest JSON"
+    )
+    ap.add_argument("--out", default=str(DEFAULT_OUT), help="Markdown output path")
+    ap.add_argument(
+        "--repo-root", default=str(REPO), help="Repository root containing src/ and Directory.Build.props"
+    )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify --out matches the rendered matrix (ignoring the generated timestamp line) without writing.",
+    )
+    args = ap.parse_args(argv)
+
+    manifest: dict = {}
+    if args.manifest:
+        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        if manifest.get("schemaVersion") != SCHEMA_VERSION:
+            print(
+                f"ERROR: manifest schemaVersion must be {SCHEMA_VERSION!r}",
+                file=sys.stderr,
+            )
+            return 2
+
+    repo_root = Path(args.repo_root).resolve()
+    rendered, row_count = render_matrix(repo_root, manifest)
     out = Path(args.out)
+
+    if args.check:
+        if not out.is_file():
+            print(f"ERROR: matrix file not found: {out}", file=sys.stderr)
+            return 1
+        committed = out.read_text(encoding="utf-8")
+        expected_lines = strip_timestamp_lines(rendered)
+        actual_lines = strip_timestamp_lines(committed)
+        if actual_lines != expected_lines:
+            diff = "\n".join(
+                difflib.unified_diff(
+                    actual_lines,
+                    expected_lines,
+                    fromfile=str(out),
+                    tofile="rendered",
+                    lineterm="",
+                )
+            )
+            print(
+                "ERROR: framework compatibility matrix is out of date. "
+                "Re-run: python3 build/scripts/render-compatibility-matrix.py "
+                "--manifest build/compatibility-manifest.json\n" + diff,
+                file=sys.stderr,
+            )
+            return 1
+        print(f"Compatibility matrix check PASSED ({row_count} package row(s)).")
+        return 0
+
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines), encoding="utf-8")
-    print(f"Wrote {out} ({len(rows)} package row(s)).")
+    out.write_text(rendered, encoding="utf-8")
+    print(f"Wrote {out} ({row_count} package row(s)).")
     return 0
 
 

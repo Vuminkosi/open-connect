@@ -178,6 +178,46 @@ public sealed class OptionsBindingParityTests
             failure.Contains("ActiveUser", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("20250101")]
+    [InlineData("1234567")]
+    [InlineData("0123")]
+    [InlineData("1e5")]
+    public void Numeric_looking_string_options_bind_as_exact_strings(string revision)
+    {
+        var bound = OpenConnectConfigurationBinder.Bind(Kv(
+            ("OpenConnect:Privacy:GlinerPii:Revision", revision),
+            ("OpenConnect:Privacy:GlinerPii:ModelId", revision),
+            ("OpenConnect:Runtime:InstructionsPath", revision)));
+
+        Assert.Equal(revision, bound.Privacy.GlinerPii.Revision);
+        Assert.Equal(revision, bound.Privacy.GlinerPii.ModelId);
+        Assert.Equal(revision, bound.Runtime.InstructionsPath);
+    }
+
+    [Fact]
+    public void Boolean_looking_string_options_bind_as_exact_strings()
+    {
+        var bound = OpenConnectConfigurationBinder.Bind(Kv(
+            ("OpenConnect:Privacy:GlinerPii:Revision", "true"),
+            ("OpenConnect:Privacy:DebertaInjection:Revision", "false")));
+
+        Assert.Equal("true", bound.Privacy.GlinerPii.Revision);
+        Assert.Equal("false", bound.Privacy.DebertaInjection.Revision);
+    }
+
+    [Fact]
+    public void Invalid_value_error_names_the_offending_configuration_key()
+    {
+        var durationException = Assert.Throws<InvalidOperationException>(() => OpenConnectConfigurationBinder.Bind(
+            Kv(("OpenConnect:Agents:MaxTurnDuration", "not-a-duration"))));
+        Assert.Contains("OpenConnect:Agents:MaxTurnDuration", durationException.Message, StringComparison.Ordinal);
+
+        var enumException = Assert.Throws<InvalidOperationException>(() => OpenConnectConfigurationBinder.Bind(
+            Kv(("OpenConnect:Agents:DefaultExecutionMode", "0"))));
+        Assert.Contains("OpenConnect:Agents:DefaultExecutionMode", enumException.Message, StringComparison.Ordinal);
+    }
+
     private static IEnumerable<KeyValuePair<string, string?>> Kv(params (string Key, string? Value)[] entries) =>
         entries.Select(entry => new KeyValuePair<string, string?>(entry.Key, entry.Value));
 }

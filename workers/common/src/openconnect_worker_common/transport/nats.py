@@ -5,11 +5,16 @@ only imported inside :func:`connect` so the package stays dependency-light.
 """
 
 import os
+import re
 from dataclasses import dataclass, field
 
 SUBJECT_PREFIX = "openconnect.v1"
 
 DEFAULT_NATS_URL = "nats://127.0.0.1:4222"
+
+# Matches OpenConnect.Transport.Nats.Messaging.MessagingNatsSubjects.ValidateOpaqueToken.
+MAX_SUBJECT_TOKEN_LENGTH = 128
+_SUBJECT_TOKEN_RE = re.compile(rf"[A-Za-z0-9_-]{{1,{MAX_SUBJECT_TOKEN_LENGTH}}}", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -36,21 +41,25 @@ class NatsSettings:
         return self
 
 
+def validate_subject_token(value: str) -> str:
+    """Validate a NATS subject token against the canonical ASCII allow-list.
+
+    Enforces parity with ``OpenConnect.Transport.Nats.Messaging.MessagingNatsSubjects.ValidateOpaqueToken``:
+    1..128 ASCII characters from ``[A-Za-z0-9_-]`` only.
+    """
+    if not isinstance(value, str) or _SUBJECT_TOKEN_RE.fullmatch(value) is None:
+        raise ValueError(f"invalid NATS subject token: {value!r}")
+    return value
+
+
 def task_subject(kind: str) -> str:
     """Subject workers subscribe to for claimable tasks of a kind."""
-    _require_token(kind)
-    return f"{SUBJECT_PREFIX}.tasks.{kind}"
+    return f"{SUBJECT_PREFIX}.tasks.{validate_subject_token(kind)}"
 
 
 def result_subject(task_id: str) -> str:
     """Subject a task result is published to."""
-    _require_token(task_id)
-    return f"{SUBJECT_PREFIX}.results.{task_id}"
-
-
-def _require_token(value: str) -> None:
-    if not value or any(c in value for c in (" ", ".", "*", ">", "\n", "\r", "\t")):
-        raise ValueError(f"invalid NATS subject token: {value!r}")
+    return f"{SUBJECT_PREFIX}.results.{validate_subject_token(task_id)}"
 
 
 async def connect(settings: NatsSettings):  # type: ignore[no-untyped-def]

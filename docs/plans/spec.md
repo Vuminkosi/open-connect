@@ -161,12 +161,9 @@ builder.Services.AddOpenConnectAgentTemplate("researcher", t =>
     t.Harness.EnableTodos = true;
 });
 
-builder.Services.AddOpenConnectTool<DocumentationSearchTool>("docs.search", t =>
-{
-    t.Impact = ToolImpact.ReadOnly;
-    t.RequiredScopes.Add("docs:read");
-    t.Progress = ToolProgressMode.ReportedAndHeartbeat;
-});
+// Descriptor-only registration in OpenConnect.Core (defaults to owner "lead");
+// use OpenConnect.Tools.ToolCatalog for executable schemas and per-principal policy.
+builder.Services.AddOpenConnectTool<DocumentationSearchTool>("docs.search", new AgentId("researcher"));
 
 builder.Services.AddOpenConnectAgent("researcher", agent =>
 {
