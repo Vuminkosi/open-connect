@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Messaging attachment routes (#166) now fail closed with 503 when `IMessagingConversationStore` is not registered (previously the membership check was skipped), and `complete` re-checks that the initiator is still an active conversation participant. Hosts that wire an attachment store without a conversation store must register one. Missing `IMessagingAuthorizer` already returned 503.
+
 - The TypeScript client (#216) now rejects a 2xx response with an empty, non-JSON, or truncated JSON body with an `OpenConnectError` (`invalid_request`, response status, not retryable) instead of leaking a raw `SyntaxError`. The message never includes body text. 204 responses still resolve to `undefined`.
 
 - LiveUI inference provider failures now return `inference_unavailable` and follow the configured fallback policy without incrementing `invalid_plans`; validator-rejected plans remain `invalid_plan`.
