@@ -11,10 +11,14 @@ public static class Instrumentation
     private static readonly IReadOnlyDictionary<string, ActivitySource> Sources =
         new Dictionary<string, ActivitySource>(StringComparer.Ordinal)
         {
-            ["gateway"] = new("OpenConnect.Gateway"), ["firewall"] = new("OpenConnect.Firewall"),
-            ["genai"] = new("OpenConnect.GenAI"), ["agents"] = new("OpenConnect.Agents"),
-            ["workers"] = new("OpenConnect.Workers"), ["vault"] = new("OpenConnect.Vault"),
-            ["metering"] = new("OpenConnect.Metering"), ["vectors"] = new("OpenConnect.Vectors")
+            ["gateway"] = new("OpenConnect.Gateway"),
+            ["firewall"] = new("OpenConnect.Firewall"),
+            ["genai"] = new("OpenConnect.GenAI"),
+            ["agents"] = new("OpenConnect.Agents"),
+            ["workers"] = new("OpenConnect.Workers"),
+            ["vault"] = new("OpenConnect.Vault"),
+            ["metering"] = new("OpenConnect.Metering"),
+            ["vectors"] = new("OpenConnect.Vectors")
         };
     private static readonly Meter Metrics = new("OpenConnect");
     private static readonly Meter VectorMetrics = new("OpenConnect.Vectors");
@@ -26,7 +30,7 @@ public static class Instrumentation
             ["operation"] = new HashSet<string>(new[] { "chat", "completion", "embedding", "tool", "health", "request", "index", "search", "delete" }, StringComparer.Ordinal),
             ["provider"] = new HashSet<string>(new[] { "openai", "azure_openai", "anthropic", "google", "local", "unknown" }, StringComparer.Ordinal),
             ["model_family"] = new HashSet<string>(new[] { "gpt", "claude", "gemini", "llama", "other" }, StringComparer.Ordinal),
-            ["outcome"] = new HashSet<string>(new[] { "success", "failure", "blocked", "cancelled" }, StringComparer.Ordinal),
+            ["outcome"] = new HashSet<string>(new[] { "success", "failure", "blocked", "cancelled", "skipped" }, StringComparer.Ordinal),
             ["mode"] = new HashSet<string>(new[] { "strict-local", "local-only", "policy-controlled", "disabled" }, StringComparer.Ordinal),
             ["component"] = new HashSet<string>(new[] { "gateway", "firewall", "agent", "worker", "vault", "metering", "qdrantvactor" }, StringComparer.Ordinal)
         };
@@ -48,8 +52,10 @@ public static class Instrumentation
             throw new ArgumentOutOfRangeException(nameof(source));
         var safeTags = AllowlistedTags(tags ?? []);
         var activity = activitySource.StartActivity(operation, kind);
-        if (activity is null) return null;
-        foreach (var tag in safeTags) activity.SetTag(tag.Key, tag.Value);
+        if (activity is null)
+            return null;
+        foreach (var tag in safeTags)
+            activity.SetTag(tag.Key, tag.Value);
         return activity;
     }
 

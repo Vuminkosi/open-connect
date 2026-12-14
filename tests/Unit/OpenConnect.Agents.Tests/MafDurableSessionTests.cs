@@ -11,6 +11,63 @@ namespace OpenConnect.Agents.Tests;
 public sealed class MafDurableSessionTests
 {
     [Fact]
+    public async Task Deadline_cancels_in_flight_model_and_prevents_persistence()
+    {
+        var binding = Binding();
+        var client = new Client { WaitForCancellation = true };
+        var store = new MemoryStore();
+        var (runner, context) = Runner(client, binding);
+        context = context with { Deadline = DateTimeOffset.UtcNow.AddSeconds(2) };
+        var ownership = new Ownership();
+        var persistence = new NativeAgentSessionPersistence(store, new PassthroughProtector());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.TurnDurableAsync("wait", context,
+            (_, _) => ValueTask.FromResult(false), Persistence(persistence, binding, new Gate { Handle = ownership }))
+            .WaitAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(1, client.Calls);
+        Assert.Equal(0, store.Saves);
+        Assert.True(ownership.Disposed);
+        Assert.Empty(runner.History);
+    }
+
+    [Fact]
+    public async Task Durable_resume_uses_current_host_tools_not_previous_connection_tools()
+    {
+        var binding = Binding();
+        var client = new Client();
+        var persistence = new NativeAgentSessionPersistence(new MemoryStore(), new PassthroughProtector());
+        var (_, context) = Runner(client, binding);
+        var factory = new MafRealAgentFactory(new Registry(), client);
+        var tools = new List<AITool> { AIFunctionFactory.Create(() => "old", "old_connection") };
+        var first = MafConversationRunner.CreateWithTools(factory, new AgentId("lead"), tools, "Use authorized tools.");
+        tools.Clear();
+
+        await first.TurnDurableAsync("first", context, (_, _) => ValueTask.FromResult(false), Persistence(persistence, binding, new Gate()));
+        Assert.Equal("old_connection", Assert.Single(client.LastOptions!.Tools!).Name);
+
+        var second = MafConversationRunner.CreateWithTools(factory, new AgentId("lead"),
+            [AIFunctionFactory.Create(() => "new", "new_connection")], "Use authorized tools.");
+        var (_, resumedContext) = Runner(client, binding);
+        await second.TurnDurableAsync("next", resumedContext, (_, _) => ValueTask.FromResult(false), Persistence(persistence, binding, new Gate()));
+
+        Assert.Equal("new_connection", Assert.Single(client.LastOptions!.Tools!).Name);
+        Assert.Contains(client.LastRequest!, message => message.Role == ChatRole.User && message.Text == "first");
+    }
+
+    [Fact]
+    public async Task Non_durable_runner_receives_host_tools()
+    {
+        var client = new Client();
+        var runner = MafConversationRunner.CreateWithTools(new MafRealAgentFactory(new Registry(), client),
+            new AgentId("lead"), [AIFunctionFactory.Create(() => "ok", "authorized_tool")]);
+
+        await runner.TurnAsync("hello");
+
+        Assert.Equal("authorized_tool", Assert.Single(client.LastOptions!.Tools!).Name);
+    }
+
+    [Fact]
     public async Task Durable_turn_restores_native_history_into_a_new_runner()
     {
         var store = new MemoryStore();
@@ -44,7 +101,9 @@ public sealed class MafDurableSessionTests
     [Fact]
     public async Task Contention_does_not_call_model_and_ownership_is_disposed()
     {
-        var binding = Binding(); var client = new Client(); var (runner, context) = Runner(client, binding);
+        var binding = Binding();
+        var client = new Client();
+        var (runner, context) = Runner(client, binding);
         var ownership = new Ownership();
         var gate = new Gate { Reject = true };
         var persistence = new NativeAgentSessionPersistence(new MemoryStore(), new PassthroughProtector());
@@ -60,7 +119,9 @@ public sealed class MafDurableSessionTests
     [Fact]
     public async Task Cas_conflict_does_not_publish_response_or_advance_history()
     {
-        var binding = Binding(); var client = new Client(); var (runner, context) = Runner(client, binding);
+        var binding = Binding();
+        var client = new Client();
+        var (runner, context) = Runner(client, binding);
         var store = new MemoryStore { Conflict = true };
         var persistence = new NativeAgentSessionPersistence(store, new PassthroughProtector());
         await Assert.ThrowsAsync<InvalidOperationException>(() => runner.TurnDurableAsync("x", context, (_, _) => ValueTask.FromResult(false), Persistence(persistence, binding, new Gate())));
@@ -71,7 +132,8 @@ public sealed class MafDurableSessionTests
     [Fact]
     public async Task Ownership_loss_cancels_model_and_prevents_save()
     {
-        var binding = Binding(); var store = new MemoryStore();
+        var binding = Binding();
+        var store = new MemoryStore();
         var lost = new CancellationTokenSource();
         var client = new Client { OnCall = _ => lost.Cancel() };
         var (runner, context) = Runner(client, binding);
@@ -85,7 +147,9 @@ public sealed class MafDurableSessionTests
     [Fact]
     public async Task Dispose_failure_after_commit_returns_success_and_poisoned_runner_rejects_future_turns()
     {
-        var binding = Binding(); var client = new Client(); var store = new MemoryStore();
+        var binding = Binding();
+        var client = new Client();
+        var store = new MemoryStore();
         var (runner, context) = Runner(client, binding);
         var gate = new Gate { Handle = new Ownership { ThrowOnDispose = true } };
         var persistence = new NativeAgentSessionPersistence(store, new PassthroughProtector());
@@ -106,7 +170,9 @@ public sealed class MafDurableSessionTests
     [Fact]
     public async Task Dispose_failure_does_not_mask_turn_failure_and_cleanup_runs_once()
     {
-        var binding = Binding(); var client = new Client { Fail = true }; var (runner, context) = Runner(client, binding);
+        var binding = Binding();
+        var client = new Client { Fail = true };
+        var (runner, context) = Runner(client, binding);
         var ownership = new Ownership { ThrowOnDispose = true };
         var gate = new Gate { Handle = ownership };
         var persistence = new NativeAgentSessionPersistence(new MemoryStore(), new PassthroughProtector());
@@ -146,10 +212,18 @@ public sealed class MafDurableSessionTests
         var factory = new MafRealAgentFactory(registry, client);
         var context = new AgentExecutionContext
         {
-            TenantScope = binding.TenantId.Value.ToString(), PrincipalOrWorkloadScope = binding.PrincipalId.Value.ToString(),
-            IdentityKind = AgentIdentityMode.ActiveUser, SessionId = binding.SessionId, TaskId = new TaskId(Ulid.NewUlid()),
-            AgentExecutionId = new ExecutionId(Ulid.NewUlid()), Depth = 0, CatalogRevision = 1, PolicyRevision = 1,
-            AuthRevision = 1, Deadline = DateTimeOffset.UtcNow.AddMinutes(2), RemainingBudgets = ImmutableDictionary<string,long>.Empty,
+            TenantScope = binding.TenantId.Value.ToString(),
+            PrincipalOrWorkloadScope = binding.PrincipalId.Value.ToString(),
+            IdentityKind = AgentIdentityMode.ActiveUser,
+            SessionId = binding.SessionId,
+            TaskId = new TaskId(Ulid.NewUlid()),
+            AgentExecutionId = new ExecutionId(Ulid.NewUlid()),
+            Depth = 0,
+            CatalogRevision = 1,
+            PolicyRevision = 1,
+            AuthRevision = 1,
+            Deadline = DateTimeOffset.UtcNow.AddMinutes(2),
+            RemainingBudgets = ImmutableDictionary<string, long>.Empty,
             CancellationToken = CancellationToken.None
         };
         return (new MafConversationRunner(factory, new AgentId("lead"), runLedger: ledger), context);
@@ -176,9 +250,12 @@ public sealed class MafDurableSessionTests
         public Task<NativeAgentSessionRecord?> GetAsync(NativeAgentSessionBinding binding, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); Loads++; return Task.FromResult(_record); }
         public Task<NativeAgentSessionSaveOutcome> SaveAsync(NativeAgentSessionRecord record, long expectedVersion, CancellationToken ct = default)
         {
-            ct.ThrowIfCancellationRequested(); Saves++;
-            if (Conflict || (_record?.Version ?? 0) != expectedVersion) return Task.FromResult(NativeAgentSessionSaveOutcome.Conflict);
-            _record = record; return Task.FromResult(NativeAgentSessionSaveOutcome.Saved);
+            ct.ThrowIfCancellationRequested();
+            Saves++;
+            if (Conflict || (_record?.Version ?? 0) != expectedVersion)
+                return Task.FromResult(NativeAgentSessionSaveOutcome.Conflict);
+            _record = record;
+            return Task.FromResult(NativeAgentSessionSaveOutcome.Saved);
         }
     }
 
@@ -211,11 +288,13 @@ public sealed class MafDurableSessionTests
     {
         public int Calls { get; private set; }
         public IReadOnlyList<ChatMessage>? LastRequest { get; private set; }
+        public ChatOptions? LastOptions { get; private set; }
         public Action<CancellationToken>? OnCall { get; init; }
         public bool Fail { get; init; }
+        public bool WaitForCancellation { get; init; }
         public ChatClientMetadata Metadata { get; } = new("durable-test");
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); Calls++; OnCall?.Invoke(cancellationToken); if (Fail) throw new InvalidOperationException("model failure"); LastRequest = messages.ToArray(); return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "reply"))); }
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        { cancellationToken.ThrowIfCancellationRequested(); Calls++; OnCall?.Invoke(cancellationToken); if (Fail) throw new InvalidOperationException("model failure"); LastRequest = messages.ToArray(); LastOptions = options; if (WaitForCancellation) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); return new ChatResponse(new ChatMessage(ChatRole.Assistant, "reply")); }
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         { var response = await GetResponseAsync(messages, options, cancellationToken); yield return new ChatResponseUpdate(ChatRole.Assistant, response.Text); }
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

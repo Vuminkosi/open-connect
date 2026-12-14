@@ -15,6 +15,8 @@ public sealed class MafConversationRunner
     private readonly SessionTurnConcurrency _concurrency;
     private readonly RunBudgetLedger? _runLedger;
     private readonly IRateLimitGate? _rateLimitGate;
+    private readonly IReadOnlyList<AITool>? _leadTools;
+    private readonly string? _leadInstructions;
     private readonly List<ChatMessage> _history = [];
     private AIAgent? _leadAgent;
     private AgentSession? _leadSession;
@@ -41,12 +43,35 @@ public sealed class MafConversationRunner
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _leadAgentId = leadAgentId;
-        if (!Enum.IsDefined(concurrency)) throw new ArgumentOutOfRangeException(nameof(concurrency));
+        if (!Enum.IsDefined(concurrency))
+            throw new ArgumentOutOfRangeException(nameof(concurrency));
         _concurrency = concurrency;
         _runLedger = runLedger;
         _rateLimitGate = rateLimitGate;
         PinnedCatalogRevision = pinnedCatalogRevision;
     }
+
+    /// <summary>Creates a runner with host-authorized, invocation-scoped lead-agent tools.</summary>
+    /// <remarks>The host must bind and authorize every tool for the current execution. Create a fresh runner
+    /// when tool authority or client connection changes; durable conversation state does not retain tools.</remarks>
+    private MafConversationRunner(MafRealAgentFactory factory, AgentId leadAgentId, IEnumerable<AITool> leadTools,
+        string? leadInstructions, SessionTurnConcurrency concurrency,
+        RunBudgetLedger? runLedger, IRateLimitGate? rateLimitGate, string? pinnedCatalogRevision)
+        : this(factory, leadAgentId, concurrency, runLedger, rateLimitGate, pinnedCatalogRevision)
+    {
+        ArgumentNullException.ThrowIfNull(leadTools);
+        _leadTools = leadTools.ToArray();
+        _leadInstructions = leadInstructions;
+    }
+
+    /// <summary>Creates a runner with host-authorized, invocation-scoped lead-agent tools.</summary>
+    /// <remarks>The host must bind and authorize every tool for the current execution. Create a fresh runner
+    /// when tool authority or client connection changes; durable conversation state does not retain tools.</remarks>
+    public static MafConversationRunner CreateWithTools(MafRealAgentFactory factory, AgentId leadAgentId,
+        IEnumerable<AITool> leadTools, string? leadInstructions = null,
+        SessionTurnConcurrency concurrency = SessionTurnConcurrency.Serialize, RunBudgetLedger? runLedger = null,
+        IRateLimitGate? rateLimitGate = null, string? pinnedCatalogRevision = null) =>
+        new(factory, leadAgentId, leadTools, leadInstructions, concurrency, runLedger, rateLimitGate, pinnedCatalogRevision);
 
     /// <summary>Gets the pinned catalog revision for this runner, if any.</summary>
     public string? PinnedCatalogRevision { get; }
@@ -60,7 +85,8 @@ public sealed class MafConversationRunner
     /// <summary>Returns trace records for actual calls made by this runner.</summary>
     public IReadOnlyList<ExecutionTraceRecord> GetTrace()
     {
-        lock (_sync) return _trace.ToArray();
+        lock (_sync)
+            return _trace.ToArray();
     }
 
     /// <summary>Runs a budgeted turn using conversation history and appends the actual response.</summary>
@@ -75,7 +101,8 @@ public sealed class MafConversationRunner
         PinMode(false, null);
         if (_concurrency == SessionTurnConcurrency.RejectConflict)
         {
-            if (!_turnGate.Wait(0)) throw new InvalidOperationException("A conversation turn is already active; concurrent turns are not allowed.");
+            if (!_turnGate.Wait(0))
+                throw new InvalidOperationException("A conversation turn is already active; concurrent turns are not allowed.");
         }
         else
         {
@@ -86,10 +113,11 @@ public sealed class MafConversationRunner
         try
         {
             // Fail before invoking MAF or recording trace/history when no monotonic sequence remains.
-            lock (_sync) _ = checked(_turnSequence + 1);
+            lock (_sync)
+                _ = checked(_turnSequence + 1);
             ThrowIfRateLimited(tenant, _leadAgentId.Value, Guid.NewGuid().ToString("N"), cancellationToken);
             ReserveModelCall(prompt);
-            var agent = _leadAgent ?? _factory.CreateAgent(_leadAgentId);
+            var agent = _leadAgent ?? _factory.CreateAgent(_leadAgentId, _leadTools, _leadInstructions);
             AgentSession candidateSession;
             if (_leadSession is null)
             {
@@ -131,7 +159,8 @@ public sealed class MafConversationRunner
                 if (promptIndex >= 0 && promptIndex < _history.Count && _history[promptIndex].Role == ChatRole.User && _history[promptIndex].Text == prompt)
                     _history.RemoveAt(promptIndex);
             }
-            if (executionId != Guid.Empty) CompleteTrace(executionId);
+            if (executionId != Guid.Empty)
+                CompleteTrace(executionId);
             throw;
         }
         finally
@@ -175,7 +204,8 @@ public sealed class MafConversationRunner
         }
 
         AgentSession? session;
-        lock (_sync) _childSessions.TryGetValue((childAgentId, childSessionKey), out session);
+        lock (_sync)
+            _childSessions.TryGetValue((childAgentId, childSessionKey), out session);
         if (session is null)
         {
             var createdSession = await agent.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
@@ -217,9 +247,23 @@ public sealed class MafConversationRunner
 
     /// <summary>Runs one authorized native-session turn and publishes local state only after durable CAS succeeds.</summary>
     /// <remarks>Authentication, authorization and trusted binding selection belong to the host. History is only this runner's projection and is not restored as a transcript. This runner cannot prove distributed effect fencing; effect implementations need their own fencing or idempotency.</remarks>
-    public async Task<AgentResponse> TurnDurableAsync(string prompt, AgentExecutionContext executionContext,
+    public Task<AgentResponse> TurnDurableAsync(string prompt, AgentExecutionContext executionContext,
         IsExecutionRevoked isExecutionRevoked, NativeSessionTurnPersistenceContext persistenceContext,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        TurnDurableCoreAsync(prompt, executionContext, isExecutionRevoked, persistenceContext, useStreaming: false, onTextDelta: null, cancellationToken);
+
+    /// <summary>Runs one authorized native-session turn with ordered user-facing assistant text delta streaming, publishing local state only after durable CAS succeeds.</summary>
+    /// <remarks>Only user-facing assistant <see cref="TextContent"/> updates are forwarded to <paramref name="onTextDelta"/>; hidden reasoning, tool calls, and tool results are never emitted as deltas. When the underlying chat client is guarded by <see cref="FirewallGuardedChatClient"/>, responses are screened fail-closed before any text delta is released.</remarks>
+    public Task<AgentResponse> TurnDurableStreamingAsync(string prompt, AgentExecutionContext executionContext,
+        IsExecutionRevoked isExecutionRevoked, NativeSessionTurnPersistenceContext persistenceContext,
+        Func<string, CancellationToken, ValueTask>? onTextDelta = null,
+        CancellationToken cancellationToken = default) =>
+        TurnDurableCoreAsync(prompt, executionContext, isExecutionRevoked, persistenceContext, useStreaming: true, onTextDelta, cancellationToken);
+
+    private async Task<AgentResponse> TurnDurableCoreAsync(string prompt, AgentExecutionContext executionContext,
+        IsExecutionRevoked isExecutionRevoked, NativeSessionTurnPersistenceContext persistenceContext,
+        bool useStreaming, Func<string, CancellationToken, ValueTask>? onTextDelta,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         ArgumentNullException.ThrowIfNull(executionContext);
@@ -235,6 +279,12 @@ public sealed class MafConversationRunner
         }
         using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken, executionContext.CancellationToken);
+        var remaining = executionContext.Deadline - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+            throw new UnauthorizedAccessException("The execution is expired or authorization has been revoked.");
+        // CancellationTokenSource timers have a finite maximum; cancel early for longer deadlines rather than leave work unbounded.
+        var maximumTimer = TimeSpan.FromMilliseconds(uint.MaxValue - 1d);
+        requestCancellation.CancelAfter(remaining < maximumTimer ? remaining : maximumTimer);
         var requestToken = requestCancellation.Token;
         await EnsureAuthorizedAsync(executionContext, isExecutionRevoked, requestToken).ConfigureAwait(false);
         PinMode(true, binding);
@@ -253,8 +303,9 @@ public sealed class MafConversationRunner
             try
             {
                 await ValidateOwnershipAndAuthorizationAsync(ownership, executionContext, isExecutionRevoked, ct).ConfigureAwait(false);
-                lock (_sync) _ = checked(_turnSequence + 1);
-                var agent = _factory.CreateAgent(_leadAgentId);
+                lock (_sync)
+                    _ = checked(_turnSequence + 1);
+                var agent = _factory.CreateAgent(_leadAgentId, _leadTools, _leadInstructions);
                 var loaded = await persistenceContext.Persistence.LoadAsync(agent, binding, ct).ConfigureAwait(false);
                 await ValidateOwnershipAndAuthorizationAsync(ownership, executionContext, isExecutionRevoked, ct).ConfigureAwait(false);
                 var candidateSession = loaded?.Session ?? await agent.CreateSessionAsync(ct).ConfigureAwait(false);
@@ -269,7 +320,34 @@ public sealed class MafConversationRunner
                     promptIndex = _history.Count;
                     _history.Add(new ChatMessage(ChatRole.User, prompt));
                 }
-                var response = await agent.RunAsync(prompt, candidateSession, cancellationToken: ct).ConfigureAwait(false);
+
+                AgentResponse response;
+                if (useStreaming)
+                {
+                    var updates = new List<AgentResponseUpdate>();
+                    await foreach (var update in agent.RunStreamingAsync(prompt, candidateSession, cancellationToken: ct).ConfigureAwait(false))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (update is null)
+                            continue;
+                        updates.Add(update);
+                        if (onTextDelta is not null && (update.Role is null || update.Role == ChatRole.Assistant))
+                        {
+                            var delta = ExtractUserFacingText(update);
+                            if (!string.IsNullOrEmpty(delta))
+                            {
+                                await ValidateOwnershipAndAuthorizationAsync(ownership, executionContext, isExecutionRevoked, ct).ConfigureAwait(false);
+                                await onTextDelta(delta, ct).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    response = updates.ToAgentResponse();
+                }
+                else
+                {
+                    response = await agent.RunAsync(prompt, candidateSession, cancellationToken: ct).ConfigureAwait(false);
+                }
+
                 await ValidateOwnershipAndAuthorizationAsync(ownership, executionContext, isExecutionRevoked, ct).ConfigureAwait(false);
                 var save = await persistenceContext.Persistence.SaveAsync(agent, candidateSession, binding, expectedVersion, ct).ConfigureAwait(false);
                 if (save == NativeAgentSessionSaveOutcome.Conflict)
@@ -295,7 +373,8 @@ public sealed class MafConversationRunner
                     if (promptIndex >= 0 && promptIndex < _history.Count && _history[promptIndex].Role == ChatRole.User && _history[promptIndex].Text == prompt)
                         _history.RemoveAt(promptIndex);
                 }
-                if (executionId != Guid.Empty) CompleteTrace(executionId);
+                if (executionId != Guid.Empty)
+                    CompleteTrace(executionId);
                 throw;
             }
             finally
@@ -306,7 +385,8 @@ public sealed class MafConversationRunner
                 }
                 catch
                 {
-                    lock (_sync) _unusable = true;
+                    lock (_sync)
+                        _unusable = true;
                     // A known durable commit must remain an accurately reported success. If the turn
                     // itself failed, preserve that original failure rather than masking it with cleanup.
                     // No logging/diagnostic hook exists on this runner; future use fails closed.
@@ -315,6 +395,35 @@ public sealed class MafConversationRunner
                 }
             }
         }
+    }
+
+    private static string ExtractUserFacingText(AgentResponseUpdate update)
+    {
+        if (update.Contents is null || update.Contents.Count == 0)
+            return string.Empty;
+
+        StringBuilder? builder = null;
+        string? single = null;
+        foreach (var content in update.Contents)
+        {
+            if (content.GetType() == typeof(TextContent)
+                && content is TextContent textContent
+                && !string.IsNullOrEmpty(textContent.Text))
+            {
+                if (single is null && builder is null)
+                {
+                    single = textContent.Text;
+                }
+                else
+                {
+                    builder ??= new StringBuilder(single);
+                    single = null;
+                    builder.Append(textContent.Text);
+                }
+            }
+        }
+
+        return builder?.ToString() ?? single ?? string.Empty;
     }
 
     private void PinMode(bool durable, NativeAgentSessionBinding? binding)
@@ -326,7 +435,8 @@ public sealed class MafConversationRunner
             if (_durableMode is not null && (_durableMode != durable || (durable && _durableBinding != binding)))
                 throw new InvalidOperationException("A conversation runner cannot change persistence mode or durable session binding.");
             _durableMode ??= durable;
-            if (durable) _durableBinding ??= binding;
+            if (durable)
+                _durableBinding ??= binding;
         }
     }
 
@@ -383,7 +493,8 @@ public sealed class MafConversationRunner
     /// <remarks>Truly unattributed calls (missing tenant) deny fail-closed with no audit. Cancellation propagates as <see cref="OperationCanceledException"/>; other gate failures deny fail-closed.</remarks>
     private void ThrowIfRateLimited(string? tenant, string application, string executionId, CancellationToken cancellationToken)
     {
-        if (_rateLimitGate is null) return;
+        if (_rateLimitGate is null)
+            return;
         try
         {
             if (string.IsNullOrWhiteSpace(tenant))
@@ -418,7 +529,8 @@ public sealed class MafConversationRunner
 
     private void AddTrace(ExecutionTraceRecord record)
     {
-        lock (_sync) _trace.Add(record);
+        lock (_sync)
+            _trace.Add(record);
     }
 
     private void CompleteTrace(Guid id)
@@ -426,7 +538,8 @@ public sealed class MafConversationRunner
         lock (_sync)
         {
             var index = _trace.FindIndex(record => record.Id == id);
-            if (index >= 0) _trace[index] = _trace[index] with { CompletedAt = DateTimeOffset.UtcNow };
+            if (index >= 0)
+                _trace[index] = _trace[index] with { CompletedAt = DateTimeOffset.UtcNow };
         }
     }
 }

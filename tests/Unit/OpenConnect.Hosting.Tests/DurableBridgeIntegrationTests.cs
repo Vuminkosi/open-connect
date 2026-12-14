@@ -29,6 +29,62 @@ public sealed class DurableBridgeIntegrationTests
     private const string ExpectedArgs = "args-hash-1";
     private const string ExpectedToolRev = "tool-rev-7";
 
+    [Fact]
+    public async Task Session_creation_uses_one_persistence_unit_for_mapping_and_session()
+    {
+        var local = new InMemorySessionStore();
+        var mapping = new FakeSessionUuidStore();
+        var unit = new RecordingUnitOfWork();
+        var sessions = new RecordingSessionStore(unit);
+        using var services = new ServiceCollection().AddLogging().AddSingleton<ISessionUuidMappingStore>(mapping)
+            .AddSingleton<ISessionStore>(sessions).AddSingleton<IOpenConnectPersistenceUnitOfWork>(unit).BuildServiceProvider();
+        var response = await InvokeCreateSessionAsync(local, services);
+        Assert.Equal(201, response.Status);
+        Assert.True(unit.Executed);
+        Assert.NotNull(sessions.Record);
+        Assert.Single(mapping.PublicIds);
+        Assert.Equal(sessions.Record!.Id, await mapping.ResolveAsync(mapping.PublicIds[0], sessions.Record.TenantId, sessions.Record.PrincipalId));
+    }
+
+    [Fact]
+    public async Task Session_creation_fails_closed_when_durable_unit_of_work_is_missing()
+    {
+        var local = new InMemorySessionStore();
+        var mapping = new FakeSessionUuidStore();
+        var unit = new RecordingUnitOfWork();
+        using var services = new ServiceCollection().AddLogging().AddSingleton<ISessionUuidMappingStore>(mapping)
+            .AddSingleton<ISessionStore>(new RecordingSessionStore(unit)).BuildServiceProvider();
+        var response = await InvokeCreateSessionAsync(local, services);
+        Assert.Equal(503, response.Status);
+        Assert.Empty(mapping.PublicIds);
+    }
+
+    private sealed class RecordingUnitOfWork : IOpenConnectPersistenceUnitOfWork
+    {
+        public bool Executed { get; private set; }
+        public bool Active { get; private set; }
+        public async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default)
+        {
+            Executed = true;
+            Active = true;
+            try
+            { return await work(cancellationToken); }
+            finally { Active = false; }
+        }
+    }
+
+    private sealed class RecordingSessionStore(RecordingUnitOfWork unit) : ISessionStore
+    {
+        public OpenConnect.Abstractions.Persistence.SessionRecord? Record { get; private set; }
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default) => Task.FromResult(Record);
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord> UpsertAsync(OpenConnect.Abstractions.Persistence.SessionRecord record, CancellationToken ct = default)
+        {
+            Assert.True(unit.Active);
+            Record = record;
+            return Task.FromResult(record);
+        }
+    }
+
     // ---- Session UUID mapping: durable resolve ----
 
     [Fact]
@@ -277,7 +333,8 @@ public sealed class DurableBridgeIntegrationTests
             services.AddSingleton<ISessionUuidMappingStore>(durable);
         }
 
-        if (sync is not null) services.AddSingleton(sync);
+        if (sync is not null)
+            services.AddSingleton(sync);
         return services.BuildServiceProvider();
     }
 
@@ -387,7 +444,8 @@ public sealed class DurableBridgeIntegrationTests
         {
             lock (_gate)
             {
-                if (!_byPublic.TryGetValue(publicId, out var entry)) return Task.FromResult<SessionId?>(null);
+                if (!_byPublic.TryGetValue(publicId, out var entry))
+                    return Task.FromResult<SessionId?>(null);
                 if (!ignoreOwnership && (entry.Tenant != tenantId || entry.Principal != principalId))
                     return Task.FromResult<SessionId?>(null);
                 return Task.FromResult<SessionId?>(entry.Session);
@@ -396,14 +454,16 @@ public sealed class DurableBridgeIntegrationTests
 
         public Task<SessionUuidMappingSaveOutcome> TryAddAsync(Guid publicId, SessionId sessionId, TenantId tenantId, PrincipalId principalId, CancellationToken ct = default)
         {
-            if (publicId == Guid.Empty || sessionId.Value == default) return Task.FromResult(SessionUuidMappingSaveOutcome.Conflict);
+            if (publicId == Guid.Empty || sessionId.Value == default)
+                return Task.FromResult(SessionUuidMappingSaveOutcome.Conflict);
             lock (_gate)
             {
                 if (_byPublic.TryGetValue(publicId, out var existing))
                     return Task.FromResult(existing.Session.Equals(sessionId) && existing.Tenant.Equals(tenantId) && existing.Principal.Equals(principalId)
                         ? SessionUuidMappingSaveOutcome.AlreadyMapped
                         : SessionUuidMappingSaveOutcome.Conflict);
-                if (_bySession.ContainsKey(sessionId.Value)) return Task.FromResult(SessionUuidMappingSaveOutcome.Conflict);
+                if (_bySession.ContainsKey(sessionId.Value))
+                    return Task.FromResult(SessionUuidMappingSaveOutcome.Conflict);
                 _byPublic[publicId] = (sessionId, tenantId, principalId);
                 _bySession[sessionId.Value] = publicId;
                 return Task.FromResult(SessionUuidMappingSaveOutcome.Saved);

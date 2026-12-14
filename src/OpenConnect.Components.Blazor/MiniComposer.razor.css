@@ -140,11 +140,17 @@
     gap: 0.125rem;
 }
 
-.oc-bubble__live-speak--active {
-    box-shadow: 0 0 10px rgba(13, 148, 120, 0.6);
+.oc-bubble__field-actions ::deep .oc-bubble__live-speak--active {
+    box-shadow: 0 0 var(--oc-voice-glow-radius, 0px)
+        color-mix(in srgb, var(--mud-palette-primary) var(--oc-voice-glow-opacity, 0%), transparent);
     transition: box-shadow 90ms ease-out;
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .oc-bubble__field-actions ::deep .oc-bubble__live-speak--active {
+        transition: none;
+    }
+}
 /* Captions and conversation timeline stay compact while long text scrolls inside its region. */
 .oc-bubble__sent-message {
     margin-block: 0.5rem 0.25rem;
@@ -291,9 +297,9 @@
 /* Status Row: 3 green dots + Voice/Mic Toggles */
 .oc-bubble__status-row {
     display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    gap: 8px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 6px !important;
     padding-top: 2px !important;
 }
 
@@ -344,13 +350,19 @@
 }
 
 .oc-bubble__speech-action {
-    display: inline-flex !important;
+    display: flex !important;
     align-items: center !important;
+    justify-content: flex-end !important;
+    width: 100% !important;
     gap: 12px !important;
     margin-inline-start: auto !important;
 }
 
 .oc-speech-item {
+    border: 0 !important;
+    padding: 4px !important;
+    background: transparent !important;
+    font-family: inherit !important;
     display: inline-flex !important;
     align-items: center !important;
     gap: 4px !important;
@@ -360,6 +372,14 @@
     cursor: pointer !important;
     user-select: none !important;
 }
+
+.oc-speech-item:focus-visible {
+    outline: 2px solid currentColor !important;
+    outline-offset: 2px !important;
+}
+
+.oc-speech-item:disabled { opacity: .6; cursor: not-allowed !important; }
+.oc-voice-unavailable { margin: 4px 12px; font-size: .8rem; }
 
 .oc-speech-item .mud-icon-root {
     color: #00875a !important;

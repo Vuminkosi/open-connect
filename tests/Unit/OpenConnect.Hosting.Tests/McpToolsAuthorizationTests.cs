@@ -45,6 +45,11 @@ public sealed class McpToolsAuthorizationTests
         var result = await EndpointRouteBuilderExtensions.HandleListMcpToolsAsync(context, new string('a', 129), CancellationToken.None);
         await result.ExecuteAsync(context);
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+
+        var controlContext = Context(services, Ulid.NewUlid(), Ulid.NewUlid());
+        var controlResult = await EndpointRouteBuilderExtensions.HandleListMcpToolsAsync(controlContext, "\t", CancellationToken.None);
+        await controlResult.ExecuteAsync(controlContext);
+        Assert.Equal(StatusCodes.Status400BadRequest, controlContext.Response.StatusCode);
     }
 
     [Fact]
@@ -96,7 +101,8 @@ public sealed class McpToolsAuthorizationTests
         public ValueTask<IReadOnlyList<ToolDescriptor>> DiscoverAsync(AgentId agent, PrincipalId principal, TenantId tenantId, TaskId task, CancellationToken cancellationToken = default)
         {
             LastAgent = agent;
-            if (tenantId.Value != tenant) return new([]);
+            if (tenantId.Value != tenant)
+                return new([]);
             return new(principal.Value == adminPrincipal ? [Public, Admin] : [Public]);
         }
     }

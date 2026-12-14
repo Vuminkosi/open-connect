@@ -1,16 +1,16 @@
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using System.Text;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
 using OpenConnect.Persistence.EFCore.Entities;
-using OpenConnect.Persistence.EFCore.Model;
 using OpenConnect.Persistence.EFCore.Health;
+using OpenConnect.Persistence.EFCore.Model;
 using OpenConnect.Persistence.EFCore.Stores;
 using Xunit;
 
@@ -66,7 +66,8 @@ public sealed class RelationalPersistenceTests
                 Assert.Equal(1, await journal.AppendAsync(new(sessionId, 0, "created", "one")));
                 Assert.Equal(2, await journal.AppendAsync(new(sessionId, 0, "updated", "two")));
                 var events = new List<EventRecord>();
-                await foreach (var item in journal.ReplayAsync(sessionId)) events.Add(item);
+                await foreach (var item in journal.ReplayAsync(sessionId))
+                    events.Add(item);
                 Assert.Equal(new long[] { 1, 2 }, events.Select(e => e.Sequence));
                 Assert.Equal(new[] { "created", "updated" }, events.Select(e => e.Type));
                 var outbox = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
@@ -134,6 +135,101 @@ public sealed class RelationalPersistenceTests
     }
 
     [Fact]
+    public async Task Session_and_public_mapping_commit_and_roll_back_together()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = Context(connection);
+        await db.Database.EnsureCreatedAsync();
+        await using var provider = ServicesForExisting(db).BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var uow = scope.ServiceProvider.GetRequiredService<IOpenConnectPersistenceUnitOfWork>();
+        var sessions = scope.ServiceProvider.GetRequiredService<ISessionStore>();
+        var mappings = scope.ServiceProvider.GetRequiredService<ISessionUuidMappingStore>();
+        var abortedSession = new SessionId(Ulid.NewUlid());
+        var abortedPublic = Guid.NewGuid();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => uow.ExecuteAsync<int>(async ct =>
+        {
+            Assert.Equal(SessionUuidMappingSaveOutcome.Saved, await mappings.TryAddAsync(abortedPublic, abortedSession, Tenant, Principal, ct));
+            await sessions.UpsertAsync(new(abortedSession, Tenant, Principal, 1), ct);
+            throw new InvalidOperationException("rollback");
+        }));
+        Assert.Null(await mappings.ResolveAsync(abortedPublic, Tenant, Principal));
+        Assert.Null(await sessions.GetAsync(abortedSession, Tenant, Principal));
+
+        var session = new SessionId(Ulid.NewUlid());
+        var publicId = Guid.NewGuid();
+        Assert.Equal(SessionUuidMappingSaveOutcome.Saved, await uow.ExecuteAsync(async ct =>
+        {
+            var result = await mappings.TryAddAsync(publicId, session, Tenant, Principal, ct);
+            await sessions.UpsertAsync(new(session, Tenant, Principal, 1), ct);
+            return result;
+        }));
+        Assert.Equal(session, await mappings.ResolveAsync(publicId, Tenant, Principal));
+        Assert.Equal(session, (await sessions.GetAsync(session, Tenant, Principal))!.Id);
+        Assert.Null(await sessions.GetAsync(session, new TenantId(Ulid.NewUlid()), Principal));
+    }
+
+    [Fact]
+    public async Task Task_acceptance_persists_and_checks_its_session_binding()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = Context(connection);
+        await db.Database.EnsureCreatedAsync();
+        await using var provider = ServicesForExisting(db).BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<ITaskStore>();
+        var session = new SessionId(Ulid.NewUlid());
+        await scope.ServiceProvider.GetRequiredService<ISessionStore>().UpsertAsync(new(session, Tenant, Principal, 1));
+        var request = new TaskAcceptance(new TaskId(Ulid.NewUlid()), Tenant, Principal, "session-bound") { SessionId = session };
+        Assert.Equal(request.TaskId, (await store.AcceptAsync(request)).Id);
+        Assert.Equal(UlidGuidMapper.ToGuid(session.Value), (await db.Set<TaskEntity>().AsNoTracking().SingleAsync()).SessionId);
+        Assert.Equal(request.TaskId, (await store.AcceptAsync(request)).Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AcceptAsync(request with { SessionId = new SessionId(Ulid.NewUlid()) }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.AcceptAsync(request with { TenantId = new TenantId(Ulid.NewUlid()) }));
+    }
+
+    [Fact]
+    public async Task Relational_journal_retains_task_binding_and_rejects_invalid_identifiers()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = Context(connection);
+        await db.Database.EnsureCreatedAsync();
+        await using var provider = ServicesForExisting(db).BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var session = new SessionId(Ulid.NewUlid());
+        await scope.ServiceProvider.GetRequiredService<ISessionStore>().UpsertAsync(new(session, Tenant, Principal, 1));
+        var journal = scope.ServiceProvider.GetRequiredService<IEventJournal>();
+        var taskId = new TaskId(Ulid.NewUlid());
+        await scope.ServiceProvider.GetRequiredService<ITaskStore>().AcceptAsync(new(taskId, Tenant, Principal, "event-task") { SessionId = session });
+        var taskEvent = new EventRecord(session, 0, "message.delta", "text") { TaskId = taskId.Value.ToString() };
+        Assert.Equal(1, await journal.AppendAsync(taskEvent));
+        await Assert.ThrowsAsync<ArgumentException>(() => journal.AppendAsync(taskEvent with { TaskId = "invalid" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.AppendAsync(taskEvent with { TaskId = Ulid.NewUlid().ToString() }));
+        var foreignTenant = new TenantId(Ulid.NewUlid());
+        var foreignSession = new SessionId(Ulid.NewUlid());
+        var foreignTask = new TaskId(Ulid.NewUlid());
+        await scope.ServiceProvider.GetRequiredService<ISessionStore>().UpsertAsync(new(foreignSession, foreignTenant, Principal, 1));
+        await scope.ServiceProvider.GetRequiredService<ITaskStore>().AcceptAsync(new(foreignTask, foreignTenant, Principal, "foreign-task") { SessionId = foreignSession });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.AppendAsync(taskEvent with { TaskId = foreignTask.Value.ToString() }));
+        var siblingSession = new SessionId(Ulid.NewUlid());
+        var siblingTask = new TaskId(Ulid.NewUlid());
+        await scope.ServiceProvider.GetRequiredService<ISessionStore>().UpsertAsync(new(siblingSession, Tenant, Principal, 1));
+        await scope.ServiceProvider.GetRequiredService<ITaskStore>().AcceptAsync(new(siblingTask, Tenant, Principal, "sibling-task") { SessionId = siblingSession });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => journal.AppendAsync(taskEvent with { TaskId = siblingTask.Value.ToString() }));
+        var events = new List<EventRecord>();
+        await foreach (var item in journal.ReplayAsync(session))
+            events.Add(item);
+        var replayed = Assert.Single(events);
+        Assert.Equal(taskEvent.TaskId, replayed.TaskId);
+        Assert.NotNull(replayed.StoredEventId);
+        Assert.NotEqual(Guid.Empty, replayed.StoredEventId);
+        Assert.NotNull(replayed.StoredOccurredAt);
+    }
+
+    [Fact]
     public async Task EF_AT_023_vault_returns_ciphertext_deletes_expired_and_never_persists_plaintext()
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
@@ -147,9 +243,9 @@ public sealed class RelationalPersistenceTests
         var encrypted = System.Text.Encoding.UTF8.GetBytes("ciphertext-only");
         await vault.StoreAsync(new("token-live", Tenant, "principal", session, "email", encrypted, DateTimeOffset.UtcNow.AddHours(1)));
         await vault.StoreAsync(new("token-expired", Tenant, "principal", session, "email", [9, 8, 7], DateTimeOffset.UtcNow.AddMinutes(-1)));
-        Assert.Equal(encrypted, (await vault.GetAsync("token-live", Tenant))!.EncryptedValue);
+        Assert.Equal(encrypted, (await vault.GetAsync("token-live", Tenant, "principal", session))!.EncryptedValue);
         await vault.DeleteExpiredAsync(DateTimeOffset.UtcNow);
-        Assert.Null(await vault.GetAsync("token-expired", Tenant));
+        Assert.Null(await vault.GetAsync("token-expired", Tenant, "principal", session));
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.CommandText = "SELECT EncryptedValue FROM oc_PrivacyTokens";
         await using var reader = await command.ExecuteReaderAsync();
@@ -347,7 +443,8 @@ public sealed class RelationalPersistenceTests
         }
         finally
         {
-            if (File.Exists(file)) File.Delete(file);
+            if (File.Exists(file))
+                File.Delete(file);
         }
     }
 

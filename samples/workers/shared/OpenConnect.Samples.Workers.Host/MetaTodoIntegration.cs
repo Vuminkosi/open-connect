@@ -1,13 +1,13 @@
-using System.Net.Http.Json;
-using System.Net;
-using System.Text.Json;
 using System.ClientModel;
+using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
-using OpenAI.Chat;
 using OpenAI;
+using OpenAI.Chat;
 using OpenConnect.Abstractions;
 using OpenConnect.Agents.Execution;
 using OpenConnect.Hosting.AspNetCore;
@@ -50,7 +50,8 @@ public sealed class MetaCloudOptions
             throw new InvalidOperationException("TODO_SERVICE_URL must be an exact loopback authority in local acceptance mode.");
         if (guardEnabled && string.Equals(guardCredential, todoToken, StringComparison.Ordinal))
             throw new InvalidOperationException("The local guard and Todo credentials must be distinct.");
-        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out _)) throw new InvalidOperationException("OpenConnect:ApiUrl must be an absolute Meta-compatible endpoint.");
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out _))
+            throw new InvalidOperationException("OpenConnect:ApiUrl must be an absolute Meta-compatible endpoint.");
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(todoUrl) || string.IsNullOrWhiteSpace(todoToken) || string.IsNullOrWhiteSpace(tenant))
             throw new InvalidOperationException("Meta inference and internal Todo service configuration are required.");
         return new MetaCloudOptions
@@ -144,7 +145,8 @@ public sealed class TodoServiceClient(HttpClient httpClient, IOptions<MetaCloudO
             request.Headers.Add("X-OpenConnect-Local-Guard", _options.LocalGuardCredential);
         request.Headers.Add("X-OpenConnect-Tenant", _options.TodoTenant);
         request.Headers.Add("X-OpenConnect-Principal", "gateway-workload");
-        if (payload is not null) request.Content = JsonContent.Create(payload);
+        if (payload is not null)
+            request.Content = JsonContent.Create(payload);
         if (_options.LocalGuardCredential.Length != 0)
         {
             // A supplied HttpClient can hide an auto-redirecting handler. Never send
@@ -164,22 +166,17 @@ public sealed class TodoServiceClient(HttpClient httpClient, IOptions<MetaCloudO
 
 public sealed record TodoServiceRecord(Guid Id, string Title, string? Description, bool IsCompleted, int Priority, DateTime CreatedAtUtc, DateTime? DueDateUtc);
 
-internal sealed class ConnectionBoundInteractionBroker(IClientInteractionBroker inner, string connectionId) : IClientInteractionBroker
-{
-    public Task<ClientInteractionResponse?> RequestAsync(SessionId sessionId, ClientInteractionRequest request,
-        string expectedResultKind, TimeSpan timeout, CancellationToken cancellationToken = default) =>
-        inner.RequestAsync(sessionId, request with { ConnectionId = connectionId }, expectedResultKind, timeout, cancellationToken);
-}
-
 public sealed class SampleTodoTaskAuthorizer(IOptions<MetaCloudOptions> options) : IHostTaskExecutionAuthorizer
 {
     public Task AuthorizeAsync(HostTaskExecution task, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (task.TenantId == default || task.PrincipalId == default) throw new UnauthorizedAccessException("Missing trusted task scope.");
+        if (task.TenantId == default || task.PrincipalId == default)
+            throw new UnauthorizedAccessException("Missing trusted task scope.");
         if (!options.Value.IsConfiguredTenant(task.TenantId))
             throw new UnauthorizedAccessException("This task is not authorized for the Todo service.");
-        if (string.IsNullOrWhiteSpace(task.Message)) throw new UnauthorizedAccessException("Task message is empty.");
+        if (string.IsNullOrWhiteSpace(task.Message))
+            throw new UnauthorizedAccessException("Task message is empty.");
         return Task.CompletedTask;
     }
 }
@@ -216,8 +213,8 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
             {
                 if (string.IsNullOrWhiteSpace(task.ClientConnectionId))
                     throw new InvalidOperationException("An interactive task requires its original client connection.");
-                tools.AddRange(LiveUIClientAgentToolFactory.CreateTools(
-                    new ConnectionBoundInteractionBroker(interactionBroker, task.ClientConnectionId), task.SessionId));
+                tools.AddRange(LiveUIClientAgentToolFactory.CreateToolsForConnection(
+                    interactionBroker, task.SessionId, task.ClientConnectionId));
             }
             if (readTodoRequest)
             {
@@ -276,7 +273,7 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
                 messages,
                 tools,
                 cancellationToken,
-                AgentInstructions).ConfigureAwait(false);
+                AgentInstructions + "\n\n" + LiveUIAgentGuidance.Instructions).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(response.Text))
             {
                 await sessions.AppendTaskEventAsync(task.SessionId.Value, task.TaskId, "message", response.Text, cancellationToken).ConfigureAwait(false);
@@ -317,7 +314,8 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
             }
             Messages.Add(new ChatMessage(ChatRole.User, user));
             Messages.Add(new ChatMessage(ChatRole.Assistant, assistant));
-            while (Messages.Count > MaxTurns * 2) Messages.RemoveRange(0, 2);
+            while (Messages.Count > MaxTurns * 2)
+                Messages.RemoveRange(0, 2);
             TodoContext = todoContext;
         }
 
@@ -329,11 +327,11 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
     }
 
     private const string AgentInstructions = """
-        You are the OpenConnect assistant. Handle ordinary conversation naturally on the server; do not call LiveUI or browser-inference tools for non-UI requests. The runtime may already have sent an acknowledgement, so do not repeat it or add a greeting; begin with the requested result. When the user asks for a tour, introduction, or walkthrough, make it interactive: perform only the first relevant UI action, explain that area while narrating, and ask whether the user wants to continue. Do not replace an interactive walkthrough with a static feature overview. When the user continues a tour, compare the proposed area with the area you explained in the preceding turn. If the plan proposes that same area, do not repeat it: get the current page and choose a different authorized target to highlight or navigate to. If there is no suitable different target, say that you cannot advance; do not claim you moved to another area. An explicit request to revisit an area may repeat it.
+        You are the OpenConnect assistant. Handle ordinary conversation naturally on the server; do not call LiveUI or browser-inference tools for non-UI requests. Respond to greetings and conversational questions directly and warmly. Do not turn a greeting into a list of application capabilities. When handling a task, avoid repeating any acknowledgement already sent; begin with the requested result. When the user asks for a tour, introduction, or walkthrough, make it interactive: perform only the first relevant UI action, explain that area while narrating, and ask whether the user wants to continue. Do not replace an interactive walkthrough with a static feature overview. When the user continues a tour, compare the proposed area with the area you explained in the preceding turn. If the plan proposes that same area, do not repeat it: get the current page and choose a different authorized target to highlight or navigate to. If there is no suitable different target, say that you cannot advance; do not claim you moved to another area. An explicit request to revisit an area may repeat it.
 
         For every request that can be fulfilled by navigating, filtering, searching, selecting, inspecting, or highlighting the visible application, perform the corresponding LiveUI interaction. Do not answer a request to show or find a task with todo.list text alone. If a request needs task data (for example, identifying the most recently created task or answering which tasks are completed), use todo.list as a read-only source, then use the existing UI to display that exact result. Select the All tab first if a status filter could hide the result, and use the existing search input to reveal a specific task. For completed-task questions, select and verify the Completed tab, then focus each matching visible row as its title is spoken.
 
-        After any required read-only record lookup, call liveui_infer_plan before a UI action. Use only its validated targets and actions, except when a tour continuation plan repeats the preceding area: in that case get the current page and use a different exact target and capability returned there. When a valid plan is returned, act directly on its targets; do not call liveui_get_current_page just to repeat the target catalogue. If no plan is returned because browser and worker inference are unavailable, call liveui_get_current_page and use only the exact targets and capabilities it returns. Execute actions through the LiveUI tools and wait for each completed, postcondition-verified receipt before dependent actions. SelectTab already waits for and verifies the selected state, so do not follow a successful SelectTab receipt with a redundant liveui_await_state call. Use liveui_await_state when the preceding receipt does not verify the required asynchronous state, such as a filtered list after SetValue. The server owns routing, authorization, execution, and verification. Never invent a target or claim a change without a completed, postcondition-verified receipt.
+        After any required read-only record lookup, call liveui_infer_plan before a UI action. For a tour continuation, do not repeat the preceding area unless the user explicitly asks to revisit it.
 
         After the UI action is verified, give a concise spoken explanation of what is now visible. When narration is enabled, highlight the relevant region or exact task row while the response is read aloud. For a task row, pass its exact visible title as matchText. Supply speechStartCharacter and speechEndCharacter as the zero-based UTF-16 range of that exact title in your final response so the highlight follows the spoken segment. Claim a highlight only after a completed, verified receipt; report failures plainly.
 
@@ -371,11 +369,13 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
     private static string? RequestedTodoMutation(string message)
     {
         if (message.Contains('?') || Regex.IsMatch(message, @"\b(?:not|never|without|don't|do\s+not)\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return null;
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            return null;
         var match = Regex.Match(message,
             @"^\s*(?:please\s+)?(?<operation>create|add|complete|finish|delete|remove|update|change)\s+(?:(?:a|an|the|my|this)\s+)?(?:new\s+)?(?:todo|to-do|task)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        if (!match.Success) return null;
+        if (!match.Success)
+            return null;
         return match.Groups["operation"].Value.ToLowerInvariant() switch
         {
             "create" or "add" => "create",
@@ -393,14 +393,19 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
         var match = Regex.Match(message,
             @"^\s*(?:please\s+)?(?:create|add)\s+(?:(?:a|an|the|my|this)\s+)?(?:new\s+)?(?:todo|to-do|task)\s+(?:called|named)\s+(?<title>""[^""]+""|'[^']+'|[^""']+?)(?:\s+with\s+(?<priority>low|medium|high|urgent)\s+priority)?\s*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        if (!match.Success) return null;
+        if (!match.Success)
+            return null;
         var title = match.Groups["title"].Value.Trim();
         var quoted = title.Length >= 2 && (title[0] == '"' && title[^1] == '"' || title[0] == '\'' && title[^1] == '\'');
-        if (match.Groups["priority"].Success && !quoted) return null;
-        if (quoted) title = title[1..^1];
+        if (match.Groups["priority"].Success && !quoted)
+            return null;
+        if (quoted)
+            title = title[1..^1];
         else if (Regex.IsMatch(title, @"\b(?:due|description)\b|\bwith\s+(?:a\s+)?(?:priority|description)\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return null;
-        if (string.IsNullOrWhiteSpace(title) || title.Length > 200 || title.Any(char.IsControl)) return null;
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+            return null;
+        if (string.IsNullOrWhiteSpace(title) || title.Length > 200 || title.Any(char.IsControl))
+            return null;
         var priority = match.Groups["priority"].Value.ToLowerInvariant() switch
         {
             "low" => "Low",
@@ -428,7 +433,8 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
         var match = Regex.Match(message,
             @"^\s*(?:please\s+)?(?:complete|finish|delete|remove|update|change)\s+(?:(?:a|an|the|my|this)\s+)?(?:todo|to-do|task)\s+(?:(?:named|called)\s+)?(?<target>.+?)\s*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        if (!match.Success) return null;
+        if (!match.Success)
+            return null;
         var target = match.Groups["target"].Value.Trim();
         bool? completed = null;
         if (mutation == "update")
@@ -436,7 +442,8 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
             var update = Regex.Match(target,
                 @"^(?<target>""[^""]+""|'[^']+'|[0-9a-fA-F-]{36})\s+to\s+(?<status>completed|active|incomplete)$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-            if (!update.Success) return null;
+            if (!update.Success)
+                return null;
             target = update.Groups["target"].Value;
             completed = string.Equals(update.Groups["status"].Value, "completed", StringComparison.OrdinalIgnoreCase);
         }
@@ -444,7 +451,8 @@ public sealed class MetaTodoTaskExecutor(IAgentDefinitionRegistry agentRegistry,
             target = target[1..^1];
         if (Guid.TryParseExact(target, "D", out var id))
             return id == Guid.Empty ? null : new AuthorizedTodoTarget(id, completed);
-        if (string.IsNullOrWhiteSpace(target)) return null;
+        if (string.IsNullOrWhiteSpace(target))
+            return null;
         var matches = (await todo.ListAsync(cancellationToken).ConfigureAwait(false))
             .Where(item => string.Equals(item.Title, target, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return matches.Length == 1 && matches[0].Id != Guid.Empty ? new AuthorizedTodoTarget(matches[0].Id, completed) : null;

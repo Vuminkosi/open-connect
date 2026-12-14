@@ -1,4 +1,5 @@
-﻿using System.Net;
+using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -14,11 +15,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Serialization;
-using OpenConnectClient = OpenConnect.Client.OpenConnectClient;
-using CreateTaskRequest = OpenConnect.Client.CreateTaskRequest;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using Xunit;
+using CreateTaskRequest = OpenConnect.Client.CreateTaskRequest;
+using OpenConnectClient = OpenConnect.Client.OpenConnectClient;
 
 namespace OpenConnect.Hosting.Tests;
 
@@ -35,6 +36,57 @@ public sealed class AuthenticatedTaskHttpTests
     private const string LowercaseTenant = "01arz3ndektsv4rrffq69g5fav";
     private const string OverflowUlid = "Z1ARZ3NDEKTSV4RRFFQ69G5FAV";
     private static readonly JsonSerializerOptions IdentifierJsonOptions = OpenConnectHttpJson.CreateOptions();
+
+    [TypeScriptContractFact]
+    public async Task TypeScript_task_client_matches_live_host_and_openapi()
+    {
+        await using var host = await HttpFixture.StartAsync();
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "contracts", "openapi", "openconnect.v1.yaml")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var script = Path.Combine(root.FullName, "packages", "client-ts", "tests", "task-host-contract.mjs");
+        var start = new ProcessStartInfo("node")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        start.ArgumentList.Add(script);
+        start.ArgumentList.Add(host.Client.BaseAddress!.ToString());
+        start.ArgumentList.Add($"{FixtureScheme} {TenantA}:{PrincipalA}");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the TypeScript contract test.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            Assert.Equal("created", await process.StandardOutput.ReadLineAsync(timeout.Token));
+            await host.Executor.Started.Task.WaitAsync(timeout.Token);
+            Assert.Equal("synthetic contract prompt", host.Executor.LastTask?.Message);
+            await process.StandardInput.WriteLineAsync("continue");
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(timeout.Token);
+            var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var error = await process.StandardError.ReadToEndAsync(timeout.Token);
+            Assert.True(process.ExitCode == 0, $"TypeScript contract test failed: {error}");
+            Assert.Contains("passed", output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+    }
+
+    private sealed class TypeScriptContractFactAttribute : FactAttribute
+    {
+        public TypeScriptContractFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("OPENCONNECT_TYPESCRIPT_CONTRACT_TEST") != "1")
+                Skip = "Set OPENCONNECT_TYPESCRIPT_CONTRACT_TEST=1 after installing and building the TypeScript client.";
+        }
+    }
 
     [Fact]
     public async Task Real_http_routes_require_authentication()
@@ -185,7 +237,8 @@ public sealed class AuthenticatedTaskHttpTests
         while (state?.State != AgentRunState.Completed)
         {
             state = await sdk.GetTaskAsync(admitted.Id, timeout.Token);
-            if (state.State != AgentRunState.Completed) await Task.Delay(20, timeout.Token);
+            if (state.State != AgentRunState.Completed)
+                await Task.Delay(20, timeout.Token);
         }
 
         var seenMessage = false;
@@ -195,14 +248,16 @@ public sealed class AuthenticatedTaskHttpTests
             Assert.True(await events.MoveNextAsync());
             if (events.Current.Type == "message")
                 seenMessage = events.Current.TaskId == admitted.Id.Value.ToString() && events.Current.Data == "Task list ready";
-            if (events.Current.Type == "task.completed") seenCompletion = true;
+            if (events.Current.Type == "task.completed")
+                seenCompletion = true;
         }
         await events.DisposeAsync();
         var sessions = host.Services.GetRequiredService<InMemorySessionStore>();
         while (true)
         {
             using var claim = sessions.TryClaimSoleConnection(session.Id);
-            if (claim is null) break;
+            if (claim is null)
+                break;
             await Task.Delay(20, timeout.Token);
         }
         await using var reconnectedEvents = sdk.SubscribeEventsWebSocketAsync(session.Id, cancellationToken: timeout.Token).GetAsyncEnumerator();
@@ -305,7 +360,8 @@ public sealed class AuthenticatedTaskHttpTests
             Assert.Equal(26, text.Length);
             Assert.Equal(text, Ulid.Parse(text).ToString());
             Assert.NotEqual(default, Ulid.Parse(text));
-            if (expected is not null) Assert.Equal(expected, text);
+            if (expected is not null)
+                Assert.Equal(expected, text);
         }
     }
 
@@ -404,7 +460,8 @@ public sealed class AuthenticatedTaskHttpTests
             builder.Services.AddAuthorization();
             builder.Services.AddOpenConnectTaskExecution(options => { options.Capacity = 8; options.WorkerConcurrency = 1; });
             builder.Services.AddSingleton<IHostTaskExecutionAuthorizer, AllowAuthorizer>();
-            if (registerExecutor) builder.Services.AddSingleton<IHostTaskExecutor>(executor);
+            if (registerExecutor)
+                builder.Services.AddSingleton<IHostTaskExecutor>(executor);
 
             var app = builder.Build();
             try
@@ -422,7 +479,8 @@ public sealed class AuthenticatedTaskHttpTests
             catch
             {
                 executor.Release();
-                try { await StopBoundedAsync(app); }
+                try
+                { await StopBoundedAsync(app); }
                 finally { await app.DisposeAsync(); }
                 throw;
             }
@@ -446,7 +504,8 @@ public sealed class AuthenticatedTaskHttpTests
         {
             Client.Dispose();
             Executor.Release();
-            try { await StopBoundedAsync(_app); }
+            try
+            { await StopBoundedAsync(_app); }
             finally { await _app.DisposeAsync(); }
         }
     }
@@ -476,7 +535,8 @@ public sealed class AuthenticatedTaskHttpTests
 
         private static bool IsUlid(string text)
         {
-            try { _ = Ulid.Parse(text); return true; }
+            try
+            { _ = Ulid.Parse(text); return true; }
             catch (FormatException) { return false; }
         }
 

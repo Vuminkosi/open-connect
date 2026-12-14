@@ -1,15 +1,15 @@
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.Hosting;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Serialization;
-using OpenConnect.Core.Capabilities;
 using OpenConnect.Core;
+using OpenConnect.Core.Capabilities;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Privacy;
@@ -104,7 +104,8 @@ public sealed class GatewayRouteTests
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var connection = store.RegisterBoundConnection(session)!;
         var response = new ClientInteractionResponse(Guid.NewGuid().ToString("D"), "action",
-            "{\"outcome\":\"Completed\",\"postconditionVerified\":true}") { ConnectionId = connection.ConnectionId };
+            "{\"outcome\":\"Completed\",\"postconditionVerified\":true}")
+        { ConnectionId = connection.ConnectionId };
         var pending = store.RequestAsync(session.Id, new ClientInteractionRequest(response.CorrelationId, "execute", "todo-list", "Highlight"), "action", TimeSpan.FromSeconds(2));
 
         var first = await ExecuteAsync(await OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandlePostClientInteractionResponseAsync(
@@ -159,8 +160,11 @@ public sealed class GatewayRouteTests
         Assert.Empty(store.GetEvents(session.Id.Value, 0));
     }
 
-    [Fact]
-    public async Task Client_page_content_is_checked_before_it_is_journaled()
+    [Theory]
+    [InlineData("get_current_page")]
+    [InlineData("get_alert")]
+    [InlineData("get_select_options")]
+    public async Task Client_page_content_is_checked_before_it_is_journaled(string operation)
     {
         await using var host = await CreateAppAsync();
         var app = host.App;
@@ -168,11 +172,11 @@ public sealed class GatewayRouteTests
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var connection = store.RegisterBoundConnection(session)!;
         var correlationId = Guid.NewGuid().ToString("D");
-        var pending = store.RequestAsync(session.Id, new ClientInteractionRequest(correlationId, "get_current_page"),
+        var pending = store.RequestAsync(session.Id, new ClientInteractionRequest(correlationId, operation),
             "page", TimeSpan.FromSeconds(5));
         await WaitForRequestAsync(store, session.Id.Value);
         var response = new ClientInteractionResponse(correlationId, "page", "{\"label\":\"person\\u0040example.org\"}")
-            { ConnectionId = connection.ConnectionId };
+        { ConnectionId = connection.ConnectionId };
 
         var blocked = await ExecuteAsync(await OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandlePostClientInteractionResponseAsync(
             session.Id.Value.ToString(), response, Context(app), store), app.Services);
@@ -194,7 +198,7 @@ public sealed class GatewayRouteTests
         var session = store.Create(new TenantId(Ulid.Parse(Tenant)), new PrincipalId(Ulid.Parse(Principal)));
         using var connection = store.RegisterBoundConnection(session)!;
         var response = new ClientInteractionResponse(Guid.NewGuid().ToString("D"), "page", "{\"label\":\"Tasks\"}")
-            { ConnectionId = connection.ConnectionId };
+        { ConnectionId = connection.ConnectionId };
 
         var result = await ExecuteAsync(await OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandlePostClientInteractionResponseAsync(
             session.Id.Value.ToString(), response, Context(app), store), app.Services);
@@ -238,8 +242,10 @@ public sealed class GatewayRouteTests
 
         var response = await pending.WaitAsync(TimeSpan.FromSeconds(2));
 
-        if (allowed) Assert.Equal(payload, response!.PayloadJson);
-        else Assert.Null(response);
+        if (allowed)
+            Assert.Equal(payload, response!.PayloadJson);
+        else
+            Assert.Null(response);
     }
 
     [Fact]
@@ -362,16 +368,56 @@ public sealed class GatewayRouteTests
     }
 
     [Fact]
-    public async Task Components_returns_registered_agent_descriptors()
+    public async Task Components_returns_only_projected_fields_for_granted_agents()
+    {
+        var registry = new AgentDefinitionRegistry();
+        registry.Register(new AgentDefinition(new AgentId("lead"), "Lead")
+        {
+            InstructionsPath = "secret/instructions.md",
+            Operational = new OperationalPolicy(WorkloadIdentityRef: "workload-secret"),
+        });
+        registry.Register(new AgentDefinition(new AgentId("other"), "Other"));
+        await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
+        var context = ComponentsContext(host.App.Services, ("openconnect_agent", "lead"));
+        var result = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(context, host.App.Services), host.App.Services);
+        var body = Encoding.UTF8.GetString(result.Body);
+        Assert.Equal(200, result.StatusCode);
+        Assert.Contains("Lead", body);
+        Assert.DoesNotContain("Other", body);
+        foreach (var excluded in new[] { "InstructionsPath", "instructionsPath", "Operational", "operational", "WorkloadIdentityRef", "workloadIdentityRef", "Budget", "budget", "ToolPolicy", "toolPolicy", "ContextPolicy", "contextPolicy", "MemoryPolicy", "memoryPolicy", "ModelRequirement", "modelRequirement", "secret", "workload-secret" })
+            Assert.DoesNotContain(excluded, body);
+    }
+
+    [Fact]
+    public async Task Components_hides_definitions_from_principal_without_access()
     {
         var registry = new AgentDefinitionRegistry();
         registry.Register(new AgentDefinition(new AgentId("lead"), "Lead"));
         await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
-        var app = host.App;
-        var result = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(app.Services), app.Services);
-        Assert.Equal(200, result.StatusCode);
-        Assert.Contains("Lead", Encoding.UTF8.GetString(result.Body));
+        var none = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services), host.App.Services), host.App.Services);
+        var wrong = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services, ("openconnect_agent", "other")), host.App.Services), host.App.Services);
+        Assert.Equal("[]", Encoding.UTF8.GetString(none.Body));
+        Assert.Equal("[]", Encoding.UTF8.GetString(wrong.Body));
     }
+
+    [Fact]
+    public async Task Components_wildcard_grant_lists_all_and_unauthenticated_is_rejected()
+    {
+        var registry = new AgentDefinitionRegistry();
+        registry.Register(new AgentDefinition(new AgentId("lead"), "Lead"));
+        await using var host = await CreateAppAsync(services => services.AddSingleton<IAgentDefinitionRegistry>(registry));
+        var all = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(ComponentsContext(host.App.Services, ("openconnect_agent", "*")), host.App.Services), host.App.Services);
+        Assert.Contains("Lead", Encoding.UTF8.GetString(all.Body));
+        var anonymous = new DefaultHttpContext { RequestServices = host.App.Services };
+        var rejected = await ExecuteAsync(OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleComponents(anonymous, host.App.Services), host.App.Services);
+        Assert.Equal(401, rejected.StatusCode);
+    }
+
+    private static DefaultHttpContext ComponentsContext(IServiceProvider services, params (string Type, string Value)[] claims) => new()
+    {
+        RequestServices = services,
+        User = new ClaimsPrincipal(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)).Append(new Claim("sub", "user")), "test")),
+    };
 
     [Fact]
     public async Task Journal_replay_returns_events_after_sequence_in_order()
@@ -381,7 +427,8 @@ public sealed class GatewayRouteTests
         Assert.Equal(1, await journal.AppendAsync(new EventRecord(sessionId, 0, "first", "1")));
         Assert.Equal(2, await journal.AppendAsync(new EventRecord(sessionId, 0, "second", "2")));
         var replayed = new List<EventRecord>();
-        await foreach (var item in journal.ReplayAsync(sessionId, 0)) replayed.Add(item);
+        await foreach (var item in journal.ReplayAsync(sessionId, 0))
+            replayed.Add(item);
         Assert.Equal(new long[] { 1, 2 }, replayed.Select(item => item.Sequence));
     }
 
@@ -490,9 +537,11 @@ public sealed class GatewayRouteTests
     private static async Task CleanupAfterStartFailureAsync(WebApplication app)
     {
         using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try { await app.StopAsync(stopTimeout.Token); }
+        try
+        { await app.StopAsync(stopTimeout.Token); }
         catch (Exception) { /* Preserve the startup exception. */ }
-        try { await app.DisposeAsync(); }
+        try
+        { await app.DisposeAsync(); }
         catch (Exception) { /* Preserve the startup exception. */ }
     }
 
@@ -517,7 +566,8 @@ public sealed class GatewayRouteTests
     {
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            if (store.GetEvents(sessionId, 0).Any(item => item.Type == ClientInteractionEventTypes.Request)) return;
+            if (store.GetEvents(sessionId, 0).Any(item => item.Type == ClientInteractionEventTypes.Request))
+                return;
             await Task.Delay(10);
         }
         throw new TimeoutException("The broker did not append its client interaction request.");
@@ -557,7 +607,8 @@ public sealed class GatewayRouteTests
         {
             Input = task;
             Started.TrySetResult();
-            try { await Task.Delay(Timeout.Infinite, cancellationToken); }
+            try
+            { await Task.Delay(Timeout.Infinite, cancellationToken); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 CancellationObserved.TrySetResult();
@@ -575,7 +626,8 @@ public sealed class GatewayRouteTests
         {
             App.Services.GetService<TestExecutor>()?.ReleaseAfterCancellation.TrySetResult();
             using var stopTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await App.StopAsync(stopTimeout.Token); }
+            try
+            { await App.StopAsync(stopTimeout.Token); }
             finally { await App.DisposeAsync(); }
         }
     }

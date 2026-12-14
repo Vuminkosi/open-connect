@@ -34,6 +34,7 @@ def settings_for(path: Path, checksum: str) -> Settings:
         ("Show completed tasks", "todo.completed"),
         ("Show all tasks", "todo.all"),
         ("Show COMPLETED tasks", "todo.completed"),
+        ("Show me only incomplete tasks.", "todo.active"),
     ]
 )
 def test_exact_status_request_uses_one_matching_authorized_action(intent: str, target: str):
@@ -686,6 +687,16 @@ async def test_persisted_model_is_reused_after_checksum_validation(tmp_path):
     model.write_bytes(b"known model bytes")
     digest = hashlib.sha256(model.read_bytes()).hexdigest()
     assert await ensure_model(settings_for(model, digest)) == model
+
+
+@pytest.mark.asyncio
+async def test_missing_model_does_not_download_without_explicit_opt_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("LIVEUI_ALLOW_MODEL_DOWNLOAD", raising=False)
+    monkeypatch.delenv("OPENCONNECT_CLOUD_LIVEUI_ENABLED", raising=False)
+    model = tmp_path / "model.gguf"
+    with pytest.raises(RuntimeError, match="automatic model download is disabled"):
+        await ensure_model(settings_for(model, "a" * 64))
+    assert not model.exists()
 
 
 @pytest.mark.asyncio

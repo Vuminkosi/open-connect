@@ -17,7 +17,7 @@ namespace OpenConnect.Persistence.EFCore.Tests.MigrationsMs
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.11")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -147,6 +147,11 @@ namespace OpenConnect.Persistence.EFCore.Tests.MigrationsMs
 
                     b.Property<Guid>("SessionId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(26)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(26)");
 
                     b.Property<string>("TenantScope")
                         .IsRequired()
@@ -436,9 +441,8 @@ namespace OpenConnect.Persistence.EFCore.Tests.MigrationsMs
 
                     b.HasIndex("ExpiresUtc");
 
-                    b.HasIndex("TenantScope", "PrincipalOrWorkloadScope", "TokenId", "SessionId", "TurnId")
-                        .IsUnique()
-                        .HasFilter("[TurnId] IS NOT NULL");
+                    b.HasIndex("TenantScope", "PrincipalOrWorkloadScope", "TokenId", "SessionId")
+                        .IsUnique();
 
                     b.ToTable("PrivacyTokens", "openconnect");
                 });

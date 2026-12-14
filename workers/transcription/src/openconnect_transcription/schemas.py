@@ -17,7 +17,7 @@ AudioMime = Literal[
 WAV_MIMES = frozenset({"audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/wave"})
 PCM_MIMES = frozenset({"audio/L16", "audio/pcm"})
 
-ALLOWED_SAMPLE_RATES = frozenset({8_000, 16_000, 22_050, 44_100, 48_000})
+ALLOWED_SAMPLE_RATES = frozenset({8_000, 16_000, 22_050, 24_000, 44_100, 48_000})
 
 
 class TranscribeInput(BaseModel):
@@ -25,7 +25,7 @@ class TranscribeInput(BaseModel):
 
     # Inline base64 PCM/WAV. Bounded; audio bytes are never logged or
     # placed on NATS - only metadata (length, mime, rate) is logged.
-    audioBase64: str = Field(min_length=44, max_length=7_000_000)
+    audioBase64: str = Field(min_length=44, max_length=8_000_000)
     mimeType: AudioMime
     sampleRateHz: int = Field(ge=8_000, le=48_000)
     channels: int = Field(ge=1, le=2)
@@ -59,12 +59,44 @@ class ExecuteResponse(BaseModel):
     requestId: UUID
     backend: str
     modelId: str | None = None
+    executedProvider: str | None = None
+    fallbackUsed: bool = False
     transcript: str
     revision: int = Field(ge=1)
     isFinal: bool
     locale: str
     durationMs: int = Field(ge=0)
     segments: list[TranscriptSegment] = Field(max_length=256)
+
+
+class StreamingLocalCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    endpoint: str = "/internal/v2/realtime/local"
+    recognitionMode: Literal["rolling-window"] = "rolling-window"
+    nativeStreaming: Literal[False] = False
+    supportsPartials: bool
+    supportsFinalization: bool = True
+    supportsReset: bool = True
+    modelReady: bool
+    sampleRateHz: int = 24_000
+    channels: int = 1
+    cadenceMs: int = 400
+    defaultLocale: str = "en"
+
+
+class StreamingRealtimeCapability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    endpoint: str = "/internal/v2/realtime"
+    primaryProvider: Literal["cloud-muse", "local-whisper", "none"]
+    fallbackAvailable: bool
+    transcriptionMode: str
+    supportsPartials: bool
+    sampleRateHz: int = 24_000
+    channels: int = 1
 
 
 class CapabilityResponse(BaseModel):
@@ -83,6 +115,8 @@ class CapabilityResponse(BaseModel):
     supportsPartials: bool
     sampleRatesHz: list[int]
     maxDurationMs: int
+    streamingLocal: StreamingLocalCapability | None = None
+    streamingRealtime: StreamingRealtimeCapability | None = None
 
 
 class TaskClaimRequest(BaseModel):

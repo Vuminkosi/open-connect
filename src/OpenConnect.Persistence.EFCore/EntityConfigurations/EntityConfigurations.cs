@@ -32,7 +32,7 @@ internal sealed class TurnEntityConfiguration(OpenConnectModelOptions m) : OpenC
 }
 internal sealed class EventEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<EventEntity>(m, "Events")
 {
-    public override void Configure(EntityTypeBuilder<EventEntity> b) { Map(b); b.HasKey(x => x.EventId); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.EventType).HasMaxLength(256).IsRequired(); b.HasIndex(x => new { x.TenantScope, x.SessionId, x.Sequence }).IsUnique(); }
+    public override void Configure(EntityTypeBuilder<EventEntity> b) { Map(b); b.HasKey(x => x.EventId); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.EventType).HasMaxLength(256).IsRequired(); b.Property(x => x.TaskId).HasMaxLength(26).IsUnicode(false); b.HasIndex(x => new { x.TenantScope, x.SessionId, x.Sequence }).IsUnique(); }
 }
 internal sealed class OutboxEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<OutboxEntity>(m, "Outbox")
 {
@@ -48,7 +48,7 @@ internal sealed class ApprovalEntityConfiguration(OpenConnectModelOptions m) : O
 }
 internal sealed class PrivacyTokenEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<PrivacyTokenEntity>(m, "PrivacyTokens")
 {
-    public override void Configure(EntityTypeBuilder<PrivacyTokenEntity> b) { Map(b); b.HasKey(x => x.Id); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.PrincipalOrWorkloadScope).HasMaxLength(256).IsRequired(); b.Property(x => x.TokenId).HasMaxLength(256).IsRequired(); b.Property(x => x.EntityType).HasMaxLength(128).IsRequired(); b.Property(x => x.KeyProviderId).HasMaxLength(128).IsRequired(); b.Property(x => x.KeyVersion).HasMaxLength(128).IsRequired(); b.Property(x => x.BindingDigest).HasMaxLength(128).IsRequired(); b.HasIndex(x => new { x.TenantScope, x.PrincipalOrWorkloadScope, x.TokenId, x.SessionId, x.TurnId }).IsUnique(); b.HasIndex(x => x.ExpiresUtc); }
+    public override void Configure(EntityTypeBuilder<PrivacyTokenEntity> b) { Map(b); b.HasKey(x => x.Id); b.Property(x => x.TenantScope).HasMaxLength(128).IsRequired(); b.Property(x => x.PrincipalOrWorkloadScope).HasMaxLength(256).IsRequired(); b.Property(x => x.TokenId).HasMaxLength(256).IsRequired(); b.Property(x => x.EntityType).HasMaxLength(128).IsRequired(); b.Property(x => x.KeyProviderId).HasMaxLength(128).IsRequired(); b.Property(x => x.KeyVersion).HasMaxLength(128).IsRequired(); b.Property(x => x.BindingDigest).HasMaxLength(128).IsRequired(); b.HasIndex(x => new { x.TenantScope, x.PrincipalOrWorkloadScope, x.TokenId, x.SessionId }).IsUnique(); b.HasIndex(x => x.ExpiresUtc); }
 }
 internal sealed class OperationalRunEntityConfiguration(OpenConnectModelOptions m) : OpenConnectEntityConfiguration<OperationalRunEntity>(m, "OperationalRuns")
 {

@@ -2,9 +2,9 @@ using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
+using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Privacy;
 
 namespace OpenConnect.Hosting.AspNetCore.Execution;
@@ -24,11 +24,12 @@ public static class HostTaskExecutionServiceCollectionExtensions
         services.EnsureHostPrivacyServices();
         services.AddOpenConnectRulesDetector();
         services.AddSingleton(options);
-        services.AddSingleton<InMemoryTaskStore>();
-        services.AddSingleton<ITaskLifecycleStore>(provider => provider.GetRequiredService<InMemoryTaskStore>());
-        services.AddSingleton<InMemorySessionStore>();
+        services.TryAddSingleton<InMemoryTaskStore>();
+        services.TryAddSingleton<ITaskLifecycleStore>(provider => provider.GetRequiredService<InMemoryTaskStore>());
+        services.TryAddSingleton<InMemorySessionStore>();
         services.TryAddSingleton<IClientInteractionBroker>(provider => new ScreenedClientInteractionBroker(
-            provider.GetRequiredService<InMemorySessionStore>(), provider.GetService<IEgressGate>()));
+            provider.GetRequiredService<InMemorySessionStore>(),
+            provider.GetService<IEgressGate>()));
         services.AddSingleton<ExecutionQueue>();
         services.AddSingleton<ExecutionRuntimeState>();
         services.AddSingleton<DurableToolExecutionTracker>();
@@ -40,8 +41,16 @@ public static class HostTaskExecutionServiceCollectionExtensions
 
 internal sealed class ExecutionQueue
 {
-    public ExecutionQueue(OpenConnectTaskExecutionOptions options) => Channel = System.Threading.Channels.Channel.CreateBounded<ExecutionWork>(new BoundedChannelOptions(options.Capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = options.WorkerConcurrency == 1, SingleWriter = false });
+    public ExecutionQueue(OpenConnectTaskExecutionOptions options)
+    {
+        Channel = System.Threading.Channels.Channel.CreateBounded<ExecutionWork>(new BoundedChannelOptions(options.Capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = options.WorkerConcurrency == 1, SingleWriter = false });
+        Slots = new SemaphoreSlim(options.Capacity, options.Capacity);
+    }
     public Channel<ExecutionWork> Channel { get; }
+    public SemaphoreSlim Slots { get; }
+    public object AdmissionGate { get; } = new();
+    public CancellationTokenSource Shutdown { get; } = new();
+    public bool Closing { get; set; }
 }
 
 internal sealed record ExecutionWork(HostTaskExecution Input, TaskRecord Record, CancellationTokenSource Cancellation);

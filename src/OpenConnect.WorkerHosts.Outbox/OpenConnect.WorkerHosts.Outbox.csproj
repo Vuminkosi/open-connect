@@ -4,7 +4,6 @@
     <AssemblyName>OpenConnect.WorkerHosts.Outbox</AssemblyName>
     <RootNamespace>OpenConnect.WorkerHosts.Outbox</RootNamespace>
     <NoWarn>$(NoWarn);1591</NoWarn>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1902;NU1903</WarningsNotAsErrors>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
@@ -14,8 +13,13 @@
     <ProjectReference Include="../OpenConnect.Transport.Nats/OpenConnect.Transport.Nats.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/PostgresSecretConfiguration.cs" Link="Bootstrap/PostgresSecretConfiguration.cs" />
+    <Compile Include="../../site/OpenConnect.Docs/Cloud/NatsSecretConfiguration.cs" Link="Bootstrap/NatsSecretConfiguration.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Condition="'$(TargetFramework)' == 'net10.0'" />
     <PackageReference Include="NATS.Net" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
   </ItemGroup>

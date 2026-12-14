@@ -35,7 +35,8 @@ public sealed class StreamingPlaceholderBuffer
     /// <returns>Resolved and safe output string.</returns>
     public async ValueTask<string> ProcessChunkAsync(string chunk, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(chunk) && _buffer.Length == 0) return string.Empty;
+        if (string.IsNullOrEmpty(chunk) && _buffer.Length == 0)
+            return string.Empty;
         cancellationToken.ThrowIfCancellationRequested();
 
         var output = new StringBuilder();
@@ -57,9 +58,17 @@ public sealed class StreamingPlaceholderBuffer
                 // Check if buffer can still be a token
                 if (!IsPrefixOfToken(bufStr))
                 {
-                    // Not a token prefix - flush buffer
-                    output.Append(bufStr);
                     _buffer.Clear();
+                    if (bufStr.EndsWith('['))
+                    {
+                        // The last bracket ends this candidate but can start the next one.
+                        output.Append(bufStr, 0, bufStr.Length - 1);
+                        _buffer.Append('[');
+                    }
+                    else
+                    {
+                        output.Append(bufStr);
+                    }
                     continue;
                 }
 
@@ -113,7 +122,8 @@ public sealed class StreamingPlaceholderBuffer
     public async ValueTask<string> FlushAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_buffer.Length == 0) return string.Empty;
+        if (_buffer.Length == 0)
+            return string.Empty;
 
         var bufStr = _buffer.ToString();
         _buffer.Clear();

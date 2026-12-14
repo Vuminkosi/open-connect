@@ -37,6 +37,26 @@ public sealed class LiveUIBrowserRuntimeTests
     }
 
     [Fact]
+    public async Task NavigateAsync_does_not_leave_the_page_while_a_modal_is_open()
+    {
+        var manifest = CreateManifest();
+        var route = manifest.Routes.Single(item => item.Id == "home");
+        var action = new LiveUIAction("action-modal", LiveUISchema.CurrentVersion, "session-1", manifest.ContentHash,
+            route.Id, null, LiveUIActionType.Navigate,
+            new LiveUIActionParameters(DestinationRouteId: "tasks"), TimeSpan.FromSeconds(5));
+        var navigation = new TestNavigationManager("https://localhost/", "https://localhost/start");
+        var module = new TestJsModule("{}", navigationAllowed: false);
+        await using var runtime = new LiveUIBrowserRuntime(new TestJsRuntime(module), navigation, Options.Create(new LiveUIOptions()));
+
+        var result = await runtime.ExecuteAsync(new LiveUIExecutionContext(manifest, route, null, action));
+
+        Assert.Equal("https://localhost/start", navigation.Uri);
+        Assert.Equal(LiveUIActionOutcome.Denied, result.Outcome);
+        Assert.Equal("modal_open", result.Code);
+        Assert.False(result.PostconditionVerified);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_rejects_a_browser_route_that_differs_from_the_bound_route()
     {
         var manifest = CreateManifest();
@@ -107,7 +127,8 @@ public sealed class LiveUIBrowserRuntimeTests
         manifest = manifest with { ContentHash = LiveUIManifestHasher.ComputeContentHash(manifest) };
         var route = Assert.Single(manifest.Routes);
         var action = new LiveUIAction("action-stale", LiveUISchema.CurrentVersion, "session-1", manifest.ContentHash,
-            route.Id, null, LiveUIActionType.Inspect, new LiveUIActionParameters(), TimeSpan.FromSeconds(5)) { ExpectedPath = expectedPath };
+            route.Id, null, LiveUIActionType.Inspect, new LiveUIActionParameters(), TimeSpan.FromSeconds(5))
+        { ExpectedPath = expectedPath };
         var navigation = new TestNavigationManager("https://localhost/", "https://localhost" + actualPath);
         var javascript = new TestJsRuntime(new TestJsModule("{}"));
         await using var runtime = new LiveUIBrowserRuntime(javascript, navigation, Options.Create(new LiveUIOptions()));
@@ -137,9 +158,12 @@ public sealed class LiveUIBrowserRuntimeTests
     [Fact]
     public async Task NavigateAsync_does_not_navigate_to_an_unresolved_route_template()
     {
-        var manifest = CreateManifest() with { Routes = [
+        var manifest = CreateManifest() with
+        {
+            Routes = [
             new LiveUIRoute("home", "/start", "Start", []),
-            new LiveUIRoute("docs", "/docs/{Version}/{Slug}", "Document", [])] };
+            new LiveUIRoute("docs", "/docs/{Version}/{Slug}", "Document", [])]
+        };
         manifest = manifest with { ContentHash = LiveUIManifestHasher.ComputeContentHash(manifest) };
         var route = manifest.Routes[0];
         var action = new LiveUIAction("action-template", LiveUISchema.CurrentVersion, "session-1", manifest.ContentHash,
@@ -227,13 +251,14 @@ public sealed class LiveUIBrowserRuntimeTests
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
         {
-            if (identifier != "import") throw new JSException("Unexpected JavaScript invocation.");
+            if (identifier != "import")
+                throw new JSException("Unexpected JavaScript invocation.");
             ImportedModule = module;
             return ValueTask.FromResult((TValue)(object)module);
         }
     }
 
-    private sealed class TestJsModule(string routeResult, string actionResult = "{}") : IJSObjectReference
+    private sealed class TestJsModule(string routeResult, string actionResult = "{}", bool navigationAllowed = true) : IJSObjectReference
     {
         public string? LastIdentifier { get; private set; }
         public object?[]? LastArguments { get; private set; }
@@ -248,6 +273,7 @@ public sealed class LiveUIBrowserRuntimeTests
             var response = identifier switch
             {
                 "awaitRoute" => routeResult,
+                "canNavigate" => navigationAllowed ? "true" : "false",
                 "execute" => actionResult,
                 _ => throw new JSException("Unexpected module invocation.")
             };

@@ -10,7 +10,18 @@ public sealed class LiveUIInferenceRouter(
     IOptions<LiveUIInferenceOptions> options) : ILiveUIInferenceRouter
 {
     private readonly IReadOnlyDictionary<LiveUIInferenceProviderKind, ILiveUIInferenceProvider> _providers =
-        providers.ToDictionary(provider => provider.Kind);
+        SelectProviders(providers);
+
+    private static IReadOnlyDictionary<LiveUIInferenceProviderKind, ILiveUIInferenceProvider> SelectProviders(
+        IEnumerable<ILiveUIInferenceProvider> providers)
+    {
+        var candidates = providers.ToArray();
+        // The gateway worker is a default transport; an explicitly registered local worker takes precedence.
+        var hasExplicitWorker = candidates.Any(provider => provider.Kind == LiveUIInferenceProviderKind.LocalWorker &&
+            provider is not GatewayWorkerLiveUIInferenceProvider);
+        return candidates.Where(provider => !hasExplicitWorker || provider is not GatewayWorkerLiveUIInferenceProvider)
+            .ToDictionary(provider => provider.Kind);
+    }
 
     public async Task<LiveUIInferenceResult> GeneratePlanAsync(LiveUIInferenceRequest request, CancellationToken cancellationToken = default)
     {
@@ -22,7 +33,8 @@ public sealed class LiveUIInferenceRouter(
         var failureRecorded = false;
         void RecordFailure(string errorType)
         {
-            if (failureRecorded) return;
+            if (failureRecorded)
+                return;
             LiveUIInferenceMetrics.Failures.Add(1,
                 new KeyValuePair<string, object?>("provider", metricProvider),
                 new KeyValuePair<string, object?>("error.type", errorType));
@@ -32,11 +44,12 @@ public sealed class LiveUIInferenceRouter(
         try
         {
             var result = await GeneratePlanCoreAsync(request, cancellationToken,
-                provider => metricProvider = LiveUIInferenceMetrics.Provider(provider)).ConfigureAwait(false);
+                provider => metricProvider = LiveUIInferenceMetrics.Provider(provider), RecordFailure).ConfigureAwait(false);
             outcome = result.Plan is not null
                 ? "completed"
                 : result.Outcome is "invalid_plan" or "rate_limited" or "cancelled" ? result.Outcome : "inference_unavailable";
-            if (result.Plan is null && outcome != "cancelled") RecordFailure(outcome);
+            if (result.Plan is null && outcome != "cancelled")
+                RecordFailure(outcome);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -82,7 +95,8 @@ public sealed class LiveUIInferenceRouter(
     private async Task<LiveUIInferenceResult> GeneratePlanCoreAsync(
         LiveUIInferenceRequest request,
         CancellationToken cancellationToken,
-        Action<LiveUIInferenceProviderKind> providerSelected)
+        Action<LiveUIInferenceProviderKind> providerSelected,
+        Action<string> recordFailure)
     {
         var settings = options.Value;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -105,11 +119,16 @@ public sealed class LiveUIInferenceRouter(
             // a permitted privacy-local fallback even when external inference is disabled.
             if (kind == LiveUIInferenceProviderKind.Gateway &&
                 kind != order[0] &&
-                settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.Disabled) continue;
-            if (kind == LiveUIInferenceProviderKind.Browser && !settings.Browser.Enabled) continue;
-            if (kind == LiveUIInferenceProviderKind.LocalWorker && !settings.Worker.Enabled) continue;
-            if (kind == LiveUIInferenceProviderKind.Gateway && (!settings.Gateway.Enabled || settings.Mode == LiveUIInferenceMode.BrowserOnly)) continue;
-            if (!_providers.TryGetValue(kind, out var provider)) continue;
+                settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.Disabled)
+                continue;
+            if (kind == LiveUIInferenceProviderKind.Browser && !settings.Browser.Enabled)
+                continue;
+            if (kind == LiveUIInferenceProviderKind.LocalWorker && !settings.Worker.Enabled)
+                continue;
+            if (kind == LiveUIInferenceProviderKind.Gateway && (!settings.Gateway.Enabled || settings.Mode == LiveUIInferenceMode.BrowserOnly))
+                continue;
+            if (!_providers.TryGetValue(kind, out var provider))
+                continue;
             providerSelected(kind);
             var providerTag = LiveUIInferenceMetrics.Provider(kind);
             if (kind != order[0])
@@ -136,7 +155,8 @@ public sealed class LiveUIInferenceRouter(
                 {
                     lastFailure = new InvalidOperationException("inference_unavailable");
                     lastErrorType = "inference_unavailable";
-                    if (settings.Gateway.FallbackPolicy is LiveUIFallbackPolicy.OnFailure or LiveUIFallbackPolicy.OnUnavailable) continue;
+                    if (settings.Gateway.FallbackPolicy is LiveUIFallbackPolicy.OnFailure or LiveUIFallbackPolicy.OnUnavailable)
+                        continue;
                     continue;
                 }
                 var result = await provider.GeneratePlanAsync(request, timeout.Token).ConfigureAwait(false);
@@ -146,7 +166,7 @@ public sealed class LiveUIInferenceRouter(
                     cancellationToken.ThrowIfCancellationRequested();
                     return new LiveUIInferenceResult(kind, null, "cancelled", result.Browser);
                 }
-                if (result.Outcome is "browser_response_replay_cache_full" or "rate_limited")
+                if (result.Outcome is "browser_response_replay_cache_full" or "rate_limited" or "conflict")
                 {
                     // Security boundaries and quotas must not be bypassed by fallback or carry a plan.
                     return new LiveUIInferenceResult(kind, null, result.Outcome, result.Browser);
@@ -159,6 +179,15 @@ public sealed class LiveUIInferenceRouter(
                     lastErrorType = "inference_unavailable";
                     continue;
                 }
+                if (result.Plan is null && IsProviderFailureOutcome(result.Outcome))
+                {
+                    lastFailure = new InvalidOperationException("provider_failure");
+                    lastErrorType = "provider_failure";
+                    recordFailure(lastErrorType);
+                    if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure)
+                        continue;
+                    break;
+                }
                 if (result.Outcome != "completed" || result.Plan is null ||
                     !validator.Validate(request, result.Plan, settings.Planning.MaxActions, out _))
                 {
@@ -166,7 +195,8 @@ public sealed class LiveUIInferenceRouter(
                     lastErrorType = "invalid_plan";
                     LiveUIInferenceMetrics.InvalidPlans.Add(1,
                         new KeyValuePair<string, object?>("provider", providerTag));
-                    if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure) continue;
+                    if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure)
+                        continue;
                     break;
                 }
                 return result;
@@ -179,15 +209,25 @@ public sealed class LiveUIInferenceRouter(
             {
                 lastFailure = exception;
                 lastErrorType = ErrorType(exception);
-                if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure) continue;
+                if (settings.Gateway.FallbackPolicy == LiveUIFallbackPolicy.OnFailure)
+                    continue;
                 break;
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if (timeout.IsCancellationRequested) throw new TimeoutException("LiveUI inference timed out.");
+        if (timeout.IsCancellationRequested)
+            throw new TimeoutException("LiveUI inference timed out.");
+        if (lastFailure is not null)
+            recordFailure(lastErrorType);
         return new LiveUIInferenceResult(LiveUIInferenceProviderKind.Browser, null,
             lastFailure?.Message == "invalid_plan" ? "invalid_plan" : "inference_unavailable");
     }
+
+    private static bool IsProviderFailureOutcome(string outcome) => outcome is
+        "worker_inference_failed" or
+        "gateway_worker_inference_failed" or
+        "gateway_planner_inference_failed" or
+        "gateway_inference_failed";
 
     private static void ThrowIfDenied(string? outcome)
     {
@@ -223,9 +263,12 @@ public sealed class LiveUIActionPlanValidator
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(plan);
-        if (plan.SchemaVersion != request.SchemaVersion) { reason = "schema_version_mismatch"; return false; }
-        if (plan.Actions is null || plan.Actions.Count == 0 || plan.Actions.Count > maximumActions) { reason = "action_count_invalid"; return false; }
-        if (request.Capabilities is null) { reason = "invalid_capabilities"; return false; }
+        if (plan.SchemaVersion != request.SchemaVersion)
+        { reason = "schema_version_mismatch"; return false; }
+        if (plan.Actions is null || plan.Actions.Count == 0 || plan.Actions.Count > maximumActions)
+        { reason = "action_count_invalid"; return false; }
+        if (request.Capabilities is null)
+        { reason = "invalid_capabilities"; return false; }
         var targets = new Dictionary<string, LiveUIInferenceCapability>(StringComparer.Ordinal);
         foreach (var capability in request.Capabilities)
         {

@@ -31,7 +31,8 @@ public sealed class LiveUIAgentTools(
     private async ValueTask<LiveUIAgentPage?> GetCurrentPageCoreAsync(bool discover, CancellationToken cancellationToken)
     {
         var (context, manifest, route) = await GetCurrentRouteAsync(cancellationToken).ConfigureAwait(false);
-        if (context is null || manifest is null || route is null) return null;
+        if (context is null || manifest is null || route is null)
+            return null;
 
         var routeAction = CreateAction(context, manifest, route, null, LiveUIActionType.Inspect, new());
         var canInspectRoute = await IsAllowedAsync(
@@ -42,15 +43,18 @@ public sealed class LiveUIAgentTools(
         if (discover && canInspectRoute && options.Value.Discovery.EnableRuntimeFallback && runtimeDiscovery is not null)
         {
             var refreshed = await runtimeDiscovery.RefreshAsync(context, manifest, route, cancellationToken).ConfigureAwait(false);
-            if (!refreshed && runtimeOnly) return null;
+            if (!refreshed && runtimeOnly)
+                return null;
             runtimeFresh = refreshed;
             (context, manifest, route) = await GetCurrentRouteAsync(cancellationToken).ConfigureAwait(false);
-            if (context is null || manifest is null || route is null) return null;
+            if (context is null || manifest is null || route is null)
+                return null;
             routeAction = CreateAction(context, manifest, route, null, LiveUIActionType.Inspect, new());
             canInspectRoute = await IsAllowedAsync(
                 new LiveUIExecutionContext(manifest, route, null, routeAction), cancellationToken).ConfigureAwait(false);
         }
-        else if (runtimeOnly && canInspectRoute) return null;
+        else if (runtimeOnly && canInspectRoute)
+            return null;
 
         var targets = new List<LiveUIAgentTarget>();
         foreach (var target in canInspectRoute ? route.Targets.Where(target => target.Capabilities.Count > 0 &&
@@ -69,14 +73,17 @@ public sealed class LiveUIAgentTools(
                     GetCapabilityProbeParameters(target, group.Key));
                 var allowed = await IsAllowedAsync(
                     new LiveUIExecutionContext(manifest, route, target, candidate), cancellationToken).ConfigureAwait(false);
-                if (allowed) authorizedCapabilities.UnionWith(group.Select(item => item.Capability));
+                if (allowed)
+                    authorizedCapabilities.UnionWith(group.Select(item => item.Capability));
             }
 
             if (authorizedCapabilities.Count > 0)
                 targets.Add(new(target.Id, target.Kind.ToString(), target.Label, authorizedCapabilities, target.RequiresConfirmation)
                 {
                     LabelMayBeInferred = target.Kind == LiveUITargetKind.Checkbox &&
-                        target.Id.StartsWith(LiveUIRuntimeTargetIds.Prefix, StringComparison.Ordinal)
+                        target.Id.StartsWith(LiveUIRuntimeTargetIds.Prefix, StringComparison.Ordinal) ||
+                        target.Kind == LiveUITargetKind.List &&
+                        target.Id.StartsWith(LiveUIRuntimeTargetIds.Prefix + "inferred-list.", StringComparison.Ordinal)
                 });
         }
 
@@ -105,10 +112,12 @@ public sealed class LiveUIAgentTools(
         {
             var latest = await contextAccessor.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             if (latest is null || latest.SessionId != context.SessionId || latest.CurrentRouteId != context.CurrentRouteId ||
-                !string.Equals(latest.CurrentPath, context.CurrentPath, StringComparison.Ordinal)) return null;
+                !string.Equals(latest.CurrentPath, context.CurrentPath, StringComparison.Ordinal))
+                return null;
             lock (_pageGate)
             {
-                if (!_observedPages.ContainsKey(context.SessionId) && _observedPages.Count >= 256) return null;
+                if (!_observedPages.ContainsKey(context.SessionId) && _observedPages.Count >= 256)
+                    return null;
                 _observedPages[context.SessionId] = (context.CurrentRouteId, context.CurrentPath);
             }
         }
@@ -125,8 +134,10 @@ public sealed class LiveUIAgentTools(
     public async ValueTask<LiveUIAgentPage?> GetCurrentPageForDirectAgentAsync(CancellationToken cancellationToken = default)
     {
         var page = await GetCurrentPageCoreAsync(false, cancellationToken).ConfigureAwait(false);
-        if (page is null) return null;
-        if (page.RouteId.StartsWith(LiveUIRuntimeRouteIds.Prefix, StringComparison.Ordinal)) return null;
+        if (page is null)
+            return null;
+        if (page.RouteId.StartsWith(LiveUIRuntimeRouteIds.Prefix, StringComparison.Ordinal))
+            return null;
         var filteredTargets = page.Targets.Where(target => !target.TargetId.StartsWith(LiveUIRuntimeTargetIds.Prefix, StringComparison.Ordinal)).ToArray();
         var manifest = await manifestProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var hasRuntimeTargets = manifest?.Routes.Any(route => route.Id.StartsWith(LiveUIRuntimeRouteIds.Prefix, StringComparison.Ordinal) ||
@@ -155,6 +166,13 @@ public sealed class LiveUIAgentTools(
         string? value = null,
         CancellationToken cancellationToken = default)
     {
+        if (string.Equals(operation, "activate", StringComparison.OrdinalIgnoreCase))
+        {
+            if (value is not null)
+                return ValueTask.FromResult(Rejected("operation_unsupported"));
+            return ExecuteOnCurrentRouteAsync(targetId, LiveUIActionType.Click, new(), cancellationToken, resolveActivate: true);
+        }
+
         if (!Enum.TryParse<LiveUIActionType>(operation, ignoreCase: true, out var type) ||
             type is not (LiveUIActionType.Open or LiveUIActionType.Close or LiveUIActionType.Click or
                 LiveUIActionType.Focus or LiveUIActionType.Scroll or LiveUIActionType.SetValue or
@@ -162,6 +180,25 @@ public sealed class LiveUIAgentTools(
             return ValueTask.FromResult(Rejected("operation_unsupported"));
 
         return ExecuteOnCurrentRouteAsync(targetId, type, new(Value: value), cancellationToken);
+    }
+
+    /// <summary>Executes a supported activation and verifies a state change on the same target.</summary>
+    public ValueTask<LiveUIActionReceipt> ExecuteWithPostconditionAsync(
+        string targetId, string operation, string stateName, string? stateValue = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.Equals(operation, "activate", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(stateName) || stateName.Length > 32 || stateValue is { Length: > 256 })
+                return ValueTask.FromResult(Rejected("invalid_request"));
+            return ExecuteOnCurrentRouteAsync(targetId, LiveUIActionType.Click,
+                new(StateName: stateName, StateValue: stateValue), cancellationToken, resolveActivate: true);
+        }
+        if (!Enum.TryParse<LiveUIActionType>(operation, ignoreCase: true, out var type) ||
+            type is not (LiveUIActionType.Click or LiveUIActionType.Open or LiveUIActionType.Close) ||
+            string.IsNullOrWhiteSpace(stateName) || stateName.Length > 32 || stateValue is { Length: > 256 })
+            return ValueTask.FromResult(Rejected("invalid_request"));
+        return ExecuteOnCurrentRouteAsync(targetId, type, new(StateName: stateName, StateValue: stateValue), cancellationToken);
     }
 
     /// <summary>Waits for a supported state on one compiled target.</summary>
@@ -210,13 +247,15 @@ public sealed class LiveUIAgentTools(
         string? targetId,
         LiveUIActionType type,
         LiveUIActionParameters parameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resolveActivate = false)
     {
         await _actionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var (context, manifest, route) = await GetCurrentRouteAsync(cancellationToken).ConfigureAwait(false);
-            if (context is null || manifest is null || route is null) return Rejected("session_context_unavailable");
+            if (context is null || manifest is null || route is null)
+                return Rejected("session_context_unavailable");
             if (type == LiveUIActionType.Navigate && parameters.DestinationRouteId is { } destinationId &&
                 destinationId.StartsWith(LiveUIRuntimeRouteIds.Prefix, StringComparison.Ordinal) &&
                 (runtimeDiscovery is null || !runtimeDiscovery.IsCurrentRoute(context, manifest, destinationId)))
@@ -234,6 +273,13 @@ public sealed class LiveUIAgentTools(
                          !string.Equals(observed.Path, context.CurrentPath, StringComparison.Ordinal)))
                         return new LiveUIActionReceipt(Guid.NewGuid().ToString("N"), context.SessionId,
                             LiveUIActionOutcome.Conflict, "page_context_stale", false, DateTimeOffset.UtcNow);
+            }
+            if (resolveActivate && route.Targets.SingleOrDefault(target => target.Id == targetId)?.Kind == LiveUITargetKind.Tab)
+            {
+                // SelectTab has its own verification semantics and cannot honor an arbitrary state request.
+                if (parameters.StateName is not null)
+                    return Rejected("operation_unsupported");
+                type = LiveUIActionType.SelectTab;
             }
             var action = CreateAction(context, manifest, route, targetId, type, parameters);
             var receipt = await orchestrator.ExecuteAsync(action, cancellationToken).ConfigureAwait(false);
@@ -266,7 +312,8 @@ public sealed class LiveUIAgentTools(
                 return (null, null, null);
 
             var manifest = await manifestProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            if (manifestValidator.Validate(manifest).Count != 0) return (context, null, null);
+            if (manifestValidator.Validate(manifest).Count != 0)
+                return (context, null, null);
             var route = manifest!.Routes.SingleOrDefault(candidate => candidate.Id == context.CurrentRouteId);
             return route is null ? (context, manifest, null) : (context, manifest, route);
         }

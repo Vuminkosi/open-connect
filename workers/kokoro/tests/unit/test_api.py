@@ -53,6 +53,71 @@ def test_capabilities_requires_auth(monkeypatch) -> None:
     assert client.get("/internal/v1/capabilities").status_code == 401
 
 
+def test_readiness_fails_closed_when_cloud_client_configuration_is_invalid(monkeypatch) -> None:
+    _use_auth(monkeypatch)
+    monkeypatch.setattr(app_module.synth_engine, "ready", lambda: None)
+
+    def invalid_client():
+        raise ValueError("sensitive configuration detail")
+
+    monkeypatch.setattr(app_module, "configured_client", invalid_client)
+    response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "cloud_configuration_unavailable"}
+
+
+def test_cloud_readiness_requires_authorization_model_and_deployment(monkeypatch) -> None:
+    _use_auth(monkeypatch)
+    url = "/internal/cloud/v1/voice-synthesis/ready"
+    assert client.get(url).status_code == 401
+    monkeypatch.setattr(app_module, "configured_client", lambda: None)
+    monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "11111111-1111-1111-1111-111111111111")
+    assert client.get(url, headers=AUTH).status_code == 503
+    class CloudClient:
+        def ready_deployment(self):
+            return "11111111-1111-1111-1111-111111111111"
+
+    monkeypatch.setattr(app_module, "configured_client", lambda: CloudClient())
+    monkeypatch.setattr(app_module.synth_engine, "ready", lambda: None)
+    assert client.get(url, headers=AUTH).json() == {
+        "status": "ready", "deploymentId": "11111111-1111-1111-1111-111111111111",
+        "modelId": app_module.MODEL_ID, "modelDigest": f"sha256:{app_module.MODEL_SHA256}",
+    }
+    monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "22222222-2222-2222-2222-222222222222")
+    assert client.get(url, headers=AUTH).status_code == 503
+    monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", "not-a-guid")
+    assert client.get(url, headers=AUTH).status_code == 503
+
+
+def test_cloud_readiness_uses_generated_deployment_binding(monkeypatch, tmp_path) -> None:
+    import json
+
+    _use_auth(monkeypatch)
+    values = {"CLOUD_INFERENCE_DEPLOYMENT_ID": "11111111-1111-1111-1111-111111111111",
+              "CLOUD_LIVEUI_DEPLOYMENT_ID": "22222222-2222-2222-2222-222222222222",
+              "CLOUD_VOICE_DEPLOYMENT_ID": "33333333-3333-3333-3333-333333333333"}
+    path = tmp_path / "bindings.json"
+    path.write_text(json.dumps(values), encoding="utf-8")
+    monkeypatch.setenv("OPENCONNECT_DEPLOYMENT_BINDINGS_FILE", str(path))
+    monkeypatch.delenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", raising=False)
+
+    class CloudClient:
+        def ready_deployment(self):
+            return values["CLOUD_VOICE_DEPLOYMENT_ID"]
+
+    monkeypatch.setattr(app_module, "configured_client", lambda: CloudClient())
+    monkeypatch.setattr(app_module.synth_engine, "ready", lambda: None)
+    url = "/internal/cloud/v1/voice-synthesis/ready"
+    assert client.get(url, headers=AUTH).json()["deploymentId"] == values["CLOUD_VOICE_DEPLOYMENT_ID"]
+    monkeypatch.setenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID", values["CLOUD_INFERENCE_DEPLOYMENT_ID"])
+    assert client.get(url, headers=AUTH).status_code == 503
+    monkeypatch.delenv("OPENCONNECT_CLOUD_DEPLOYMENT_ID")
+    path.write_text('{"CLOUD_VOICE_DEPLOYMENT_ID":"private-fixture"}', encoding="utf-8")
+    response = client.get(url, headers=AUTH)
+    assert response.status_code == 503
+    assert "private-fixture" not in response.text
+
+
 def test_mp3_is_rejected_without_fabricated_audio(monkeypatch) -> None:
     _use_auth(monkeypatch)
     response = _synth(format="mp3")

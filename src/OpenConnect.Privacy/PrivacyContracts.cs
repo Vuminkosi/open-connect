@@ -46,7 +46,8 @@ public sealed record PrivacyScope(TenantId Tenant, PrincipalId Principal, Sessio
     /// <exception cref="ArgumentException">The purpose is null, empty, or whitespace.</exception>
     public PrivacyScope Validate()
     {
-        if (string.IsNullOrWhiteSpace(Purpose)) throw new ArgumentException("A token purpose is required.", nameof(Purpose));
+        if (string.IsNullOrWhiteSpace(Purpose))
+            throw new ArgumentException("A token purpose is required.", nameof(Purpose));
         return this;
     }
 }
@@ -144,6 +145,8 @@ public sealed class PrivacyOptions
     public bool EnableTokenization { get; set; } = true;
     /// <summary>Gets or sets whether model/tool outputs are inspected before emission.</summary>
     public bool EnableOutputInspection { get; set; } = true;
+    /// <summary>Gets or sets the legacy global Contributor-mode flag; individual tenants still require explicit authorization.</summary>
+    public bool ContributorModeAuthorized { get; set; } = false;
 }
 
 /// <summary>Raised when privacy policy prevents content from proceeding.</summary>

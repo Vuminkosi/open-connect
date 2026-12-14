@@ -5,22 +5,18 @@ Two adapters share one interface:
 - FakeEngine: deterministic keyword scorer for CI and contract tests.
   Explicitly NON-PRODUCTION; every result is tagged engine="fake" with a
   warning. No model files required.
-- RealEngine: local-checkpoint-gated adapter. Serves only when a manifest +
-  weights are mounted under MODEL_DIR and the license is satisfied; it NEVER
-  downloads and refuses when HF_HUB_OFFLINE is not set. Until the pinned ML
-  runtime lands, scoring is a local deterministic heuristic tagged with the
-  manifest revision (engine="real") so the manifest/readiness/license path is
-  exercised truthfully; it must not be mistaken for a production model.
+- OnnxEngine: offline inference with a verified, operator-supplied bundle.
+- RealEngine: legacy checkpoint fallback that remains unavailable.
 """
 
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass
 
 from openconnect_classification.label_sets import get_label_set
 from openconnect_classification.manifest import ModelManifest
+from openconnect_classification.onnx_classifier import OnnxClassifier, TokenLimitError
 
 FAKE_MODEL_REVISION = "fake-0.1.0"
 FAKE_WARNING = "fake-engine-non-production: deterministic stub for CI only"
@@ -41,6 +37,7 @@ class ClassifyOutcome:
     abstained: bool
     model_revision: str
     engine: str
+    model_digest: str | None = None
 
 
 def _score(text: str, labels: tuple[str, ...]) -> dict[str, float]:
@@ -97,6 +94,33 @@ class LicenseDeniedError(RuntimeError):
     pass
 
 
+class InputTokenLimitError(RuntimeError):
+    pass
+
+
+class OnnxEngine:
+    """Classifier backed by a verified local ONNX bundle."""
+
+    def __init__(self, classifier: OnnxClassifier) -> None:
+        self._classifier = classifier
+
+    def classify(self, text: str, *, label_set_version: str, threshold: float, max_labels: int,
+                 locale_hint: str | None = None) -> ClassifyOutcome:  # noqa: ARG002
+        if label_set_version != self._classifier.contract.labelSetVersion:
+            raise ModelUnavailableError("requested label set is unavailable")
+        try:
+            scores = self._classifier.scores(text)
+        except TokenLimitError as exc:
+            raise InputTokenLimitError("input exceeds model token limit") from exc
+        except Exception as exc:
+            raise ModelUnavailableError("model inference unavailable") from exc
+        selected = sorted((label for label in self._classifier.contract.labels if scores[label] >= threshold),
+                          key=lambda label: scores[label], reverse=True)[:max_labels]
+        return ClassifyOutcome(labels=selected, scores={label: scores[label] for label in selected},
+                               abstained=not selected, model_revision=self._classifier.contract.revision, engine="real",
+                               model_digest=self._classifier.bundle_digest)
+
+
 def _offline_enforced() -> bool:
     return os.environ.get("HF_HUB_OFFLINE", "") == "1"
 
@@ -128,17 +152,4 @@ class RealEngine:
             raise ModelUnavailableError("HF_HUB_OFFLINE=1 required; refusing network fetch")
         if self._manifest is None:  # pragma: no cover - guarded by readiness
             raise ModelUnavailableError("model unavailable")
-        labels = get_label_set(label_set_version)
-        scores = _score(re.sub(r"\s+", " ", text), labels)
-        picked = sorted(
-            (label for label in labels if scores[label] >= threshold),
-            key=lambda label: scores[label],
-            reverse=True,
-        )[:max_labels]
-        return ClassifyOutcome(
-            labels=picked,
-            scores={label: scores[label] for label in picked},
-            abstained=not picked,
-            model_revision=self._manifest.revision,
-            engine=self.engine_name,
-        )
+        raise ModelUnavailableError("classification inference runtime is unavailable")

@@ -2,8 +2,8 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using OpenConnect.Abstractions;
 using OpenConnect.Hosting.AspNetCore;
-using OpenConnect.LiveUI.Inference;
 using OpenConnect.LiveUI.Agents;
+using OpenConnect.LiveUI.Inference;
 using OpenConnect.Privacy;
 using OpenConnect.Samples.Blazor;
 using Xunit;
@@ -23,18 +23,23 @@ public sealed class SameHostGatewayPlannerTests
         var chat = new RecordingChatClient();
         var planner = new SameHostGatewayPlanner(sessions, new TodoGatewayOptions
         {
-            Mode = TodoGatewayMode.SameHostGateway, TenantId = tenant.Value.ToString(), PrincipalId = principal.Value.ToString()
+            Mode = TodoGatewayMode.SameHostGateway,
+            TenantId = tenant.Value.ToString(),
+            PrincipalId = principal.Value.ToString()
         }, new FixedContext(session.Id.Value.ToString()), chat, gate);
 
         var result = await planner.GeneratePlanAsync(Request(session.Id.Value.ToString()));
 
         Assert.Equal("completed", result.Outcome);
         Assert.Equal(1, chat.Calls);
-        var context = Assert.IsType<EgressContext>(gate.Context);
-        Assert.Equal(tenant, context.Tenant);
-        Assert.Equal(principal, context.Principal);
-        Assert.Equal(session.Id, context.Session);
-        Assert.Equal(EgressDestination.ExternalModel, context.Destination);
+        Assert.Contains(gate.Contexts, context => context.Destination == EgressDestination.ExternalModel);
+        Assert.Contains(gate.Contexts, context => context.Destination == EgressDestination.Output);
+        Assert.All(gate.Contexts, context =>
+        {
+            Assert.Equal(tenant, context.Tenant);
+            Assert.Equal(principal, context.Principal);
+            Assert.Equal(session.Id, context.Session);
+        });
     }
 
     [Fact]
@@ -48,7 +53,9 @@ public sealed class SameHostGatewayPlannerTests
         var chat = new RecordingChatClient();
         var planner = new SameHostGatewayPlanner(sessions, new TodoGatewayOptions
         {
-            Mode = TodoGatewayMode.SameHostGateway, TenantId = tenant.Value.ToString(), PrincipalId = principal.Value.ToString()
+            Mode = TodoGatewayMode.SameHostGateway,
+            TenantId = tenant.Value.ToString(),
+            PrincipalId = principal.Value.ToString()
         }, new FixedContext(foreign.Id.Value.ToString()), chat, gate);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => planner.GeneratePlanAsync(Request(foreign.Id.Value.ToString())));
@@ -71,7 +78,9 @@ public sealed class SameHostGatewayPlannerTests
         var gate = new CapturingGate();
         var planner = new SameHostGatewayPlanner(sessions, new TodoGatewayOptions
         {
-            Mode = TodoGatewayMode.SameHostGateway, TenantId = tenant.Value.ToString(), PrincipalId = principal.Value.ToString()
+            Mode = TodoGatewayMode.SameHostGateway,
+            TenantId = tenant.Value.ToString(),
+            PrincipalId = principal.Value.ToString()
         }, new FixedContext(current.Id.Value.ToString()), chat, gate);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => planner.GeneratePlanAsync(Request(other.Id.Value.ToString())));
@@ -90,7 +99,9 @@ public sealed class SameHostGatewayPlannerTests
         var gate = new CapturingGate();
         var planner = new SameHostGatewayPlanner(sessions, new TodoGatewayOptions
         {
-            Mode = TodoGatewayMode.SameHostGateway, TenantId = tenant.Value.ToString(), PrincipalId = principal.Value.ToString()
+            Mode = TodoGatewayMode.SameHostGateway,
+            TenantId = tenant.Value.ToString(),
+            PrincipalId = principal.Value.ToString()
         }, new FixedContext(session.Id.Value.ToString()), chat, gate);
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
@@ -108,9 +119,11 @@ public sealed class SameHostGatewayPlannerTests
     private sealed class CapturingGate : IEgressGate
     {
         public EgressContext? Context { get; private set; }
+        public List<EgressContext> Contexts { get; } = [];
         public ValueTask<EgressDecision> EvaluateAsync(string content, EgressContext context, CancellationToken cancellationToken = default)
         {
             Context = context;
+            Contexts.Add(context);
             return ValueTask.FromResult(new EgressDecision(true, content, [], SecurityPolicyAction.Allow, "test"));
         }
     }

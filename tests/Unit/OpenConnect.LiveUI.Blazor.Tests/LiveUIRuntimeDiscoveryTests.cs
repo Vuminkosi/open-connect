@@ -11,6 +11,93 @@ namespace OpenConnect.LiveUI.Blazor.Tests;
 
 public sealed class LiveUIRuntimeDiscoveryTests
 {
+    [Fact]
+    public async Task Runtime_alert_is_exposed_only_with_authorized_inspection_and_an_opaque_label()
+    {
+        const string observed = "[{\"kind\":\"Region\",\"label\":\"Application alert\",\"role\":\"alert\"}]";
+        var services = new ServiceCollection();
+        services.AddOpenConnectLiveUIBlazor(options => options.Discovery.Mode = LiveUIDiscoveryMode.RuntimeOnly);
+        services.AddScoped<NavigationManager>(_ => new Navigation());
+        services.AddScoped<IJSRuntime>(_ => new Browser(false, observed));
+        services.AddScoped<ILiveUIActionAuthorizer, InspectOnlyAuthorizer>();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var state = scope.ServiceProvider.GetRequiredService<LiveUIManifestState>();
+        var manifest = new LiveUIManifest(LiveUISchema.CurrentVersion, "test", "", [new LiveUIRoute("home", "/", "Home", [])]);
+        state.SetManifest(manifest with { ContentHash = LiveUIManifestHasher.ComputeContentHash(manifest) });
+
+        var page = await scope.ServiceProvider.GetRequiredService<LiveUIAgentTools>().GetCurrentPageAsync();
+        var target = Assert.Single(Assert.IsType<LiveUIAgentPage>(page).Targets);
+        Assert.StartsWith("oc.runtime.alert.", target.TargetId, StringComparison.Ordinal);
+        Assert.Equal("Application alert", target.Label);
+        Assert.Equal([LiveUICapability.Inspect], target.Capabilities);
+        Assert.False(target.RequiresConfirmation);
+    }
+
+    [Fact]
+    public async Task RuntimeDiscoveryRequiresConfirmationForInteractiveTargets()
+    {
+        const string observations = "[" +
+            "{\"kind\":\"Button\",\"label\":\"Submit\",\"role\":\"button\"}," +
+            "{\"kind\":\"Input\",\"label\":\"Title\",\"role\":\"textbox\"}," +
+            "{\"kind\":\"Select\",\"label\":\"Priority\",\"role\":\"combobox\"}," +
+            "{\"kind\":\"Checkbox\",\"label\":\"Approve\",\"role\":\"checkbox\"}," +
+            "{\"kind\":\"Link\",\"label\":\"Other\",\"role\":\"link\"}," +
+            "{\"kind\":\"Tab\",\"label\":\"Active\",\"role\":\"tab\"}," +
+            "{\"kind\":\"Heading\",\"label\":\"Reports\",\"role\":\"heading\"}]";
+        var services = new ServiceCollection();
+        services.AddOpenConnectLiveUIBlazor(options => options.Discovery.Mode = LiveUIDiscoveryMode.RuntimeOnly);
+        services.AddScoped<NavigationManager>(_ => new Navigation());
+        services.AddScoped<IJSRuntime>(_ => new Browser(false, observations));
+        services.AddScoped<ILiveUIActionAuthorizer, InspectOnlyAuthorizer>();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var state = scope.ServiceProvider.GetRequiredService<LiveUIManifestState>();
+        var manifest = new LiveUIManifest(LiveUISchema.CurrentVersion, "test", "", [new LiveUIRoute("home", "/", "Home", [])]);
+        state.SetManifest(manifest with { ContentHash = LiveUIManifestHasher.ComputeContentHash(manifest) });
+
+        _ = await scope.ServiceProvider.GetRequiredService<LiveUIAgentTools>().GetCurrentPageAsync();
+
+        var targets = (await state.GetCurrentAsync())!.Routes[0].Targets;
+        Assert.All(targets.Where(target => target.Kind != LiveUITargetKind.Heading), target => Assert.True(target.RequiresConfirmation));
+        Assert.False(Assert.Single(targets, target => target.Kind == LiveUITargetKind.Heading).RequiresConfirmation);
+        Assert.Equal(7, targets.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Named_runtime_list_exposes_only_authorized_read_capabilities(bool allowWait, bool inferred)
+    {
+        var services = new ServiceCollection();
+        services.AddOpenConnectLiveUIBlazor(options => options.Discovery.Mode = LiveUIDiscoveryMode.RuntimeOnly);
+        services.AddScoped<NavigationManager>(_ => new Navigation());
+        var observed = JsonSerializer.Serialize(new[] { new { kind = "List", label = "Open items", role = "list", labelInferred = inferred } });
+        services.AddScoped<IJSRuntime>(_ => new Browser(false, observed));
+        services.AddScoped<ILiveUIActionAuthorizer>(_ => new ListReadAuthorizer(allowWait));
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var state = scope.ServiceProvider.GetRequiredService<LiveUIManifestState>();
+        var manifest = new LiveUIManifest(LiveUISchema.CurrentVersion, "test", "", [new LiveUIRoute("home", "/", "Home", [])]);
+        state.SetManifest(manifest with { ContentHash = LiveUIManifestHasher.ComputeContentHash(manifest) });
+
+        var page = await scope.ServiceProvider.GetRequiredService<LiveUIAgentTools>().GetCurrentPageAsync();
+
+        var target = Assert.Single(Assert.IsType<LiveUIAgentPage>(page).Targets);
+        Assert.Equal("List", target.Kind);
+        Assert.Equal("Open items", target.Label);
+        Assert.Equal(inferred, target.LabelMayBeInferred);
+        Assert.Equal(inferred, target.TargetId.StartsWith("oc.runtime.inferred-list.", StringComparison.Ordinal));
+        Assert.Contains(LiveUICapability.Inspect, target.Capabilities);
+        Assert.Equal(allowWait, target.Capabilities.Contains(LiveUICapability.WaitForState));
+        var discovered = Assert.Single((await state.GetCurrentAsync())!.Routes[0].Targets);
+        Assert.Contains(LiveUICapability.WaitForState, discovered.Capabilities);
+        Assert.DoesNotContain(LiveUICapability.Activate, discovered.Capabilities);
+        Assert.False(discovered.RequiresConfirmation);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -56,7 +143,7 @@ public sealed class LiveUIRuntimeDiscoveryTests
             var directAction = new LiveUIAction(Guid.NewGuid().ToString("N"), LiveUISchema.CurrentVersion,
                 "session", currentManifest.ContentHash, "docs", null, LiveUIActionType.Navigate,
                 new LiveUIActionParameters(DestinationRouteId: discovered[0].RouteId), TimeSpan.FromSeconds(1))
-                { ExpectedPath = "/docs/v1/other" };
+            { ExpectedPath = "/docs/v1/other" };
             var direct = await scope.ServiceProvider.GetRequiredService<LiveUIOrchestrator>().ExecuteAsync(directAction);
             Assert.Equal(LiveUIActionOutcome.Conflict, direct.Outcome);
             Assert.Equal("runtime_route_stale", direct.Code);
@@ -162,7 +249,8 @@ public sealed class LiveUIRuntimeDiscoveryTests
         var currentManifest = (await state.GetCurrentAsync())!;
         var directAction = new LiveUIAction(Guid.NewGuid().ToString("N"), LiveUISchema.CurrentVersion,
             "session", currentManifest.ContentHash, "docs", target.TargetId, LiveUIActionType.Inspect,
-            new LiveUIActionParameters(), TimeSpan.FromSeconds(1)) { ExpectedPath = new Uri(destination).AbsolutePath };
+            new LiveUIActionParameters(), TimeSpan.FromSeconds(1))
+        { ExpectedPath = new Uri(destination).AbsolutePath };
         var directReceipt = await scope.ServiceProvider.GetRequiredService<LiveUIOrchestrator>().ExecuteAsync(directAction);
         Assert.Equal(LiveUIActionOutcome.Conflict, directReceipt.Outcome);
         Assert.Equal("runtime_target_stale", directReceipt.Code);
@@ -188,7 +276,8 @@ public sealed class LiveUIRuntimeDiscoveryTests
 
         var page = await scope.ServiceProvider.GetRequiredService<LiveUIAgentTools>().GetCurrentPageAsync();
 
-        if (unavailable) Assert.Null(page);
+        if (unavailable)
+            Assert.Null(page);
         else
         {
             Assert.Equal("Tasks", Assert.Single(page!.Targets).Label);
@@ -248,7 +337,8 @@ public sealed class LiveUIRuntimeDiscoveryTests
         Assert.DoesNotContain(LiveUICapability.Focus, target.Capabilities);
         var receipt = await tools.ExecuteAsync(target.TargetId, "Select", "true");
         Assert.Equal(confirmed ? LiveUIActionOutcome.Completed : LiveUIActionOutcome.Denied, receipt.Outcome);
-        if (!confirmed) Assert.Equal("approval_required", receipt.Code);
+        if (!confirmed)
+            Assert.Equal("approval_required", receipt.Code);
         Assert.Equal(LiveUIActionOutcome.Denied, (await tools.ExecuteAsync(target.TargetId, "Select", "false")).Outcome);
     }
 
@@ -263,6 +353,13 @@ public sealed class LiveUIRuntimeDiscoveryTests
     {
         public ValueTask<LiveUIAuthorizationDecision> AuthorizeAsync(LiveUIExecutionContext context, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(new LiveUIAuthorizationDecision(context.Action.Type == LiveUIActionType.Inspect, "policy"));
+    }
+
+    private sealed class ListReadAuthorizer(bool allowWait) : ILiveUIActionAuthorizer
+    {
+        public ValueTask<LiveUIAuthorizationDecision> AuthorizeAsync(LiveUIExecutionContext context, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new LiveUIAuthorizationDecision(context.Action.Type == LiveUIActionType.Inspect ||
+                allowWait && context.Action.Type == LiveUIActionType.WaitForState, "policy"));
     }
 
     private sealed class CheckboxAuthorizer(bool confirmed) : ILiveUIActionAuthorizer
@@ -285,14 +382,19 @@ public sealed class LiveUIRuntimeDiscoveryTests
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
         {
-            if (identifier == "import") return ValueTask.FromResult((TValue)(object)this);
+            if (identifier == "import")
+                return ValueTask.FromResult((TValue)(object)this);
+            if (identifier == "canNavigate")
+                return ValueTask.FromResult((TValue)(object)true);
             if (identifier == "prepareRoute")
             {
                 PreparedParent = args?[1] as string;
                 return ValueTask.FromResult((TValue)(object)"observation");
             }
-            if (identifier == "followRoute") { onFollow?.Invoke(); return ValueTask.FromResult((TValue)(object)true); }
-            if (identifier == "discoverTargets" && unavailable) throw new JSException("unavailable");
+            if (identifier == "followRoute")
+            { onFollow?.Invoke(); return ValueTask.FromResult((TValue)(object)true); }
+            if (identifier == "discoverTargets" && unavailable)
+                throw new JSException("unavailable");
             var json = identifier == "discoverTargets"
                 ? observations ?? "[{\"kind\":\"Heading\",\"label\":\"Tasks\",\"role\":\"heading\"}]"
                 : "{\"outcome\":\"Completed\",\"code\":\"inspection_verified\",\"postconditionVerified\":true,\"verifiedState\":\"control_visible\"}";
