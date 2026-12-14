@@ -76,7 +76,7 @@ public sealed class StreamingPlaceholderBufferTests
         Assert.Equal(string.Empty, await buffer.FlushAsync());
     }
 
-    private sealed class FixtureTokenVault : ITokenVault
+    private sealed class FixtureTokenVault : ISecretAwareTokenVault
     {
         public ValueTask<string> StoreAsync(string value, string entityType, PrivacyScope scope, TimeSpan ttl,
             CancellationToken cancellationToken = default) =>
@@ -84,6 +84,9 @@ public sealed class StreamingPlaceholderBufferTests
 
         public ValueTask<string?> ResolveAsync(string token, PrivacyScope scope, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<string?>(token == FixtureToken && scope == Scope ? FixtureValue : null);
+
+        public bool IsSecretToken(string token, PrivacyScope scope) =>
+            !(token == FixtureToken && scope == Scope);
     }
 
     [Fact]
@@ -127,7 +130,7 @@ public sealed class StreamingPlaceholderBufferTests
         var token2 = await vault.StoreAsync("secret_key_123", "SECRET", Scope, TimeSpan.FromMinutes(10));
 
         var fullInput = $"Prefix text {token1} middle non-token text [brackets] and then {token2} suffix.";
-        var expectedOutput = "Prefix text user@example.com middle non-token text [brackets] and then secret_key_123 suffix.";
+        var expectedOutput = $"Prefix text user@example.com middle non-token text [brackets] and then {token2} suffix.";
 
         var buffer = new StreamingPlaceholderBuffer(vault, Scope);
         var sb = new StringBuilder();

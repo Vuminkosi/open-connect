@@ -118,6 +118,8 @@ OpenConnect.Privacy.IHostPrivacyEvidenceSink.RecordAsync(OpenConnect.Privacy.Hos
 OpenConnect.Privacy.IPrivacyFirewall
 OpenConnect.Privacy.IPrivacyFirewall.Enabled.get -> bool
 OpenConnect.Privacy.IPrivacyFirewall.EvaluateAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.EgressDecision!>
+OpenConnect.Privacy.ISecretAwareTokenVault
+OpenConnect.Privacy.ISecretAwareTokenVault.IsSecretToken(string! token, OpenConnect.Privacy.PrivacyScope! scope) -> bool
 OpenConnect.Privacy.ISecurityDetector
 OpenConnect.Privacy.ISecurityDetector.DetectAndSanitizeAsync(string! content, OpenConnect.Privacy.EgressContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Privacy.DetectorResult!>
 OpenConnect.Privacy.ITokenVault
