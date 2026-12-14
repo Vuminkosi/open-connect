@@ -4,6 +4,34 @@ Fetch-based TypeScript SDK for the OpenConnect v1 HTTP contract
 (`contracts/openapi/openconnect.v1.yaml`). Browser + Node 24, ESM with types.
 Speaks only HTTP/WebSocket — it never exposes NATS to consumers.
 
+## Install
+
+> **Not yet published to npm:** `@openconnect/*` packages are currently
+> source-only and are not yet published to the public npm registry (`npmjs.org`
+> returns 404). Consume them from a local checkout of this repository via
+> `file:` dependencies or locally packed tarballs.
+
+- **Runtime:** Node.js `>=24` (or any modern ESM browser bundler).
+- **Peer dependencies:** none.
+
+Build and pack from this repository:
+
+```bash
+npm --prefix packages/client-ts ci
+npm --prefix packages/client-ts run build
+npm --prefix packages/client-ts pack
+```
+
+Or reference directly from another local project's `package.json`:
+
+```json
+{
+  "dependencies": {
+    "@openconnect/client": "file:../open-connect/packages/client-ts"
+  }
+}
+```
+
 ## Usage
 
 ```ts
