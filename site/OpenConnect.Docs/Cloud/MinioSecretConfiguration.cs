@@ -6,9 +6,16 @@ namespace OpenConnect.Bootstrap;
 public static class MinioSecretConfiguration
 {
     public static void Add(IConfigurationManager configuration, string? accessPath, string? secretPath)
+        => Load(configuration, accessPath, secretPath, "OpenConnect:Storage:Minio");
+
+    public static void AddMessaging(IConfigurationManager configuration, string? accessPath, string? secretPath)
+        => Load(configuration, accessPath, secretPath, "OpenConnect:Messaging:Attachments:Minio");
+
+    private static void Load(IConfigurationManager configuration, string? accessPath, string? secretPath, string prefix)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        if (accessPath is null && secretPath is null) return;
+        if (accessPath is null && secretPath is null)
+            return;
         string Read(string? path, int minimum)
         {
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
@@ -19,7 +26,8 @@ public static class MinioSecretConfiguration
             while (count < bytes.Length)
             {
                 var read = stream.Read(bytes, count, bytes.Length - count);
-                if (read == 0) break;
+                if (read == 0)
+                    break;
                 count += read;
             }
             if (count < minimum || count > 128 || bytes.AsSpan(0, count).IndexOfAnyExceptInRange((byte)33, (byte)126) >= 0)
@@ -30,11 +38,12 @@ public static class MinioSecretConfiguration
         }
         var access = Read(accessPath, 3);
         var secret = Read(secretPath, 8);
-        if (access == secret) throw new InvalidOperationException("minio_secret_invalid");
+        if (access == secret)
+            throw new InvalidOperationException("minio_secret_invalid");
         configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["OpenConnect:Storage:Minio:AccessKey"] = access,
-            ["OpenConnect:Storage:Minio:SecretKey"] = secret
+            [$"{prefix}:AccessKey"] = access,
+            [$"{prefix}:SecretKey"] = secret
         });
     }
 }

@@ -1,0 +1,20 @@
+.assistant-connection {
+    position: fixed;
+    right: 1rem;
+    bottom: 5.5rem;
+    z-index: 1200;
+    width: min(22rem, calc(100vw - 2rem));
+    max-height: min(32rem, calc(100dvh - 2rem));
+    overflow: auto;
+    border: 1px solid var(--mud-palette-lines-default, #b7c5d7);
+    border-radius: .5rem;
+    background: var(--mud-palette-surface, #fff);
+    color: var(--mud-palette-text-primary, #172033);
+}
+
+summary { cursor: pointer; padding: .8rem; font-weight: 600; }
+.assistant-connection-body { display: grid; gap: .5rem; padding: 0 .8rem .8rem; }
+label { font-weight: 600; }
+select, button { min-height: 2.75rem; max-width: 100%; font: inherit; }
+summary:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+p { margin: 0; }

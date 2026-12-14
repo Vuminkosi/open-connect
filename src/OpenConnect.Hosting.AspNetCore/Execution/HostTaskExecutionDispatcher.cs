@@ -28,6 +28,13 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     public Task<AdmissionResult> AcceptAsync(TaskRequest request, string key, string fingerprint, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken, HostTaskOrigin origin = HostTaskOrigin.NonInteractive)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.BoundAuthorization is { } authorization)
+        {
+            // Keep idempotency scoped to the accepted application even if two
+            // applications have the same tenant and principal identifiers.
+            fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                $"{fingerprint}\n{authorization.CloudTenantId:D}\n{authorization.ApplicationId.Length}:{authorization.ApplicationId}")));
+        }
         var scopedKey = $"{tenant.Value}:{principal.Value}:{key}";
         lock (_queue.AdmissionGate)
         {
@@ -79,7 +86,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
                 var input = new HostTaskExecution(record.Id, tenant, principal, session, request.Message ?? string.Empty, key)
                 {
                     Origin = origin,
-                    ClientConnectionId = request.BoundConnectionId
+                    ClientConnectionId = request.BoundConnectionId,
+                    Authorization = request.BoundAuthorization
                 };
                 work = new ExecutionWork(input, record, new CancellationTokenSource());
                 PersistAcceptedWorkSync(createdSession, record, session, key, admissionCancellation.Token);
@@ -128,7 +136,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
             }
             finally
             {
-                if (reservedSlot) _queue.Slots.Release();
+                if (reservedSlot)
+                    _queue.Slots.Release();
             }
         }
     }
@@ -136,7 +145,8 @@ internal sealed class HostTaskExecutionDispatcher : IHostTaskExecutionDispatcher
     private static bool IsStorageUnavailable(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
-            if (current is DbException or TimeoutException or IOException) return true;
+            if (current is DbException or TimeoutException or IOException)
+                return true;
         return false;
     }
 
@@ -229,7 +239,13 @@ internal sealed class HostTaskExecutionWorker : BackgroundService
     private readonly CancellationTokenRegistration _shutdownRegistration;
     public HostTaskExecutionWorker(ExecutionQueue queue, InMemoryTaskStore store, IServiceScopeFactory scopeFactory, OpenConnectTaskExecutionOptions options, ILogger<HostTaskExecutionWorker> logger, ExecutionRuntimeState runtime, InMemorySessionStore sessions, IHostApplicationLifetime lifetime)
     {
-        _queue = queue; _store = store; _scopeFactory = scopeFactory; _options = options; _logger = logger; _runtime = runtime; _sessions = sessions;
+        _queue = queue;
+        _store = store;
+        _scopeFactory = scopeFactory;
+        _options = options;
+        _logger = logger;
+        _runtime = runtime;
+        _sessions = sessions;
         _shutdownRegistration = lifetime.ApplicationStopping.Register(queue.Shutdown.Cancel);
     }
 

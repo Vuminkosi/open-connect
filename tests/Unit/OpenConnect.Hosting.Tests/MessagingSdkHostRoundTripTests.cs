@@ -30,7 +30,85 @@ public sealed class MessagingSdkHostRoundTripTests
 {
     private const string FixtureScheme = "Bearer";
     private const string AppId = "insurance-crm";
+
+    [Fact]
+    public async Task AttachmentEndpointsBoundKnownAndChunkedRequestBodies()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(maxRequestBodyBytes: 128, maxAttachmentBytes: 16);
+        using var http = host.CreateAuthenticatedHttpClient(new TenantId(Ulid.NewUlid()), new PrincipalId(Ulid.NewUlid()), null);
+        using var known = new StringContent("{}" + new string(' ', 200), Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/init", known)).StatusCode);
+        using var chunkedInit = new StreamingJsonContent("{}" + new string(' ', 200));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/init", chunkedInit)).StatusCode);
+        using var chunkedComplete = new StreamingJsonContent("{}" + new string(' ', 5000));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await http.PostAsync("openconnect/v1/messaging/attachments/complete", chunkedComplete)).StatusCode);
+        var tooLarge = new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String(new byte[17]));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge,
+            (await http.PostAsJsonAsync("openconnect/v1/messaging/attachments/complete", tooLarge, WireJson)).StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+    }
+
+    [Fact]
+    public async Task CompletionCanReadConfiguredAttachmentWhenServerDefaultIsSmaller()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(maxAttachmentBytes: 4096, maxServerBodyBytes: 1024);
+        using var http = host.CreateAuthenticatedHttpClient(new TenantId(Ulid.NewUlid()), new PrincipalId(Ulid.NewUlid()), null);
+        var payload = new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String(new byte[2048]));
+        var response = await http.PostAsJsonAsync("openconnect/v1/messaging/attachments/complete", payload, WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+    }
+
+    private sealed class StreamingJsonContent(string value) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(Encoding.UTF8.GetBytes(value)).AsTask();
+    }
     private static readonly JsonSerializerOptions WireJson = OpenConnectMessagingJson.CreateOptions();
+
+    [Fact]
+    public async Task AuthenticatedApplicationScopesEnrollmentAcrossApplications()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        using var first = new HttpClient { BaseAddress = host.BaseAddress };
+        using var second = new HttpClient { BaseAddress = host.BaseAddress };
+        first.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-a");
+        second.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-b");
+        using var created = await first.PostAsJsonAsync("openconnect/v1/devices/enrollment", new InitiateEnrollmentRequest("https://gateway.company.example/"), WireJson);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var enrollment = await created.Content.ReadFromJsonAsync<DeviceEnrollmentCreationResult>(WireJson);
+        Assert.NotNull(enrollment);
+        Assert.Equal("app-a", enrollment.Record.ApplicationId);
+        using var wrongApp = await second.PostAsJsonAsync($"openconnect/v1/devices/enrollment/{enrollment.Record.EnrollmentId.Value}/confirm", new ConfirmEnrollmentRequest(true), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, wrongApp.StatusCode);
+    }
+
+    [Fact]
+    public async Task RealtimeTicketUsesTheAuthenticatedApplication()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+        var tenant = new TenantId(Ulid.NewUlid());
+        var principal = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, "app-a", principal, device, "device");
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FormatToken(tenant, principal, device) + ":app-a");
+        using var response = await client.PostAsync("openconnect/v1/messaging/realtime/ticket", null);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var ticket = await response.Content.ReadFromJsonAsync<MessagingWebSocketTicketResponse>(WireJson);
+        Assert.NotNull(ticket);
+        var uri = new UriBuilder(host.BaseAddress) { Scheme = "ws", Path = "/openconnect/v1/messaging/realtime", Query = "ticket=" + Uri.EscapeDataString(ticket!.Ticket) }.Uri;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var socket = new ClientWebSocket();
+        socket.Options.AddSubProtocol(MessagingRealtimeWebSocketHandler.SubProtocol);
+        await socket.ConnectAsync(uri, timeout.Token);
+        Assert.Equal(WebSocketState.Open, socket.State);
+        socket.Abort();
+    }
 
     [Fact]
     public async Task SdkHostRoundTrip_CoversAllRepairedWireContracts()
@@ -218,6 +296,12 @@ public sealed class MessagingSdkHostRoundTripTests
         var completionChallenge = Convert.FromBase64String(claimed.ChallengeNonceBase64!);
         var completionSig = mobileKey.SignData(completionChallenge, HashAlgorithmName.SHA256);
 
+        using (var unauthenticated = new HttpClient { BaseAddress = host.BaseAddress })
+        using (var wrongAudience = await unauthenticated.PostAsJsonAsync(
+            $"openconnect/v1/devices/enrollment/{initiated.Record.EnrollmentId.Value}/complete",
+            new CompleteEnrollmentRequest(tenantA, newMobileDeviceId, Convert.ToBase64String(completionSig), "other-audience"), WireJson))
+            Assert.Equal(HttpStatusCode.BadRequest, wrongAudience.StatusCode);
+
         var tokenBundle = await sdk.CompleteEnrollmentAsync(
             host.BaseAddress,
             initiated.Record.EnrollmentId,
@@ -366,7 +450,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         // Update the authoritative store directly, without invoking this process's hub revocation method.
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var buffer = new byte[1024];
@@ -393,7 +478,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         await host.SeedVerifiedDeviceAsync(tenant, AppId, principal, device, "device", revoked: true);
         var envelope = new MessagingEventEnvelope(1, "after-revocation", MessagingEventTypes.MessageCommitted, tenant, new ConversationId(Ulid.NewUlid()), 1, "cursor", DateTimeOffset.UtcNow, "{}");
         await host.RealtimeHub.PublishToPrincipalAsync(tenant, principal, envelope);
@@ -419,7 +505,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         host.DeviceStore.FailReads = true;
         var close = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), timeout.Token);
         Assert.Equal(WebSocketMessageType.Close, close.MessageType);
@@ -444,7 +531,8 @@ public sealed class MessagingSdkHostRoundTripTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var socket = new ClientWebSocket();
         await socket.ConnectAsync(uri, timeout.Token);
-        while (host.RealtimeHub.ActiveConnectionCount == 0) await Task.Delay(10, timeout.Token);
+        while (host.RealtimeHub.ActiveConnectionCount == 0)
+            await Task.Delay(10, timeout.Token);
         var stalled = new TaskCompletionSource<DeviceRecord?>(TaskCreationOptions.RunContinuationsAsynchronously);
         host.DeviceStore.StalledRead = stalled;
         try
@@ -698,6 +786,11 @@ public sealed class MessagingSdkHostRoundTripTests
         var denied = await aliceHttp.PostAsJsonAsync(Path, Body("fu-b"), WireJson);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(0, host.FollowUpStore.Count);
+        Assert.NotNull(host.Authorizer.LastFollowUpTargetAgent);
+        Assert.Equal(ParticipantKind.Agent, host.Authorizer.LastFollowUpTargetAgent!.Kind);
+        Assert.Equal(agent, host.Authorizer.LastFollowUpTargetAgent.AgentId);
+        Assert.Null(host.Authorizer.LastFollowUpTargetAgent.PrincipalId);
+        Assert.Null(host.Authorizer.LastFollowUpTargetAgent.DeviceId);
         host.Authorizer.DenyFollowUpTargetAgent = null;
 
         // (c) participant with authorized agent: 201 and stored with the agent id
@@ -706,13 +799,216 @@ public sealed class MessagingSdkHostRoundTripTests
         var stored = Assert.Single(host.FollowUpStore.Items);
         Assert.Equal(agent, stored.AgentId);
 
-        // (e) non-owner cancel leaves the follow-up scheduled
+        // (e) same-tenant non-owner cancel returns 403 and leaves the follow-up scheduled
         using (var malloryHttp = Client(tenantA, mallory))
         {
             var cancel = await malloryHttp.DeleteAsync($"{Path}/{stored.FollowUpId.Value}");
-            Assert.NotEqual(HttpStatusCode.OK, cancel.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, cancel.StatusCode);
         }
         Assert.Equal(FollowUpState.Scheduled, (await host.FollowUpStore.GetFollowUpAsync(tenantA, stored.FollowUpId))!.State);
+    }
+
+    [Fact]
+    public async Task ScheduleFollowUp_FailsClosedWith503_WhenConversationStoreOrAuthorizerMissing()
+    {
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var agent = new AgentId("ops-agent");
+        var convId = new ConversationId(Ulid.NewUlid());
+        const string Path = "openconnect/v1/messaging/followups";
+
+        ScheduleFollowUpRequest Body(string key) => new(
+            convId, alice, agent, DateTimeOffset.UtcNow.AddMinutes(5), 2, key, "evt-" + key);
+
+        // (1) IMessagingConversationStore missing while IFollowUpSchedulerCoordinator and IMessagingAuthorizer are registered
+        await using (var noConvStoreHost = await MessagingHostFixture.StartAsync(registerConversationStore: false))
+        {
+            using var http = noConvStoreHost.CreateAuthenticatedHttpClient(tenant, alice, null);
+            var resp = await http.PostAsJsonAsync(Path, Body("fu-no-conv-store"), WireJson);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            Assert.Equal(0, noConvStoreHost.FollowUpStore.Count);
+        }
+
+        // (2) IMessagingAuthorizer missing while IFollowUpSchedulerCoordinator and IMessagingConversationStore are registered
+        await using (var noAuthHost = await MessagingHostFixture.StartAsync(registerAuthorizer: false, forceRegisterFollowUpCoordinator: true))
+        {
+            using var http = noAuthHost.CreateAuthenticatedHttpClient(tenant, alice, null);
+            var resp = await http.PostAsJsonAsync(Path, Body("fu-no-auth"), WireJson);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, resp.StatusCode);
+            Assert.Equal(0, noAuthHost.FollowUpStore.Count);
+        }
+    }
+
+    [Fact]
+    public async Task AttachmentRoutes_RequireActiveParticipationAndInitiator_AndAllowHappyPath()
+    {
+        await using var host = await MessagingHostFixture.StartAsync();
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var mallory = new PrincipalId(Ulid.NewUlid());
+        var aliceDevice = new DeviceId(Ulid.NewUlid());
+        var malloryDevice = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, alice, aliceDevice, "Alice Device");
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, mallory, malloryDevice, "Mallory Device");
+
+        var convId = new ConversationId(Ulid.NewUlid());
+        var conversation = new ConversationRecord(
+            tenant, AppId, convId, ConversationSecurityProfile.AgentE2EE, ConversationState.Active, 1, 1, 1, DateTimeOffset.UtcNow,
+            [new ConversationParticipant(convId, ParticipantKind.Human, alice, null, ParticipantRole.Owner, ParticipantStatus.Active, 1)]);
+        await host.ConversationStore.CreateConversationAsync(conversation);
+
+        var payload = Encoding.UTF8.GetBytes("ciphertext");
+        var digest = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        using var aliceHttp = host.CreateAuthenticatedHttpClient(tenant, alice, aliceDevice);
+        using var malloryHttp = host.CreateAuthenticatedHttpClient(tenant, mallory, malloryDevice);
+
+        // Non-participant cannot reserve an upload.
+        var malloryInit = await malloryHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, malloryInit.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        // Participant: init, complete, download.
+        var aliceInit = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.Created, aliceInit.StatusCode);
+        var reserved = (await aliceInit.Content.ReadFromJsonAsync<AttachmentRecord>(WireJson))!;
+
+        // Non-initiator cannot complete.
+        var malloryComplete = await malloryHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.Forbidden, malloryComplete.StatusCode);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        // Initiator removed from the conversation cannot complete.
+        var removed = conversation with
+        {
+            Participants = [conversation.Participants[0] with { Status = ParticipantStatus.Removed }]
+        };
+        await host.ConversationStore.UpdateConversationAsync(removed, conversation.MembershipVersion);
+        var removedComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, removedComplete.StatusCode);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+        await host.ConversationStore.UpdateConversationAsync(conversation, removed.MembershipVersion);
+
+        var aliceComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.OK, aliceComplete.StatusCode);
+        Assert.Equal(AttachmentState.Committed, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var aliceDownload = await aliceHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.OK, aliceDownload.StatusCode);
+        Assert.Equal(payload, await aliceDownload.Content.ReadAsByteArrayAsync());
+
+        // Non-participant cannot download.
+        var malloryDownload = await malloryHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, malloryDownload.StatusCode);
+    }
+
+    [Fact]
+    public async Task AttachmentRoutes_FailClosedWith503_WhenConversationStoreMissing()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(registerConversationStore: false);
+
+        var tenant = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var device = new DeviceId(Ulid.NewUlid());
+        await host.SeedVerifiedDeviceAsync(tenant, AppId, alice, device, "Alice Device");
+        using var http = host.CreateAuthenticatedHttpClient(tenant, alice, device);
+
+        var init = await http.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init",
+            new InitAttachmentRequest(new ConversationId(Ulid.NewUlid()), 16, "0000"), WireJson);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, init.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        var download = await http.GetAsync($"openconnect/v1/messaging/attachments/{Ulid.NewUlid()}");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, download.StatusCode);
+
+        var complete = await http.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(new AttachmentId(Ulid.NewUlid()), Convert.ToBase64String([1])), WireJson);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, complete.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.TotalCalls);
+    }
+
+    [Fact]
+    public async Task AttachmentRoutes_DenyCrossTenantAndCrossApplicationCallers()
+    {
+        await using var host = await MessagingHostFixture.StartAsync(useAuthenticatedApplicationId: true);
+
+        var tenantA = new TenantId(Ulid.NewUlid());
+        var tenantB = new TenantId(Ulid.NewUlid());
+        var alice = new PrincipalId(Ulid.NewUlid());
+        var crossTenantCaller = new PrincipalId(Ulid.NewUlid());
+        var crossAppCaller = new PrincipalId(Ulid.NewUlid());
+        var aliceDevice = new DeviceId(Ulid.NewUlid());
+        var crossTenantDevice = new DeviceId(Ulid.NewUlid());
+        var crossAppDevice = new DeviceId(Ulid.NewUlid());
+        const string otherAppId = "other-app";
+
+        await host.SeedVerifiedDeviceAsync(tenantA, AppId, alice, aliceDevice, "Alice Device");
+        await host.SeedVerifiedDeviceAsync(tenantB, AppId, crossTenantCaller, crossTenantDevice, "Cross-Tenant Device");
+        await host.SeedVerifiedDeviceAsync(tenantA, otherAppId, crossAppCaller, crossAppDevice, "Other-App Device");
+
+        var convId = new ConversationId(Ulid.NewUlid());
+        var conversation = new ConversationRecord(
+            tenantA, AppId, convId, ConversationSecurityProfile.AgentE2EE, ConversationState.Active, 1, 1, 1, DateTimeOffset.UtcNow,
+            [new ConversationParticipant(convId, ParticipantKind.Human, alice, null, ParticipantRole.Owner, ParticipantStatus.Active, 1)]);
+        await host.ConversationStore.CreateConversationAsync(conversation);
+
+        var payload = Encoding.UTF8.GetBytes("cross-scope-ciphertext");
+        var digest = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+
+        using var aliceHttp = host.CreateAuthenticatedHttpClient(tenantA, alice, aliceDevice, AppId);
+        using var crossTenantHttp = host.CreateAuthenticatedHttpClient(tenantB, crossTenantCaller, crossTenantDevice, AppId);
+        using var crossAppHttp = host.CreateAuthenticatedHttpClient(tenantA, crossAppCaller, crossAppDevice, otherAppId);
+
+        // Cross-tenant and cross-application callers cannot reserve uploads on Alice's conversation.
+        var crossTenantInit = await crossTenantHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, crossTenantInit.StatusCode);
+
+        var crossAppInit = await crossAppHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.NotFound, crossAppInit.StatusCode);
+        Assert.Equal(0, host.AttachmentStore.Count);
+
+        // Alice reserves an upload; neither cross-tenant nor cross-application callers can complete it.
+        var aliceInit = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/init", new InitAttachmentRequest(convId, payload.Length, digest), WireJson);
+        Assert.Equal(HttpStatusCode.Created, aliceInit.StatusCode);
+        var reserved = (await aliceInit.Content.ReadFromJsonAsync<AttachmentRecord>(WireJson))!;
+
+        var crossTenantComplete = await crossTenantHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.True(crossTenantComplete.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var crossAppComplete = await crossAppHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.True(crossAppComplete.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden);
+        Assert.Equal(AttachmentState.Reserved, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        // Alice completes the upload; neither cross-tenant nor cross-application callers can download it.
+        var aliceComplete = await aliceHttp.PostAsJsonAsync(
+            "openconnect/v1/messaging/attachments/complete",
+            new CompleteAttachmentRequest(reserved.AttachmentId, Convert.ToBase64String(payload)), WireJson);
+        Assert.Equal(HttpStatusCode.OK, aliceComplete.StatusCode);
+        Assert.Equal(AttachmentState.Committed, host.AttachmentStore.GetState(reserved.AttachmentId));
+
+        var crossTenantDownload = await crossTenantHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, crossTenantDownload.StatusCode);
+
+        var crossAppDownload = await crossAppHttp.GetAsync($"openconnect/v1/messaging/attachments/{reserved.AttachmentId.Value}");
+        Assert.Equal(HttpStatusCode.NotFound, crossAppDownload.StatusCode);
     }
 
     [Fact]
@@ -837,6 +1133,7 @@ public sealed class MessagingSdkHostRoundTripTests
         public InMemoryDeviceStore DeviceStore { get; }
         public InMemoryFollowUpStore FollowUpStore { get; }
         public InMemoryAttachmentStore AttachmentStore { get; }
+        public IMessagingConversationStore ConversationStore { get; }
         public InMemoryKeyPackageStore KeyPackageStore { get; }
         public InMemoryPushStore PushStore { get; }
         public MessagingRealtimeHub RealtimeHub => _app.Services.GetRequiredService<MessagingRealtimeHub>();
@@ -852,6 +1149,7 @@ public sealed class MessagingSdkHostRoundTripTests
             InMemoryDeviceStore deviceStore,
             InMemoryFollowUpStore followUpStore,
             InMemoryAttachmentStore attachmentStore,
+            IMessagingConversationStore conversationStore,
             InMemoryKeyPackageStore keyPackageStore,
             InMemoryPushStore pushStore)
         {
@@ -863,6 +1161,7 @@ public sealed class MessagingSdkHostRoundTripTests
             DeviceStore = deviceStore;
             FollowUpStore = followUpStore;
             AttachmentStore = attachmentStore;
+            ConversationStore = conversationStore;
             KeyPackageStore = keyPackageStore;
             PushStore = pushStore;
         }
@@ -870,8 +1169,14 @@ public sealed class MessagingSdkHostRoundTripTests
         public static async Task<MessagingHostFixture> StartAsync(
             bool registerAuthorizer = true,
             bool registerDeviceStore = true,
+            bool registerConversationStore = true,
+            bool forceRegisterFollowUpCoordinator = false,
             int maxKeyPackageConsumptionsPerMinute = 60,
-            TimeSpan? deviceValidationInterval = null)
+            TimeSpan? deviceValidationInterval = null,
+            bool useAuthenticatedApplicationId = false,
+            long? maxRequestBodyBytes = null,
+            long? maxAttachmentBytes = null,
+            long? maxServerBodyBytes = null)
         {
             var authorizer = new TestAuthorizer();
             var recipientResolver = new TestRecipientResolver();
@@ -887,7 +1192,12 @@ public sealed class MessagingSdkHostRoundTripTests
             var tokenIssuer = new TestMobileTokenIssuer();
 
             var builder = WebApplication.CreateBuilder();
-            builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+            builder.WebHost.ConfigureKestrel(k =>
+            {
+                k.Listen(IPAddress.Loopback, 0);
+                if (maxServerBodyBytes is { } serverLimit)
+                    k.Limits.MaxRequestBodySize = serverLimit;
+            });
             builder.Services.AddAuthentication(FixtureScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestBearerAuthHandler>(FixtureScheme, _ => { });
             builder.Services.AddAuthorization();
@@ -896,18 +1206,25 @@ public sealed class MessagingSdkHostRoundTripTests
             {
                 o.Enabled = true;
                 o.ApplicationId = AppId;
+                o.UseAuthenticatedApplicationId = useAuthenticatedApplicationId;
                 o.CursorSigningKey = Enumerable.Repeat((byte)7, 32).ToArray();
                 o.CompanyDisplayName = "Acme Insurance";
                 o.ApplicationDisplayName = "Claims Workspace";
                 o.Issuer = "https://auth.company.example";
                 o.Audience = "openconnect-messaging";
                 o.MaxKeyPackageConsumptionsPerMinute = maxKeyPackageConsumptionsPerMinute;
-                if (deviceValidationInterval is { } interval) o.WebSocketDeviceValidationInterval = interval;
+                if (maxRequestBodyBytes is { } bodyLimit)
+                    o.MaxRequestBodyBytes = bodyLimit;
+                if (maxAttachmentBytes is { } attachmentLimit)
+                    o.MaxAttachmentBytes = attachmentLimit;
+                if (deviceValidationInterval is { } interval)
+                    o.WebSocketDeviceValidationInterval = interval;
             });
 
             builder.Services.AddSingleton<IMessagingWorkerClient>(new ReadyWorkerClient());
             builder.Services.AddSingleton<IAgentDiscoveryAuthorizer>(agentDiscovery);
-            builder.Services.AddSingleton<IMessagingConversationStore>(convStore);
+            if (registerConversationStore)
+                builder.Services.AddSingleton<IMessagingConversationStore>(convStore);
             builder.Services.AddSingleton<IMessagingEventReplayStore>(convStore);
             builder.Services.AddSingleton<IMessagingCompositeEventReplayStore>(convStore);
             builder.Services.AddSingleton<IMessagingCallStore>(callStore);
@@ -941,6 +1258,11 @@ public sealed class MessagingSdkHostRoundTripTests
                 builder.Services.AddSingleton<IFollowUpSchedulerCoordinator>(_ =>
                     new FollowUpSchedulerCoordinator(followUpStore, convStore, authorizer));
             }
+            else if (forceRegisterFollowUpCoordinator)
+            {
+                builder.Services.AddSingleton<IFollowUpSchedulerCoordinator>(_ =>
+                    new FollowUpSchedulerCoordinator(followUpStore, convStore, authorizer));
+            }
 
             var app = builder.Build();
             app.UseWebSockets();
@@ -962,6 +1284,7 @@ public sealed class MessagingSdkHostRoundTripTests
                 deviceStore,
                 followUpStore,
                 attachmentStore,
+                convStore,
                 keyPackageStore,
                 pushStore);
         }
@@ -1000,17 +1323,29 @@ public sealed class MessagingSdkHostRoundTripTests
             return DeviceStore.UpsertDeviceAsync(record);
         }
 
-        public HttpClient CreateAuthenticatedHttpClient(TenantId tenantId, PrincipalId principalId, DeviceId? deviceId)
+        public HttpClient CreateAuthenticatedHttpClient(
+            TenantId tenantId,
+            PrincipalId principalId,
+            DeviceId? deviceId,
+            string? applicationId = null)
         {
+            if (applicationId is not null && !deviceId.HasValue)
+                throw new ArgumentException("DeviceId is required when specifying an explicit applicationId.", nameof(deviceId));
+
+            var token = applicationId is null
+                ? FormatToken(tenantId, principalId, deviceId)
+                : FormatToken(tenantId, principalId, deviceId) + ":" + applicationId;
+
             var client = new HttpClient { BaseAddress = BaseAddress };
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(FixtureScheme, FormatToken(tenantId, principalId, deviceId));
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(FixtureScheme, token);
             return client;
         }
 
         public async ValueTask DisposeAsync()
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try { await _app.StopAsync(cts.Token); }
+            try
+            { await _app.StopAsync(cts.Token); }
             finally { await _app.DisposeAsync(); }
         }
     }
@@ -1066,6 +1401,7 @@ public sealed class MessagingSdkHostRoundTripTests
     {
         public PrincipalId? DenyPrincipal { get; set; }
         public AgentId? DenyFollowUpTargetAgent { get; set; }
+        public MessagingActor? LastFollowUpTargetAgent { get; private set; }
 
         public ValueTask<MessagingAuthorizationDecision> AuthorizeAsync(
             MessagingActor actor,
@@ -1074,6 +1410,8 @@ public sealed class MessagingSdkHostRoundTripTests
             MessagingActor? target = null,
             CancellationToken cancellationToken = default)
         {
+            if (permission == MessagingPermission.FollowUp && target is { Kind: ParticipantKind.Agent })
+                LastFollowUpTargetAgent = target;
             if (permission == MessagingPermission.FollowUp && DenyFollowUpTargetAgent.HasValue &&
                 target is { Kind: ParticipantKind.Agent } && target.AgentId == DenyFollowUpTargetAgent.Value)
                 return ValueTask.FromResult(new MessagingAuthorizationDecision(false, ErrorCodes.Unauthorized, "Agent follow-up denied by test policy."));
@@ -1115,7 +1453,8 @@ public sealed class MessagingSdkHostRoundTripTests
         public void AddAgent(TenantId tenantId, string appId, OperationalAgentDiscoveryItem item)
         {
             var list = _items.GetOrAdd((tenantId, appId), _ => []);
-            lock (list) list.Add(item);
+            lock (list)
+                list.Add(item);
         }
 
         public ValueTask<IReadOnlyList<OperationalAgentDiscoveryItem>> GetAuthorizedAgentsAsync(TenantId tenantId, string applicationId, PrincipalId principalId, CancellationToken cancellationToken = default) =>
@@ -1360,11 +1699,16 @@ public sealed class MessagingSdkHostRoundTripTests
     private sealed class InMemoryAttachmentStore : IMessagingAttachmentStore
     {
         private readonly ConcurrentDictionary<AttachmentId, (AttachmentRecord Meta, byte[]? Bytes)> _items = new();
+        private int _initCalls;
+        private int _completeCalls;
+        private int _downloadCalls;
         public int Count => _items.Count;
+        public int TotalCalls => Volatile.Read(ref _initCalls) + Volatile.Read(ref _completeCalls) + Volatile.Read(ref _downloadCalls);
         public AttachmentState GetState(AttachmentId id) => _items[id].Meta.State;
 
         public ValueTask<AttachmentRecord> InitUploadAsync(TenantId tenantId, ConversationId conversationId, long encryptedSizeBytes, string encryptedDigestSha256, TimeSpan expiry, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _initCalls);
             var now = DateTimeOffset.UtcNow;
             var id = new AttachmentId(Ulid.NewUlid());
             var record = new AttachmentRecord(tenantId, id, conversationId, $"{tenantId.Value}/{id.Value}", "v1", encryptedSizeBytes, encryptedDigestSha256, AttachmentState.Reserved, now, now.Add(expiry));
@@ -1374,6 +1718,7 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<AttachmentRecord> CompleteUploadAsync(TenantId tenantId, AttachmentId attachmentId, ReadOnlyMemory<byte> encryptedBytes, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _completeCalls);
             if (!_items.TryGetValue(attachmentId, out var entry) || entry.Meta.TenantId != tenantId)
                 throw new MessagingDomainException(ErrorCodes.ConversationNotFound, "Attachment reservation not found.", 404);
             var committed = entry.Meta with { State = AttachmentState.Committed };
@@ -1383,6 +1728,7 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<MessagingAttachmentDownload?> DownloadAsync(TenantId tenantId, AttachmentId attachmentId, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _downloadCalls);
             if (!_items.TryGetValue(attachmentId, out var entry) || entry.Meta.TenantId != tenantId || entry.Bytes is null)
                 return ValueTask.FromResult<MessagingAttachmentDownload?>(null);
             return ValueTask.FromResult<MessagingAttachmentDownload?>(new MessagingAttachmentDownload(entry.Meta, entry.Bytes));
@@ -1397,7 +1743,8 @@ public sealed class MessagingSdkHostRoundTripTests
 
         public ValueTask<DeviceKeyPackage> PublishAsync(DeviceKeyPackage keyPackage, CancellationToken cancellationToken = default)
         {
-            lock (_packages) _packages.Add(keyPackage);
+            lock (_packages)
+                _packages.Add(keyPackage);
             return ValueTask.FromResult(keyPackage);
         }
 

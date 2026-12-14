@@ -8,6 +8,7 @@ namespace OpenConnect.Persistence.EFCore.Stores;
 internal sealed class EfEventJournal<TContext>(TContext context) : IEventJournal, IConditionalTaskEventJournal where TContext : DbContext
 {
     private const int MaxSequenceAttempts = 64;
+    private const int ReplayPageSize = 200;
 
     public async Task<bool> AppendIfRunningAsync(EventRecord @event, TenantId tenantId, PrincipalId principalId,
         CancellationToken cancellationToken = default)
@@ -25,7 +26,8 @@ internal sealed class EfEventJournal<TContext>(TContext context) : IEventJournal
             var matched = await context.Set<TaskEntity>().Where(row => row.TaskId == task && row.SessionId == session &&
                 row.TenantScope == tenant && row.PrincipalScope == principal && row.State == nameof(AgentRunState.Running))
                 .ExecuteUpdateAsync(update => update.SetProperty(row => row.State, row => row.State), ct).ConfigureAwait(false);
-            if (matched == 0) return false;
+            if (matched == 0)
+                return false;
             await AppendAsync(@event, ct).ConfigureAwait(false);
             return true;
         }, cancellationToken).ConfigureAwait(false);
@@ -106,16 +108,36 @@ internal sealed class EfEventJournal<TContext>(TContext context) : IEventJournal
         if (owner is null)
             yield break;
 
-        var rows = await context.Set<EventEntity>().AsNoTracking().Where(x => x.SessionId == session && x.TenantScope == owner.TenantScope && x.Sequence > afterSequence).OrderBy(x => x.Sequence).Take(200).ToListAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var row in rows)
+        var scoped = context.Set<EventEntity>().AsNoTracking()
+            .Where(x => x.SessionId == session && x.TenantScope == owner.TenantScope);
+        // Capture a finite upper bound when enumeration starts; later appends belong to the next replay.
+        var highWater = await scoped.Select(x => (long?)x.Sequence).MaxAsync(cancellationToken).ConfigureAwait(false);
+        if (highWater is not long upperSequence)
+            yield break;
+
+        var cursor = afterSequence;
+        while (cursor < upperSequence)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new EventRecord(sessionId, row.Sequence, row.EventType, row.SanitizedPayload)
+            var rows = await scoped.Where(x => x.Sequence > cursor && x.Sequence <= upperSequence)
+                .OrderBy(x => x.Sequence)
+                .Take(ReplayPageSize)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (rows.Count == 0)
+                yield break;
+
+            foreach (var row in rows)
             {
-                TaskId = row.TaskId,
-                StoredEventId = row.EventId,
-                StoredOccurredAt = new DateTimeOffset(DateTime.SpecifyKind(row.OccurredUtc, DateTimeKind.Utc))
-            };
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return new EventRecord(sessionId, row.Sequence, row.EventType, row.SanitizedPayload)
+                {
+                    TaskId = row.TaskId,
+                    StoredEventId = row.EventId,
+                    StoredOccurredAt = new DateTimeOffset(DateTime.SpecifyKind(row.OccurredUtc, DateTimeKind.Utc))
+                };
+            }
+            cursor = rows[^1].Sequence;
         }
     }
 }

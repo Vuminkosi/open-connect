@@ -46,6 +46,8 @@ The opt-in local development Compose overlay can use a separate Keycloak develop
 
 **Status:** Implemented; external provider interoperability and production cookie behavior still require deployment-specific verification.
 
+**Amendment — CLOUD-IDENTITY-002 (proposed):** Only the sentence *“Do not add local password authentication.”* in the Decision above is superseded, and only to the extent that local sign-in is no longer forbidden outright. It remains forbidden as an implicit, automatic, or fallback path, and it is permitted solely as the explicitly enabled provider specified by `CLOUD-IDENTITY-003` and `OC-CLOUD-ADR-010`. Every other control in this decision remains in force and applies unchanged to local sessions: authorization-code flow with PKCE, the `__Host-` HttpOnly/Secure/SameSite=Lax cookie, antiforgery-protected POST sign-out, issuer separation, and fail-closed behaviour when a provider is disabled or unconfigured.
+
 ## OC-CLOUD-ADR-003: No synthetic tenant or security state
 
 **Decision:** The dashboard reads organization and service state from the Cloud control-plane store. It must not manufacture data, treat selection as execution authorization, or translate detector output into enforcement claims. Usage and evidence remain explicitly unavailable until connected to authoritative sources.
@@ -155,6 +157,40 @@ An optional quota recovery worker releases only expired, unclaimed classificatio
 A database trigger atomically captures usage on quota finalization, including writes from earlier application versions. Existing finalized reservations are backfilled with legacy provenance; capability and unit remain unknown for these historical records. Finalized reservations reject mutation; usage records reject mutation and truncation. The migration deliberately disallows automatic downgrade to protect recorded usage. This is reported quota usage, not a billing ledger: provider evidence, pricing, corrections, reconciliation, authorization, and production rollout remain outstanding.
 
 Disposable PostgreSQL tests verify legacy backfill, old-writer capture, rollback, and mutation rejection. Production-scale migration behavior remains unverified.
+
+## OC-CLOUD-ADR-010: Explicit local sign-in provider with no default credential
+
+**Status:** Proposed. This repository implements external OIDC and Google sign-in only (`OC-CLOUD-ADR-002`); no local provider, bootstrap provisioning, hash persistence, security-stamp revalidation, or startup validation for it is implemented or verified. The contract below is approved for implementation and must not be described as delivered until it is.
+
+**Context:** A self-hosted or beta installation may need an administrative entry point before it has, or when policy forbids it from using, an external identity provider. Introducing one must not reintroduce the risk that made `OC-CLOUD-ADR-002` forbid local passwords: credential handling invented inside the portal, credentials in browser assets, or — the decisive risk — a password path that appears whenever an external provider fails or is absent. The existing session machinery already stamps a provider issuer on the authenticated principal and rejects a cookie whose provider is disabled; local sign-in must reuse that boundary rather than sit beside it.
+
+**Decision:**
+
+1. **Explicit provider, never a fallback.** Local sign-in is enabled only by explicit configuration. An external-provider error, timeout, missing authority, absent client credentials, or disabled provider must terminate the sign-in attempt; it must never route to a password form. No code path may select the local provider because another provider was unavailable or misconfigured.
+2. **Issuer separation.** Local identities carry the issuer `local:<public-host>`, where `<public-host>` is the deployment's canonical public host placeholder. Local subjects are distinct from every OIDC and Google subject and are never merged, migrated, or matched by email. The email address is never the subject identifier.
+3. **Bootstrap provisioning.** On first start with complete configuration, provision exactly one bootstrap administrator and exactly one organization, idempotently: a repeated start with the same configuration creates no second administrator, organization, or membership. There is no default, sample, or fallback credential, and nothing is seeded while the provider is disabled. Enabling the provider with incomplete configuration fails startup. The operator supplies the password; its policy is a minimum of 12 characters, not the account email, not the organization name, and not a common password.
+4. **One-way credential storage.** Persist only a salted adaptive one-way hash with a per-credential salt and a calibrated work factor. The password and its hash are never logged, audited, echoed in a response or page, returned by an API, or written to evidence.
+5. **One session, one cookie.** Local sessions use the existing `__Host-` HttpOnly, Secure, SameSite=Lax session cookie and the same antiforgery-protected POST sign-out. The session carries a security stamp that is revalidated on request; changing the password or otherwise rotating the stamp invalidates existing local sessions, and a restart re-reads the authoritative credential material.
+6. **No privilege expansion.** A local identity never satisfies a step-up or MFA requirement and never satisfies platform-operator authorization by default. Operator access requires a separate, explicit decision; a tenant role does not confer it.
+7. **Fail closed and observe.** Local authentication failures, provisioning, and configuration rejection are audited without credential material. Uncertain state denies access. Startup validates the complete enabled configuration before serving.
+
+**Invariants (forbidden irrespective of configuration):**
+
+- No shipped default credential of any kind: no default administrator name, no default password, no seeded organization identity. A missing required value fails startup; it never falls back to a built-in value.
+- No password sign-in when the provider is disabled.
+- No password path as a fallback for a failed, absent, or disabled external provider.
+- No password or hash stored, logged, echoed, or transmitted outside the credential verification boundary.
+- No issuer collision or subject aliasing between local and external providers; no email-as-subject.
+- No step-up, MFA, or platform-operator authorization implied by a local sign-in.
+- No self-registration, password reset, or invitation acceptance that creates or attaches a local subject. Local accounts exist only through bootstrap provisioning and explicit operator administration.
+- No credential change that leaves an existing local session valid with a stale security stamp.
+
+**Rationale:** Reusing the existing issuer-stamped cookie and fail-closed provider selection keeps one session model and one authorization boundary. Making enablement explicit, provisioning idempotent, and the credential one-way preserves the property the original decision protected: possession of a password is never inferred authority, and provider trouble never widens access.
+
+**Consequences:** Deployment environment material becomes authoritative for the bootstrap password, so a wrong or rotated value changes administrator access at restart. The password file form is preferred over an environment value, which is readable through `docker inspect` and `docker compose config`. A single bootstrap administrator is a lockout risk: losing the credential requires an out-of-band operator recovery decision, and there is no self-service reset. Platform-operator access for local identities needs a separate decision and is not provided here. Local sign-in is not production-hardened, and an installation that needs MFA or federated lifecycle should use an external provider.
+
+**Verification:** The approved checks are startup rejection for incomplete enabled configuration, no fallback when an external provider fails or is absent, idempotent single-administrator and single-organization provisioning, hash-only persistence with no credential in logs, audit, responses, or pages, security-stamp rotation signing out existing local sessions after a credential change and restart, rejection of local sessions when the provider is disabled, minimum-length and password-policy enforcement, issuer separation from OIDC and Google subjects, and denial of step-up and operator authorization. Current status: NOT VERIFIED; none of these has been executed because the provider does not yet exist in this repository.
+
 ## Tenant quota reads
 
 The authenticated `GET /cloud/api/v1/tenants/{tenantId}/quotas` endpoint returns paginated persisted bucket limits, consumed amounts and outstanding reservations. Only the tenant's owner, administrator or billing reader may read them; membership includes both identity issuer and subject. The persistence query repeats the membership predicate when loading rows. Responses are not cached. Bucket amounts are operational quota counters, not invoices, finalized charges or a complete usage report. Offset pagination can shift if buckets are inserted or removed between requests. Quota policy administration, usage reporting and gateway enforcement remain outstanding.

@@ -66,6 +66,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--compose", type=Path, required=True)
     parser.add_argument("--records", type=Path, required=True)
+    parser.add_argument("--environment-template", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -74,6 +75,7 @@ def main() -> None:
     rendered, metadata = render(args.compose.read_text(encoding="utf-8"), records, args.revision)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "docker-compose-beta-prod.yml").write_text(rendered, encoding="utf-8", newline="\n")
+    (args.output / "env.beta-prod.example").write_text(args.environment_template.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     (args.output / "release-metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 

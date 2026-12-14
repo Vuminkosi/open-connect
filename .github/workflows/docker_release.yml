@@ -43,6 +43,11 @@ on:
         required: false
         default: ''
         type: string
+      promote_latest:
+        description: 'Force :latest tag for a stable lower/backport version (never applies to pre-releases)'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -56,29 +61,13 @@ concurrency:
 
 jobs:
   verify-image-coverage:
-    name: Verify production image coverage
+    name: Verify production image and worker Dockerfile coverage
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check production images against build matrix
-        shell: python
-        run: |
-          import pathlib
-          import re
-          workflow = pathlib.Path('.github/workflows/docker_release.yml').read_text(encoding='utf-8')
-          production = pathlib.Path('docker-compose-beta-prod.yml').read_text(encoding='utf-8')
-          entries = re.findall(r'\{ name: ([^,]+), context: ([^,]+), dockerfile: ([^ }]+) \}', workflow)
-          names = [name for name, _, _ in entries]
-          assert names and len(names) == len(set(names)), 'Image names must be unique.'
-          for name, context, dockerfile in entries:
-              assert pathlib.Path(context.strip("' ")).is_dir(), f'{name}: missing build context'
-              assert pathlib.Path(dockerfile).is_file(), f'{name}: missing Dockerfile'
-          required = set(re.findall(r'^\s*image: vuminkosimatibe/(openconnect-[a-z0-9-]+):latest\s*$', production, re.MULTILINE))
-          assert required, 'No production OpenConnect images found.'
-          assert not re.search(r'^\s*build:', production, re.MULTILINE), 'Production Compose must not build images.'
-          assert required.issubset(names), f'Production images missing from matrix: {sorted(required - set(names))}'
-          print(f'Production coverage: {len(required)} images; {len(names)} build entries.')
+      - name: Check production images and worker Dockerfiles against build matrix
+        run: python3 build/scripts/verify-docker-release-matrix.py
 
   build:
     name: Build ${{ matrix.image.name }} (push only when armed)
@@ -102,10 +91,11 @@ jobs:
           - { name: openconnect-worker-outbox, context: '.', dockerfile: src/OpenConnect.WorkerHosts.Outbox/Dockerfile }
           - { name: openconnect-worker-realtime-voice, context: workers/realtime-voice, dockerfile: workers/realtime-voice/Dockerfile }
           - { name: openconnect-worker-security, context: '.', dockerfile: workers/security/Dockerfile }
-          - { name: openconnect-worker-transcription, context: workers/transcription, dockerfile: workers/transcription/Dockerfile }
+          - { name: openconnect-worker-transcription, context: '.', dockerfile: workers/transcription/Dockerfile }
           - { name: openconnect-worker-imessaging, context: '.', dockerfile: workers/imessaging/Dockerfile }
           - { name: openconnect-worker-document, context: '.', dockerfile: workers/document-intelligence/Dockerfile }
           - { name: openconnect-worker-knowledge, context: '.', dockerfile: workers/knowledge/Dockerfile }
+          - { name: openconnect-worker-liveui-inference, context: workers/liveui-inference, dockerfile: workers/liveui-inference/Dockerfile }
           - { name: openconnect-cloud-inference-worker, context: '.', dockerfile: cloud/inference-worker/Dockerfile }
           - { name: openconnect-cloud-liveui-worker, context: workers/liveui-inference, dockerfile: workers/liveui-inference/Dockerfile }
           - { name: openconnect-cloud-gateway, context: '.', dockerfile: cloud/gateway/Dockerfile }
@@ -117,6 +107,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-tags: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -150,16 +142,17 @@ jobs:
 
       - name: Resolve image tags
         id: resolve-tags
-        shell: pwsh
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ matrix.image.name }}
+          IMAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+          PROMOTE_LATEST: ${{ inputs.promote_latest == true }}
         run: |
-          $image = '${{ matrix.image.name }}'
-          $version = '${{ steps.resolve-version.outputs.version }}'
-          $tagList = @("vuminkosimatibe/${image}:${version}", "vuminkosimatibe/${image}:latest")
-          $delimiter = 'IMAGETAGS_EOF'
-          "tags<<$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $tagList | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $delimiter | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host ('Image tags: ' + ($tagList -join ', '))
+          args=(--image "$IMAGE_NAME" --version "$IMAGE_VERSION" --git-tags --github-output "$GITHUB_OUTPUT")
+          if [ "$PROMOTE_LATEST" = "true" ]; then
+            args+=(--force-latest)
+          fi
+          python3 build/scripts/resolve-docker-tags.py "${args[@]}"
 
       # Armed-only login. Skipped on every dry-run, so no registry
       # credentials are touched unless publish == true.
@@ -208,7 +201,7 @@ jobs:
 
       - name: Upload published image digest
         if: ${{ inputs.publish == true }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-digest-${{ matrix.image.name }}
           path: image-digests/${{ matrix.image.name }}.json
@@ -238,9 +231,9 @@ jobs:
           path: image-digests
           merge-multiple: true
       - name: Render immutable Compose
-        run: python3 scripts/beta/render_release_bundle.py --compose docker-compose-beta-prod.yml --records image-digests --revision "$GITHUB_SHA" --output beta-release
+        run: python3 scripts/beta/render_release_bundle.py --compose docker-compose-beta-prod.yml --records image-digests --environment-template .env.beta-prod.example --revision "$GITHUB_SHA" --output beta-release
       - name: Upload Compose and release metadata
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openconnect-beta-compose-${{ github.run_id }}
           path: beta-release/

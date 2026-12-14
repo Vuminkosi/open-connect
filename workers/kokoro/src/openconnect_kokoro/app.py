@@ -100,7 +100,10 @@ def _is_authorized(authorization: str | None) -> bool:
         token is not None
         and bool(authorization)
         and authorization.startswith("Bearer ")
-        and hmac.compare_digest(supplied, token)
+        and hmac.compare_digest(
+            supplied.encode("utf-8", "surrogatepass"),
+            token.encode("utf-8", "surrogatepass"),
+        )
     )
 
 

@@ -1,9 +1,4 @@
 #nullable enable
-const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.ExpectedType = "openconnect.device.enrollment" -> string!
-const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.MaxPayloadBytes = 4096 -> int
-const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.SupportedVersion = 1 -> int
-const OpenConnect.Client.Messaging.MessagingRealtimeConnectionService.SubProtocol = "openconnect.messaging.v1" -> string!
-const OpenConnect.Client.RealtimeVoiceSession.SubProtocol = "openconnect.voice.v2" -> string!
 OpenConnect.Client.ClientAuthenticationMode
 OpenConnect.Client.ClientAuthenticationMode.BearerToken = 1 -> OpenConnect.Client.ClientAuthenticationMode
 OpenConnect.Client.ClientAuthenticationMode.Cookie = 2 -> OpenConnect.Client.ClientAuthenticationMode
@@ -13,12 +8,12 @@ OpenConnect.Client.ClientVadOptions
 OpenConnect.Client.ClientVadOptions.ClientVadOptions() -> void
 OpenConnect.Client.ClientVadOptions.EnableBargeIn.get -> bool
 OpenConnect.Client.ClientVadOptions.EnableBargeIn.set -> void
-OpenConnect.Client.ClientVadOptions.Enabled.get -> bool
-OpenConnect.Client.ClientVadOptions.Enabled.set -> void
 OpenConnect.Client.ClientVadOptions.EnablePreRoll.get -> bool
 OpenConnect.Client.ClientVadOptions.EnablePreRoll.set -> void
 OpenConnect.Client.ClientVadOptions.EnableSilenceSuppression.get -> bool
 OpenConnect.Client.ClientVadOptions.EnableSilenceSuppression.set -> void
+OpenConnect.Client.ClientVadOptions.Enabled.get -> bool
+OpenConnect.Client.ClientVadOptions.Enabled.set -> void
 OpenConnect.Client.ClientVadOptions.Engine.get -> OpenConnect.Client.VadEngine
 OpenConnect.Client.ClientVadOptions.Engine.set -> void
 OpenConnect.Client.ClientVadOptions.FrameSamples.get -> int
@@ -74,6 +69,26 @@ OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Status.get -> string!
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Status.init -> void
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.StreamingSupported.get -> bool
 OpenConnect.Client.Cloud.CloudCapabilityDescriptor.StreamingSupported.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction
+OpenConnect.Client.Cloud.CloudChatFunction.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatFunction!
+OpenConnect.Client.Cloud.CloudChatFunction.CloudChatFunction(string! Name, System.Text.Json.JsonElement Parameters, string? Description = null) -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Deconstruct(out string! Name, out System.Text.Json.JsonElement Parameters, out string? Description) -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Description.get -> string?
+OpenConnect.Client.Cloud.CloudChatFunction.Description.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Equals(OpenConnect.Client.Cloud.CloudChatFunction? other) -> bool
+OpenConnect.Client.Cloud.CloudChatFunction.Name.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunction.Name.init -> void
+OpenConnect.Client.Cloud.CloudChatFunction.Parameters.get -> System.Text.Json.JsonElement
+OpenConnect.Client.Cloud.CloudChatFunction.Parameters.init -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall
+OpenConnect.Client.Cloud.CloudChatFunctionCall.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatFunctionCall!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Arguments.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Arguments.init -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.CloudChatFunctionCall(string! Name, string! Arguments) -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Deconstruct(out string! Name, out string! Arguments) -> void
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Equals(OpenConnect.Client.Cloud.CloudChatFunctionCall? other) -> bool
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Name.get -> string!
+OpenConnect.Client.Cloud.CloudChatFunctionCall.Name.init -> void
 OpenConnect.Client.Cloud.CloudChatInput
 OpenConnect.Client.Cloud.CloudChatInput.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatInput!
 OpenConnect.Client.Cloud.CloudChatInput.CloudChatInput(System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatMessage!>! Messages, int MaxTokens = 1024, bool Stream = false) -> void
@@ -85,6 +100,10 @@ OpenConnect.Client.Cloud.CloudChatInput.Messages.get -> System.Collections.Gener
 OpenConnect.Client.Cloud.CloudChatInput.Messages.init -> void
 OpenConnect.Client.Cloud.CloudChatInput.Stream.get -> bool
 OpenConnect.Client.Cloud.CloudChatInput.Stream.init -> void
+OpenConnect.Client.Cloud.CloudChatInput.ToolChoice.get -> string?
+OpenConnect.Client.Cloud.CloudChatInput.ToolChoice.init -> void
+OpenConnect.Client.Cloud.CloudChatInput.Tools.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatTool!>?
+OpenConnect.Client.Cloud.CloudChatInput.Tools.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage
 OpenConnect.Client.Cloud.CloudChatMessage.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatMessage!
 OpenConnect.Client.Cloud.CloudChatMessage.CloudChatMessage(string! Role, string! Content) -> void
@@ -92,8 +111,14 @@ OpenConnect.Client.Cloud.CloudChatMessage.Content.get -> string!
 OpenConnect.Client.Cloud.CloudChatMessage.Content.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Deconstruct(out string! Role, out string! Content) -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Equals(OpenConnect.Client.Cloud.CloudChatMessage? other) -> bool
+OpenConnect.Client.Cloud.CloudChatMessage.Name.get -> string?
+OpenConnect.Client.Cloud.CloudChatMessage.Name.init -> void
 OpenConnect.Client.Cloud.CloudChatMessage.Role.get -> string!
 OpenConnect.Client.Cloud.CloudChatMessage.Role.init -> void
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCallId.get -> string?
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCallId.init -> void
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatMessage.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatRequest
 OpenConnect.Client.Cloud.CloudChatRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatRequest!
 OpenConnect.Client.Cloud.CloudChatRequest.CloudChatRequest(string! ModelId, OpenConnect.Client.Cloud.CloudChatInput! Input, string? RequestId = null, System.DateTimeOffset? ExpiresAtUtc = null) -> void
@@ -122,6 +147,8 @@ OpenConnect.Client.Cloud.CloudChatResponse.RequestId.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.RequestId.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.SchemaVersion.init -> void
+OpenConnect.Client.Cloud.CloudChatResponse.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatResponse.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.TraceId.get -> string!
 OpenConnect.Client.Cloud.CloudChatResponse.TraceId.init -> void
 OpenConnect.Client.Cloud.CloudChatResponse.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage!
@@ -153,6 +180,8 @@ OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudChatStreamEvent.SchemaVersion.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.get -> int
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Sequence.init -> void
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ToolCalls.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Cloud.CloudChatToolCall!>?
+OpenConnect.Client.Cloud.CloudChatStreamEvent.ToolCalls.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.get -> string?
 OpenConnect.Client.Cloud.CloudChatStreamEvent.TraceId.init -> void
 OpenConnect.Client.Cloud.CloudChatStreamEvent.Usage.get -> OpenConnect.Client.Cloud.CloudTokenUsage?
@@ -163,6 +192,26 @@ OpenConnect.Client.Cloud.CloudChatStreamEventKind.Completed = 2 -> OpenConnect.C
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Delta = 1 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Error = 3 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
 OpenConnect.Client.Cloud.CloudChatStreamEventKind.Started = 0 -> OpenConnect.Client.Cloud.CloudChatStreamEventKind
+OpenConnect.Client.Cloud.CloudChatTool
+OpenConnect.Client.Cloud.CloudChatTool.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatTool!
+OpenConnect.Client.Cloud.CloudChatTool.CloudChatTool(string! Type, OpenConnect.Client.Cloud.CloudChatFunction! Function) -> void
+OpenConnect.Client.Cloud.CloudChatTool.Deconstruct(out string! Type, out OpenConnect.Client.Cloud.CloudChatFunction! Function) -> void
+OpenConnect.Client.Cloud.CloudChatTool.Equals(OpenConnect.Client.Cloud.CloudChatTool? other) -> bool
+OpenConnect.Client.Cloud.CloudChatTool.Function.get -> OpenConnect.Client.Cloud.CloudChatFunction!
+OpenConnect.Client.Cloud.CloudChatTool.Function.init -> void
+OpenConnect.Client.Cloud.CloudChatTool.Type.get -> string!
+OpenConnect.Client.Cloud.CloudChatTool.Type.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall
+OpenConnect.Client.Cloud.CloudChatToolCall.<Clone>$() -> OpenConnect.Client.Cloud.CloudChatToolCall!
+OpenConnect.Client.Cloud.CloudChatToolCall.CloudChatToolCall(string! Id, string! Type, OpenConnect.Client.Cloud.CloudChatFunctionCall! Function) -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Deconstruct(out string! Id, out string! Type, out OpenConnect.Client.Cloud.CloudChatFunctionCall! Function) -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Equals(OpenConnect.Client.Cloud.CloudChatToolCall? other) -> bool
+OpenConnect.Client.Cloud.CloudChatToolCall.Function.get -> OpenConnect.Client.Cloud.CloudChatFunctionCall!
+OpenConnect.Client.Cloud.CloudChatToolCall.Function.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Id.get -> string!
+OpenConnect.Client.Cloud.CloudChatToolCall.Id.init -> void
+OpenConnect.Client.Cloud.CloudChatToolCall.Type.get -> string!
+OpenConnect.Client.Cloud.CloudChatToolCall.Type.init -> void
 OpenConnect.Client.Cloud.CloudClassificationConfiguration
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.<Clone>$() -> OpenConnect.Client.Cloud.CloudClassificationConfiguration!
 OpenConnect.Client.Cloud.CloudClassificationConfiguration.CloudClassificationConfiguration(string? LabelSetVersion = null, string? LocaleHint = null, double? Threshold = null, int? MaxLabels = null) -> void
@@ -218,14 +267,23 @@ OpenConnect.Client.Cloud.CloudClassificationResult.Abstained.init -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.CloudClassificationResult(System.Collections.Generic.IReadOnlyList<string!>! Labels, System.Collections.Generic.IReadOnlyDictionary<string!, double>! Scores, bool Abstained, string! ModelRevision, string! LabelSetVersion) -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.Deconstruct(out System.Collections.Generic.IReadOnlyList<string!>! Labels, out System.Collections.Generic.IReadOnlyDictionary<string!, double>! Scores, out bool Abstained, out string! ModelRevision, out string! LabelSetVersion) -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.Equals(OpenConnect.Client.Cloud.CloudClassificationResult? other) -> bool
-OpenConnect.Client.Cloud.CloudClassificationResult.Labels.get -> System.Collections.Generic.IReadOnlyList<string!>!
-OpenConnect.Client.Cloud.CloudClassificationResult.Labels.init -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.LabelSetVersion.get -> string!
 OpenConnect.Client.Cloud.CloudClassificationResult.LabelSetVersion.init -> void
+OpenConnect.Client.Cloud.CloudClassificationResult.Labels.get -> System.Collections.Generic.IReadOnlyList<string!>!
+OpenConnect.Client.Cloud.CloudClassificationResult.Labels.init -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.ModelRevision.get -> string!
 OpenConnect.Client.Cloud.CloudClassificationResult.ModelRevision.init -> void
 OpenConnect.Client.Cloud.CloudClassificationResult.Scores.get -> System.Collections.Generic.IReadOnlyDictionary<string!, double>!
 OpenConnect.Client.Cloud.CloudClassificationResult.Scores.init -> void
+OpenConnect.Client.Cloud.CloudEgressRequest
+OpenConnect.Client.Cloud.CloudEgressRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudEgressRequest!
+OpenConnect.Client.Cloud.CloudEgressRequest.Capability.get -> string!
+OpenConnect.Client.Cloud.CloudEgressRequest.Capability.init -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.CloudEgressRequest(string! Capability, System.Uri! Endpoint) -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Deconstruct(out string! Capability, out System.Uri! Endpoint) -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.get -> System.Uri!
+OpenConnect.Client.Cloud.CloudEgressRequest.Endpoint.init -> void
+OpenConnect.Client.Cloud.CloudEgressRequest.Equals(OpenConnect.Client.Cloud.CloudEgressRequest? other) -> bool
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.<Clone>$() -> OpenConnect.Client.Cloud.CloudLiveUIAvailableAction!
 OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.Action.get -> string!
@@ -277,17 +335,6 @@ OpenConnect.Client.Cloud.CloudLiveUIPlanInput.Intent.get -> string!
 OpenConnect.Client.Cloud.CloudLiveUIPlanInput.Intent.init -> void
 OpenConnect.Client.Cloud.CloudLiveUIPlanInput.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudLiveUIPlanInput.SchemaVersion.init -> void
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.<Clone>$() -> OpenConnect.Client.Cloud.CloudLiveUIPlannedAction!
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.CloudLiveUIPlannedAction(string! Type, string! Target, string? Value = null) -> void
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Deconstruct(out string! Type, out string! Target, out string? Value) -> void
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Equals(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? other) -> bool
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Target.get -> string!
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Target.init -> void
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Type.get -> string!
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Type.init -> void
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Value.get -> string?
-OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Value.init -> void
 OpenConnect.Client.Cloud.CloudLiveUIPlanRequest
 OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.<Clone>$() -> OpenConnect.Client.Cloud.CloudLiveUIPlanRequest!
 OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.CloudLiveUIPlanRequest(OpenConnect.Client.Cloud.CloudLiveUIPlanInput! Input, string? RequestId = null, System.DateTimeOffset? ExpiresAtUtc = null) -> void
@@ -314,6 +361,17 @@ OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.SchemaVersion.get -> string!
 OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.SchemaVersion.init -> void
 OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.TraceId.get -> string!
 OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.TraceId.init -> void
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.<Clone>$() -> OpenConnect.Client.Cloud.CloudLiveUIPlannedAction!
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.CloudLiveUIPlannedAction(string! Type, string! Target, string? Value = null) -> void
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Deconstruct(out string! Type, out string! Target, out string? Value) -> void
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Equals(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? other) -> bool
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Target.get -> string!
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Target.init -> void
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Type.get -> string!
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Type.init -> void
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Value.get -> string?
+OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Value.init -> void
 OpenConnect.Client.Cloud.CloudProblemDetails
 OpenConnect.Client.Cloud.CloudProblemDetails.<Clone>$() -> OpenConnect.Client.Cloud.CloudProblemDetails!
 OpenConnect.Client.Cloud.CloudProblemDetails.CloudProblemDetails(string? Type, string? Title, int? Status, string? Code, string? TraceId, bool Retryable = false, string? Detail = null) -> void
@@ -422,12 +480,17 @@ OpenConnect.Client.Cloud.IOpenConnectCloudClient.GetHealthReadyAsync(System.Thre
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.PlanLiveUIAsync(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudLiveUIPlanResponse!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.StreamChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<OpenConnect.Client.Cloud.CloudChatStreamEvent!>!
 OpenConnect.Client.Cloud.IOpenConnectCloudClient.SynthesizeSpeechAsync(OpenConnect.Client.Cloud.CloudSpeechSynthesisRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudSpeechSynthesisResponse!>!
+OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider
+OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider.GetTokenAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
+OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval
+OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval.ApproveAsync(OpenConnect.Client.Cloud.CloudEgressRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 OpenConnect.Client.Cloud.OpenConnectCloudClient
 OpenConnect.Client.Cloud.OpenConnectCloudClient.ChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudChatResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.ClassifyAsync(OpenConnect.Client.Cloud.CloudClassificationRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudClassificationResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.GetCapabilitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudCapabilitiesResult!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.GetHealthReadyAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudReadinessResult!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.OpenConnectCloudClient(System.Net.Http.HttpClient! httpClient, Microsoft.Extensions.Options.IOptions<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! options) -> void
+OpenConnect.Client.Cloud.OpenConnectCloudClient.OpenConnectCloudClient(System.Net.Http.HttpClient! httpClient, Microsoft.Extensions.Options.IOptions<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! options, OpenConnect.Client.Cloud.IOpenConnectCloudEgressApproval? egressApproval = null, OpenConnect.Client.Cloud.IOpenConnectCloudCredentialProvider? credentialProvider = null) -> void
 OpenConnect.Client.Cloud.OpenConnectCloudClient.PlanLiveUIAsync(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudLiveUIPlanResponse!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.StreamChatAsync(OpenConnect.Client.Cloud.CloudChatRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<OpenConnect.Client.Cloud.CloudChatStreamEvent!>!
 OpenConnect.Client.Cloud.OpenConnectCloudClient.SynthesizeSpeechAsync(OpenConnect.Client.Cloud.CloudSpeechSynthesisRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Client.Cloud.CloudSpeechSynthesisResponse!>!
@@ -542,8 +605,8 @@ OpenConnect.Client.IVoiceClientService.InvalidateAllEpochs() -> void
 OpenConnect.Client.IVoiceClientService.IsPlaybackActive.get -> bool
 OpenConnect.Client.IVoiceClientService.LivePartialTranscript.get -> string!
 OpenConnect.Client.IVoiceClientService.Options.get -> OpenConnect.Client.VoiceClientOptions!
-OpenConnect.Client.IVoiceClientService.StagedRecording.get -> OpenConnect.Client.RecordedVoiceDraft?
 OpenConnect.Client.IVoiceClientService.StageRecordingForPreview(System.ReadOnlySpan<byte> audioBytes, string! mimeType, System.TimeSpan duration, bool microphonePermissionGranted) -> OpenConnect.Client.RecordedVoiceDraft!
+OpenConnect.Client.IVoiceClientService.StagedRecording.get -> OpenConnect.Client.RecordedVoiceDraft?
 OpenConnect.Client.IVoiceClientService.StartLiveCapture(bool microphonePermissionGranted) -> long
 OpenConnect.Client.IVoiceClientService.TriggerBargeIn() -> long
 OpenConnect.Client.IVoiceClientService.TryAcceptPlaybackChunk(long speechEpoch) -> bool
@@ -608,17 +671,6 @@ OpenConnect.Client.Messaging.IMessagingRealtimeSocket.CloseStatusDescription.get
 OpenConnect.Client.Messaging.IMessagingRealtimeSocket.ConnectAsync(System.Uri! uri, string! subProtocol, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IMessagingRealtimeSocket.ReceiveAsync(System.Memory<byte> buffer, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Net.WebSockets.ValueWebSocketReceiveResult>
 OpenConnect.Client.Messaging.IMessagingRealtimeSocket.State.get -> System.Net.WebSockets.WebSocketState
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.DeleteCredentialsAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.DeleteProfileAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetActiveProfileIdAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetCredentialsAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingProfileCredentials?>
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetProfileAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingProfileRecord?>
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.InMemoryMessagingProfileStorage() -> void
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.ListProfilesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Messaging.MessagingProfileRecord!>!>
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveCredentialsAsync(string! profileId, OpenConnect.Client.Messaging.MessagingProfileCredentials! credentials, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveProfileAsync(OpenConnect.Client.Messaging.MessagingProfileRecord! profile, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SetActiveProfileIdAsync(string? profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.AcceptCallAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.CallId callId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.AcceptMessagingCallResponse!>
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.CancelFollowUpAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.FollowUpId followUpId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.FollowUpRecord!>
@@ -646,6 +698,17 @@ OpenConnect.Client.Messaging.IOpenConnectMessagingClient.ReplayEventsAsync(OpenC
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RevokeDeviceAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.RevokePushAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.DeviceId deviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.IOpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Abstractions.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.DeleteCredentialsAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.DeleteProfileAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetActiveProfileIdAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetCredentialsAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingProfileCredentials?>
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.GetProfileAsync(string! profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Client.Messaging.MessagingProfileRecord?>
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.InMemoryMessagingProfileStorage() -> void
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.ListProfilesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<OpenConnect.Client.Messaging.MessagingProfileRecord!>!>
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveCredentialsAsync(string! profileId, OpenConnect.Client.Messaging.MessagingProfileCredentials! credentials, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SaveProfileAsync(OpenConnect.Client.Messaging.MessagingProfileRecord! profile, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+OpenConnect.Client.Messaging.InMemoryMessagingProfileStorage.SetActiveProfileIdAsync(string? profileId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.Messaging.MessagingProfileCredentials
 OpenConnect.Client.Messaging.MessagingProfileCredentials.<Clone>$() -> OpenConnect.Client.Messaging.MessagingProfileCredentials!
 OpenConnect.Client.Messaging.MessagingProfileCredentials.AccessToken.get -> string!
@@ -807,12 +870,12 @@ OpenConnect.Client.Messaging.OpenConnectMessagingClient.RevokePushAsync(OpenConn
 OpenConnect.Client.Messaging.OpenConnectMessagingClient.SendMessageAsync(OpenConnect.Client.Messaging.MessagingProfileIdentity! profile, string! accessToken, OpenConnect.Abstractions.Messaging.ConversationId conversationId, OpenConnect.Abstractions.Messaging.SendEncryptedMessageRequest! request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.Messaging.MessageCommitResult!>
 OpenConnect.Client.Messaging.OpenConnectMessagingClientServiceCollectionExtensions
 OpenConnect.Client.NavigatorClientOptions
-OpenConnect.Client.NavigatorClientOptions.Enabled.get -> bool
-OpenConnect.Client.NavigatorClientOptions.Enabled.set -> void
 OpenConnect.Client.NavigatorClientOptions.EnableGuidedTours.get -> bool
 OpenConnect.Client.NavigatorClientOptions.EnableGuidedTours.set -> void
 OpenConnect.Client.NavigatorClientOptions.EnableHighlighting.get -> bool
 OpenConnect.Client.NavigatorClientOptions.EnableHighlighting.set -> void
+OpenConnect.Client.NavigatorClientOptions.Enabled.get -> bool
+OpenConnect.Client.NavigatorClientOptions.Enabled.set -> void
 OpenConnect.Client.NavigatorClientOptions.NavigatorClientOptions() -> void
 OpenConnect.Client.NavigatorClientOptions.RequireConsentForActions.get -> bool
 OpenConnect.Client.NavigatorClientOptions.RequireConsentForActions.set -> void
@@ -1011,19 +1074,30 @@ OpenConnect.Client.VoiceClientService.InvalidateAllEpochs() -> void
 OpenConnect.Client.VoiceClientService.IsPlaybackActive.get -> bool
 OpenConnect.Client.VoiceClientService.LivePartialTranscript.get -> string!
 OpenConnect.Client.VoiceClientService.Options.get -> OpenConnect.Client.VoiceClientOptions!
-OpenConnect.Client.VoiceClientService.StagedRecording.get -> OpenConnect.Client.RecordedVoiceDraft?
 OpenConnect.Client.VoiceClientService.StageRecordingForPreview(System.ReadOnlySpan<byte> audioBytes, string! mimeType, System.TimeSpan duration, bool microphonePermissionGranted) -> OpenConnect.Client.RecordedVoiceDraft!
+OpenConnect.Client.VoiceClientService.StagedRecording.get -> OpenConnect.Client.RecordedVoiceDraft?
 OpenConnect.Client.VoiceClientService.StartLiveCapture(bool microphonePermissionGranted) -> long
 OpenConnect.Client.VoiceClientService.TriggerBargeIn() -> long
 OpenConnect.Client.VoiceClientService.TryAcceptPlaybackChunk(long speechEpoch) -> bool
 OpenConnect.Client.VoiceClientService.UpdateLiveHypothesis(string! partialTranscript, long speechEpoch) -> bool
 OpenConnect.Client.VoiceClientService.VoiceClientService(OpenConnect.Client.VoiceClientOptions! options) -> void
+const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.ExpectedType = "openconnect.device.enrollment" -> string!
+const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.MaxPayloadBytes = 4096 -> int
+const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.SupportedVersion = 1 -> int
+const OpenConnect.Client.Messaging.MessagingRealtimeConnectionService.SubProtocol = "openconnect.messaging.v1" -> string!
+const OpenConnect.Client.RealtimeVoiceSession.SubProtocol = "openconnect.voice.v2" -> string!
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudCapabilitiesResult.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudCapabilityDescriptor.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatFunction.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatFunction.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatFunction.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatFunctionCall.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudChatInput.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudChatInput.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudChatInput.ToString() -> string!
@@ -1039,6 +1113,12 @@ override OpenConnect.Client.Cloud.CloudChatResponse.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudChatStreamEvent.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatTool.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatTool.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatTool.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudChatToolCall.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudChatToolCall.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudChatToolCall.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudClassificationConfiguration.ToString() -> string!
@@ -1054,6 +1134,9 @@ override OpenConnect.Client.Cloud.CloudClassificationResponse.ToString() -> stri
 override OpenConnect.Client.Cloud.CloudClassificationResult.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudClassificationResult.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudClassificationResult.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudEgressRequest.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudEgressRequest.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudEgressRequest.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.ToString() -> string!
@@ -1069,15 +1152,15 @@ override OpenConnect.Client.Cloud.CloudLiveUIPlan.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudLiveUIPlanInput.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudLiveUIPlanInput.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudLiveUIPlanInput.ToString() -> string!
-override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Equals(object? obj) -> bool
-override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.GetHashCode() -> int
-override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.ToString() -> string!
+override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.Equals(object? obj) -> bool
+override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.GetHashCode() -> int
+override OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.ToString() -> string!
 override OpenConnect.Client.Cloud.CloudProblemDetails.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudProblemDetails.GetHashCode() -> int
 override OpenConnect.Client.Cloud.CloudProblemDetails.ToString() -> string!
@@ -1133,6 +1216,10 @@ static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator !=(OpenConnect.
 static OpenConnect.Client.Cloud.CloudCapabilitiesResult.operator ==(OpenConnect.Client.Cloud.CloudCapabilitiesResult? left, OpenConnect.Client.Cloud.CloudCapabilitiesResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilityDescriptor.operator !=(OpenConnect.Client.Cloud.CloudCapabilityDescriptor? left, OpenConnect.Client.Cloud.CloudCapabilityDescriptor? right) -> bool
 static OpenConnect.Client.Cloud.CloudCapabilityDescriptor.operator ==(OpenConnect.Client.Cloud.CloudCapabilityDescriptor? left, OpenConnect.Client.Cloud.CloudCapabilityDescriptor? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunction.operator !=(OpenConnect.Client.Cloud.CloudChatFunction? left, OpenConnect.Client.Cloud.CloudChatFunction? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunction.operator ==(OpenConnect.Client.Cloud.CloudChatFunction? left, OpenConnect.Client.Cloud.CloudChatFunction? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunctionCall.operator !=(OpenConnect.Client.Cloud.CloudChatFunctionCall? left, OpenConnect.Client.Cloud.CloudChatFunctionCall? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatFunctionCall.operator ==(OpenConnect.Client.Cloud.CloudChatFunctionCall? left, OpenConnect.Client.Cloud.CloudChatFunctionCall? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatInput.operator !=(OpenConnect.Client.Cloud.CloudChatInput? left, OpenConnect.Client.Cloud.CloudChatInput? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatInput.operator ==(OpenConnect.Client.Cloud.CloudChatInput? left, OpenConnect.Client.Cloud.CloudChatInput? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatMessage.operator !=(OpenConnect.Client.Cloud.CloudChatMessage? left, OpenConnect.Client.Cloud.CloudChatMessage? right) -> bool
@@ -1143,6 +1230,10 @@ static OpenConnect.Client.Cloud.CloudChatResponse.operator !=(OpenConnect.Client
 static OpenConnect.Client.Cloud.CloudChatResponse.operator ==(OpenConnect.Client.Cloud.CloudChatResponse? left, OpenConnect.Client.Cloud.CloudChatResponse? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatStreamEvent.operator !=(OpenConnect.Client.Cloud.CloudChatStreamEvent? left, OpenConnect.Client.Cloud.CloudChatStreamEvent? right) -> bool
 static OpenConnect.Client.Cloud.CloudChatStreamEvent.operator ==(OpenConnect.Client.Cloud.CloudChatStreamEvent? left, OpenConnect.Client.Cloud.CloudChatStreamEvent? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatTool.operator !=(OpenConnect.Client.Cloud.CloudChatTool? left, OpenConnect.Client.Cloud.CloudChatTool? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatTool.operator ==(OpenConnect.Client.Cloud.CloudChatTool? left, OpenConnect.Client.Cloud.CloudChatTool? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatToolCall.operator !=(OpenConnect.Client.Cloud.CloudChatToolCall? left, OpenConnect.Client.Cloud.CloudChatToolCall? right) -> bool
+static OpenConnect.Client.Cloud.CloudChatToolCall.operator ==(OpenConnect.Client.Cloud.CloudChatToolCall? left, OpenConnect.Client.Cloud.CloudChatToolCall? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationConfiguration.operator !=(OpenConnect.Client.Cloud.CloudClassificationConfiguration? left, OpenConnect.Client.Cloud.CloudClassificationConfiguration? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationConfiguration.operator ==(OpenConnect.Client.Cloud.CloudClassificationConfiguration? left, OpenConnect.Client.Cloud.CloudClassificationConfiguration? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationInput.operator !=(OpenConnect.Client.Cloud.CloudClassificationInput? left, OpenConnect.Client.Cloud.CloudClassificationInput? right) -> bool
@@ -1153,6 +1244,8 @@ static OpenConnect.Client.Cloud.CloudClassificationResponse.operator !=(OpenConn
 static OpenConnect.Client.Cloud.CloudClassificationResponse.operator ==(OpenConnect.Client.Cloud.CloudClassificationResponse? left, OpenConnect.Client.Cloud.CloudClassificationResponse? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationResult.operator !=(OpenConnect.Client.Cloud.CloudClassificationResult? left, OpenConnect.Client.Cloud.CloudClassificationResult? right) -> bool
 static OpenConnect.Client.Cloud.CloudClassificationResult.operator ==(OpenConnect.Client.Cloud.CloudClassificationResult? left, OpenConnect.Client.Cloud.CloudClassificationResult? right) -> bool
+static OpenConnect.Client.Cloud.CloudEgressRequest.operator !=(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
+static OpenConnect.Client.Cloud.CloudEgressRequest.operator ==(OpenConnect.Client.Cloud.CloudEgressRequest? left, OpenConnect.Client.Cloud.CloudEgressRequest? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.operator !=(OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? left, OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIAvailableAction.operator ==(OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? left, OpenConnect.Client.Cloud.CloudLiveUIAvailableAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIContext.operator !=(OpenConnect.Client.Cloud.CloudLiveUIContext? left, OpenConnect.Client.Cloud.CloudLiveUIContext? right) -> bool
@@ -1163,12 +1256,12 @@ static OpenConnect.Client.Cloud.CloudLiveUIPlan.operator !=(OpenConnect.Client.C
 static OpenConnect.Client.Cloud.CloudLiveUIPlan.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlan? left, OpenConnect.Client.Cloud.CloudLiveUIPlan? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanInput.operator !=(OpenConnect.Client.Cloud.CloudLiveUIPlanInput? left, OpenConnect.Client.Cloud.CloudLiveUIPlanInput? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanInput.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlanInput? left, OpenConnect.Client.Cloud.CloudLiveUIPlanInput? right) -> bool
-static OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.operator !=(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? left, OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? right) -> bool
-static OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? left, OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.operator !=(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest? left, OpenConnect.Client.Cloud.CloudLiveUIPlanRequest? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanRequest.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlanRequest? left, OpenConnect.Client.Cloud.CloudLiveUIPlanRequest? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.operator !=(OpenConnect.Client.Cloud.CloudLiveUIPlanResponse? left, OpenConnect.Client.Cloud.CloudLiveUIPlanResponse? right) -> bool
 static OpenConnect.Client.Cloud.CloudLiveUIPlanResponse.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlanResponse? left, OpenConnect.Client.Cloud.CloudLiveUIPlanResponse? right) -> bool
+static OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.operator !=(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? left, OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? right) -> bool
+static OpenConnect.Client.Cloud.CloudLiveUIPlannedAction.operator ==(OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? left, OpenConnect.Client.Cloud.CloudLiveUIPlannedAction? right) -> bool
 static OpenConnect.Client.Cloud.CloudProblemDetails.operator !=(OpenConnect.Client.Cloud.CloudProblemDetails? left, OpenConnect.Client.Cloud.CloudProblemDetails? right) -> bool
 static OpenConnect.Client.Cloud.CloudProblemDetails.operator ==(OpenConnect.Client.Cloud.CloudProblemDetails? left, OpenConnect.Client.Cloud.CloudProblemDetails? right) -> bool
 static OpenConnect.Client.Cloud.CloudReadinessResult.operator !=(OpenConnect.Client.Cloud.CloudReadinessResult? left, OpenConnect.Client.Cloud.CloudReadinessResult? right) -> bool
@@ -1184,6 +1277,8 @@ static OpenConnect.Client.Cloud.CloudSpeechSynthesisResult.operator ==(OpenConne
 static OpenConnect.Client.Cloud.CloudTokenUsage.operator !=(OpenConnect.Client.Cloud.CloudTokenUsage? left, OpenConnect.Client.Cloud.CloudTokenUsage? right) -> bool
 static OpenConnect.Client.Cloud.CloudTokenUsage.operator ==(OpenConnect.Client.Cloud.CloudTokenUsage? left, OpenConnect.Client.Cloud.CloudTokenUsage? right) -> bool
 static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloud(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Client.Cloud.OpenConnectCloudOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloudEgressApproval(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<OpenConnect.Client.Cloud.CloudEgressRequest!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<bool>>! approve) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Client.Cloud.OpenConnectCloudServiceCollectionExtensions.AddOpenConnectCloudWorkloadCredential(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>! getToken) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Client.CreateTaskRequest.operator !=(OpenConnect.Client.CreateTaskRequest? left, OpenConnect.Client.CreateTaskRequest? right) -> bool
 static OpenConnect.Client.CreateTaskRequest.operator ==(OpenConnect.Client.CreateTaskRequest? left, OpenConnect.Client.CreateTaskRequest? right) -> bool
 static OpenConnect.Client.Messaging.MessagingProfileCredentials.operator !=(OpenConnect.Client.Messaging.MessagingProfileCredentials? left, OpenConnect.Client.Messaging.MessagingProfileCredentials? right) -> bool

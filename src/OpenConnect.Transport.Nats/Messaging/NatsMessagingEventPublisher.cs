@@ -8,6 +8,14 @@ namespace OpenConnect.Transport.Nats.Messaging;
 /// Publishes validated, ciphertext-only messaging event envelopes to NATS with bounded event-ID
 /// deduplication and fail-closed subject/payload inspection.
 /// </summary>
+/// <remarks>
+/// Deduplication is scoped to tenant and event id. The JetStream <c>Nats-Msg-Id</c> is
+/// <c>{tenantId}:{eventId}</c>, identical to the in-process key. A duplicate dispatch that overlaps an
+/// in-flight publish waits for it and returns <see langword="false"/> only if that publish succeeded;
+/// if it failed, the waiting caller performs its own publish attempt. Upgrading changes the broker
+/// dedup identity, so events published by an older version within the stream duplicate window are not
+/// recognised as duplicates of the same event.
+/// </remarks>
 public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
 {
     private static readonly HashSet<string> ForbiddenPlaintextProperties = new(StringComparer.OrdinalIgnoreCase)
@@ -34,6 +42,7 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
     private readonly object _dedupLock = new();
     private readonly Dictionary<string, (byte[] Digest, DateTimeOffset? Expires)> _seenEventIds = new(StringComparer.Ordinal);
     private readonly Queue<(string Key, DateTimeOffset Expires)> _seenOrder = new();
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _inFlight = new(StringComparer.Ordinal);
 
     public NatsMessagingEventPublisher(
         IJetStreamPublisher publisher,
@@ -134,48 +143,86 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
             if (bytes.Length > _maxEventBytes)
                 throw new ArgumentOutOfRangeException(nameof(envelope), $"Serialized event exceeds maximum size of {_maxEventBytes} bytes.");
 
-            var dedupKey = $"{subject}:{envelope.EventId}";
+            var messageId = BuildMessageId(envelope);
+            var dedupKey = isLive ? $"{subject}:{envelope.EventId}" : messageId;
             var digest = SHA256.HashData(bytes);
-            lock (_dedupLock)
-            {
-                TrimExpired();
-                if (_seenEventIds.TryGetValue(dedupKey, out var existing))
-                {
-                    if (!CryptographicOperations.FixedTimeEquals(existing.Digest, digest))
-                        throw new InvalidOperationException("Messaging event identifier is bound to different content.");
-                    if (existing.Expires is null)
-                        throw new InvalidOperationException("Messaging event publication is in flight; retry later.");
-                    return false;
-                }
-                if (_seenEventIds.Count >= _dedupCapacity)
-                    throw new InvalidOperationException("Messaging event deduplication capacity is exhausted.");
-                _seenEventIds.Add(dedupKey, (digest, null));
-            }
 
-            try
+            while (true)
             {
-                if (isLive)
-                    await _livePublisher!.PublishAsync(subject, bytes, cancellationToken).ConfigureAwait(false);
-                else
-                    await _publisher.PublishAsync(subject, bytes, envelope.EventId, cancellationToken).ConfigureAwait(false);
+                Task<bool>? inFlight = null;
+                TaskCompletionSource<bool>? owned = null;
+
                 lock (_dedupLock)
                 {
-                    var expires = DateTimeOffset.UtcNow + DedupRetention;
-                    _seenEventIds[dedupKey] = (digest, expires);
-                    _seenOrder.Enqueue((dedupKey, expires));
+                    TrimExpired();
+                    if (_seenEventIds.TryGetValue(dedupKey, out var existing))
+                    {
+                        if (!CryptographicOperations.FixedTimeEquals(existing.Digest, digest))
+                            throw new InvalidOperationException("Messaging event identifier is bound to different content.");
+                        if (existing.Expires is not null)
+                            return false;
+                        inFlight = _inFlight[dedupKey].Task;
+                    }
+                    else
+                    {
+                        if (_seenEventIds.Count >= _dedupCapacity)
+                            throw new InvalidOperationException("Messaging event deduplication capacity is exhausted.");
+                        owned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        _seenEventIds.Add(dedupKey, (digest, null));
+                        _inFlight[dedupKey] = owned;
+                    }
                 }
+
+                if (owned is null)
+                {
+                    // A concurrent duplicate waits for the first attempt. It reports "already published"
+                    // only after that attempt succeeded; otherwise it retries the publish itself.
+                    if (await inFlight!.WaitAsync(cancellationToken).ConfigureAwait(false))
+                        return false;
+                    continue;
+                }
+
+                try
+                {
+                    if (isLive)
+                        await _livePublisher!.PublishAsync(subject, bytes, cancellationToken).ConfigureAwait(false);
+                    else
+                        await _publisher.PublishAsync(subject, bytes, messageId, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    CompleteInFlight(dedupKey, digest, owned, published: false);
+                    throw;
+                }
+
+                CompleteInFlight(dedupKey, digest, owned, published: true);
                 return true;
-            }
-            catch
-            {
-                lock (_dedupLock) _seenEventIds.Remove(dedupKey);
-                throw;
             }
         }
         finally
         {
             CryptographicOperations.ZeroMemory(bytes);
         }
+    }
+
+    private void CompleteInFlight(string dedupKey, byte[] digest, TaskCompletionSource<bool> attempt, bool published)
+    {
+        lock (_dedupLock)
+        {
+            _inFlight.Remove(dedupKey);
+            if (published)
+            {
+                var expires = DateTimeOffset.UtcNow + DedupRetention;
+                _seenEventIds[dedupKey] = (digest, expires);
+                _seenOrder.Enqueue((dedupKey, expires));
+            }
+            else
+            {
+                _seenEventIds.Remove(dedupKey);
+            }
+        }
+
+        attempt.TrySetResult(published);
     }
 
     private void TrimExpired()
@@ -188,6 +235,17 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
                 _seenEventIds.Remove(entry.Key);
         }
     }
+
+    /// <summary>
+    /// Builds the tenant-scoped JetStream <c>Nats-Msg-Id</c> and in-process deduplication key:
+    /// <c>{tenantId}:{eventId}</c>. JetStream deduplicates per stream on this header regardless of
+    /// subject, so the tenant prefix prevents one tenant's event from suppressing another tenant's event
+    /// that reuses the same <see cref="MessagingEventEnvelope.EventId"/>. The value is deterministic,
+    /// so retries of the same tenant event reuse the same id. It contains only ASCII letters, digits,
+    /// '-', '_' and ':' and is bounded by the tenant id length plus <see cref="MessagingNatsSubjects.MaxTokenLength"/>.
+    /// </summary>
+    private static string BuildMessageId(MessagingEventEnvelope envelope)
+        => $"{envelope.TenantId.Value}:{envelope.EventId}";
 
     private static void ValidateEnvelope(MessagingEventEnvelope envelope)
     {

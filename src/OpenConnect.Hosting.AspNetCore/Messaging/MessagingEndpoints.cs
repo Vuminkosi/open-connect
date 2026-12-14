@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -598,6 +599,20 @@ internal static class MessagingEndpoints
         }).ConfigureAwait(false);
     }
 
+    private static async Task<bool> IsActiveAttachmentParticipantAsync(
+        IMessagingConversationStore conversationStore,
+        TenantId tenantId,
+        string applicationId,
+        PrincipalId principalId,
+        ConversationId conversationId,
+        CancellationToken cancellationToken)
+    {
+        var conversation = await conversationStore.GetConversationAsync(tenantId, conversationId, cancellationToken).ConfigureAwait(false);
+        return conversation is not null && conversation.TenantId == tenantId &&
+            string.Equals(conversation.ApplicationId, applicationId, StringComparison.Ordinal) &&
+            conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active);
+    }
+
     private static async Task<IResult> HandleInitAttachmentAsync(HttpContext context, CancellationToken cancellationToken)
     {
         if (!TryGetEnabledOptions(context, out var options, out var disabledResult))
@@ -605,7 +620,8 @@ internal static class MessagingEndpoints
         if (!TryGetIdentity(context, out var tenantId, out var principalId, out var deviceId))
             return Forbidden(context, ErrorCodes.Unauthorized, "Missing required tenant or subject claims.");
 
-        var (ok, request, readError) = await TryReadJsonAsync<InitAttachmentRequest>(context, allowEmpty: false, cancellationToken).ConfigureAwait(false);
+        var (ok, request, readError) = await TryReadJsonAsync<InitAttachmentRequest>(context, allowEmpty: false, cancellationToken,
+            options!.MaxRequestBodyBytes).ConfigureAwait(false);
         if (!ok)
             return readError!;
         if (request!.ConversationId.Value == default ||
@@ -627,6 +643,10 @@ internal static class MessagingEndpoints
         if (reservationStore is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment reservation store is not configured.");
 
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
         if (deviceId.HasValue)
         {
             var deviceCheckError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, deviceId.Value, cancellationToken).ConfigureAwait(false);
@@ -635,17 +655,8 @@ internal static class MessagingEndpoints
         }
 
         var convId = request.ConversationId;
-        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
-        if (conversationStore is not null)
-        {
-            var conversation = await conversationStore.GetConversationAsync(tenantId, convId, cancellationToken).ConfigureAwait(false);
-            if (conversation is null || conversation.TenantId != tenantId ||
-                !string.Equals(conversation.ApplicationId, options.ApplicationId, StringComparison.Ordinal) ||
-                !conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active))
-            {
-                return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
-            }
-        }
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options.ApplicationId, principalId, convId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
 
         var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, convId, null, cancellationToken).ConfigureAwait(false);
@@ -676,14 +687,30 @@ internal static class MessagingEndpoints
         if (!TryGetIdentity(context, out var tenantId, out var principalId, out var deviceId))
             return Forbidden(context, ErrorCodes.Unauthorized, "Missing required tenant or subject claims.");
 
-        var (ok, request, readError) = await TryReadJsonAsync<CompleteAttachmentRequest>(context, allowEmpty: false, cancellationToken).ConfigureAwait(false);
+        long maxBodyBytes;
+        try
+        {
+            if (options!.MaxAttachmentBytes <= 0)
+                throw new OverflowException();
+            maxBodyBytes = checked(((options.MaxAttachmentBytes + 2) / 3) * 4 + 4096);
+        }
+        catch (OverflowException)
+        {
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment size configuration is invalid.");
+        }
+        var serverLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (serverLimit is { IsReadOnly: false, MaxRequestBodySize: { } currentLimit } && currentLimit < maxBodyBytes)
+            serverLimit.MaxRequestBodySize = maxBodyBytes;
+        var (ok, request, readError) = await TryReadJsonAsync<CompleteAttachmentRequest>(context, allowEmpty: false, cancellationToken,
+            maxBodyBytes).ConfigureAwait(false);
         if (!ok)
             return readError!;
         if (request!.AttachmentId.Value == default || string.IsNullOrWhiteSpace(request.EncryptedPayloadBase64))
             return BadRequest(context, ErrorCodes.InvalidRequest, "Valid attachmentId and encryptedPayloadBase64 are required.");
 
         byte[] bytes;
-        try { bytes = Convert.FromBase64String(request.EncryptedPayloadBase64); }
+        try
+        { bytes = Convert.FromBase64String(request.EncryptedPayloadBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid base64 payload."); }
 
         if (bytes.Length == 0 || bytes.Length > options!.MaxAttachmentBytes)
@@ -700,6 +727,10 @@ internal static class MessagingEndpoints
         var reservationStore = context.RequestServices.GetService<IMessagingAttachmentReservationStore>();
         if (reservationStore is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Attachment reservation store is not configured.");
+
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
 
         if (deviceId.HasValue)
         {
@@ -721,6 +752,9 @@ internal static class MessagingEndpoints
         {
             return Forbidden(context, ErrorCodes.Unauthorized, "Authenticated actor does not own this attachment reservation.");
         }
+
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options.ApplicationId, principalId, reservation.ConversationId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment reservation not found.");
 
         var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, reservation.ConversationId, null, cancellationToken).ConfigureAwait(false);
@@ -752,21 +786,16 @@ internal static class MessagingEndpoints
         if (authorizer is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging authorizer is not configured.");
 
+        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
+        if (conversationStore is null)
+            return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Messaging conversation store is not configured.");
+
         var download = await store.DownloadAsync(tenantId, new AttachmentId(attUlid), cancellationToken).ConfigureAwait(false);
         if (download is null || download.Metadata.TenantId != tenantId)
             return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
 
-        var conversationStore = context.RequestServices.GetService<IMessagingConversationStore>();
-        if (conversationStore is not null)
-        {
-            var conversation = await conversationStore.GetConversationAsync(tenantId, download.Metadata.ConversationId, cancellationToken).ConfigureAwait(false);
-            if (conversation is null || conversation.TenantId != tenantId ||
-                !string.Equals(conversation.ApplicationId, options!.ApplicationId, StringComparison.Ordinal) ||
-                !conversation.Participants.Any(p => p.Kind == ParticipantKind.Human && p.PrincipalId == principalId && p.Status == ParticipantStatus.Active))
-            {
-                return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
-            }
-        }
+        if (!await IsActiveAttachmentParticipantAsync(conversationStore, tenantId, options!.ApplicationId, principalId, download.Metadata.ConversationId, cancellationToken).ConfigureAwait(false))
+            return NotFound(context, ErrorCodes.ConversationNotFound, "Attachment not found.");
 
         var actor = new MessagingActor(tenantId, options!.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(actor, MessagingPermission.Attachment, download.Metadata.ConversationId, null, cancellationToken).ConfigureAwait(false);
@@ -938,7 +967,7 @@ internal static class MessagingEndpoints
             return NotFound(context, ErrorCodes.ConversationNotFound, "Conversation not found.");
         }
 
-        var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Agent, principalId, request.AgentId, deviceId);
+        var actor = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Agent, null, request.AgentId, null);
         var caller = new MessagingActor(tenantId, options.ApplicationId, ParticipantKind.Human, principalId, null, deviceId);
         var decision = await authorizer.AuthorizeAsync(caller, MessagingPermission.FollowUp, request.ConversationId, actor, cancellationToken).ConfigureAwait(false);
         if (!decision.Allowed)
@@ -1028,7 +1057,8 @@ internal static class MessagingEndpoints
         if (deviceId is { } device)
         {
             var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
-            if (deviceError is not null) return deviceError;
+            if (deviceError is not null)
+                return deviceError;
         }
 
         MessagingReplayCursorCodec codec;
@@ -1087,7 +1117,8 @@ internal static class MessagingEndpoints
         if (deviceId is { } device)
         {
             var deviceError = await ValidateDeviceOwnershipAsync(context, tenantId, options.ApplicationId, principalId, device, cancellationToken, requireVerified: true).ConfigureAwait(false);
-            if (deviceError is not null) return deviceError;
+            if (deviceError is not null)
+                return deviceError;
         }
 
         if (!MessagingIdentityBinding.TryGetCredentialExpiry(context.User, out var credentialExpiry) ||
@@ -1106,7 +1137,19 @@ internal static class MessagingEndpoints
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Credential-bound WebSocket tickets are not configured.");
         try
         {
-            var issued = ticketService is IMessagingBoundWebSocketTicketService bound
+            MessagingWebSocketTicket issued;
+            if (options.RequireRealtimeCredentialValidation)
+            {
+                var validator = context.RequestServices.GetService<IMessagingRealtimeCredentialValidator>();
+                if (validator is null || ticketService is not IMessagingAuthenticatedWebSocketTicketService authenticated)
+                    return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Realtime authorization is not configured.");
+                if (!await validator.IsAuthorizedAsync(context.User, cancellationToken).ConfigureAwait(false))
+                    return Forbidden(context, ErrorCodes.Unauthorized, "Realtime authorization is unavailable.");
+                issued = await authenticated.IssueAuthenticatedAsync(tenantId, options.ApplicationId, principalId, deviceId,
+                    origin, credentialExpiry, context.User, cancellationToken).ConfigureAwait(false);
+            }
+            else
+                issued = ticketService is IMessagingBoundWebSocketTicketService bound
                 ? await bound.IssueBoundAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, credentialExpiry, cancellationToken).ConfigureAwait(false)
                 : await ticketService.IssueAsync(tenantId, options!.ApplicationId, principalId, deviceId, origin, cancellationToken).ConfigureAwait(false);
             return JsonResult(context, new MessagingWebSocketTicketResponse(issued.Ticket, issued.ExpiresAtUtc), StatusCodes.Status201Created);
@@ -1115,6 +1158,8 @@ internal static class MessagingEndpoints
         {
             return Problem(context, ex.StatusCode is >= 400 and <= 599 ? ex.StatusCode : 400, ex.ErrorCode, ex.Message);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Realtime authorization is unavailable."); }
     }
 
     private static async Task<IResult> HandleInitiateEnrollmentAsync(HttpContext context, CancellationToken cancellationToken)
@@ -1179,7 +1224,8 @@ internal static class MessagingEndpoints
             return BadRequest(context, ErrorCodes.InvalidRequest, "Enrollment token, deviceId, public key, display name, and proof signature are required.");
 
         byte[] signature;
-        try { signature = Convert.FromBase64String(request.ChallengeProofSignatureBase64); }
+        try
+        { signature = Convert.FromBase64String(request.ChallengeProofSignatureBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid proof signature encoding."); }
 
         var coordinator = context.RequestServices.GetService<IDeviceEnrollmentCoordinator>();
@@ -1242,14 +1288,18 @@ internal static class MessagingEndpoints
             return BadRequest(context, ErrorCodes.InvalidRequest, "Valid tenantId, deviceId, and completionProofSignatureBase64 are required.");
 
         byte[] signature;
-        try { signature = Convert.FromBase64String(request.CompletionProofSignatureBase64); }
+        try
+        { signature = Convert.FromBase64String(request.CompletionProofSignatureBase64); }
         catch (FormatException) { return BadRequest(context, ErrorCodes.InvalidRequest, "Invalid proof signature encoding."); }
 
         var coordinator = context.RequestServices.GetService<IDeviceEnrollmentCoordinator>();
         if (coordinator is null)
             return Unavailable(context, ErrorCodes.CapabilityUnavailable, "Device enrollment is not configured.");
 
-        var audience = string.IsNullOrWhiteSpace(request.Audience) ? options!.Audience : request.Audience;
+        if (!string.IsNullOrWhiteSpace(request.Audience) &&
+            !string.Equals(request.Audience, options!.Audience, StringComparison.Ordinal))
+            return BadRequest(context, ErrorCodes.InvalidRequest, "The requested token audience is invalid.");
+        var audience = options!.Audience;
         return await ExecuteDomainAsync(context, async () =>
         {
             var bundle = await coordinator.CompleteEnrollmentAsync(
@@ -1428,14 +1478,20 @@ internal static class MessagingEndpoints
     private static async Task<(bool Ok, T? Value, IResult? Error)> TryReadJsonAsync<T>(
         HttpContext context,
         bool allowEmpty,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? maxBodyBytes = null)
     {
+        if (maxBodyBytes is <= 0)
+            return (false, default, Unavailable(context, ErrorCodes.CapabilityUnavailable, "Request size configuration is invalid."));
+        if (maxBodyBytes is { } limit && context.Request.ContentLength is { } length && length > limit)
+            return (false, default, Problem(context, StatusCodes.Status413PayloadTooLarge, ErrorCodes.InvalidRequest, "Request body exceeds maximum allowed size."));
         if (allowEmpty && (context.Request.ContentLength is 0 || !context.Request.HasJsonContentType()))
             return (true, default, null);
 
         try
         {
-            var value = await JsonSerializer.DeserializeAsync<T>(context.Request.Body, JsonOptions, cancellationToken).ConfigureAwait(false);
+            var body = maxBodyBytes is { } maximum ? new LimitedBodyStream(context.Request.Body, maximum) : context.Request.Body;
+            var value = await JsonSerializer.DeserializeAsync<T>(body, JsonOptions, cancellationToken).ConfigureAwait(false);
             if (value is null && !allowEmpty)
                 return (false, default, BadRequest(context, ErrorCodes.InvalidRequest, "Request body is required."));
             return (true, value, null);
@@ -1444,6 +1500,39 @@ internal static class MessagingEndpoints
         {
             return (false, default, BadRequest(context, ErrorCodes.InvalidRequest, "Invalid JSON request body."));
         }
+        catch (BodyLimitExceededException)
+        {
+            return (false, default, Problem(context, StatusCodes.Status413PayloadTooLarge, ErrorCodes.InvalidRequest, "Request body exceeds maximum allowed size."));
+        }
+    }
+
+    private sealed class BodyLimitExceededException : IOException;
+
+    private sealed class LimitedBodyStream(Stream inner, long limit) : Stream
+    {
+        private long _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var remaining = limit - _read;
+            var permitted = remaining >= buffer.Length ? buffer.Length : (int)remaining + 1;
+            var count = await inner.ReadAsync(buffer[..permitted], cancellationToken).ConfigureAwait(false);
+            _read += count;
+            if (_read > limit)
+                throw new BodyLimitExceededException();
+            return count;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
     private static bool TryGetEnabledOptions(HttpContext context, out MessagingHostingOptions? options, out IResult? errorResult)
@@ -1453,6 +1542,16 @@ internal static class MessagingEndpoints
         {
             errorResult = Unavailable(context, ErrorCodes.MessagingDisabled, "OpenConnect IMessaging is disabled.");
             return false;
+        }
+
+        if (options.UseAuthenticatedApplicationId && context.User.Identity?.IsAuthenticated == true)
+        {
+            if (!MessagingIdentityBinding.TryGetApplication(context.User, out var applicationId))
+            {
+                errorResult = Forbidden(context, ErrorCodes.Unauthorized, "Application identity is unavailable.");
+                return false;
+            }
+            options = options.ForApplication(applicationId);
         }
 
         errorResult = null;

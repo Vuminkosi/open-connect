@@ -67,7 +67,8 @@ public sealed class DurableBridgeIntegrationTests
         {
             Executed = true;
             Active = true;
-            try { return await work(cancellationToken); }
+            try
+            { return await work(cancellationToken); }
             finally { Active = false; }
         }
     }

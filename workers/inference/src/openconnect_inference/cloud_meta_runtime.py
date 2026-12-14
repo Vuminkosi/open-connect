@@ -176,6 +176,8 @@ class MetaPrepared:
             timeout = min(timeout, max(0.001, deadline_monotonic - time.monotonic()))
         body = self._build_request_body(max_output_tokens, stream=True)
         allow_tools = bool(self._payload.input.tools)
+        saw_finish = False
+        saw_usage = False
 
         try:
             for chunk in cloud.post_sse(
@@ -191,6 +193,8 @@ class MetaPrepared:
                     deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
                 ):
                     return
+                if chunk.get("error") is not None:
+                    raise ProviderUsageUnknown("provider stream returned an error")
                 chunk_model = chunk.get("model")
                 if chunk_model is not None and chunk_model != self._payload.modelId:
                     raise ProviderUsageUnknown("provider returned a different model")
@@ -201,12 +205,15 @@ class MetaPrepared:
                 if isinstance(usage, dict):
                     prompt_t = usage.get("prompt_tokens")
                     comp_t = usage.get("completion_tokens")
-                    if type(prompt_t) is int and prompt_t >= 0:
-                        input_tokens = prompt_t
-                    if type(comp_t) is int and 0 <= comp_t <= max_output_tokens:
-                        output_tokens = comp_t
-                    elif type(comp_t) is int and comp_t > max_output_tokens:
-                        raise ProviderUsageUnknown("provider stream exceeded output token budget")
+                    total_t = usage.get("total_tokens")
+                    if (type(prompt_t) is not int or prompt_t < 0 or type(comp_t) is not int or
+                            not 0 <= comp_t <= max_output_tokens or type(total_t) is not int or
+                            total_t != prompt_t + comp_t):
+                        raise ProviderUsageUnknown("provider stream usage is invalid")
+                    input_tokens, output_tokens = prompt_t, comp_t
+                    saw_usage = True
+                elif usage is not None:
+                    raise ProviderUsageUnknown("provider stream usage is invalid")
 
                 choices = chunk.get("choices")
                 if not isinstance(choices, list) or not choices:
@@ -220,6 +227,8 @@ class MetaPrepared:
                 first = choices[0]
                 if not isinstance(first, dict):
                     raise ProviderUsageUnknown("invalid SSE choice payload")
+                if len(choices) != 1 or saw_finish:
+                    raise ProviderUsageUnknown("provider stream choice order is invalid")
                 delta = first.get("delta")
                 finish_reason = first.get("finish_reason")
                 if finish_reason is not None and finish_reason not in (
@@ -230,6 +239,8 @@ class MetaPrepared:
                     "function_call",
                 ):
                     raise ProviderUsageUnknown("invalid SSE finish_reason")
+                if finish_reason is not None:
+                    saw_finish = True
 
                 content = ""
                 tool_calls_out: tuple[dict[str, object], ...] | None = None
@@ -250,6 +261,12 @@ class MetaPrepared:
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                 )
+            if (cancel_event is not None and cancel_event.is_set()) or (
+                deadline_monotonic is not None and time.monotonic() >= deadline_monotonic
+            ):
+                return
+            if not saw_finish or not saw_usage:
+                raise ProviderUsageUnknown("provider stream completion or usage is missing")
         except (ProviderNotDispatched, ProviderUsageUnknown, CloudPolicyDenied):
             raise
         except CloudLegFailed as exc:

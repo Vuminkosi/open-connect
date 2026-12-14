@@ -1,6 +1,7 @@
 import https from 'node:https';
 import { parseUniqueJson } from './classification-request.mjs';
 import { isValidTraceparent } from './trace-context.mjs';
+import { validateTools, validToolCalls } from './inference-tools.mjs';
 
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const unavailable = () => ({ status: 'upstream_unavailable' });
@@ -8,17 +9,20 @@ const only = (value, keys) => value !== null && typeof value === 'object' && !Ar
     Object.keys(value).every(key => keys.includes(key));
 
 // This validates transport and accounting only; output must still pass gateway egress inspection.
-export function validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens) {
-    if (!only(value, ['schemaVersion', 'requestId', 'modelId', 'output', 'usage', 'finishReason']) ||
+export function validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens, allowedTools = new Set()) {
+    if (!only(value, ['schemaVersion', 'requestId', 'modelId', 'output', 'usage', 'finishReason', 'toolCalls']) ||
         value.schemaVersion !== 'openconnect.cloud.inference.result/v1' || value.requestId !== requestId || value.modelId !== modelId ||
         typeof value.output !== 'string' || Buffer.byteLength(value.output, 'utf8') > 131072 ||
         !only(value.usage, ['inputTokens', 'outputTokens']) || !Number.isSafeInteger(value.usage.inputTokens) ||
         !Number.isSafeInteger(value.usage.outputTokens) || value.usage.inputTokens < 0 || value.usage.outputTokens < 0 ||
         !Number.isSafeInteger(reservedTokens) || !Number.isSafeInteger(maxOutputTokens) ||
         value.usage.outputTokens > maxOutputTokens || value.usage.inputTokens + value.usage.outputTokens > reservedTokens ||
-        (value.finishReason !== undefined && !['stop', 'length'].includes(value.finishReason))) return null;
+        (value.finishReason !== undefined && !['stop', 'length', 'tool_calls'].includes(value.finishReason)) ||
+        (value.toolCalls !== undefined && (!allowedTools.size || !validToolCalls(value.toolCalls, allowedTools))) ||
+        ((value.finishReason === 'tool_calls') !== (value.toolCalls !== undefined))) return null;
     return { output: value.output, usage: { inputTokens: value.usage.inputTokens, outputTokens: value.usage.outputTokens },
-        ...(value.finishReason === undefined ? {} : { finishReason: value.finishReason }) };
+        ...(value.finishReason === undefined ? {} : { finishReason: value.finishReason }),
+        ...(value.toolCalls === undefined ? {} : { toolCalls: value.toolCalls }) };
 }
 
 // This adapter can only carry an already claimed payload to a deployment-owned HTTPS endpoint.
@@ -34,10 +38,13 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                 !guid.test(requestId ?? '') || typeof modelId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(modelId) ||
                 !Number.isSafeInteger(reservedTokens) || reservedTokens < 1 || !Number.isSafeInteger(maxOutputTokens) ||
                 maxOutputTokens < 1 || maxOutputTokens > 4096 || maxOutputTokens > reservedTokens) return unavailable();
+            let allowedTools;
             try {
                 const request = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(payload));
                 if (request?.schemaVersion !== 'openconnect.cloud.inference.worker/v1' || request.requestId !== requestId ||
                     request.modelId !== modelId || request.input?.maxTokens !== maxOutputTokens || request.input?.stream !== false) return unavailable();
+                allowedTools = validateTools(request.input);
+                if (allowedTools === null) return unavailable();
             } catch { return unavailable(); }
             const body = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.worker.inference/v1', reservationId, claimId,
                 payload: Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).toString('base64'),
@@ -50,7 +57,8 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                     const outgoing = https.request(new URL('/internal/cloud/v1/inference/execute', url), {
                         method: 'POST', ca, cert: certificate, key: privateKey, rejectUnauthorized: true, signal,
                         headers: { authorization: `Bearer ${workerToken}`, 'content-type': 'application/json', 'content-length': body.length,
-                            accept: 'application/json', 'cache-control': 'no-store', 'x-openconnect-inference-response': 'finish-reason-v1',
+                            accept: 'application/json', 'cache-control': 'no-store',
+                            'x-openconnect-inference-response': allowedTools.size ? 'tool-calls-v1' : 'finish-reason-v1',
                             ...(isValidTraceparent(traceparent) ? { traceparent } : {}) },
                     }, response => {
                         if (response.statusCode !== 200 || response.headers['content-encoding']) { response.destroy(); finish(unavailable()); return; }
@@ -72,7 +80,7 @@ export function createInferenceDispatcher({ origin, ca, certificate, privateKey,
                             try {
                                 combined = Buffer.concat(chunks);
                                 const value = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(combined));
-                                const result = validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens);
+                                const result = validateInferenceWorkerResponse(value, requestId, modelId, reservedTokens, maxOutputTokens, allowedTools);
                                 if (result && hasProviderMetadata) {
                                     result.executedProvider = executedProvider;
                                     result.fallbackUsed = fallbackUsed === 'true';

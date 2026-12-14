@@ -27,7 +27,7 @@ def load_verified_model(cfg, device: str):
     global _loaded_key, _loaded_model
     local_model_id = getattr(cfg, "local_model_id", None) or cfg.model_id
     local_model_revision = getattr(cfg, "local_model_revision", None) or cfg.model_revision
-    if cfg.backend != "local-model" or cfg.fake_engine or not local_model_id or not local_model_revision:
+    if not getattr(cfg, "local_model_permitted", cfg.backend == "local-model") or cfg.fake_engine or not local_model_id or not local_model_revision:
         return None
     try:
         manifest_path = Path(cfg.model_dir) / "model-manifest.json"

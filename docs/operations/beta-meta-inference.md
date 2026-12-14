@@ -8,59 +8,75 @@ preflight does not establish provider availability or deployment readiness.
 
 ## Provider contract and secrets
 
-Provision a JSON contract file on the Docker host. Use the approved provider
-revision in both this file and `CLOUD_INFERENCE_MODEL_REVISION`:
+The provider contract is versioned with the deployment at
+`infra/beta/meta-provider-contract.json`. `bootstrap-assets-init` publishes it
+to `/bootstrap-assets/current/infra/meta-provider-contract.json`, and the
+inference worker, the Cloud gateway and the catalog initializer load it from
+there. No host contract file is mounted, so there is no
+`OC_BETA_META_CONTRACT_FILE`. The committed contract declares:
 
 ```json
 {
   "schemaVersion": "openconnect.cloud.meta-contract/v1",
   "provider": "meta-model-api",
   "origin": "https://api.meta.ai/v1",
-  "modelId": "muse-spark-1.3",
-  "modelRevision": "<approved-revision>",
+  "modelId": "muse-spark-1.3-contributor",
+  "modelRevision": "provider-managed-unversioned",
   "contextWindow": 1048576
 }
 ```
 
-The contract must contain exactly these fields. Calculate the SHA-256 digest
-of its actual bytes, including any newline, and set
-`CLOUD_INFERENCE_MODEL_DIGEST` to `sha256:` followed by the 64 lowercase
-hexadecimal characters. This digest identifies the provider contract; it does
-not verify the weights or revision of the externally hosted model.
+The contract must contain exactly these fields. Change that repository file
+when the approved provider revision changes; because the file is baked into the
+`openconnect-docs` image, rebuild the images before rerunning
+`bootstrap-assets-init`. `CLOUD_INFERENCE_MODEL_DIGEST` is not a digest of this
+file: it is recorded in the generated deployment catalog as the model artifact
+digest, and `catalog-manifest-init` fails closed on an empty or malformed
+value. Neither field verifies the weights or revision of the externally hosted
+model.
 
-Provision two separate secret files: the Meta API credential and a randomly
-generated relay credential consisting of 32 to 128 ASCII letters, digits,
-underscores or hyphens. The credential files must not contain spaces or
-additional lines. Store them using the deployment environment's secret
-management controls. The Docker bind mounts must be readable by the worker and
-relay processes; the inference worker runs as UID 10001 and the relay as UID
-1000. Verify the effective access on
-the target host without making the credentials broadly readable.
+Supply the Meta API credential directly as `OpenConnect__Meta__ApiKey` in the
+deployment environment file. `meta-key-init` publishes it to the restricted
+`oc_beta_meta_api_key` volume, which the workers mount read-only, so worker
+configuration is unchanged. The former host-file input
+(`OC_BETA_META_API_KEY_FILE`) is no longer read, and preflight rejects an
+environment file that still sets it. The value must be printable ASCII with no
+spaces, surrounding whitespace or additional lines. The relay credential is
+generated rather than provisioned: `meta-token-init` writes it to the
+`oc_beta_meta_proxy_token` volume, so there is no `OC_BETA_META_PROXY_TOKEN_FILE`.
+Store the key using the deployment environment's secret management controls, and
+verify on the target host that the inference worker (UID 10001) and the relay
+(UID 1000) can read their mounted volumes without making the credential broadly
+readable.
 
 In the beta environment file, set these values in addition to the other
 required beta settings:
 
 ```dotenv
-CLOUD_INFERENCE_PROVIDER=meta-model-api
-CLOUD_INFERENCE_CONTRACT_VERSION=meta-contract-v1
-CLOUD_INFERENCE_MODEL_ID=muse-spark-1.3
-CLOUD_INFERENCE_MODEL_REVISION=<approved-revision>
-CLOUD_INFERENCE_MODEL_DIGEST=sha256:<contract-digest>
-OC_BETA_META_CONTRACT_FILE=<absolute-contract-file-path>
-OC_BETA_META_API_KEY_FILE=<absolute-credential-file-path>
-OC_BETA_META_PROXY_TOKEN_FILE=<absolute-relay-credential-file-path>
+OC_BETA_IMAGE_TAG=<locally-built-image-tag>
+OpenConnect__Meta__ApiKey=<meta-api-key>
+CLOUD_INFERENCE_MODEL_ID=muse-spark-1.3-contributor
+CLOUD_INFERENCE_MODEL_REVISION=provider-managed-unversioned
+CLOUD_INFERENCE_MODEL_DIGEST=sha256:<model-artifact-digest>
 ```
 
-Keep `CLOUD_INFERENCE_TOKENIZER_ENABLED=true`. The Meta overlay removes the
-local inference model import from the default service graph; other beta workers
-still require their own approved model assets and configuration. Python 3 is
-required for the Meta preflight's file validation.
+`CLOUD_INFERENCE_PROVIDER`, `CLOUD_INFERENCE_CONTRACT_VERSION` and the provider
+contract path already have these Meta-first defaults in the base file, and the
+overlay pins the provider and contract path again. Keep
+`CLOUD_INFERENCE_TOKENIZER_ENABLED=true`. The overlay does not change service
+gating: `inference-model-init` keeps its base `local-fallback` gating, and
+Compose appends `profiles` when merging, so enabling that profile also requires
+`docker-compose-beta-local-fallback.yml` and its `OC_LOCAL_*` inputs. Other beta
+workers still require their own approved model assets and configuration.
 
-The `inference.chat` record in the JSON deployment catalog identified by
-`OC_BETA_CATALOG_MANIFEST_FILE` must use the same deployment ID, endpoint reference, region, model ID,
-revision, contract version and contract digest as the configuration. Its image
-digest identifies the inference worker image. Bootstrap validates the supplied
-image digest's format but does not compare it to the running image.
+The `inference.chat` record in the generated deployment catalog must use the
+same deployment ID, endpoint reference, region, model ID, revision, contract
+version and model digest as the configuration. `catalog-manifest-init` derives
+it from the same environment values and writes it to the
+`oc_beta_catalog_manifest` volume, which `catalog-init` reads at
+`/run/openconnect-catalog/catalog.json`. Its image digest identifies the
+inference worker image; bootstrap validates the supplied image digest's format
+but does not compare it to the running image.
 
 ## Validate the selected configuration
 
@@ -68,14 +84,20 @@ Run the configuration checks from the repository root, substituting the
 environment file path:
 
 ```sh
-./scripts/beta/preflight.sh --env-file <env-file> --meta-overlay
+./scripts/beta/preflight.sh --env-file <env-file>
 docker compose --env-file <env-file> -f docker-compose-beta.yml -f docker-compose-beta-meta.yml config --quiet
+docker compose --env-file <env-file> -f docker-compose-beta.yml -f docker-compose-beta-meta.yml build
 ```
 
-Use the same two Compose files for the deployment. Do not use
-`--skip-file-checks` as release evidence. Preflight checks contract contents,
-digest and secret-file syntax; it does not verify container file permissions,
-the actual provider credential, the deployed images or a model response.
+Use the same two Compose files for the deployment, and build the locally built
+images before the first `up`. `up` reuses a locally present image, but for a
+missing local-only `openconnect-*` tag it attempts a pull that is denied because
+the tag is never published, then falls back to building that service, while
+pinned third-party images are pulled as usual. Building first avoids the failed
+pull and the unplanned build. Do not use `--skip-file-checks` as release
+evidence. Preflight checks the required values; it does not verify container
+file permissions, the actual provider credential, the deployed images or a
+model response.
 
 The relay only accepts authenticated CONNECT requests to `api.meta.ai:443`.
 The worker's provider traffic uses TLS through that relay. Verify the actual

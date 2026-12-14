@@ -83,3 +83,19 @@ test('Meta quote defaults to muse-spark-1.3-contributor and admits contributor r
         });
     } finally { quote.dispose(); }
 });
+
+test('Meta quote binds the tool schema and tool result to the worker payload', async () => {
+    const quote = createMetaContextBoundQuote({ modelId, modelRevision, modelDigest });
+    const toolRequest = { ...request, input: { ...request.input,
+        messages: [{ role: 'user', content: 'look up a guide' },
+            { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{"id":"v1"}' } }] },
+            { role: 'tool', content: 'guide', tool_call_id: 'call-1' }],
+        tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { id: { type: 'string' } } } } }],
+        tool_choice: 'auto' } };
+    const payload = Buffer.from(JSON.stringify(toolRequest));
+    try {
+        const result = await quote.quote({ payload, key, deployment });
+        assert.equal(result.workerPayloadFingerprint, createHmac('sha256', key).update(payload).digest('base64'));
+        assert.equal(result.inputTokenUpperBound, 1048576);
+    } finally { quote.dispose(); }
+});

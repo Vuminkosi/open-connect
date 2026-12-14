@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace OpenConnect.Client.Cloud;
@@ -30,13 +31,75 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     private readonly HttpClient _httpClient;
     private readonly OpenConnectCloudOptions _options;
+    private readonly IOpenConnectCloudEgressApproval? _egressApproval;
+    private readonly IOpenConnectCloudCredentialProvider? _credentialProvider;
 
     public OpenConnectCloudClient(HttpClient httpClient, IOptions<OpenConnectCloudOptions> options)
+        : this(httpClient, options, egressApproval: null, credentialProvider: null)
+    {
+    }
+
+    [ActivatorUtilitiesConstructor]
+    public OpenConnectCloudClient(
+        HttpClient httpClient,
+        IOptions<OpenConnectCloudOptions> options,
+        IOpenConnectCloudEgressApproval? egressApproval = null,
+        IOpenConnectCloudCredentialProvider? credentialProvider = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value ?? throw new ArgumentNullException(nameof(options));
         _options.Validate();
+        _egressApproval = egressApproval;
+        _credentialProvider = credentialProvider;
+
+        if (_options.Authentication == CloudAuthenticationMode.WorkloadCredential && _credentialProvider is null)
+        {
+            throw new ArgumentException(
+                "WorkloadCredential authentication requires an IOpenConnectCloudCredentialProvider.",
+                nameof(credentialProvider));
+        }
+    }
+
+    private Uri EffectiveEndpoint => _httpClient.BaseAddress ?? _options.Endpoint!;
+
+    private async ValueTask RequireEgressApprovalAsync(string capability, CancellationToken cancellationToken)
+    {
+        if (!_options.RequirePrivacyEgressApproval)
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_egressApproval is null)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_required",
+                "Privacy egress approval is required before content is sent to OpenConnect Cloud",
+                detail: "Register an IOpenConnectCloudEgressApproval or set RequirePrivacyEgressApproval to false.");
+        }
+
+        bool approved;
+        try
+        {
+            approved = await _egressApproval.ApproveAsync(new CloudEgressRequest(capability, EffectiveEndpoint), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_failed",
+                "Privacy egress approval could not be obtained");
+        }
+
+        if (!approved)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Forbidden,
+                "egress_approval_denied",
+                "Privacy egress approval was denied");
+        }
     }
 
     public Task<CloudReadinessResult> GetHealthReadyAsync(CancellationToken cancellationToken = default) =>
@@ -44,7 +107,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
 
     public async Task<CloudCapabilitiesResult> GetCapabilitiesAsync(CancellationToken cancellationToken = default)
     {
-        using var request = CreateRequest(HttpMethod.Get, "cloud/v1/capabilities");
+        using var request = await CreateRequestAsync(HttpMethod.Get, "cloud/v1/capabilities", cancellationToken).ConfigureAwait(false);
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
 
@@ -85,24 +148,25 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudClassificationResponse>("cloud/v1/classification", envelope, MaxStandardResponseBytes, cancellationToken);
+        return SendPostAsync<CloudClassificationResponse>("cloud/v1/classification", "classification.classify", envelope, MaxStandardResponseBytes, cancellationToken);
     }
 
     public Task<CloudChatResponse> ChatAsync(CloudChatRequest request, CancellationToken cancellationToken = default)
     {
         ValidateChatRequest(request);
+        var requestId = ResolveRequestId(request.RequestId);
 
         var envelope = new
         {
             schemaVersion = "openconnect.cloud.inference/v1",
-            requestId = ResolveRequestId(request.RequestId),
+            requestId,
             capability = "inference.chat",
             expiresAt = FormatExpiresAt(request.ExpiresAtUtc),
             modelId = request.ModelId,
             input = request.Input,
         };
 
-        return SendChatPostAsync(envelope, cancellationToken);
+        return SendChatPostAsync(envelope, request, requestId, cancellationToken);
     }
 
     public async IAsyncEnumerable<CloudChatStreamEvent> StreamChatAsync(
@@ -123,8 +187,9 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = streamInput,
         };
 
+        await RequireEgressApprovalAsync("inference.chat", cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
-        using var httpRequest = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
+        using var httpRequest = await CreateRequestAsync(HttpMethod.Post, "cloud/v1/inference/chat", cancellationToken).ConfigureAwait(false);
         httpRequest.Headers.Accept.Clear();
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -152,6 +217,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             {
                 throw new InvalidDataException("Buffered inference response does not match the active request.");
             }
+            ValidateToolResponse(buffered, request, resolvedRequestId, finishReason);
             var traceId = string.IsNullOrWhiteSpace(buffered.TraceId) ? headerTraceId : buffered.TraceId;
             yield return new CloudChatStreamEvent(
                 "openconnect.cloud.inference.stream/v1",
@@ -187,10 +253,13 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                 CloudChatStreamEventKind.Completed,
                 Sequence: nextSeq,
                 Usage: buffered.Usage,
-                Mode: "buffered") { FinishReason = finishReason };
+                Mode: "buffered")
+            { FinishReason = finishReason, ToolCalls = buffered.ToolCalls };
             yield break;
         }
 
+        if (request.Input.Tools is { Count: > 0 })
+            throw new InvalidDataException("Incremental tool-call responses are not supported.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
 
@@ -219,6 +288,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             }
 
             var parsed = ParseStreamEvent(dataPayload, headerTraceId);
+            if (parsed.Usage is { } usage && usage.OutputTokens > request.Input.MaxTokens)
+                throw new InvalidDataException("Stream token usage exceeds the requested output limit.");
             if (parsed.SchemaVersion != "openconnect.cloud.inference.stream/v1" ||
                 !string.Equals(parsed.RequestId, resolvedRequestId, StringComparison.Ordinal) ||
                 !string.Equals(parsed.ModelId, request.ModelId, StringComparison.Ordinal))
@@ -300,7 +371,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             {
                 if (buffer[i] == '\n')
                 {
-                    if (line.Length > 0 && line[^1] == '\r') line.Length--;
+                    if (line.Length > 0 && line[^1] == '\r')
+                        line.Length--;
                     yield return line.ToString();
                     line.Clear();
                 }
@@ -343,6 +415,28 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         {
             throw new ArgumentOutOfRangeException(nameof(request), "MaxTokens must be between 1 and 4096.");
         }
+
+        if (request.Input.ToolChoice is not null && request.Input.ToolChoice is not ("auto" or "none" or "required"))
+            throw new ArgumentException("Tool choice is invalid.", nameof(request));
+        if (request.Input.Tools is null)
+        {
+            if (request.Input.ToolChoice is not null)
+                throw new ArgumentException("Tool choice requires tools.", nameof(request));
+            return;
+        }
+        if (request.Input.Tools.Count is < 1 or > 64)
+            throw new ArgumentException("Between 1 and 64 tools are required.", nameof(request));
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in request.Input.Tools)
+        {
+            if (tool is null || tool.Type != "function" || tool.Function is null ||
+                string.IsNullOrEmpty(tool.Function.Name) || tool.Function.Name.Length > 64 ||
+                tool.Function.Name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) ||
+                !names.Add(tool.Function.Name) || tool.Function.Description?.Length > 8192 ||
+                tool.Function.Parameters.ValueKind != JsonValueKind.Object ||
+                !tool.Function.Parameters.TryGetProperty("type", out var kind) || kind.ValueKind != JsonValueKind.String || kind.GetString() != "object")
+                throw new ArgumentException("Tool definition is invalid.", nameof(request));
+        }
     }
 
     private static CloudChatStreamEvent ParseStreamEvent(
@@ -381,10 +475,12 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         var errorReason = TryGetString(root, "errorReason") ?? TryGetString(root, "reason");
 
         CloudTokenUsage? usage = null;
-        if (root.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("usage", out var usageEl) && usageEl.ValueKind != JsonValueKind.Null)
         {
-            var inTok = usageEl.TryGetProperty("inputTokens", out var inEl) && inEl.TryGetInt32(out var i) ? i : 0;
-            var outTok = usageEl.TryGetProperty("outputTokens", out var outEl) && outEl.TryGetInt32(out var o) ? o : 0;
+            if (usageEl.ValueKind != JsonValueKind.Object ||
+                !usageEl.TryGetProperty("inputTokens", out var inEl) || inEl.ValueKind != JsonValueKind.Number || !inEl.TryGetInt32(out var inTok) || inTok < 0 ||
+                !usageEl.TryGetProperty("outputTokens", out var outEl) || outEl.ValueKind != JsonValueKind.Number || !outEl.TryGetInt32(out var outTok) || outTok < 0)
+                throw new InvalidDataException("Stream token usage is invalid.");
             usage = new CloudTokenUsage(inTok, outTok);
         }
 
@@ -449,7 +545,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudLiveUIPlanResponse>("cloud/v1/liveui/plan", envelope, MaxStandardResponseBytes, cancellationToken);
+        return SendPostAsync<CloudLiveUIPlanResponse>("cloud/v1/liveui/plan", "inference.liveui", envelope, MaxStandardResponseBytes, cancellationToken);
     }
 
     public Task<CloudSpeechSynthesisResponse> SynthesizeSpeechAsync(CloudSpeechSynthesisRequest request, CancellationToken cancellationToken = default)
@@ -486,41 +582,102 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
             input = request.Input,
         };
 
-        return SendPostAsync<CloudSpeechSynthesisResponse>("cloud/v1/voice/synthesis", envelope, MaxVoiceResponseBytes, cancellationToken);
+        return SendPostAsync<CloudSpeechSynthesisResponse>("cloud/v1/voice/synthesis", "voice.synthesize", envelope, MaxVoiceResponseBytes, cancellationToken);
     }
 
     private async Task<T> SendGetAsync<T>(string relativePath, int maxResponseBytes, CancellationToken cancellationToken)
     {
-        using var request = CreateRequest(HttpMethod.Get, relativePath);
+        using var request = await CreateRequestAsync(HttpMethod.Get, relativePath, cancellationToken).ConfigureAwait(false);
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<CloudChatResponse> SendChatPostAsync(object payload, CancellationToken cancellationToken)
+    private async Task<CloudChatResponse> SendChatPostAsync(object payload, CloudChatRequest chatRequest, string requestId, CancellationToken cancellationToken)
     {
+        await RequireEgressApprovalAsync("inference.chat", cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        using var request = CreateRequest(HttpMethod.Post, "cloud/v1/inference/chat");
+        using var request = await CreateRequestAsync(HttpMethod.Post, "cloud/v1/inference/chat", cancellationToken).ConfigureAwait(false);
         request.Content = new ByteArrayContent(jsonBytes);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = Encoding.UTF8.WebName };
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         var result = await ReadJsonAsync<CloudChatResponse>(response.Content, MaxStandardResponseBytes, cancellationToken).ConfigureAwait(false);
-        return result with { FinishReason = GetFinishReason(response) };
+        var finishReason = GetFinishReason(response);
+        ValidateToolResponse(result, chatRequest, requestId, finishReason);
+        return result with { FinishReason = finishReason };
     }
 
     private static string? GetFinishReason(HttpResponseMessage response)
     {
-        if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values)) return null;
+        if (!response.Headers.TryGetValues("x-openconnect-finish-reason", out var values))
+            return null;
         var reasons = values.ToArray();
-        return reasons.Length == 1 && reasons[0] is "stop" or "length"
+        return reasons.Length == 1 && reasons[0] is "stop" or "length" or "tool_calls"
             ? reasons[0] : throw new InvalidDataException("Invalid inference finish reason.");
     }
 
-    private async Task<T> SendPostAsync<T>(string relativePath, object payload, int maxResponseBytes, CancellationToken cancellationToken)
+    private static void ValidateToolResponse(CloudChatResponse response, CloudChatRequest request, string requestId, string? finishReason)
     {
+        if (!string.Equals(response.SchemaVersion, "openconnect.cloud.inference.result/v1", StringComparison.Ordinal) ||
+            !string.Equals(response.RequestId, requestId, StringComparison.Ordinal) ||
+            !string.Equals(response.ModelId, request.ModelId, StringComparison.Ordinal))
+            throw new InvalidDataException("Inference response does not match the active request.");
+        if (response.Output is null || response.Usage is null || response.Usage.InputTokens < 0 ||
+            response.Usage.OutputTokens < 0 || response.Usage.OutputTokens > request.Input.MaxTokens)
+            throw new InvalidDataException("Inference response contains invalid output or token usage.");
+        if (response.ToolCalls is null)
+        {
+            if (finishReason == "tool_calls")
+                throw new InvalidDataException("Inference response has no tool calls.");
+            return;
+        }
+        var offeredTools = request.Input.Tools;
+        if (finishReason != "tool_calls" || offeredTools is null || request.Input.ToolChoice == "none" ||
+            response.ToolCalls.Count is < 1 or > 64)
+            throw new InvalidDataException("Inference response contains unexpected tool calls.");
+        var names = new HashSet<string>(offeredTools.Where(t => t?.Function?.Name is not null).Select(t => t.Function.Name), StringComparer.Ordinal);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var call in response.ToolCalls)
+        {
+            if (call is null || call.Type != "function" || call.Id is null || call.Id.Length is < 1 or > 256 ||
+                call.Id.Any(c => c < '!' || c > '~') || !ids.Add(call.Id) || call.Function is null ||
+                call.Function.Name is null || !names.Contains(call.Function.Name) || call.Function.Arguments is null ||
+                Encoding.UTF8.GetByteCount(call.Function.Arguments) > 32768)
+                throw new InvalidDataException("Inference response contains an invalid tool call.");
+            try
+            {
+                using var document = JsonDocument.Parse(call.Function.Arguments, new JsonDocumentOptions { MaxDepth = 16 });
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !HasUniqueJsonNames(document.RootElement))
+                    throw new InvalidDataException("Inference response contains invalid tool arguments.");
+            }
+            catch (JsonException exception) { throw new InvalidDataException("Inference response contains invalid tool arguments.", exception); }
+        }
+    }
+
+    private static bool HasUniqueJsonNames(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+                if (!names.Add(property.Name) || !HasUniqueJsonNames(property.Value))
+                    return false;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (!HasUniqueJsonNames(item))
+                    return false;
+        }
+        return true;
+    }
+
+    private async Task<T> SendPostAsync<T>(string relativePath, string capability, object payload, int maxResponseBytes, CancellationToken cancellationToken)
+    {
+        await RequireEgressApprovalAsync(capability, cancellationToken).ConfigureAwait(false);
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        using var request = CreateRequest(HttpMethod.Post, relativePath);
+        using var request = await CreateRequestAsync(HttpMethod.Post, relativePath, cancellationToken).ConfigureAwait(false);
         request.Content = new ByteArrayContent(jsonBytes);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json")
         {
@@ -532,8 +689,14 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         return await ReadJsonAsync<T>(response.Content, maxResponseBytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath)
+    private async ValueTask<HttpRequestMessage> CreateRequestAsync(HttpMethod method, string relativePath, CancellationToken cancellationToken)
     {
+        string? workloadToken = null;
+        if (_options.Authentication == CloudAuthenticationMode.WorkloadCredential)
+        {
+            workloadToken = await ResolveWorkloadTokenAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var requestUri = _httpClient.BaseAddress is not null
             ? new Uri(relativePath, UriKind.Relative)
             : new Uri(new Uri(_options.Endpoint!.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute), relativePath);
@@ -546,9 +709,39 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
         }
+        else if (workloadToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", workloadToken);
+        }
 
         request.Headers.TryAddWithoutValidation("traceparent", ResolveTraceparent());
         return request;
+    }
+
+    private async ValueTask<string> ResolveWorkloadTokenAsync(CancellationToken cancellationToken)
+    {
+        string? token;
+        try
+        {
+            token = await _credentialProvider!.GetTokenAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Unauthorized,
+                "credential_unavailable",
+                "The OpenConnect Cloud workload credential could not be obtained");
+        }
+
+        if (!OpenConnectCloudOptions.IsValidCredential(token))
+        {
+            throw new OpenConnectCloudException(
+                HttpStatusCode.Unauthorized,
+                "credential_invalid",
+                "The OpenConnect Cloud workload credential format is invalid");
+        }
+
+        return token!;
     }
 
     private static string ResolveTraceparent()
@@ -719,7 +912,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
                         continue;
                     }
 
-                    var capabilityName = TryGetString(entry, "capability") ?? TryGetString(entry, "name");
+                    var capabilityName = TryGetString(entry, "id") ?? TryGetString(entry, "capability") ?? TryGetString(entry, "name");
                     if (string.IsNullOrWhiteSpace(capabilityName))
                     {
                         continue;

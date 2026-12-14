@@ -9,6 +9,7 @@ using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Privacy;
 using Xunit;
 
 namespace OpenConnect.Hosting.Tests;
@@ -64,6 +65,53 @@ public sealed class AuthenticatedTaskExecutionTests
         await app.DisposeAsync();
     }
 
+    [Fact]
+    public async Task TaskRetainsAuthenticatedGrantAndRejectsCrossApplicationIdempotencyReuse()
+    {
+        var executor = new ControlledExecutor();
+        var app = Build(executor);
+        var cloudId = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloudId);
+        var expiry = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+        ClaimsPrincipal Identity(string application) => new(new ClaimsIdentity([
+            new Claim("tenant_id", tenant.Value.ToString()), new Claim(ClaimTypes.NameIdentifier, Principal),
+            new Claim("cloud_tenant_id", cloudId.ToString("D")), new Claim("application_id", application),
+            new Claim("token_id", "token-1"), new Claim("scope", "docs.assistant"),
+            new Claim("device_id", "device-1"), new Claim("exp", expiry.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        ], "test"));
+        try
+        {
+            var first = await Submit(app, "same-key", "message", identity: Identity("app-a"));
+            await executor.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(202, first.Status);
+            Assert.Equal(new HostTaskAuthorization(cloudId, "app-a", "token-1", "device-1", "docs.assistant",
+                DateTimeOffset.FromUnixTimeSeconds(expiry)), executor.Last!.Authorization);
+            var retry = await Submit(app, "same-key", "message", identity: Identity("app-a"));
+            var crossApplication = await Submit(app, "same-key", "message", identity: Identity("app-b"));
+            Assert.Equal(first.Location, retry.Location);
+            Assert.Equal(409, crossApplication.Status);
+            Assert.Equal(1, executor.Calls);
+        }
+        finally { executor.Release.TrySetResult(); await app.DisposeAsync(); }
+    }
+
+    [Fact]
+    public void GrantCaptureRejectsAmbiguousOrMismatchedClaims()
+    {
+        var cloudId = Guid.NewGuid();
+        var tenant = CloudTenantIdentity.ToHostTenantId(cloudId);
+        var subject = new PrincipalId(Ulid.Parse(Principal));
+        var claims = new List<Claim> { new("tenant_id", tenant.Value.ToString()), new(ClaimTypes.NameIdentifier, Principal),
+            new("cloud_tenant_id", cloudId.ToString("D")), new("application_id", "app-a"), new("token_id", "token-1"),
+            new("scope", "docs.assistant"), new("exp", DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)) };
+        ClaimsPrincipal Identity() => new(new ClaimsIdentity(claims, "test"));
+        Assert.NotNull(HostTaskAuthorizationCapture.Capture(Identity(), tenant, subject));
+        claims.Add(new Claim("application_id", "app-b"));
+        Assert.Null(HostTaskAuthorizationCapture.Capture(Identity(), tenant, subject));
+        claims.RemoveAt(claims.Count - 1);
+        Assert.Null(HostTaskAuthorizationCapture.Capture(Identity(), new TenantId(Ulid.NewUlid()), subject));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -88,7 +136,8 @@ public sealed class AuthenticatedTaskExecutionTests
             var taskId = Ulid.Parse(accepted.Location.Split('/').Last());
             var active = app.Services.GetRequiredService<ExecutionRuntimeState>().Active;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            while (active.ContainsKey(taskId)) await Task.Delay(10, timeout.Token);
+            while (active.ContainsKey(taskId))
+                await Task.Delay(10, timeout.Token);
             await app.StopAsync();
             Assert.DoesNotContain(app.Services.GetRequiredService<InMemorySessionStore>().GetEvents(session.Id.Value, 0),
                 item => item.Type is "task.completed" or "task.failed" or "task.cancelled");
@@ -283,7 +332,8 @@ public sealed class AuthenticatedTaskExecutionTests
         public Task<TaskRecord?> GetAsync(TaskId taskId, CancellationToken cancellationToken = default) => Task.FromResult<TaskRecord?>(null);
         public Task<TaskRecord?> GetByIdempotencyKeyAsync(string clientTaskId, TenantId tenant, PrincipalId principal, CancellationToken cancellationToken = default)
         {
-            if (!failLookup) return Task.FromResult<TaskRecord?>(null);
+            if (!failLookup)
+                return Task.FromResult<TaskRecord?>(null);
             cancellation.Cancel();
             throw new IOException("wrapped cancellation");
         }
@@ -441,12 +491,12 @@ public sealed class AuthenticatedTaskExecutionTests
         return app;
     }
 
-    private static async Task<(int Status, string Location)> Submit(WebApplication app, string key, string message, string? sessionId = null)
+    private static async Task<(int Status, string Location)> Submit(WebApplication app, string key, string message, string? sessionId = null, ClaimsPrincipal? identity = null)
     {
         var body = $$"""{"clientTaskId":"{{key}}","message":"{{message}}","sessionId":{{(sessionId is null ? "null" : $"\"{sessionId}\"")}},"tenantId":"attacker-supplied-tenant"}""";
         var context = new DefaultHttpContext { RequestServices = app.Services };
         context.Request.Headers["Idempotency-Key"] = key;
-        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant_id", Tenant), new Claim(ClaimTypes.NameIdentifier, Principal)], "test"));
+        context.User = identity ?? new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant_id", Tenant), new Claim(ClaimTypes.NameIdentifier, Principal)], "test"));
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
         context.Response.Body = new MemoryStream();
         var result = await OpenConnect.Hosting.AspNetCore.EndpointRouteBuilderExtensions.HandleCreateTaskAsync(context, new TaskRequest(key, message, sessionId), app.Services.GetRequiredService<InMemoryTaskStore>(), CancellationToken.None);
@@ -497,7 +547,8 @@ public sealed class AuthenticatedTaskExecutionTests
         {
             if (newState is AgentRunState.Completed or AgentRunState.Failed)
             {
-                if (expectedState == AgentRunState.Accepted) return Task.FromResult<TaskRecord?>(null);
+                if (expectedState == AgentRunState.Accepted)
+                    return Task.FromResult<TaskRecord?>(null);
                 attempted.TrySetResult();
                 return Task.FromResult<TaskRecord?>(returnDifferentState
                     ? new(taskId, tenantId, principalId, AgentRunState.Running) : null);

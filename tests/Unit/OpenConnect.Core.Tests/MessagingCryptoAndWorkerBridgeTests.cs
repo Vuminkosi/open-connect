@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -209,6 +209,26 @@ public sealed class MessagingCryptoAndWorkerBridgeTests
         Assert.Equal(DetectorState.Ready, capRegistry.Get(new CapabilityId(MessagingCapabilityIds.InAppSend))!.State);
         Assert.Equal(DetectorState.Ready, capRegistry.Get(new CapabilityId(MessagingCapabilityIds.E2EE))!.State);
         Assert.Null(capRegistry.Get(new CapabilityId("messaging.whatsapp.send")));
+    }
+
+    [Fact]
+    public async Task WorkerReadinessPropagatesCallerCancellation()
+    {
+        var options = new MessagingWorkerOptions
+        {
+            Enabled = true,
+            WorkerEndpoint = "https://imessaging.internal:8443/",
+            BearerToken = "token",
+            SigningKey = new byte[32]
+        };
+        using var http = new HttpClient(new StubHttpMessageHandler(async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        using var client = new MessagingWorkerClient(http, new Uri(options.WorkerEndpoint), options);
+        using var canceled = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await client.CheckReadinessAsync(canceled.Token));
     }
 
     [Fact]

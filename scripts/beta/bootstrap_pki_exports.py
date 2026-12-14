@@ -75,6 +75,9 @@ ROLES = {
         "client.key": "identities/app-worker-client/tls.key",
         "ca.crt": "authorities/worker-server/ca.crt",
     },
+    "app-authority-ca": {
+        "ca.crt": "authorities/authority-server/ca.crt",
+    },
 }
 
 PFX_ROLES = {

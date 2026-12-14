@@ -9,9 +9,16 @@ import struct
 import os
 import time
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, status
+from openconnect_worker_common.idempotency import (
+    IDEMPOTENCY_CONFLICT,
+    IdempotencyCache,
+    IdempotencyConflict,
+    IdempotencyPendingTimeout,
+    request_fingerprint,
+)
 
 from openconnect_transcription.config import Settings
 from openconnect_transcription import cloud as cloud_module
@@ -67,7 +74,7 @@ WORKER_VERSION = "0.1.0"
 
 # In-memory broker state. Bounded; entries hold metadata only, never audio.
 _tasks: dict[str, dict[str, Any]] = {}
-_idempotency: dict[str, dict[str, Any]] = {}
+_idempotency: IdempotencyCache[ExecuteResponse] = IdempotencyCache()
 
 
 def _now_ms() -> int:
@@ -76,6 +83,27 @@ def _now_ms() -> int:
 
 def _settings() -> Settings:
     return settings
+
+
+def _execute_idempotently(
+    request: ExecuteRequest, operation: Callable[[], ExecuteResponse]
+) -> ExecuteResponse:
+    key = str(request.idempotencyKey) if request.idempotencyKey else None
+    if key is None:
+        return operation()
+    fingerprint = request_fingerprint(
+        request.model_dump(mode="json", exclude={"requestId", "idempotencyKey"})
+    )
+    try:
+        return _idempotency.execute(key, fingerprint, operation)
+    except IdempotencyConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=IDEMPOTENCY_CONFLICT
+        ) from exc
+    except IdempotencyPendingTimeout as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="idempotency_in_progress"
+        ) from exc
 
 
 def _failover() -> ProviderFailoverManager:
@@ -104,12 +132,21 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
     if (
         not authorization
         or not authorization.startswith("Bearer ")
-        or not hmac.compare_digest(supplied, token)
+        or not hmac.compare_digest(
+        supplied.encode("utf-8", "surrogatepass"), token.encode("utf-8", "surrogatepass")
+    )
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
 
 
-app.include_router(create_audio_inspection_router(_settings, authenticate))
+app.include_router(
+    create_audio_inspection_router(
+        _settings,
+        authenticate,
+        cloud_transcribe=lambda cfg, audio, request: _try_cloud_real(cfg, audio, request),
+        failover=_failover,
+    )
+)
 
 
 def _get_task(task_id: str) -> dict[str, Any]:
@@ -124,7 +161,10 @@ def _get_task(task_id: str) -> dict[str, Any]:
 def _require_live_lease(entry: dict[str, Any], lease_id: str) -> None:
     if entry["state"] in ("completed", "failed"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
-    if not hmac.compare_digest(str(entry["lease_id"]), lease_id):
+    if not hmac.compare_digest(
+        str(entry["lease_id"]).encode("utf-8", "surrogatepass"),
+        lease_id.encode("utf-8", "surrogatepass"),
+    ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="conflict")
     if entry["lease_expires_at_ms"] <= _now_ms():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="lease_expired")
@@ -139,7 +179,9 @@ def live() -> dict[str, str]:
 async def realtime_transcription(websocket: WebSocket) -> None:
     token = _settings().worker_token
     supplied = (websocket.headers.get("authorization") or "").removeprefix("Bearer ")
-    if token is None or not hmac.compare_digest(supplied, token):
+    if token is None or not hmac.compare_digest(
+        supplied.encode("utf-8", "surrogatepass"), token.encode("utf-8", "surrogatepass")
+    ):
         await websocket.close(code=1008, reason="unauthorized")
         return
     await realtime.proxy(websocket, _settings())
@@ -150,7 +192,7 @@ async def local_realtime_transcription(websocket: WebSocket) -> None:
     token = _settings().worker_token
     authorization = websocket.headers.get("authorization") or ""
     if token is None or not authorization.startswith("Bearer ") or not hmac.compare_digest(
-        authorization[7:], token
+        authorization[7:].encode("utf-8", "surrogatepass"), token.encode("utf-8", "surrogatepass")
     ):
         await websocket.close(code=1008, reason="unauthorized")
         return
@@ -566,51 +608,45 @@ def execute(request: ExecuteRequest) -> ExecuteResponse:
             status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request"
         ) from exc
 
-    idem_key = str(request.idempotencyKey) if request.idempotencyKey else None
-    if idem_key and idem_key in _idempotency:
-        return ExecuteResponse(**_idempotency[idem_key])
+    def run_execution() -> ExecuteResponse:
+        if cfg.fake_engine:
+            result = engine.transcribe(audio, request.input.locale)
+            executed_provider = FAKE_PROVIDER_ID
+            fallback_used = False
+        else:
+            result, executed_provider, fallback_used = _execute_real_routed(cfg, audio, request)
 
-    if cfg.fake_engine:
-        result = engine.transcribe(audio, request.input.locale)
-        executed_provider = FAKE_PROVIDER_ID
-        fallback_used = False
-    else:
-        result, executed_provider, fallback_used = _execute_real_routed(cfg, audio, request)
+        # Log metadata only: never audio bytes, transcripts, or base64 payloads.
+        logger.info(
+            "Transcription execute request_id=%s backend=%s provider=%s fallback=%s mime=%s rate=%d "
+            "channels=%d bytes=%d duration_ms=%d locale=%s",
+            request.requestId,
+            cfg.backend,
+            executed_provider,
+            fallback_used,
+            request.input.mimeType,
+            audio.sample_rate_hz,
+            audio.channels,
+            len(audio.raw_pcm),
+            audio.duration_ms,
+            request.input.locale,
+        )
+        return ExecuteResponse(
+            schemaVersion="openconnect.v1",
+            requestId=request.requestId,
+            backend=cfg.backend,
+            modelId=cfg.model_id,
+            executedProvider=executed_provider,
+            fallbackUsed=fallback_used,
+            transcript=result.transcript,
+            revision=result.revision,
+            isFinal=result.is_final,
+            locale=result.locale,
+            durationMs=result.duration_ms,
+            segments=[TranscriptSegment(startMs=s, endMs=e, text=t) for s, e, t in result.segments],
+        )
 
-    # Log metadata only: never audio bytes, transcripts, or base64 payloads.
-    logger.info(
-        "Transcription execute request_id=%s backend=%s provider=%s fallback=%s mime=%s rate=%d "
-        "channels=%d bytes=%d duration_ms=%d locale=%s",
-        request.requestId,
-        cfg.backend,
-        executed_provider,
-        fallback_used,
-        request.input.mimeType,
-        audio.sample_rate_hz,
-        audio.channels,
-        len(audio.raw_pcm),
-        audio.duration_ms,
-        request.input.locale,
-    )
-    response = ExecuteResponse(
-        schemaVersion="openconnect.v1",
-        requestId=request.requestId,
-        backend=cfg.backend,
-        modelId=cfg.model_id,
-        executedProvider=executed_provider,
-        fallbackUsed=fallback_used,
-        transcript=result.transcript,
-        revision=result.revision,
-        isFinal=result.is_final,
-        locale=result.locale,
-        durationMs=result.duration_ms,
-        segments=[TranscriptSegment(startMs=s, endMs=e, text=t) for s, e, t in result.segments],
-    )
-    if idem_key:
-        if len(_idempotency) >= 500:
-            _idempotency.pop(next(iter(_idempotency)))
-        _idempotency[idem_key] = response.model_dump(mode="json")
-    return response
+    return _execute_idempotently(request, run_execution)
 
 
 def _reap_tasks(now_ms: int) -> None:
