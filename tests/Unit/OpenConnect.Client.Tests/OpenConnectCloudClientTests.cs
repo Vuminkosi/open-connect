@@ -522,11 +522,54 @@ public sealed class OpenConnectCloudClientTests
         Assert.Equal("ok", (await approved.Client.ChatAsync(SampleChat)).Output);
         Assert.Equal(1, approved.Count());
         Assert.Equal("inference.chat", seen!.Capability);
-        Assert.Equal(new Uri("https://cloud.example.test"), seen.Endpoint);
+        Assert.Equal(new Uri("https://cloud.example.test/"), seen.Endpoint);
 
         var optOut = CreateTracked(ApiKeyOptions(requireApproval: false));
         Assert.Equal("ok", (await optOut.Client.ChatAsync(SampleChat)).Output);
         Assert.Equal(1, optOut.Count());
+    }
+
+    [Fact]
+    public async Task Approval_ReceivesEffectiveHttpClientBaseAddressWhenDifferentFromOptions()
+    {
+        CloudEgressRequest? seen = null;
+        var handler = new StubHttpMessageHandler((_, _) => Task.FromResult(JsonResponse(HttpStatusCode.OK, ChatOk)));
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("https://effective-gateway.example.test/") };
+        var client = new OpenConnectCloudClient(
+            httpClient,
+            Options.Create(ApiKeyOptions()),
+            new StubApproval(r =>
+            {
+                seen = r;
+                return ValueTask.FromResult(true);
+            }));
+
+        Assert.Equal("ok", (await client.ChatAsync(SampleChat)).Output);
+        Assert.Equal(new Uri("https://effective-gateway.example.test/"), seen!.Endpoint);
+    }
+
+    [Fact]
+    public async Task UnrequestedOperationCanceledException_FailsClosedForApprovalAndCredentials()
+    {
+        var (approvalClient, approvalCount, _) = CreateTracked(
+            ApiKeyOptions(),
+            new StubApproval(_ => ValueTask.FromException<bool>(new OperationCanceledException("internal timeout"))));
+        var approvalEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => approvalClient.ChatAsync(SampleChat));
+        Assert.Equal("egress_approval_failed", approvalEx.Code);
+        Assert.Equal(0, approvalCount());
+
+        var workloadOptions = new OpenConnectCloudOptions
+        {
+            Endpoint = new Uri("https://cloud.example.test"),
+            Authentication = CloudAuthenticationMode.WorkloadCredential,
+            RequirePrivacyEgressApproval = false,
+        };
+        var (credClient, credCount, _) = CreateTracked(
+            workloadOptions,
+            credentials: new StubCredentialProvider(() => throw new OperationCanceledException("internal timeout")));
+        var credEx = await Assert.ThrowsAsync<OpenConnectCloudException>(() => credClient.ChatAsync(SampleChat));
+        Assert.Equal("credential_unavailable", credEx.Code);
+        Assert.Equal(0, credCount());
     }
 
     [Fact]

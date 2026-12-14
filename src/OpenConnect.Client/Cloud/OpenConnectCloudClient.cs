@@ -61,6 +61,8 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         }
     }
 
+    private Uri EffectiveEndpoint => _httpClient.BaseAddress ?? _options.Endpoint!;
+
     private async ValueTask RequireEgressApprovalAsync(string capability, CancellationToken cancellationToken)
     {
         if (!_options.RequirePrivacyEgressApproval)
@@ -81,9 +83,9 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         bool approved;
         try
         {
-            approved = await _egressApproval.ApproveAsync(new CloudEgressRequest(capability, _options.Endpoint!), cancellationToken).ConfigureAwait(false);
+            approved = await _egressApproval.ApproveAsync(new CloudEgressRequest(capability, EffectiveEndpoint), cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             throw new OpenConnectCloudException(
                 HttpStatusCode.Forbidden,
@@ -723,7 +725,7 @@ public sealed partial class OpenConnectCloudClient : IOpenConnectCloudClient
         {
             token = await _credentialProvider!.GetTokenAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             throw new OpenConnectCloudException(
                 HttpStatusCode.Unauthorized,

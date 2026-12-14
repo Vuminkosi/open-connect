@@ -167,7 +167,7 @@ public sealed class CloudGatewayChatClientTests
     public async Task StreamingCancellationReachesTheGateway()
     {
         using var http = new HttpClient(new WaitingHandler()) { BaseAddress = new Uri("https://cloud.example.test/") };
-        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key" });
+        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key", RequirePrivacyEgressApproval = false });
         var client = new CloudGatewayChatClient(new OpenConnectCloudClient(http, options), "model-1", DateTimeOffset.UtcNow.AddMinutes(1), TimeProvider.System);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
@@ -239,17 +239,31 @@ public sealed class CloudGatewayChatClientTests
     public async Task ExecutionDeadlineCancelsAnInFlightGatewayRequest()
     {
         using var http = new HttpClient(new WaitingHandler()) { BaseAddress = new Uri("https://cloud.example.test/") };
-        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key" });
+        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key", RequirePrivacyEgressApproval = false });
         var client = new CloudGatewayChatClient(new OpenConnectCloudClient(http, options), "model-1",
             DateTimeOffset.UtcNow.AddMilliseconds(300), TimeProvider.System);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
             await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")]).WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
+    [Fact]
+    public async Task ScopedChatEgressApproval_EnforcesCapabilityOriginAndDeadline()
+    {
+        var origin = new Uri("https://cloud.example.test/");
+        var now = DateTimeOffset.UtcNow;
+        var approval = new CloudTaskChatProvider.ScopedChatEgressApproval(origin, now.AddMinutes(1), TimeProvider.System);
+        Assert.True(await approval.ApproveAsync(new CloudEgressRequest("inference.chat", new Uri("https://cloud.example.test/v1")), CancellationToken.None));
+        Assert.False(await approval.ApproveAsync(new CloudEgressRequest("classification.classify", origin), CancellationToken.None));
+        Assert.False(await approval.ApproveAsync(new CloudEgressRequest("inference.chat", new Uri("https://evil.example.test/")), CancellationToken.None));
+
+        var expired = new CloudTaskChatProvider.ScopedChatEgressApproval(origin, now.AddMinutes(-1), TimeProvider.System);
+        Assert.False(await expired.ApproveAsync(new CloudEgressRequest("inference.chat", origin), CancellationToken.None));
+    }
+
     private static CloudGatewayChatClient CreateClient(Func<HttpRequestMessage, HttpResponseMessage> handler)
     {
         var http = new HttpClient(new Handler(handler)) { BaseAddress = new Uri("https://cloud.example.test/") };
-        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key" });
+        var options = Options.Create(new OpenConnectCloudOptions { Endpoint = http.BaseAddress, ApiKey = "fixture-key", RequirePrivacyEgressApproval = false });
         return new CloudGatewayChatClient(new OpenConnectCloudClient(http, options), "model-1", DateTimeOffset.UtcNow.AddMinutes(1), TimeProvider.System);
     }
 
