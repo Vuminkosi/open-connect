@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Client;
+using OpenConnect.Components.Contracts;
 
 namespace OpenConnect.Components.Blazor;
 
@@ -17,6 +18,7 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
 {
     private CancellationTokenSource? _loopCts;
     private string? _subscribedSessionId;
+    private string? _invalidSessionId;
     private bool _disposed;
 
     [Inject] private IOpenConnectClient Client { get; set; } = default!;
@@ -63,9 +65,19 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
     protected override void OnParametersSet()
     {
         var sessionId = SessionId?.Trim();
-        if (!string.IsNullOrEmpty(sessionId) && !string.Equals(sessionId, Session.SessionId, StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(sessionId))
         {
-            Session.AttachSession(sessionId);
+            if (!TryParseSessionId(sessionId, out _))
+            {
+                MarkInvalidSession(sessionId);
+                return;
+            }
+
+            _invalidSessionId = null;
+            if (!string.Equals(sessionId, Session.SessionId, StringComparison.Ordinal))
+            {
+                Session.AttachSession(sessionId);
+            }
         }
 
         if (AutoSubscribe && !string.IsNullOrEmpty(Session.SessionId))
@@ -90,6 +102,13 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
 
     private void RestartLoop(string sessionId, bool force = false)
     {
+        if (!TryParseSessionId(sessionId, out var parsedSessionId))
+        {
+            MarkInvalidSession(sessionId, force);
+            return;
+        }
+
+        _invalidSessionId = null;
         if (!force && string.Equals(_subscribedSessionId, sessionId, StringComparison.Ordinal) && _loopCts is not null)
         {
             return;
@@ -98,7 +117,20 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
         StopLoop();
         _subscribedSessionId = sessionId;
         _loopCts = new CancellationTokenSource();
-        _ = RunLoopAsync(sessionId, _loopCts.Token);
+        _ = RunLoopAsync(parsedSessionId, _loopCts.Token);
+    }
+
+    private void MarkInvalidSession(string sessionId, bool force = false)
+    {
+        StopLoop();
+        if (!force && string.Equals(_invalidSessionId, sessionId, StringComparison.Ordinal) &&
+            Session.Connection == ComposerConnectionState.Error)
+        {
+            return;
+        }
+
+        _invalidSessionId = sessionId;
+        Session.MarkError("Invalid session identifier. Expected a valid ULID.");
     }
 
     private void StopLoop()
@@ -114,10 +146,8 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
         _loopCts = null;
     }
 
-    private async Task RunLoopAsync(string sessionIdValue, CancellationToken token)
+    private async Task RunLoopAsync(SessionId sessionId, CancellationToken token)
     {
-        var sessionId = ParseOrDeriveSessionId(sessionIdValue);
-
         var clientOptions = ServiceProvider.GetService<OpenConnectClientOptions>();
         var reconnectEnabled = clientOptions?.Reconnect.Enabled ?? true;
         var resumeFromLastCursor = clientOptions?.Reconnect.ResumeFromLastCursor ?? true;
@@ -276,31 +306,17 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
         GC.SuppressFinalize(this);
     }
 
-    private static SessionId ParseOrDeriveSessionId(string sessionIdValue)
+    private static bool TryParseSessionId(string sessionIdValue, out SessionId sessionId)
     {
         try
         {
-            return new SessionId(Ulid.Parse(sessionIdValue));
+            sessionId = new SessionId(Ulid.Parse(sessionIdValue));
+            return true;
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
-            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sessionIdValue));
-            const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-            var chars = new char[26];
-            chars[0] = alphabet[hash[0] % 8];
-            for (var i = 1; i < 26; i++)
-            {
-                chars[i] = alphabet[hash[i] % 32];
-            }
-
-            try
-            {
-                return new SessionId(Ulid.Parse(new string(chars)));
-            }
-            catch
-            {
-                return new SessionId(Ulid.NewUlid());
-            }
+            sessionId = default;
+            return false;
         }
     }
 }

@@ -721,6 +721,9 @@
           "OpenConnect.LiveUI": "[1.0.0, )"
         }
       },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
+      },
       "openconnect.privacy": {
         "type": "Project",
         "dependencies": {
@@ -1614,6 +1617,9 @@
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.LiveUI": "[1.0.0, )"
         }
+      },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
       },
       "openconnect.privacy": {
         "type": "Project",
@@ -2527,6 +2533,9 @@
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.LiveUI": "[1.0.0, )"
         }
+      },
+      "openconnect.navigator.blazor": {
+        "type": "Project"
       },
       "openconnect.privacy": {
         "type": "Project",
