@@ -19,6 +19,8 @@ class TranslateInput(BaseModel):
 
     @model_validator(mode="after")
     def _require_text_or_ref(self) -> "TranslateInput":
+        if self.text is not None and not self.text.strip():
+            raise ValueError("text must not be empty or whitespace-only")
         if not self.text and not self.inputRef:
             raise ValueError("one of text or inputRef is required")
         if self.text and self.inputRef:

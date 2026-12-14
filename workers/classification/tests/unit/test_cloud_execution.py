@@ -21,8 +21,52 @@ def envelope(payload=None):
             "claimId": claim, "payload": base64.b64encode(raw).decode(), "key": base64.b64encode(b"k" * 32).decode()}
 
 
-def setup(monkeypatch, result="consumed"):
-    monkeypatch.setattr(app_module, "settings", replace(app_module.settings, worker_token="local-test-token", fake_engine=True, is_production=False))
+def _stub_bundle(label_set: str = "v1", revision: str = "rev-real-1", digest: str = "a" * 64):
+    labels = (
+        ("safe", "spam", "toxic", "sensitive")
+        if label_set == "v1"
+        else ("safe", "spam", "toxic", "sensitive", "pii", "injection")
+    )
+
+    class _Contract:
+        labelSetVersion = label_set
+
+    _Contract.revision = revision
+    _Contract.labels = labels
+
+    class _Bundle:
+        contract = _Contract()
+        bundle_digest = digest
+
+        def scores(self, _text: str) -> dict[str, float]:
+            return {label: (0.9 if label == "safe" else 0.05) for label in labels}
+
+    return _Bundle()
+
+
+def setup(monkeypatch, result="consumed", *, label_set: str = "v1", bundle_ready: bool = True, fake_engine: bool = False):
+    monkeypatch.setattr(
+        app_module,
+        "settings",
+        replace(
+            app_module.settings,
+            worker_token="local-test-token",
+            fake_engine=fake_engine,
+            is_production=False,
+            model_device="cpu",
+            label_set_version=None,
+        ),
+    )
+    if bundle_ready:
+        stub = _stub_bundle(label_set=label_set)
+        monkeypatch.setattr(app_module, "_bundle", lambda: stub)
+    else:
+        from openconnect_classification.onnx_classifier import BundleUnavailableError
+
+        def _missing():
+            raise BundleUnavailableError("bundle unavailable")
+
+        monkeypatch.setattr(app_module, "_bundle", _missing)
 
     class Admission:
         def __init__(self):
@@ -31,6 +75,9 @@ def setup(monkeypatch, result="consumed"):
         def consume(self, reservation_id, claim_id, payload, key):
             self.calls.append((reservation_id, claim_id, payload, key))
             return result
+
+        def ready_deployment(self):
+            return reservation
 
     admission = Admission()
     monkeypatch.setattr(app_module, "configured_client", lambda: admission)
@@ -44,7 +91,11 @@ def test_cloud_execution_requires_auth_and_executes_the_admitted_payload(monkeyp
     assert not admission.calls
     response = client.post(route, json=data, headers=headers)
     assert response.status_code == 200
-    assert response.json()["status"] == "completed"
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["result"]["engine"] == "real"
+    assert body["result"]["engineWarning"] is None
+    assert body["result"]["labelSetVersion"] == "v1"
     assert admission.calls == [(reservation, claim, base64.b64decode(data["payload"]), b"k" * 32)]
 
 
@@ -83,6 +134,57 @@ def test_cloud_execution_is_disabled_without_client(monkeypatch):
     setup(monkeypatch)
     monkeypatch.setattr(app_module, "configured_client", lambda: None)
     assert client.post(route, json=envelope(), headers=headers).status_code == 503
+
+
+def test_cloud_not_ready_bundle_never_consumes_and_ready_returns_503(monkeypatch):
+    admission = setup(monkeypatch, bundle_ready=False)
+    assert client.get("/internal/cloud/v1/classification/ready", headers=headers).status_code == 503
+    assert client.post(route, json=envelope(), headers=headers).status_code == 503
+    assert not admission.calls
+
+
+def test_cloud_rejects_fake_engine_without_consuming(monkeypatch):
+    admission = setup(monkeypatch, fake_engine=True)
+    assert client.get("/internal/cloud/v1/classification/ready", headers=headers).status_code == 503
+    assert client.post(route, json=envelope(), headers=headers).status_code == 503
+    assert not admission.calls
+
+
+def test_cloud_label_set_mismatch_never_consumes(monkeypatch):
+    admission = setup(monkeypatch, label_set="v2")
+    req = envelope(
+        json.dumps(
+            {"schemaVersion": "openconnect.v1", "taskId": reservation, "input": {"text": "hello", "labelSetVersion": "v1"}}
+        ).encode()
+    )
+    assert client.post(route, json=req, headers=headers).status_code == 503
+    assert not admission.calls
+
+
+def test_cloud_post_consume_invalid_or_fake_result_fails_closed(monkeypatch):
+    from openconnect_classification.schemas import ClassifyResult, ExecuteResponse
+
+    admission = setup(monkeypatch)
+    monkeypatch.setattr(
+        app_module,
+        "run_classification",
+        lambda req: ExecuteResponse(
+            taskId=req.taskId,
+            status="completed",
+            result=ClassifyResult(
+                labels=["safe"],
+                scores={"safe": 0.9},
+                abstained=False,
+                modelRevision="rev-real-1",
+                modelDigest="a" * 64,
+                labelSetVersion="v1",
+                engine="fake",
+                engineWarning="fake-engine",
+            ),
+        ),
+    )
+    assert client.post(route, json=envelope(), headers=headers).status_code == 503
+    assert len(admission.calls) == 1
 
 
 def test_cloud_readiness_requires_configured_client_and_authentication(monkeypatch):
