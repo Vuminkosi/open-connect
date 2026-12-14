@@ -71,7 +71,7 @@ public sealed class OutboxPoisonRecoveryTests
         var publisher = new Publisher((subject, eventId, _, _) =>
         {
             if (subject == "bad")
-                throw new InvalidDataException("poison");
+                throw new OutboxPermanentFailureException("poison", new InvalidDataException("poison"));
             deliveries.Add(eventId);
             return Task.CompletedTask;
         });

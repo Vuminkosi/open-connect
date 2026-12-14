@@ -18,14 +18,14 @@ public sealed class PrivacyTokenMigrationPostgresTests
         await using var postgres = Container();
         await postgres.StartAsync();
         await using var db = Context(postgres);
-        var previous = PreviousMigration(db);
+        var (previous, target) = PrivacyTokenMigrations(db);
         await db.GetService<IMigrator>().MigrateAsync(previous);
         var old = PrivacyTokenMigrationTests.Binding(1);
         var newer = PrivacyTokenMigrationTests.Binding(2);
         db.AddRange(old, newer);
         await db.SaveChangesAsync();
 
-        var error = await Assert.ThrowsAsync<PostgresException>(() => db.GetService<IMigrator>().MigrateAsync());
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.GetService<IMigrator>().MigrateAsync(target));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, error.SqlState);
 
         db.ChangeTracker.Clear();
@@ -45,12 +45,12 @@ public sealed class PrivacyTokenMigrationPostgresTests
         await using var postgres = Container();
         await postgres.StartAsync();
         await using var db = Context(postgres);
-        var previous = PreviousMigration(db);
+        var (previous, target) = PrivacyTokenMigrations(db);
         await db.GetService<IMigrator>().MigrateAsync(previous);
         var row = PrivacyTokenMigrationTests.Binding(1);
         db.Add(row);
         await db.SaveChangesAsync();
-        await db.GetService<IMigrator>().MigrateAsync();
+        await db.GetService<IMigrator>().MigrateAsync(target);
         db.Add(PrivacyTokenMigrationTests.Binding(2));
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();
@@ -69,11 +69,12 @@ public sealed class PrivacyTokenMigrationPostgresTests
     private static HostPgContext Context(PostgreSqlContainer postgres) =>
         new(new DbContextOptionsBuilder<HostPgContext>().UseNpgsql(postgres.GetConnectionString()).Options);
 
-    private static string PreviousMigration(HostPgContext db)
+    private static (string Previous, string Target) PrivacyTokenMigrations(HostPgContext db)
     {
         var migrations = db.Database.GetMigrations().ToArray();
-        Assert.EndsWith("_PrivacyTokenScopeUniqueness", migrations[^1]);
-        return migrations[^2];
+        var index = Array.FindIndex(migrations, migration => migration.EndsWith("_PrivacyTokenScopeUniqueness", StringComparison.Ordinal));
+        Assert.True(index > 0, "Expected PrivacyTokenScopeUniqueness migration in HostPgContext.");
+        return (migrations[index - 1], migrations[index]);
     }
 
     private static async Task<string[]> IndexesAsync(HostPgContext db)

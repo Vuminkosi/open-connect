@@ -48,7 +48,7 @@ public sealed class OutboxDispatcherService(
             fencing = current.FencingVersion;
         }
 
-        logger.LogInformation("Outbox dispatcher started (instance {InstanceId}, fencing {FencingVersion}, subject {Subject}).", _instanceId, fencing, config.Subject);
+        logger.LogInformation("Outbox dispatcher started (instance {InstanceId}, fencing {FencingVersion}).", _instanceId, fencing);
 
         while (!stoppingToken.IsCancellationRequested)
         {

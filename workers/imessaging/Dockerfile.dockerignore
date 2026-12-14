@@ -1,0 +1,13 @@
+**
+!workers/
+!workers/common/
+!workers/common/pyproject.toml
+!workers/common/src/
+!workers/common/src/**
+!workers/imessaging/
+!workers/imessaging/pyproject.toml
+!workers/imessaging/uv.lock
+!workers/imessaging/src/
+!workers/imessaging/src/**
+**/__pycache__/
+**/*.pyc

@@ -301,6 +301,23 @@ jobs:
           }
           'Postgres atomic outbox writes: VERIFIED live completion/retry and rejection after natural lease expiry.' >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Run long event-journal replay on PostgreSQL
+        env:
+          OPENCONNECT_REQUIRE_EVENT_REPLAY_POSTGRES: 'true'
+        run: >-
+          dotnet test tests/Unit/OpenConnect.Persistence.EFCore.Tests/OpenConnect.Persistence.EFCore.Tests.csproj
+          -c Release -f net10.0 --no-restore --filter "Category=EventJournalReplayPostgres"
+          --logger "trx;LogFileName=event-replay-pg.trx" --results-directory artifacts/event-replay-pg
+      - name: Require executed PostgreSQL replay with no skips
+        shell: pwsh
+        run: |
+          [xml]$trx = Get-Content artifacts/event-replay-pg/event-replay-pg.trx -Raw
+          $counts = $trx.SelectSingleNode("//*[local-name()='Counters']")
+          if ($null -eq $counts -or [int]$counts.total -ne 1 -or [int]$counts.executed -ne 1 -or [int]$counts.passed -ne 1 -or [int]$counts.failed -ne 0) {
+            throw 'The PostgreSQL long replay regression must execute and pass; empty or skipped coverage is not accepted.'
+          }
+          'Event journal replay on PostgreSQL: VERIFIED 457 events from zero and 438 after cursor 19.' >> $env:GITHUB_STEP_SUMMARY
+
   privacy-migrations-sqlserver:
     name: SQL Server privacy-token upgrades (isolated LocalDB)
     runs-on: windows-2025
@@ -350,6 +367,23 @@ jobs:
             throw 'Both SqlServer atomic outbox tests must execute and pass; skipped coverage is not accepted.'
           }
           'SqlServer atomic outbox writes: VERIFIED live completion/retry and rejection after natural lease expiry.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Run long event-journal replay on SQL Server LocalDB
+        env:
+          OPENCONNECT_REQUIRE_EVENT_REPLAY_SQLSERVER: 'true'
+        run: >-
+          dotnet test tests/Unit/OpenConnect.Persistence.EFCore.Tests/OpenConnect.Persistence.EFCore.Tests.csproj
+          -c Release -f net10.0 --no-restore --filter "Category=EventJournalReplaySqlServer"
+          --logger "trx;LogFileName=event-replay-sqlserver.trx" --results-directory artifacts/event-replay-sqlserver
+      - name: Require executed SQL Server LocalDB replay with no skips
+        shell: pwsh
+        run: |
+          [xml]$trx = Get-Content artifacts/event-replay-sqlserver/event-replay-sqlserver.trx -Raw
+          $counts = $trx.SelectSingleNode("//*[local-name()='Counters']")
+          if ($null -eq $counts -or [int]$counts.total -ne 1 -or [int]$counts.executed -ne 1 -or [int]$counts.passed -ne 1 -or [int]$counts.failed -ne 0) {
+            throw 'The SQL Server LocalDB long replay regression must execute and pass; empty or skipped coverage is not accepted.'
+          }
+          'Event journal replay on SQL Server LocalDB: VERIFIED 457 events from zero and 438 after cursor 19.' >> $env:GITHUB_STEP_SUMMARY
       - name: Stop isolated LocalDB instance
         if: always()
         shell: pwsh

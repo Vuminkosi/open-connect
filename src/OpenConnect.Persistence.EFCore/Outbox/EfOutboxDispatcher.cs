@@ -45,12 +45,12 @@ public sealed class EfOutboxDispatcher
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception exception)
             {
                 // A broker may wrap cancellation in another exception. Ownership
                 // loss must never consume a retry or quarantine an innocent row.
                 ct.ThrowIfCancellationRequested();
-                await OutboxClaimOperations.RetryClaimAsync(db, claim, maxAttempts, ct).ConfigureAwait(false);
+                await OutboxClaimOperations.RetryClaimAsync(db, claim, maxAttempts, exception is OutboxPermanentFailureException, ct).ConfigureAwait(false);
             }
         }
         // Claims, publication completion, and retry updates use short database transactions;

@@ -46,18 +46,18 @@ internal static class OutboxClaimOperations
             throw new ArgumentOutOfRangeException(nameof(request.LeaseDuration));
 
         var now = DateTime.UtcNow;
-        // The same owner may always redrive its rows (retry loop); a different owner may only take
-        // rows never leased or whose lease expired (fenced handoff). The fencing token and
-        // CompleteClaimAsync checks remain the second line of defense.
+        // A live claim cannot be reclaimed, including by another loop using the same owner.
+        // Failed attempts release the claim atomically when scheduling their retry.
+        // Explicit tracking is required so NoTracking contexts still enforce CAS fencing.
         var candidates = await context.Set<OutboxEntity>().AsTracking()
-            .Where(x => x.Status == "pending" && x.NextAttemptUtc <= request.DueBeforeUtc && (x.LeaseOwner == null || x.LeaseOwner == request.LeaseOwner || x.LeaseExpiresUtc == null || x.LeaseExpiresUtc <= now))
+            .Where(x => x.Status == "pending" && x.NextAttemptUtc <= request.DueBeforeUtc && (x.LeaseOwner == null || x.LeaseExpiresUtc == null || x.LeaseExpiresUtc <= now))
             .OrderBy(x => x.NextAttemptUtc).ThenBy(x => x.Id).Take(request.BatchSize)
             .ToListAsync(ct).ConfigureAwait(false);
         var winners = new List<OutboxClaim>();
         foreach (var row in candidates)
         {
             row.LeaseOwner = request.LeaseOwner;
-            row.LeaseExpiresUtc = now + request.LeaseDuration;
+            row.LeaseExpiresUtc = DateTime.UtcNow + request.LeaseDuration;
             row.FencingVersion++;
             try
             {
@@ -93,14 +93,17 @@ internal static class OutboxClaimOperations
         var row = await LoadCurrentClaimAsync(context, claim, ct).ConfigureAwait(false);
         if (row is null)
             return false;
-        return await MutateCurrentClaimAsync(context, claim, row, null, ct).ConfigureAwait(false);
+        return await MutateCurrentClaimAsync(context, claim, row, null, permanentFailure: false, ct).ConfigureAwait(false);
     }
 
-    internal static async Task RetryClaimAsync(DbContext context, OutboxClaim claim, int maxAttempts, CancellationToken ct)
+    internal static Task RetryClaimAsync(DbContext context, OutboxClaim claim, int maxAttempts, CancellationToken ct) =>
+        RetryClaimAsync(context, claim, maxAttempts, permanentFailure: true, ct);
+
+    internal static async Task RetryClaimAsync(DbContext context, OutboxClaim claim, int maxAttempts, bool permanentFailure, CancellationToken ct)
     {
         var row = await LoadCurrentClaimAsync(context, claim, ct).ConfigureAwait(false);
         if (row is not null)
-            await MutateCurrentClaimAsync(context, claim, row, maxAttempts, ct).ConfigureAwait(false);
+            await MutateCurrentClaimAsync(context, claim, row, maxAttempts, permanentFailure, ct).ConfigureAwait(false);
     }
 
     internal static string DatabaseClock(DbContext context) => context.Database.ProviderName switch
@@ -111,7 +114,7 @@ internal static class OutboxClaimOperations
         _ => throw new InvalidOperationException("Atomic outbox lease updates require a supported relational provider.")
     };
 
-    private static async Task<bool> MutateCurrentClaimAsync(DbContext context, OutboxClaim claim, OutboxEntity row, int? maxAttempts, CancellationToken ct)
+    private static async Task<bool> MutateCurrentClaimAsync(DbContext context, OutboxClaim claim, OutboxEntity row, int? maxAttempts, bool permanentFailure, CancellationToken ct)
     {
         // The clock must be evaluated by the database at the mutation, not captured
         // before a network wait. PostgreSQL now() is transaction-stable, so use its
@@ -133,10 +136,10 @@ internal static class OutboxClaimOperations
         }
         else
         {
-            var attempts = row.Attempts + 1;
+            var attempts = row.Attempts == int.MaxValue ? int.MaxValue : row.Attempts + 1;
             values.Add(attempts);
             values.Add(DateTime.UtcNow + TimeSpan.FromSeconds(Math.Min(300, Math.Pow(2, Math.Min(attempts, 8)))));
-            values.Add(attempts >= maxAttempts ? "quarantined" : "pending");
+            values.Add(permanentFailure && attempts >= maxAttempts ? "quarantined" : "pending");
             assignment = $"{Col(nameof(OutboxEntity.Attempts))} = {{4}}, {Col(nameof(OutboxEntity.NextAttemptUtc))} = {{5}}, " +
                 $"{Col(nameof(OutboxEntity.Status))} = {{6}}, {Col(nameof(OutboxEntity.LeaseOwner))} = NULL, {Col(nameof(OutboxEntity.LeaseExpiresUtc))} = NULL";
         }

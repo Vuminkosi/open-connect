@@ -4,15 +4,130 @@ const pendingRoutes = new Map();
 let nextRouteObservation = 0;
 const idAttribute = "data-openconnect-liveui-id";
 const highlightAttribute = "data-openconnect-liveui-highlight";
+const sectionHighlightAttribute = "data-openconnect-liveui-section-highlight";
+const highlightSectionMembers = new Map();
+let spotlightOverlay = null;
+let spotlightCutout = null;
+let spotlightRing = null;
+let spotlightCallout = null;
+let spotlightArrow = null;
+let spotlightTitleEl = null;
+let spotlightBodyEl = null;
+let spotlightCaption = { title: "", body: "" };
+let spotlightPrimary = null;
+let spotlightRaf = 0;
+let spotlightListenersBound = false;
 const sensitiveFieldPattern = /password|passwd|secret|token|api[\s_-]?key|\bssn\b|social[\s._-]?security|credit.?card|credit|card|cvv|cvc|credential|private[\s._-]?key|\bpin\b|\bpin[\s_-]?(?:code|number)\b/i;
 const sensitiveAutocompletePattern = /^(cc-|current-password$|new-password$|one-time-code$)/i;
+
+let confirmationDialog = null;
+let mudConfirmationId = null;
+const cancelledConfirmations = new Set();
+let confirmationCancellationOverflow = false;
+
+function interactionScope() {
+  if (confirmationDialog?.element?.open || mudConfirmationId ||
+      [...document.querySelectorAll('.oc-liveui-approval')].some(isVisible)) return null;
+  const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"]:not([aria-modal="false"])')]
+    .filter((element) => isVisible(element) && !element.closest('pre, code'));
+  const innermost = dialogs.filter((element) => !dialogs.some((other) => other !== element && element.contains(other)));
+  return innermost.length === 0 ? document : innermost.length === 1 ? innermost[0] : null;
+}
+
+export function canNavigate() {
+  return interactionScope() === document;
+}
+
+export function confirmAction(message, timeoutMs, confirmationId) {
+  if (confirmationDialog || mudConfirmationId || confirmationCancellationOverflow || typeof confirmationId !== "string" || !/^[0-9a-f]{32}$/.test(confirmationId) ||
+      typeof message !== "string" || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
+    return Promise.resolve(false);
+  if (cancelledConfirmations.delete(confirmationId)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement;
+    const dialog = document.createElement("dialog");
+    const title = document.createElement("h2");
+    const details = document.createElement("p");
+    const cancel = document.createElement("button");
+    const approve = document.createElement("button");
+    title.textContent = "Confirm action";
+    title.id = `openconnect-confirm-title-${confirmationId}`;
+    details.id = `openconnect-confirm-details-${confirmationId}`;
+    details.textContent = message;
+    details.style.whiteSpace = "pre-wrap";
+    cancel.type = approve.type = "button";
+    cancel.textContent = "Cancel";
+    approve.textContent = "Allow";
+    dialog.setAttribute("aria-labelledby", title.id);
+    dialog.setAttribute("aria-describedby", details.id);
+    dialog.append(title, details, cancel, approve);
+    document.body.append(dialog);
+    confirmationDialog = { element: dialog, id: confirmationId };
+    const timer = setTimeout(() => dialog.close("cancel"), Math.min(timeoutMs, 120000));
+    dialog.addEventListener("close", () => {
+      clearTimeout(timer);
+      const accepted = dialog.returnValue === "allow";
+      confirmationDialog = null;
+      dialog.remove();
+      if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+      resolve(accepted);
+    }, { once: true });
+    cancel.addEventListener("click", () => dialog.close("cancel"));
+    approve.addEventListener("click", () => dialog.close("allow"));
+    try { dialog.showModal(); cancel.focus(); }
+    catch { dialog.remove(); confirmationDialog = null; clearTimeout(timer); resolve(false); }
+  });
+}
+
+// While the host's MudBlazor dialog is open, its buttons must never become agent targets.
+export function beginMudConfirmation(confirmationId) {
+  if (confirmationDialog || mudConfirmationId || confirmationCancellationOverflow || typeof confirmationId !== "string" || !/^[0-9a-f]{32}$/.test(confirmationId)) return false;
+  if (cancelledConfirmations.delete(confirmationId)) return false;
+  mudConfirmationId = confirmationId;
+  return true;
+}
+
+export function endMudConfirmation(confirmationId) {
+  if (mudConfirmationId === confirmationId) mudConfirmationId = null;
+  else cancelConfirmation(confirmationId);
+}
+
+export function prepareMudConfirmation(confirmationId) {
+  if (mudConfirmationId !== confirmationId) return false;
+  const content = document.querySelector('.oc-liveui-approval');
+  const dialog = content?.closest('[role="dialog"]') || content?.querySelector('[role="dialog"]');
+  const cancel = content?.querySelector('[data-liveui-approval-cancel="true"]');
+  const layer = dialog?.closest('.mud-dialog-container');
+  if (!dialog || !layer || !cancel || !isVisible(dialog)) return false;
+  // The composer intentionally floats above ordinary app dialogs; approval must be above it.
+  layer.style.setProperty('z-index', '100000', 'important');
+  dialog.setAttribute('aria-label', 'Confirm action');
+  cancel.focus();
+  return document.activeElement === cancel;
+}
+
+export function cancelConfirmation(confirmationId) {
+  if (confirmationDialog?.id === confirmationId && confirmationDialog.element.open)
+    confirmationDialog.element.close("cancel");
+  else if (typeof confirmationId === "string" && /^[0-9a-f]{32}$/.test(confirmationId)) {
+    if (cancelledConfirmations.size >= 256) {
+      confirmationCancellationOverflow = true;
+      setTimeout(() => { confirmationCancellationOverflow = false; }, 120000);
+      return;
+    }
+    cancelledConfirmations.add(confirmationId);
+    setTimeout(() => cancelledConfirmations.delete(confirmationId), 120000);
+  }
+}
 
 // Return bounded control labels and roles, never control values or code examples.
 export function discoverTargets(maximumTargets) {
   const limit = Math.max(0, Math.min(Number(maximumTargets) || 0, 500));
   if (!limit) return [];
-  const selector = "button, a[href], input, textarea, select, h1, h2, h3, h4, h5, h6, [role='button'], [role='link'], [role='tab'], [role='heading']";
-  const sections = document.querySelectorAll("section");
+  const scope = interactionScope();
+  if (!scope) return [];
+  const selector = "button, a[href], input, textarea, select, ul, ol, h1, h2, h3, h4, h5, h6, [role='button'], [role='link'], [role='tab'], [role='heading'], [role='list'], [role='listbox'], [role='alert']";
+  const sections = scope.querySelectorAll("section");
   const regionCandidates = [];
   for (let index = 0; index < Math.min(sections.length, 5000); index++) {
     const section = sections[index];
@@ -28,7 +143,7 @@ export function discoverTargets(maximumTargets) {
   const regions = regionCandidates.filter((region) => regionCounts.get(normalize(region.label)) === 1).slice(0, limit);
   const regionLabels = new Map(regions.map((region) => [region.element, region.label]));
   const candidates = [];
-  const elements = document.querySelectorAll(selector);
+  const elements = scope.querySelectorAll(selector);
   for (let index = 0; index < Math.min(elements.length, 5000); index++) {
     const element = elements[index];
     if (!isVisible(element) || element.closest("pre, code") || isDisabled(element)) continue;
@@ -36,16 +151,20 @@ export function discoverTargets(maximumTargets) {
     const role = roleOf(element);
     if (tag === "input" && element.type === "radio") continue;
     const kind = role === "tab" ? "Tab" : role === "button" ? "Button" : role === "link" ? "Link" :
-      role === "heading" ? "Heading" : tag === "select" ? "Select" :
+      role === "heading" ? "Heading" : role === "alert" ? "Region" : role === "list" || role === "listbox" ? "List" : tag === "select" ? "Select" :
       tag === "input" && element.type === "checkbox" ? "Checkbox" :
       tag === "input" || tag === "textarea" ? "Input" : null;
     if (!kind || kind === "Link" && !isAllowedLinkActivation(element)) continue;
     if (["Input", "Checkbox", "Select"].includes(kind) && isSensitiveField(element)) continue;
-    const label = accessibleNames(element, true).map((name) => String(name).replace(/\s+/g, " ").trim())
+    const explicitNames = kind === "List" ? explicitListNames(element) : null;
+    const inferredListLabel = kind === "List" && !explicitNames.some((name) => name.trim()) ? nearbyListHeading(element) : null;
+    const names = role === "alert" ? ["Application alert"] : kind === "List" ? (inferredListLabel ? [inferredListLabel] : explicitNames) : accessibleNames(element, true);
+    const label = names.map((name) => String(name).replace(/\s+/g, " ").trim())
       .find((name) => name.length > 0 && name.length <= 120);
     if (!label || sensitiveFieldPattern.test(label)) continue;
     const parentLabel = regionLabels.get(element.closest("section"));
     const candidate = parentLabel ? { kind, label, role, parentLabel } : { kind, label, role };
+    if (inferredListLabel) candidate.labelInferred = true;
     if (kind === "Link") {
       const link = element.closest("a[href]");
       if (link) {
@@ -65,6 +184,29 @@ export function discoverTargets(maximumTargets) {
   return [...regions.map((region) => ({ kind: "Region", label: region.label, role: region.role })), ...unique].slice(0, limit);
 }
 
+function nearbyListHeading(element) {
+  const heading = element.previousElementSibling;
+  if (!heading || roleOf(heading) !== "heading" || !isVisible(heading) || heading.closest("pre, code")) return null;
+  const siblingLists = [...element.parentElement.children].filter((sibling) =>
+    isVisible(sibling) && ["list", "listbox"].includes(roleOf(sibling)));
+  if (siblingLists.length !== 1 || siblingLists[0] !== element) return null;
+  const label = (heading.innerText || "").replace(/\s+/g, " ").trim();
+  return label.length > 0 && label.length <= 120 ? label : null;
+}
+
+function explicitListNames(element) {
+  const names = [];
+  const label = element.getAttribute("aria-label");
+  if (label) names.push(label);
+  const labelledBy = element.getAttribute("aria-labelledby");
+  if (labelledBy) {
+    const references = labelledBy.split(/\s+/).map((id) => document.getElementById(id));
+    if (references.every((node) => node && node !== element && !element.contains(node)))
+      names.push(references.map((node) => node.textContent || "").join(" "));
+  }
+  return names;
+}
+
 export function execute(context, timeoutMs, enableRuntimeFallback) {
   const { manifest, route, target, action } = context;
   if (!manifest || !route || !action || action.schemaVersion !== "openconnect.liveui/v1") return result("Failed", "invalid_request");
@@ -75,6 +217,13 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
     return withMeasurements(result("Completed", "highlight_cleared", true, "cleared"), 0, actionStartedAt);
   }
   if (!target) return result("Failed", "target_missing");
+  const requestedState = action.parameters?.stateName;
+  if (["Click", "Open", "Close"].includes(action.type) && requestedState == null && action.parameters?.stateValue != null)
+    return result("Failed", "state_name_required");
+  if (["Click", "Open", "Close", "WaitForState"].includes(action.type) && requestedState != null) {
+    const validationError = validateState(requestedState, action.parameters?.stateValue);
+    if (validationError) return result("Failed", validationError);
+  }
   const resolutionStartedAt = performance.now();
   const resolution = resolveTarget(target, enableRuntimeFallback, route);
   const targetResolutionMilliseconds = performance.now() - resolutionStartedAt;
@@ -90,11 +239,18 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
   if (resolution.status !== "resolved") return measured(result("MissingTarget", "target_missing"));
 
   const element = resolution.element;
+  if (action.parameters?.stateName === "valueEquals" &&
+      (target.kind !== "Input" || !["input", "textarea"].includes(element.tagName.toLowerCase()) || isSensitiveField(element)))
+    return measured(result("Denied", "sensitive_input_blocked"));
   if (element.closest("pre, code") && !["Inspect", "Highlight", "Scroll", "Focus", "WaitForState"].includes(action.type))
     return measured(result("Denied", "code_content_not_interactive"));
+  if (["Open", "Close", "Click", "SetValue", "Select", "SelectTab"].includes(action.type) &&
+      !kindMatches(target.kind, element))
+    return measured(result("Denied", "control_kind_mismatch"));
   const timeout = Math.max(1, Math.min(Number(timeoutMs) || 10000, 120000));
   const parameters = action.parameters || {};
-  const verifyState = (name, expected) => waitForState(target, route, enableRuntimeFallback, name, expected, timeout);
+  const actionScope = interactionScope();
+  const verifyState = (name, expected) => waitForState(target, route, enableRuntimeFallback, name, expected, timeout, element, actionScope);
   const isCurrentTarget = () => {
     if (normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname)) return false;
     const current = resolveTarget(target, enableRuntimeFallback, route);
@@ -112,8 +268,8 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
         return measured(result("Completed", "state_already_verified", true, "state_verified"));
       }
       const wasSatisfied = parameters.stateName && stateMatches(element, parameters.stateName, parameters.stateValue);
+      if (wasSatisfied) return measured(result("Denied", "postcondition_already_satisfied"));
       element.click();
-      if (wasSatisfied) return measured(result("Uncertain", "postcondition_already_satisfied"));
       if (parameters.stateName) return measured(verifyState(parameters.stateName, parameters.stateValue));
       if (action.type !== "Click") return measured(verifyState("expanded", action.type === "Open" ? "true" : "false"));
       return measured(result("Uncertain", "click_dispatched_without_postcondition"));
@@ -132,8 +288,9 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
         if (match.status !== "resolved") return measured(result("MissingTarget", "text_match_missing"));
         highlightTarget = match.element;
       }
-      addHighlight(highlightTarget);
-      highlightTarget.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      addHighlight(highlightTarget, target?.label || "");
+      highlightTarget.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      scheduleSpotlightUpdate();
       const highlightDuration = Number(parameters.highlightDurationMilliseconds);
       if (Number.isInteger(highlightDuration) && highlightDuration > 0) {
         const previousTimer = highlightTimers.get(highlightTarget);
@@ -147,9 +304,10 @@ export function execute(context, timeoutMs, enableRuntimeFallback) {
     case "Select": return measured(selectValue(element, target.kind, parameters.value, isCurrentTarget, verifyState));
     case "SelectTab":
       if (isDisabled(element)) return measured(result("Denied", "control_disabled"));
+      if (!isAllowedLinkActivation(element)) return measured(result("Denied", "navigation_boundary"));
       element.click();
       return measured(verifyState("selected", "true"));
-    case "Inspect": return measured(inspect(element));
+    case "Inspect": return measured(inspect(element, target));
     case "WaitForState":
       if (!parameters.stateName) return measured(result("Failed", "state_name_required"));
       return measured(verifyState(parameters.stateName, parameters.stateValue));
@@ -250,32 +408,33 @@ export function awaitRoute(expectedPath, route, timeoutMs, enableRuntimeFallback
   });
 }
 
-function resolveTarget(target, enableRuntimeFallback, route, visited = new Set()) {
+function resolveTarget(target, enableRuntimeFallback, route, visited = new Set(), includeHidden = false, scopeOverride = null) {
   if (visited.has(target.id)) return { status: "ambiguous" };
   visited.add(target.id);
 
-  let scope = document;
+  let scope = scopeOverride || interactionScope();
+  if (!scope) return { status: "ambiguous" };
   if (target.parentId) {
     const parent = route?.targets?.find((candidate) => candidate.id === target.parentId);
     if (!parent) return { status: "missing" };
-    const parentResolution = resolveTarget(parent, enableRuntimeFallback, route, visited);
+    const parentResolution = resolveTarget(parent, enableRuntimeFallback, route, visited, includeHidden, scopeOverride);
     if (parentResolution.status !== "resolved") return parentResolution;
     scope = parentResolution.element;
   }
 
   const visibleMarked = [...scope.querySelectorAll("[" + idAttribute + "]")]
-    .filter((element) => element.getAttribute(idAttribute) === target.id && isVisible(element));
+    .filter((element) => element.getAttribute(idAttribute) === target.id && (includeHidden || isVisible(element)));
   const marked = visibleMarked.filter((element) => isEligibleTarget(element, target));
   if (marked.length > 1) return { status: "ambiguous" };
   if (marked.length === 1) return { status: "resolved", element: marked[0] };
-  if (visibleMarked.length > 0) return { status: "missing" };
+  if (visibleMarked.length > 0) return { status: includeHidden ? "ambiguous" : "missing" };
   if (target.selector) {
     try {
-      const visibleSelected = [...scope.querySelectorAll(target.selector)].filter(isVisible);
+      const visibleSelected = [...scope.querySelectorAll(target.selector)].filter((element) => includeHidden || isVisible(element));
       const selected = visibleSelected.filter((element) => isEligibleTarget(element, target));
       if (selected.length > 1) return { status: "ambiguous" };
       if (selected.length === 1) return { status: "resolved", element: selected[0] };
-      if (visibleSelected.length > 0) return { status: "missing" };
+      if (visibleSelected.length > 0) return { status: includeHidden ? "ambiguous" : "missing" };
     } catch {
       // Invalid compiler output falls through to semantic resolution.
     }
@@ -284,11 +443,16 @@ function resolveTarget(target, enableRuntimeFallback, route, visited = new Set()
   const label = normalize(target.label);
   if (!label) return { status: "missing" };
   const matches = [...scope.querySelectorAll("*")]
-    .filter(isVisible)
+    .filter((element) => includeHidden || isVisible(element))
     .filter((element) => isEligibleTarget(element, target))
     .filter((element) => kindMatches(target.kind, element))
     .filter((element) => (!target.role || roleOf(element) === target.role) &&
-      accessibleNames(element, target.id?.startsWith("oc.runtime.") && target.requiresConfirmation === true)
+      (target.kind === "Region" && target.role === "alert" && target.id?.startsWith("oc.runtime.")
+        ? ["Application alert"] : target.kind === "List" && target.id?.startsWith("oc.runtime.")
+        ? target.id.startsWith("oc.runtime.inferred-list.")
+          ? explicitListNames(element).some((name) => name.trim()) ? [] : [nearbyListHeading(element) || ""]
+          : explicitListNames(element)
+        : accessibleNames(element, target.id?.startsWith("oc.runtime.") && target.requiresConfirmation === true))
         .some((name) => normalize(name) === label));
   if (matches.length > 1) return { status: "ambiguous" };
   return matches.length === 1 ? { status: "resolved", element: matches[0] } : { status: "missing" };
@@ -299,17 +463,52 @@ function isEligibleTarget(element, target) {
   return !codeContainer || element === codeContainer && target.kind === "Region";
 }
 
+// The host authorizes this target and the gateway screens the returned content.
+export function readApplicationAlert(route, target) {
+  if (!route || normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname) ||
+      target?.kind !== "Region" || target.role !== "alert" || !target.id?.startsWith("oc.runtime.alert.")) return null;
+  const resolved = resolveTarget(target, true, route);
+  if (resolved.status !== "resolved" || resolved.element.closest('pre, code')) return null;
+  const text = (resolved.element.innerText || "").replace(/\s+/g, " ").trim();
+  return text.length > 0 && text.length <= 256 ? text : null;
+}
+
+// Caller must authorize the target and screen this untrusted page data before egress.
+export function readSelectOptions(route, target) {
+  if (!route || normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname) ||
+      target?.kind !== "Select") return null;
+  const resolved = resolveTarget(target, true, route);
+  if (resolved.status !== "resolved" || !(resolved.element instanceof HTMLSelectElement) ||
+      resolved.element.multiple || isSensitiveField(resolved.element) || isDisabled(resolved.element) ||
+      resolved.element.closest("pre, code")) return null;
+  const options = [...resolved.element.options];
+  if (options.length === 0 || options.length > 32) return null;
+  const seen = new Set();
+  const result = [];
+  for (const option of options) {
+    if (option.disabled || option.parentElement?.matches("optgroup:disabled")) continue;
+    const value = option.value;
+    const label = option.label.replace(/\s+/g, " ").trim();
+    if (!value || value.length > 128 || !label || label.length > 128 ||
+        /[\u0000-\u001f\u007f\p{Cf}]/u.test(value) || /[\u0000-\u001f\u007f\p{Cf}]/u.test(label) || seen.has(value)) return null;
+    seen.add(value);
+    result.push({ value, label, selected: option.selected });
+  }
+  return result.length ? result : null;
+}
+
 function kindMatches(kind, element) {
   const tag = element.tagName.toLowerCase();
   switch (kind) {
     case "Button": return tag === "button" || element.getAttribute("role") === "button";
     case "Link": return tag === "a" || element.getAttribute("role") === "link";
-    case "Input": return tag === "input" || tag === "textarea";
+    case "Input": return tag === "textarea" || tag === "input" &&
+      !["checkbox", "radio", "button", "submit", "reset", "image"].includes(element.type);
     case "Select": return tag === "select";
     case "Checkbox": return tag === "input" && element.type === "checkbox";
     case "Tab": return roleOf(element) === "tab";
     case "Heading": return /^h[1-6]$/.test(tag) || roleOf(element) === "heading";
-    case "Region": return ["main", "section", "nav", "aside", "article"].includes(tag) || roleOf(element) === "region";
+    case "Region": return ["main", "section", "nav", "aside", "article"].includes(tag) || ["region", "alert"].includes(roleOf(element));
     case "List": return ["ul", "ol"].includes(tag) || ["list", "listbox"].includes(roleOf(element));
     case "Table": return tag === "table" || ["grid", "table"].includes(roleOf(element));
     default: return false;
@@ -458,21 +657,86 @@ function isSensitiveField(element) {
   return sensitiveFieldPattern.test(metadata);
 }
 
-function inspect(element) {
+function inspect(element, target) {
+  if (target?.kind === "Region" && roleOf(element) === "alert")
+    return result("Completed", "inspection_verified", true, "application_alert_visible");
+  if (target?.kind === "List" || target?.kind === "Table") {
+    const selector = target.kind === "Table" ? "tbody tr, [role='rowgroup'] [role='row']" : "li, [role='listitem'], .mud-list-item";
+    const rows = [...element.querySelectorAll(selector)].filter(isVisible);
+    const rowSet = new Set(rows);
+    const parents = new Set();
+    for (const row of rows) {
+      for (let parent = row.parentElement; parent && parent !== element; parent = parent.parentElement)
+        if (rowSet.has(parent)) parents.add(parent);
+    }
+    const leaves = rows.filter((row) => !parents.has(row));
+    const state = leaves.length === 0 ? "no_recognized_visible_items" : leaves.length === 1 ? "one_recognized_visible_item" : "multiple_recognized_visible_items";
+    return result("Completed", "inspection_verified", true, state);
+  }
   const role = roleOf(element);
   if (role === "tab" || role === "radio") {
     const selected = element.getAttribute("aria-selected") === "true";
     return result("Completed", "inspection_verified", true, selected ? "tab_selected" : "tab_unselected");
   }
-  if ("checked" in element) return result("Completed", "inspection_verified", true, element.checked ? "control_checked" : "control_unchecked");
+  if (target?.kind === "Checkbox" && "checked" in element)
+    return result("Completed", "inspection_verified", true, element.checked ? "control_checked" : "control_unchecked");
+  if (target?.kind === "Input" || target?.kind === "Select")
+    return result("Completed", "inspection_verified", true, isInvalidControl(element) ? "control_invalid" : "control_valid");
   return result("Completed", "inspection_verified", true, "control_visible");
 }
 
-function waitForState(target, route, enableRuntimeFallback, name, expected, timeoutMs) {
-  if ((name === "textContains" || name === "textNotContains") &&
-      (typeof expected !== "string" || !normalize(expected))) return result("Failed", "state_value_invalid");
+function isInvalidControl(element) {
+  return element.getAttribute("aria-invalid") === "true" || (element.validity != null && !element.validity.valid);
+}
+
+function validateState(name, expected) {
+  if (["textContains", "textNotContains", "valueEquals"].includes(name))
+    return typeof expected === "string" && normalize(expected) ? null : "state_value_invalid";
+  if (!["selected", "checked", "expanded", "visible", "exists", "invalid"].includes(name)) return "state_name_invalid";
+  return expected == null || expected === "true" || expected === "false" ? null : "state_value_invalid";
+}
+
+function waitForState(target, route, enableRuntimeFallback, name, expected, timeoutMs, initialElement = null, initialScope = null) {
+  const validationError = validateState(name, expected);
+  if (validationError) return result("Failed", validationError);
+  const observeRemoval = name === "exists" && expected === "false";
+  const observeHidden = name === "visible" && expected === "false";
+  // A missing initial target or an inferred list cannot establish a known node's hidden or removed state.
+  const initial = observeRemoval || observeHidden ? initialElement
+    ? { status: "resolved", element: initialElement }
+    : resolveTarget(target, enableRuntimeFallback, route) : null;
+  if ((observeRemoval || observeHidden) && (initial.status !== "resolved" || !kindMatches(target.kind, initial.element) ||
+      target.id?.startsWith("oc.runtime.inferred-list.") ||
+      target.kind === "Checkbox" && target.id?.startsWith("oc.runtime.") &&
+        !accessibleNames(initial.element).some((name) => normalize(name) === normalize(target.label))))
+    return result("Uncertain", "state_not_verified");
   const matches = () => {
     if (normalizePath(location.pathname) !== normalizePath(new URL(route.path, document.baseURI).pathname)) return false;
+    if (observeRemoval) {
+      if (initial.element.isConnected) return false;
+      // When the original modal itself was removed, background controls with the same label
+      // are outside that target's former scope and are not replacements for it.
+      if (initialScope && initialScope !== document && initialScope.contains(initial.element) &&
+          !initialScope.isConnected && interactionScope() === document) return true;
+      // Hidden replacements and ambiguous candidates still exist; never count them as removal.
+      return resolveTarget(target, enableRuntimeFallback, route, new Set(), true).status === "missing";
+    }
+    if (observeHidden) {
+      const hidden = resolveTarget(target, enableRuntimeFallback, route, new Set(), true);
+      return hidden.status === "resolved" && hidden.element.isConnected &&
+        kindMatches(target.kind, hidden.element) && !isVisible(hidden.element);
+    }
+    // A modal opener can become inaccessible to ordinary resolution immediately after opening.
+    // Verify only the original, still-unique opener when it explicitly controls the active dialog.
+    if (name === "expanded" && expected !== "false" && initialElement?.isConnected) {
+      const activeScope = interactionScope();
+      if (activeScope && activeScope !== document && !activeScope.contains(initialElement) && activeScope.id &&
+          (initialElement.getAttribute("aria-controls") || "").split(/\s+/).includes(activeScope.id)) {
+        const original = resolveTarget(target, enableRuntimeFallback, route, new Set(), false, document);
+        return original.status === "resolved" && original.element === initialElement &&
+          kindMatches(target.kind, initialElement) && stateMatches(initialElement, name, expected);
+      }
+    }
     const resolution = resolveTarget(target, enableRuntimeFallback, route);
     if (resolution.status !== "resolved" || !resolution.element.isConnected) return false;
     return stateMatches(resolution.element, name, expected);
@@ -485,10 +749,13 @@ function stateMatches(element, name, expected) {
     case "selected": return (element.getAttribute("aria-selected") || element.getAttribute("aria-pressed")) === (expected || "true");
     case "checked": return "checked" in element && String(element.checked) === (expected || "true");
     case "expanded": return element.getAttribute("aria-expanded") === (expected || "true");
+    case "invalid": return ["input", "textarea", "select"].includes(element.tagName.toLowerCase()) && isInvalidControl(element) === (expected !== "false");
     case "visible": return isVisible(element) === (expected !== "false");
     case "exists": return element.isConnected === (expected !== "false");
     case "textContains": return typeof expected === "string" && !!normalize(expected) && normalize(element.innerText ?? "").includes(normalize(expected));
     case "textNotContains": return typeof expected === "string" && !!normalize(expected) && !normalize(element.innerText ?? "").includes(normalize(expected));
+    case "valueEquals": return typeof expected === "string" && ["input", "textarea"].includes(element.tagName.toLowerCase()) &&
+      !isSensitiveField(element) && "value" in element && element.value === expected;
     default: return false;
   }
 }
@@ -523,15 +790,47 @@ function waitUntil(predicate, timeoutMs, successCode, timeoutCode) {
   });
 }
 
-function addHighlight(element) {
+export function setSpotlightCaption(title, body) {
+  spotlightCaption = {
+    title: typeof title === "string" ? title.trim().slice(0, 140) : "",
+    body: typeof body === "string" ? body.trim().slice(0, 420) : "",
+  };
+  if (spotlightPrimary && spotlightPrimary.isConnected) {
+    renderSpotlightCalloutContent();
+    scheduleSpotlightUpdate();
+  }
+}
+
+function addHighlight(element, label = "") {
   installHighlightStyles();
   element.setAttribute(highlightAttribute, "true");
   highlights.add(element);
+  spotlightPrimary = element;
+  if (label && !spotlightCaption.title) spotlightCaption.title = String(label).trim().slice(0, 140);
+  if (/^H[1-6]$/.test(element.tagName) && element.closest(".markdown-body")) {
+    const level = Number(element.tagName[1]);
+    const members = [];
+    let sibling = element.nextElementSibling;
+    while (sibling) {
+      if (/^H[1-6]$/.test(sibling.tagName) && Number(sibling.tagName[1]) <= level) break;
+      sibling.setAttribute(sectionHighlightAttribute, "true");
+      members.push(sibling);
+      if (members.length >= 6) break;
+      sibling = sibling.nextElementSibling;
+    }
+    if (members.length) highlightSectionMembers.set(element, members);
+  }
+  ensureSpotlightUi();
+  renderSpotlightCalloutContent();
+  scheduleSpotlightUpdate();
 }
 
 function clearHighlights() {
   for (const element of highlights) clearHighlight(element);
   highlights.clear();
+  spotlightPrimary = null;
+  spotlightCaption = { title: "", body: "" };
+  destroySpotlightUi();
 }
 
 function clearHighlight(element) {
@@ -539,7 +838,233 @@ function clearHighlight(element) {
   if (timer) clearTimeout(timer);
   highlightTimers.delete(element);
   element.removeAttribute(highlightAttribute);
+  const members = highlightSectionMembers.get(element);
+  if (members) {
+    for (const member of members) member.removeAttribute(sectionHighlightAttribute);
+    highlightSectionMembers.delete(element);
+  }
   highlights.delete(element);
+  if (spotlightPrimary === element) {
+    spotlightPrimary = highlights.size ? [...highlights][highlights.size - 1] : null;
+    if (!spotlightPrimary) {
+      spotlightCaption = { title: "", body: "" };
+      destroySpotlightUi();
+    } else {
+      scheduleSpotlightUpdate();
+    }
+  }
+}
+
+function ensureSpotlightUi() {
+  if (!spotlightOverlay) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "oc-liveui-spotlight-overlay");
+    svg.setAttribute("aria-hidden", "true");
+    const defs = document.createElementNS(ns, "defs");
+    const mask = document.createElementNS(ns, "mask");
+    mask.setAttribute("id", "oc-liveui-spotlight-mask");
+    const bg = document.createElementNS(ns, "rect");
+    bg.setAttribute("x", "0");
+    bg.setAttribute("y", "0");
+    bg.setAttribute("width", "100%");
+    bg.setAttribute("height", "100%");
+    bg.setAttribute("fill", "white");
+    const cutout = document.createElementNS(ns, "rect");
+    cutout.setAttribute("rx", "10");
+    cutout.setAttribute("ry", "10");
+    cutout.setAttribute("fill", "black");
+    mask.append(bg, cutout);
+    defs.append(mask);
+    const backdrop = document.createElementNS(ns, "rect");
+    backdrop.setAttribute("x", "0");
+    backdrop.setAttribute("y", "0");
+    backdrop.setAttribute("width", "100%");
+    backdrop.setAttribute("height", "100%");
+    backdrop.setAttribute("fill", "rgba(15, 23, 42, 0.45)");
+    backdrop.setAttribute("mask", "url(#oc-liveui-spotlight-mask)");
+    const ring = document.createElementNS(ns, "rect");
+    ring.setAttribute("class", "oc-liveui-spotlight-ring");
+    ring.setAttribute("rx", "10");
+    ring.setAttribute("ry", "10");
+    ring.setAttribute("fill", "none");
+    svg.append(defs, backdrop, ring);
+    document.body.append(svg);
+    spotlightOverlay = svg;
+    spotlightCutout = cutout;
+    spotlightRing = ring;
+  }
+  if (!spotlightCallout) {
+    const card = document.createElement("aside");
+    card.className = "oc-liveui-callout";
+    card.setAttribute("role", "status");
+    card.setAttribute("aria-live", "polite");
+    const header = document.createElement("div");
+    header.className = "oc-liveui-callout__header";
+    const title = document.createElement("strong");
+    title.className = "oc-liveui-callout__title";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "oc-liveui-callout__close";
+    closeBtn.setAttribute("aria-label", "Dismiss highlight");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => clearHighlights());
+    header.append(title, closeBtn);
+    const body = document.createElement("p");
+    body.className = "oc-liveui-callout__body";
+    const arrow = document.createElement("div");
+    arrow.className = "oc-liveui-callout__arrow";
+    card.append(arrow, header, body);
+    document.body.append(card);
+    spotlightCallout = card;
+    spotlightArrow = arrow;
+    spotlightTitleEl = title;
+    spotlightBodyEl = body;
+  }
+  if (!spotlightListenersBound) {
+    spotlightListenersBound = true;
+    window.addEventListener("scroll", scheduleSpotlightUpdate, true);
+    window.addEventListener("resize", scheduleSpotlightUpdate);
+    window.addEventListener("keydown", onSpotlightKeyDown);
+  }
+}
+
+function destroySpotlightUi() {
+  if (spotlightRaf) { cancelAnimationFrame(spotlightRaf); spotlightRaf = 0; }
+  if (spotlightListenersBound) {
+    spotlightListenersBound = false;
+    window.removeEventListener("scroll", scheduleSpotlightUpdate, true);
+    window.removeEventListener("resize", scheduleSpotlightUpdate);
+    window.removeEventListener("keydown", onSpotlightKeyDown);
+  }
+  if (spotlightOverlay) { spotlightOverlay.remove(); spotlightOverlay = null; spotlightCutout = null; spotlightRing = null; }
+  if (spotlightCallout) { spotlightCallout.remove(); spotlightCallout = null; spotlightArrow = null; spotlightTitleEl = null; spotlightBodyEl = null; }
+}
+
+function onSpotlightKeyDown(event) {
+  if (event.key === "Escape" && highlights.size > 0) clearHighlights();
+}
+
+function renderSpotlightCalloutContent() {
+  if (!spotlightCallout || !spotlightTitleEl || !spotlightBodyEl) return;
+  const fallbackTitle = spotlightPrimary ? String(spotlightPrimary.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  const titleText = spotlightCaption.title || fallbackTitle;
+  const bodyText = spotlightCaption.body;
+  spotlightTitleEl.textContent = titleText;
+  spotlightBodyEl.textContent = bodyText;
+  spotlightBodyEl.style.display = bodyText ? "block" : "none";
+  spotlightCallout.style.display = (titleText || bodyText) ? "block" : "none";
+}
+
+function scheduleSpotlightUpdate() {
+  if (spotlightRaf || !spotlightPrimary) return;
+  spotlightRaf = requestAnimationFrame(() => {
+    spotlightRaf = 0;
+    updateSpotlightGeometry();
+  });
+}
+
+function computeSpotlightRect(element) {
+  const padding = 8;
+  const base = element.getBoundingClientRect();
+  let left = base.left, top = base.top, right = base.right, bottom = base.bottom;
+  const members = highlightSectionMembers.get(element);
+  if (members) {
+    for (const member of members) {
+      if (!member.isConnected) continue;
+      const r = member.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      left = Math.min(left, r.left);
+      top = Math.min(top, r.top);
+      right = Math.max(right, r.right);
+      bottom = Math.max(bottom, r.bottom);
+    }
+  }
+  const maxHeight = Math.max(120, window.innerHeight - 140);
+  if (bottom - top > maxHeight) bottom = top + maxHeight;
+  return {
+    left: Math.max(4, left - padding),
+    top: Math.max(4, top - padding),
+    right: Math.min(window.innerWidth - 4, right + padding),
+    bottom: Math.min(window.innerHeight - 4, bottom + padding),
+  };
+}
+
+function updateSpotlightGeometry() {
+  if (!spotlightPrimary || !spotlightPrimary.isConnected || !spotlightCutout || !spotlightRing) return;
+  const rect = computeSpotlightRect(spotlightPrimary);
+  const width = Math.max(0, rect.right - rect.left);
+  const height = Math.max(0, rect.bottom - rect.top);
+  for (const node of [spotlightCutout, spotlightRing]) {
+    node.setAttribute("x", String(rect.left));
+    node.setAttribute("y", String(rect.top));
+    node.setAttribute("width", String(width));
+    node.setAttribute("height", String(height));
+  }
+  if (!spotlightCallout || spotlightCallout.style.display === "none") return;
+
+  // Bonboarding-spec collision-aware auto placement (offset=12, viewportPadding=16, arrowSize=10)
+  const offset = 12;
+  const viewportPadding = 16;
+  const arrowSize = 10;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const cardRect = spotlightCallout.getBoundingClientRect();
+  const cw = cardRect.width || 320;
+  const ch = cardRect.height || 96;
+
+  const spaceBottom = vh - rect.bottom - viewportPadding;
+  const spaceTop = rect.top - viewportPadding;
+  const spaceRight = vw - rect.right - viewportPadding;
+  const spaceLeft = rect.left - viewportPadding;
+
+  let side = "bottom";
+  if (spaceBottom >= ch + offset) side = "bottom";
+  else if (spaceTop >= ch + offset) side = "top";
+  else if (spaceRight >= cw + offset) side = "right";
+  else if (spaceLeft >= cw + offset) side = "left";
+  else {
+    const spaces = [["bottom", spaceBottom], ["top", spaceTop], ["right", spaceRight], ["left", spaceLeft]];
+    spaces.sort((a, b) => b[1] - a[1]);
+    side = spaces[0][0];
+  }
+
+  let left = 0, top = 0;
+  if (side === "bottom") {
+    top = Math.min(vh - viewportPadding - ch, rect.bottom + offset);
+    left = Math.max(viewportPadding, Math.min(vw - viewportPadding - cw, rect.left + (width - cw) / 2));
+  } else if (side === "top") {
+    top = Math.max(viewportPadding, rect.top - offset - ch);
+    left = Math.max(viewportPadding, Math.min(vw - viewportPadding - cw, rect.left + (width - cw) / 2));
+  } else if (side === "right") {
+    left = Math.min(vw - viewportPadding - cw, rect.right + offset);
+    top = Math.max(viewportPadding, Math.min(vh - viewportPadding - ch, rect.top + (height - ch) / 2));
+  } else {
+    left = Math.max(viewportPadding, rect.left - offset - cw);
+    top = Math.max(viewportPadding, Math.min(vh - viewportPadding - ch, rect.top + (height - ch) / 2));
+  }
+
+  spotlightCallout.style.left = `${Math.round(left)}px`;
+  spotlightCallout.style.top = `${Math.round(top)}px`;
+  spotlightCallout.dataset.placement = side;
+
+  if (spotlightArrow) {
+    if (side === "bottom" || side === "top") {
+      const targetCenterX = rect.left + width / 2;
+      const overlap = targetCenterX >= left + 12 && targetCenterX <= left + cw - 12;
+      spotlightArrow.style.display = overlap ? "block" : "none";
+      const arrowX = Math.max(14, Math.min(cw - 14 - arrowSize, targetCenterX - left - arrowSize / 2));
+      spotlightArrow.style.left = `${Math.round(arrowX)}px`;
+      spotlightArrow.style.top = side === "bottom" ? `-${arrowSize / 2}px` : `${Math.round(ch - arrowSize / 2)}px`;
+    } else {
+      const targetCenterY = rect.top + height / 2;
+      const overlap = targetCenterY >= top + 12 && targetCenterY <= top + ch - 12;
+      spotlightArrow.style.display = overlap ? "block" : "none";
+      const arrowY = Math.max(14, Math.min(ch - 14 - arrowSize, targetCenterY - top - arrowSize / 2));
+      spotlightArrow.style.top = `${Math.round(arrowY)}px`;
+      spotlightArrow.style.left = side === "right" ? `-${arrowSize / 2}px` : `${Math.round(cw - arrowSize / 2)}px`;
+    }
+  }
 }
 
 function installHighlightStyles() {
@@ -547,9 +1072,19 @@ function installHighlightStyles() {
   const style = document.createElement("style");
   style.id = "openconnect-liveui-style";
   style.textContent = [
-    ":root { --oc-liveui-focus: #2563eb; }",
-    "[" + highlightAttribute + "=\"true\"] { outline: 3px solid var(--oc-liveui-focus); outline-offset: 3px; box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.18); }",
-    "@media (prefers-reduced-motion: no-preference) { [" + highlightAttribute + "=\"true\"] { transition: outline-color 120ms ease, box-shadow 120ms ease; } }",
+    ":root { --oc-liveui-focus: #2563eb; --oc-liveui-glow: rgba(37, 99, 235, 0.28); --oc-liveui-tint: rgba(37, 99, 235, 0.08); }",
+    "[" + highlightAttribute + "=\"true\"] { position: relative; border-radius: 8px; background-color: var(--oc-liveui-tint); scroll-margin-top: 112px; }",
+    "[" + sectionHighlightAttribute + "=\"true\"] { border-inline-start: 3px solid var(--oc-liveui-focus); padding-inline-start: 0.75rem; background-color: var(--oc-liveui-tint); border-radius: 0 8px 8px 0; }",
+    ".oc-liveui-spotlight-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1200; }",
+    ".oc-liveui-spotlight-ring { stroke: var(--oc-liveui-focus); stroke-width: 2.5; filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.45)); }",
+    ".oc-liveui-callout { position: fixed; z-index: 1201; max-width: min(360px, calc(100vw - 32px)); padding: 0.75rem 0.9rem; border-radius: 10px; background: #0f172a; color: #f8fafc; border: 1px solid rgba(59, 130, 246, 0.45); box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35); font-size: 0.875rem; line-height: 1.45; }",
+    ".oc-liveui-callout__header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }",
+    ".oc-liveui-callout__title { font-size: 0.85rem; font-weight: 600; color: #93c5fd; }",
+    ".oc-liveui-callout__close { background: transparent; border: none; color: #cbd5e1; cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 0 0.2rem; }",
+    ".oc-liveui-callout__close:hover { color: #ffffff; }",
+    ".oc-liveui-callout__body { margin: 0.35rem 0 0; color: #e2e8f0; }",
+    ".oc-liveui-callout__arrow { position: absolute; width: 10px; height: 10px; background: #0f172a; border-top: 1px solid rgba(59, 130, 246, 0.45); border-left: 1px solid rgba(59, 130, 246, 0.45); transform: rotate(45deg); }",
+    "@media (prefers-reduced-motion: no-preference) { .oc-liveui-callout { transition: left 140ms ease, top 140ms ease, opacity 120ms ease; } .oc-liveui-spotlight-ring { transition: x 140ms ease, y 140ms ease, width 140ms ease, height 140ms ease; } }",
   ].join("\n");
   document.head.append(style);
 }

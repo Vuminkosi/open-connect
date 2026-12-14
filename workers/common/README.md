@@ -4,10 +4,11 @@ Shared Python library for OpenConnect workers: wire contracts, security
 primitives, transport helpers, and local model utilities.
 
 - Runtime dependencies: `pydantic v2` + stdlib only.
-- No database, vault, network, or model-download I/O on import or in any helper.
+- No database, vault, network, or model-download I/O on import. The explicit
+  startup initializer may fetch operator-approved model assets over HTTPS.
 - Non-root compatible: no privileged operations, no hard-coded absolute paths.
-- Logging is redacted by default: emails, bearer tokens, secrets, phone
-  numbers, and card numbers are scrubbed before they reach log output.
+- Opt-in logging redaction scrubs recognized email, bearer, secret assignment,
+  phone and card patterns from formatted messages and exception tracebacks.
 
 ## Layout
 
@@ -38,6 +39,23 @@ if not Identity.from_environment().verify(authorization_header):
 
 claim = TaskClaim.from_envelope(envelope, worker_id="worker-1")
 ```
+
+`get_redacted_logger` filters records created directly by that named logger.
+Python does not apply a parent logger's filters to records propagated by child
+loggers. To cover those records, attach the existing filter to **each**
+application-owned handler that should redact them:
+
+```python
+from openconnect_worker_common.security.redacted_logs import RedactingFilter
+
+handler.addFilter(RedactingFilter())  # handler configured and owned by the application
+```
+
+The filter sanitizes the record in place. It clears raw exception information
+after rendering to prevent logging formatters from rendering it again, while
+retaining sanitized traceback text. It does not configure global handlers,
+inspect arbitrary structured extras, or guarantee redaction of records sent
+to an unfiltered sink.
 
 Health (framework-free):
 
@@ -75,3 +93,26 @@ uv run ruff check src tests
 
 Live NATS access needs `nats-py` in the consuming worker; this package only
 declares settings and subject conventions so imports never require it.
+
+## Model initialization
+
+Run `python -m openconnect_worker_common.models.initialize` only as an init
+stage, with `OC_MODEL_MANIFEST_PATH` pointing to an administrator-controlled
+JSON file and `OC_MODEL_CACHE_DIR` pointing to a persistent cache. The JSON
+contains a pinned runtime `manifest`, a `sources` map keyed by asset path
+(`url` and `mediaTypes`), `allowedHosts`, `resourceRequest`, `resourceBudget`,
+`maxDownloadBytes`, `downloadTimeoutSeconds`, and optional `diskReserveBytes`,
+`licenseAccepted`, and `commercialUse`. The revision must be a 40- or
+64-character hexadecimal immutable digest; every asset needs a nonzero size
+and SHA-256. Resource budgets must reflect the deployment's actual limits.
+Only reviewed administrator-controlled sources and licenses may be selected.
+
+`OC_MODEL_PROVISIONING=disabled` avoids reading the manifest and creating a
+cache. `verify-existing-only` and `OC_MODEL_OFFLINE=true` forbid fetching;
+the default `first-start-if-missing` permits approved HTTPS fetches. Serving
+processes should mount the verified cache read-only and use
+`verify_for_request`, never the initializer. The initializer checks every redirect
+against the host and public-address policy and rejects private DNS addresses,
+non-HTTPS sources, unapproved hosts, and digest or size
+mismatches. It does not make a model available by itself: a consuming worker
+still needs an approved manifest, model adapter, and readiness integration.

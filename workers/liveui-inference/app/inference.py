@@ -5,11 +5,13 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from .cloud_usage import TokenUsage, model_usage
 from .schemas import ActionPlan, PlannedAction, PlanRequest
 from .settings import Settings
 
@@ -122,7 +124,9 @@ def plan_schema(max_actions: int) -> dict[str, Any]:
 
 async def ensure_model(settings: Settings) -> Path:
     path = settings.model_path
-    path.parent.mkdir(parents=True, exist_ok=True)
+    cloud_mode = os.environ.get("OPENCONNECT_CLOUD_LIVEUI_ENABLED", "false").lower() != "false"
+    if cloud_mode and (not path.is_absolute() or any(part.is_symlink() for part in (path, *path.parents))):
+        raise RuntimeError("Cloud model path is unavailable")
     if path.exists():
         if await asyncio.to_thread(sha256_file, path) == settings.model_sha256:
             return path
@@ -130,6 +134,12 @@ async def ensure_model(settings: Settings) -> Path:
             "Existing model file checksum does not match configured MODEL_SHA256; "
             "preserve it and configure a new MODEL_PATH"
         )
+
+    if cloud_mode:
+        raise RuntimeError("Cloud model is not provisioned")
+    if os.environ.get("LIVEUI_ALLOW_MODEL_DOWNLOAD", "false").lower() != "true":
+        raise RuntimeError("LiveUI model is not provisioned; automatic model download is disabled")
+    path.parent.mkdir(parents=True, exist_ok=True)
 
     url = (
         f"https://huggingface.co/{settings.model_id}/resolve/"
@@ -169,6 +179,19 @@ class InferenceEngine:
         self._settings = settings
 
     def generate(self, request: PlanRequest) -> tuple[ActionPlan, str]:
+        return self._generate(request, None)
+
+    def generate_metered(
+        self, request: PlanRequest, report_usage: Callable[[TokenUsage], None]
+    ) -> tuple[ActionPlan, str]:
+        """Report known compute before plan validation; unknown native usage raises and is not reported."""
+        if not callable(report_usage):
+            raise ValueError("A token usage reporter is required")
+        return self._generate(request, report_usage)
+
+    def _generate(
+        self, request: PlanRequest, report_usage: Callable[[TokenUsage], None] | None
+    ) -> tuple[ActionPlan, str]:
         explained, normalized = normalize_explained_filter(request.intent)
         if explained:
             if normalized is None:
@@ -176,6 +199,8 @@ class InferenceEngine:
             request = request.model_copy(update={"intent": normalized})
         deterministic = deterministic_plan(request)
         if deterministic is not None:
+            if report_usage is not None:
+                report_usage(TokenUsage(0, 0))
             return deterministic, "deterministic"
 
         expected_filter = expected_status_and_text_filter(request)
@@ -240,6 +265,8 @@ class InferenceEngine:
             temperature=0,
             top_p=1,
         )
+        if report_usage is not None:
+            report_usage(model_usage(result, self._settings.model_context_size, request.generation.maxOutputTokens))
         content = result["choices"][0]["message"]["content"]
         generated_plan = json.loads(content)
         if not isinstance(generated_plan, dict):
@@ -343,7 +370,7 @@ def deterministic_plan(request: PlanRequest) -> ActionPlan | None:
                 actions=[PlannedAction(type="highlight", target=candidates[0].target)],
             )
     match = re.fullmatch(
-        r"\s*(show|display|open|filter|list)\s+(?:only\s+)?(?:my\s+)?(all|completed|done|finished|active|incomplete|pending)\s+(?:todo\s+)?(?:tasks|items|todos)(?:\s+(?:containing|contains|matching|with)\s+(.+?))?\s*[?.!]*\s*",
+        r"\s*(show|display|open|filter|list)\s+(?:me\s+)?(?:only\s+)?(?:my\s+)?(all|completed|done|finished|active|incomplete|pending)\s+(?:todo\s+)?(?:tasks|items|todos)(?:\s+(?:containing|contains|matching|with)\s+(.+?))?\s*[?.!]*\s*",
         request.intent,
         re.IGNORECASE,
     )

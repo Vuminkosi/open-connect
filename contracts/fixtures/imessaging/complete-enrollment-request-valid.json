@@ -1,0 +1,6 @@
+{
+  "tenantId": "01J00000000000000000000001",
+  "deviceId": "01J00000000000000000000003",
+  "completionProofSignatureBase64": "c2lnbmF0dXJlLWJ5dGVz",
+  "audience": "openconnect-messaging"
+}

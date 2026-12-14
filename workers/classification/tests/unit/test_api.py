@@ -1,4 +1,6 @@
+import pytest
 import openconnect_classification.app as app_module
+import json
 from openconnect_classification.app import app
 from openconnect_classification.config import Settings
 from openconnect_classification.label_sets import get_label_set, label_set_versions
@@ -99,6 +101,29 @@ def test_execute_fake_engine_happy_path(monkeypatch) -> None:
     assert result["engineWarning"] is not None
 
 
+def test_execute_failure_does_not_log_request_or_exception(monkeypatch, caplog) -> None:
+    _auth(monkeypatch)
+
+    class FailingEngine:
+        def classify(self, text, **kwargs):
+            raise RuntimeError(f"model failed on {text}")
+
+    monkeypatch.setattr(app_module, "_engine", lambda: FailingEngine())
+    payload = {
+        "schemaVersion": "openconnect.v1",
+        "taskId": "sensitive-task-id",
+        "input": {"text": "sensitive-request-text", "labelSetVersion": "v1"},
+    }
+    response = client.post(
+        "/internal/v1/execute", json=payload, headers={"Authorization": "Bearer local-test-token"}
+    )
+    assert response.json()["status"] == "failed"
+    assert "Classification failed unexpectedly" in caplog.text
+    assert "sensitive-task-id" not in caplog.text
+    assert "sensitive-request-text" not in caplog.text
+    assert "RuntimeError" not in caplog.text
+
+
 def test_execute_unknown_label_set(monkeypatch) -> None:
     _auth(monkeypatch)
     response = _execute("hello", labelSetVersion="v99")
@@ -160,6 +185,22 @@ def test_execute_model_unavailable_real_mode(monkeypatch, tmp_path) -> None:
     assert response.json()["error"]["code"] == "model_unavailable"
 
 
+def test_manifest_and_weights_do_not_advertise_unimplemented_real_inference(monkeypatch, tmp_path) -> None:
+    (tmp_path / "manifest.json").write_text(json.dumps({"modelId": "test", "revision": "revision-1", "checksum": "fixture", "license": "apache-2.0"}), encoding="utf-8")
+    (tmp_path / "model.bin").write_bytes(b"fixture")
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.delenv("OC_CLASSIFICATION_BUNDLE_SHA256", raising=False)
+    monkeypatch.setattr(app_module, "settings", Settings(worker_token="local-test-token", model_dir=tmp_path,
+        fake_engine=False, is_production=False, model_device="auto", label_set_version="v1", max_text_chars=20000, license_accepted=False))
+    assert client.get("/health/ready").json() == {"status": "unready", "ready": False, "reason": "model_unavailable"}
+    capability = client.get("/internal/v1/capabilities", headers={"Authorization": "Bearer local-test-token"})
+    assert capability.status_code == 503
+    assert capability.json() == {"status": "unavailable"}
+    response = _execute("free money")
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "model_unavailable"
+
+
 def test_claim_heartbeat_complete_flow(monkeypatch) -> None:
     _auth(monkeypatch)
     headers = {"Authorization": "Bearer local-test-token"}
@@ -214,3 +255,19 @@ def test_label_sets_versioned() -> None:
         pass
     else:  # pragma: no cover
         raise AssertionError("expected KeyError")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Bearer t\u00f6k\u00e9n".encode("latin-1"),
+        "Bearer t\u00f6k\u00e9n".encode("utf-8"),
+        b"Bearer ",
+        b"Bearer " + b"x" * 70_000,
+    ],
+)
+def test_non_ascii_empty_or_oversized_bearer_is_unauthorized(monkeypatch, raw) -> None:
+    _auth(monkeypatch)
+    response = client.get("/internal/v1/capabilities", headers={"Authorization": raw})
+    assert response.status_code == 401
+    assert response.json() == {"detail": "unauthorized"}

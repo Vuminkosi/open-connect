@@ -142,9 +142,16 @@ public sealed class OutboxBatchDispatcher(OpenConnectDbContext db, NatsPublisher
                     await validateSupervisor(ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 var bytes = Encoding.UTF8.GetBytes(sanitizedPayload);
-                var envelope = WorkerEnvelope.Parse(bytes);
-                if (!Guid.TryParse(eventId, out var id) || envelope.MessageId != id)
-                    throw new InvalidDataException("Outbox event id must match envelope message id.");
+                try
+                {
+                    var envelope = WorkerEnvelope.Parse(bytes);
+                    if (!Guid.TryParse(eventId, out var id) || envelope.MessageId != id)
+                        throw new InvalidDataException("Outbox event id must match envelope message id.");
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    throw new OutboxPermanentFailureException("The committed outbox envelope is invalid.", exception);
+                }
                 await publisher.PublishAsync(subject, bytes, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

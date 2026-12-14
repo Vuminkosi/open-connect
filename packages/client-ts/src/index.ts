@@ -3,6 +3,7 @@ export type {
   Capability,
   CapabilityKind,
   CapabilityState,
+  ReadyHostCapability,
   CreateTaskRequest,
   ErrorBody,
   OpenConnectErrorCode,
@@ -34,3 +35,4 @@ export type {
   VadFallbackMode,
   VadFrameResult,
 } from "./vad.js";
+export * from "./messaging/index.js";

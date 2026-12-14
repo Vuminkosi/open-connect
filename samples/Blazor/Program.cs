@@ -1,23 +1,34 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using MudBlazor.Services;
+using OpenConnect.Abstractions.Messaging;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Client;
 using OpenConnect.Components.Blazor;
 using OpenConnect.Core;
 using OpenConnect.Hosting.AspNetCore;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Messaging;
+using OpenConnect.IMessaging;
 using OpenConnect.LiveUI;
 using OpenConnect.LiveUI.Blazor;
 using OpenConnect.LiveUI.Inference;
 using OpenConnect.Persistence.EFCore.Configuration;
 using OpenConnect.Persistence.EFCore.DependencyInjection;
+using OpenConnect.Persistence.EFCore.Messaging;
+using OpenConnect.Privacy;
 using OpenConnect.Samples.Blazor;
+using OpenConnect.Samples.Blazor.Agents;
 using OpenConnect.Samples.Blazor.Components;
+using OpenConnect.Samples.Blazor.Diagnostics;
+using OpenConnect.Samples.Blazor.Messaging;
 using OpenConnect.Samples.Blazor.Models;
 using OpenConnect.Samples.Shared;
 using OpenConnect.Samples.Workers.Host;
@@ -47,6 +58,10 @@ builder.Services.AddRazorComponents()
 var gatewayOptions = TodoGatewayOptions.FromConfiguration(builder.Configuration, builder.Environment);
 var sameHostGatewayPlanner = builder.Configuration.GetValue<bool>("OpenConnect:LiveUI:SameHostGatewayPlanner");
 var externalGatewayPlanner = builder.Configuration.GetValue<bool>("OpenConnect:LiveUI:ExternalGatewayPlanner");
+var cloudLiveUIEnabled = builder.Configuration.GetValue<bool>("OpenConnect:LiveUI:Cloud:Enabled");
+if (cloudLiveUIEnabled && (gatewayOptions.Mode != TodoGatewayMode.SameHostGateway || !builder.Environment.IsDevelopment() ||
+    sameHostGatewayPlanner || externalGatewayPlanner))
+    throw new InvalidOperationException("Cloud LiveUI in this sample requires SameHostGateway in Development and no other gateway planner.");
 if (externalGatewayPlanner && gatewayOptions.Mode != TodoGatewayMode.ExternalGateway)
     throw new InvalidOperationException("The external gateway planner requires ExternalGateway mode.");
 var sameHostWorkerConfigured = gatewayOptions.Mode == TodoGatewayMode.SameHostGateway &&
@@ -55,6 +70,17 @@ if (sameHostGatewayPlanner && (gatewayOptions.Mode != TodoGatewayMode.SameHostGa
     throw new InvalidOperationException("The same-host gateway planner requires SameHostGateway in Development.");
 builder.Services.AddSingleton(gatewayOptions);
 builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(gatewayOptions));
+if (builder.Configuration.GetValue<bool>("OpenConnect:DocumentDemo:Enabled"))
+{
+    var documentAccess = new TodoDocumentDemoAccess(builder.Environment, gatewayOptions, enabled: true);
+    builder.Services.AddSingleton(documentAccess);
+    builder.Services.AddOpenConnectRulesDetector();
+    builder.Services.EnsureHostPrivacyServices();
+    builder.Services.AddScoped<TodoDocumentDemo>();
+    if (builder.Configuration.GetValue<bool>("OpenConnect:KnowledgeDemo:Enabled"))
+        builder.Services.AddScoped<TodoKnowledgeDemo>();
+    builder.Services.AddCascadingAuthenticationState();
+}
 var localGatewayBearer = gatewayOptions.Mode == TodoGatewayMode.ExternalGateway
     ? builder.Configuration["OpenConnect:Gateway:LocalServiceBearer"]
     : null;
@@ -84,6 +110,7 @@ if (gatewayOptions.Mode == TodoGatewayMode.SameHostGateway)
     });
     builder.Services.AddOpenConnectTaskExecution();
     builder.Services.AddOpenConnectAgent("worker-sample-direct");
+    builder.Services.AddTodoOperationalAgents();
     builder.Services.AddMetaTodoIntegration(builder.Configuration);
     RegisterSameHostLiveUIWorker(builder.Services, builder.Configuration);
     builder.Services.AddOpenConnectClient(options =>
@@ -144,26 +171,25 @@ builder.Services.AddOpenConnectLiveUIBlazor(options =>
 });
 builder.Services.Configure<LiveUIInferenceOptions>(options =>
 {
-    options.Worker.Enabled = !sameHostGatewayPlanner || sameHostWorkerConfigured;
-    options.Gateway.Enabled = sameHostGatewayPlanner || externalGatewayPlanner;
+    options.Worker.Enabled = !(sameHostGatewayPlanner || cloudLiveUIEnabled) || sameHostWorkerConfigured;
+    options.Gateway.Enabled = sameHostGatewayPlanner || externalGatewayPlanner || cloudLiveUIEnabled;
     var configuredFallback = builder.Configuration.GetValue<LiveUIFallbackPolicy?>("OpenConnect:LiveUI:Inference:Gateway:FallbackPolicy");
     if (configuredFallback.HasValue)
         options.Gateway.FallbackPolicy = configuredFallback.Value;
-    if (sameHostGatewayPlanner && !sameHostWorkerConfigured)
+    if ((sameHostGatewayPlanner || cloudLiveUIEnabled) && !sameHostWorkerConfigured)
         options.Mode = LiveUIInferenceMode.GatewayOnly;
 });
+if (cloudLiveUIEnabled)
+{
+    builder.Services.AddCloudLiveUIBlazorHostAuthorizer<SameHostCloudLiveUISessionContextProvider>();
+    builder.Services.AddCloudLiveUIInferenceProvider(options =>
+    {
+        options.Origin = Uri.TryCreate(builder.Configuration["OpenConnect:LiveUI:Cloud:Origin"], UriKind.Absolute, out var origin) ? origin : null;
+        options.Credential = builder.Configuration["OpenConnect:LiveUI:Cloud:Credential"];
+    });
+}
 if (sameHostGatewayPlanner)
     builder.Services.AddLiveUIGatewayInferenceProvider<SameHostGatewayPlanner>();
-var gatewayWorkerClient = builder.Services.AddHttpClient<GatewayWorkerLiveUIInferenceProvider>((services, client) =>
-{
-    var gatewayClientOptions = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OpenConnectClientOptions>>().Value;
-    client.BaseAddress = gatewayClientOptions.ApiBaseAddress;
-    foreach (var header in gatewayClientOptions.WebSocketHeaders)
-        client.DefaultRequestHeaders.TryAddWithoutValidation(header.Key, header.Value);
-    client.Timeout = Timeout.InfiniteTimeSpan;
-});
-if (!string.IsNullOrEmpty(localGatewayBearer))
-    gatewayWorkerClient.ConfigurePrimaryHttpMessageHandler(CreateLocalGatewayTransport);
 if (externalGatewayPlanner)
 {
     var gatewayPlannerClient = builder.Services.AddHttpClient<GatewayPlannerLiveUIInferenceProvider>((services, client) =>
@@ -178,8 +204,6 @@ if (externalGatewayPlanner)
         gatewayPlannerClient.ConfigurePrimaryHttpMessageHandler(CreateLocalGatewayTransport);
     builder.Services.AddLiveUIGatewayInferenceProvider<GatewayPlannerLiveUIInferenceProvider>();
 }
-builder.Services.AddScoped<ILiveUIInferenceProvider>(services =>
-    services.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
 builder.Services.AddOpenConnectComposer(options =>
 {
     options.Position = ComposerPosition.BottomRight;
@@ -201,10 +225,9 @@ var exposeLiveUIMetricsForAcceptance = builder.Environment.IsDevelopment() && us
 if (exposeLiveUIMetricsForAcceptance)
     builder.Services.AddSingleton<LiveUIMetricsAcceptanceRecorder>();
 
-builder.Services.AddSingleton<ITodoStore>(_ => useAcceptanceTodoData
-    ? InMemoryTodoStore.CreateAcceptanceStore()
-    : new InMemoryTodoStore());
-builder.Services.AddSingleton<ITenantTodoStore>(sp => (InMemoryTodoStore)sp.GetRequiredService<ITodoStore>());
+builder.Services.AddSingleton(sp => new SqliteTodoStore(sp.GetRequiredService<IServiceScopeFactory>(), useAcceptanceTodoData));
+builder.Services.AddSingleton<ITodoStore>(sp => sp.GetRequiredService<SqliteTodoStore>());
+builder.Services.AddSingleton<ITenantTodoStore>(sp => sp.GetRequiredService<SqliteTodoStore>());
 builder.Services.AddSingleton(_ => TodoInternalOptions.FromConfiguration(builder.Configuration));
 
 // OpenConnect Core & EFCore adapter
@@ -213,6 +236,14 @@ builder.Services.AddOpenConnect(options =>
     options.Privacy.Enabled = true;
     options.Agents.RegisterLeadAgent = true;
 });
+builder.Services.Configure<OpenConnect.Core.Configuration.OpenConnectVoiceOptions>(
+    builder.Configuration.GetSection("OpenConnect:Voice"));
+TodoCloudPrivacyConfiguration.Configure(builder.Services, builder.Configuration);
+if (builder.Configuration.GetValue<bool>("OpenConnect:CapabilityMonitor:Enabled"))
+{
+    var sources = TodoCapabilityMonitorConfiguration.Create(builder.Configuration, builder.Environment, gatewayOptions);
+    builder.Services.AddOpenConnectWorkerCapabilityMonitor(sources);
+}
 
 var sqliteFile = SampleEnvironment.ResolveSqliteFile("OPENCONNECT_BLAZOR_SQLITE_PATH", "blazor-sample.db");
 builder.Services.AddDbContext<BlazorDbContext>(options =>
@@ -224,6 +255,93 @@ builder.Services.AddOpenConnectEntityFramework<BlazorDbContext>(options =>
     options.ValidateSchema = OpenConnectSchemaValidationMode.ValidateModel;
     options.OutboxClaimStrategy = OpenConnectOutboxClaimStrategy.Auto;
 });
+
+// OpenConnect IMessaging, Device Enrollment, Agent Discovery, Operational Tools & Acceptance Diagnostics
+var messagingEnabled = builder.Configuration.GetValue<bool>("OpenConnect:Messaging:Enabled")
+    || (gatewayOptions.Mode == TodoGatewayMode.SameHostGateway && builder.Environment.IsDevelopment());
+var messagingWorkerEndpoint = builder.Configuration["OpenConnect:Messaging:Worker:Endpoint"];
+var messagingWorkerSocket = builder.Configuration["OpenConnect:Messaging:Worker:UnixSocketPath"];
+var messagingWorkerToken = builder.Configuration["OpenConnect:Messaging:Worker:BearerToken"];
+var messagingWorkerSigningKeyRaw = builder.Configuration["OpenConnect:Messaging:Worker:SigningKey"];
+var messagingWorkerConfigured = messagingEnabled
+    && (!string.IsNullOrWhiteSpace(messagingWorkerEndpoint) || !string.IsNullOrWhiteSpace(messagingWorkerSocket))
+    && !string.IsNullOrWhiteSpace(messagingWorkerToken)
+    && !string.IsNullOrWhiteSpace(messagingWorkerSigningKeyRaw);
+
+builder.Services.AddOpenConnectMessaging(options =>
+{
+    options.Enabled = messagingWorkerConfigured;
+    options.InAppEnabled = messagingEnabled;
+    options.RequireEncryption = true;
+    options.AllowUnencryptedFallback = false;
+    if (messagingWorkerConfigured)
+    {
+        options.WorkerEndpoint = messagingWorkerEndpoint;
+        options.UnixSocketPath = messagingWorkerSocket;
+        options.BearerToken = messagingWorkerToken;
+        var rawKey = messagingWorkerSigningKeyRaw!.Trim();
+        byte[] keyBytes;
+        if (rawKey.Length >= 64 && rawKey.Length % 2 == 0 && rawKey.All(Uri.IsHexDigit))
+            keyBytes = Convert.FromHexString(rawKey);
+        else
+            keyBytes = Encoding.UTF8.GetBytes(rawKey);
+        options.SigningKey = keyBytes.Length >= MessagingWorkerOptions.MinSigningKeyBytes ? keyBytes : SHA256.HashData(keyBytes);
+        options.AllowInsecureLoopbackHttpInDevelopment = builder.Environment.IsDevelopment();
+    }
+});
+builder.Services.AddOpenConnectMessagingPersistence<BlazorDbContext>();
+builder.Services.AddOpenConnectMessagingHosting(options =>
+{
+    options.Enabled = messagingEnabled;
+    options.ApplicationId = TodoDirectorySeed.ApplicationId;
+    var replayKey = builder.Configuration["OpenConnect:Messaging:CursorSigningKey"];
+    if (!string.IsNullOrWhiteSpace(replayKey))
+        options.CursorSigningKey = Convert.FromBase64String(replayKey);
+    options.CursorSigningKeyId = builder.Configuration["OpenConnect:Messaging:CursorSigningKeyId"] ?? "v1";
+    foreach (var previous in builder.Configuration.GetSection("OpenConnect:Messaging:PreviousCursorSigningKeys").GetChildren())
+    {
+        if (!string.IsNullOrWhiteSpace(previous.Value))
+            options.PreviousCursorSigningKeys.Add(previous.Key, Convert.FromBase64String(previous.Value));
+    }
+    options.CompanyDisplayName = builder.Configuration["OpenConnect:Messaging:CompanyDisplayName"] ?? "Acme Corp (OpenConnect Todo)";
+    options.Issuer = builder.Configuration["OpenConnect:Messaging:Issuer"] ?? "https://openconnect.local";
+    options.Audience = builder.Configuration["OpenConnect:Messaging:Audience"] ?? "openconnect-messaging";
+    options.RequireEncryption = true;
+    options.AllowUnencryptedFallback = false;
+});
+if (gatewayOptions.Mode != TodoGatewayMode.SameHostGateway)
+{
+    // Only the same-host gateway owns a local voice session store and maps call admission.
+    builder.Services.RemoveAll<IMessagingVoiceAdmissionBroker>();
+}
+builder.Services.AddOpenConnectDeviceEnrollment(options =>
+{
+    options.Enabled = messagingEnabled;
+    options.RequireRecentAuthentication = false;
+});
+builder.Services.AddOpenConnectAgentDiscovery(options =>
+{
+    options.Enabled = messagingEnabled;
+});
+
+builder.Services.AddSingleton<TodoMobileTokenIssuer>();
+builder.Services.AddSingleton<IMobileTokenIssuer>(sp => sp.GetRequiredService<TodoMobileTokenIssuer>());
+builder.Services.AddSingleton<IMessagingRecipientResolver, TodoMessagingRecipientResolver>();
+builder.Services.AddScoped<IMessagingAuthorizer, TodoMessagingAuthorizer>();
+builder.Services.AddScoped<IAgentDiscoveryAuthorizer, TodoAgentDiscoveryAuthorizer>();
+builder.Services.AddSingleton<IDeviceEnrollmentAuthorizer, TodoDeviceEnrollmentAuthorizer>();
+builder.Services.AddScoped<TodoMessagingEventReplayStore>();
+builder.Services.AddScoped<IMessagingEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
+builder.Services.AddScoped<IMessagingCompositeEventReplayStore>(sp => sp.GetRequiredService<TodoMessagingEventReplayStore>());
+builder.Services.AddScoped<IMessagingKeyPackageStore, TodoMessagingKeyPackageStore>();
+builder.Services.AddScoped<IMessagingPushRegistrationStore, TodoMessagingPushRegistrationStore>();
+builder.Services.AddScoped<IMessagingAttachmentStore, TodoMessagingAttachmentStore>();
+builder.Services.AddScoped<IMessagingFollowUpDispatcher, TodoMessagingFollowUpDispatcher>();
+builder.Services.AddScoped<TodoDevelopmentPersonaState>();
+builder.Services.AddSingleton<TodoAgentBusinessTools>();
+builder.Services.AddSingleton<TodoAcceptanceDiagnosticsService>();
+if (messagingEnabled)
+    builder.Services.AddHostedService<TodoDeadlineMonitorService>();
 
 var app = builder.Build();
 
@@ -255,6 +373,10 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapTodoInternalApi();
+if (app.Environment.IsDevelopment())
+{
+    app.MapTodoAcceptanceDiagnostics();
+}
 if (exposeLiveUIMetricsForAcceptance)
 {
     app.MapGet("/__acceptance/liveui-metrics", (LiveUIMetricsAcceptanceRecorder recorder) => Results.Ok(new

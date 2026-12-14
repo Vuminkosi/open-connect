@@ -1,0 +1,16 @@
+**
+!workers/
+!workers/common/
+!workers/common/pyproject.toml
+!workers/common/src/
+!workers/common/src/**
+!workers/inference/
+!workers/inference/pyproject.toml
+!workers/inference/uv.lock
+!workers/inference/src/
+!workers/inference/src/**
+!scripts/
+!scripts/beta/
+!scripts/beta/meta_defaults.py
+**/__pycache__/
+**/*.pyc
