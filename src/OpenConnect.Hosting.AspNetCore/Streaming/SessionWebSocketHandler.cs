@@ -261,13 +261,29 @@ internal static class SessionWebSocketHandler
             await webSocket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Unable to register session connection.", CancellationToken.None).ConfigureAwait(false);
             return;
         }
+        var initialWindow = sessionStore.GetEventWindow(sessionUlid, cursor);
         var registered = JsonSerializer.SerializeToUtf8Bytes(new
         {
             type = "registered",
             connectionId = connection.ConnectionId,
-            sessionId = sessionIdOrUuid
+            sessionId = sessionIdOrUuid,
+            oldestAvailableSequence = initialWindow.OldestAvailableSequence,
+            replayGap = initialWindow.HasReplayGap
         }, OpenConnectHttpJson.CreateOptions());
         await webSocket.SendAsync(new ArraySegment<byte>(registered), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+
+        if (initialWindow.HasReplayGap)
+        {
+            var gapFrame = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                type = "replay_gap",
+                sessionId = sessionIdOrUuid,
+                requestedAfterSequence = cursor,
+                oldestAvailableSequence = initialWindow.OldestAvailableSequence,
+                retentionLimit = InMemoryEventJournal.DefaultEventLimit
+            }, OpenConnectHttpJson.CreateOptions());
+            await webSocket.SendAsync(new ArraySegment<byte>(gapFrame), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+        }
 
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(SessionWebSocketHandler));
         using var combinedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.RequestAborted);

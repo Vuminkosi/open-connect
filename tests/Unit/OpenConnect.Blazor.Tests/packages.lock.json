@@ -664,6 +664,7 @@
           "Microsoft.Agents.AI.Workflows": "[1.28.0, )",
           "Microsoft.Agents.AI.Workflows.Declarative.Mcp": "[1.28.0, )",
           "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )",
           "OpenConnect.Privacy": "[1.0.0, )"
         }
       },
@@ -719,6 +720,13 @@
           "Microsoft.Extensions.Options": "[10.0.14, )",
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.LiveUI": "[1.0.0, )"
+        }
+      },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
       "openconnect.privacy": {
@@ -1556,6 +1564,7 @@
           "Microsoft.Agents.AI.Workflows": "[1.28.0, )",
           "Microsoft.Agents.AI.Workflows.Declarative.Mcp": "[1.28.0, )",
           "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )",
           "OpenConnect.Privacy": "[1.0.0, )",
           "System.Text.Json": "[10.0.16, )"
         }
@@ -1613,6 +1622,13 @@
           "Microsoft.Extensions.Options": "[10.0.14, )",
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.LiveUI": "[1.0.0, )"
+        }
+      },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[8.0.2, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
       "openconnect.privacy": {
@@ -2469,6 +2485,7 @@
           "Microsoft.Agents.AI.Workflows": "[1.28.0, )",
           "Microsoft.Agents.AI.Workflows.Declarative.Mcp": "[1.28.0, )",
           "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )",
           "OpenConnect.Privacy": "[1.0.0, )",
           "System.Text.Json": "[10.0.16, )"
         }
@@ -2526,6 +2543,13 @@
           "Microsoft.Extensions.Options": "[10.0.14, )",
           "OpenConnect.Agents": "[1.0.0, )",
           "OpenConnect.LiveUI": "[1.0.0, )"
+        }
+      },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[9.0.22, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
       "openconnect.privacy": {

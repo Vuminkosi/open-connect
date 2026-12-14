@@ -138,6 +138,10 @@ paths:
       description: >
         A mapped public UUID returns canonical event envelopes; an existing runtime ULID returns the legacy event record array.
         Use afterSequence or its legacy alias after, not both. WebSocket upgrade is a separate transport contract.
+        The default in-memory event journal retains the most recent 1,000 events per session. HTTP responses include
+        X-OpenConnect-Retention-Limit and X-OpenConnect-Oldest-Sequence headers and set X-OpenConnect-Replay-Gap: true when the
+        requested cursor precedes the retained window. WebSocket streams include oldestAvailableSequence and replayGap in the
+        initial registered control frame and emit a replay_gap control frame before replayed events when a gap occurred.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path

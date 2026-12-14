@@ -1,4 +1,9 @@
 #nullable enable
+OpenConnect.Metering.BudgetExceededException
+OpenConnect.Metering.BudgetExceededException.BudgetExceededException(string! scopeKey, decimal estimatedAmount) -> void
+OpenConnect.Metering.BudgetExceededException.ErrorCode.get -> string!
+OpenConnect.Metering.BudgetExceededException.EstimatedAmount.get -> decimal
+OpenConnect.Metering.BudgetExceededException.ScopeKey.get -> string!
 OpenConnect.Metering.BudgetReservation
 OpenConnect.Metering.BudgetReservation.<Clone>$() -> OpenConnect.Metering.BudgetReservation!
 OpenConnect.Metering.BudgetReservation.Amount.get -> decimal
@@ -10,9 +15,13 @@ OpenConnect.Metering.BudgetReservation.Id.get -> System.Guid
 OpenConnect.Metering.BudgetReservation.Id.init -> void
 OpenConnect.Metering.BudgetReservation.ScopeKey.get -> string!
 OpenConnect.Metering.BudgetReservation.ScopeKey.init -> void
+OpenConnect.Metering.BudgetScope
 OpenConnect.Metering.CostState
 OpenConnect.Metering.CostState.Known = 0 -> OpenConnect.Metering.CostState
 OpenConnect.Metering.CostState.Unknown = 1 -> OpenConnect.Metering.CostState
+OpenConnect.Metering.DefaultModelUsageMeter
+OpenConnect.Metering.DefaultModelUsageMeter.DefaultModelUsageMeter(OpenConnect.Metering.IPriceCatalog! priceCatalog) -> void
+OpenConnect.Metering.DefaultModelUsageMeter.Normalize(OpenConnect.Metering.ModelUsageEvent! usage) -> OpenConnect.Metering.ModelUsageEvent!
 OpenConnect.Metering.IBudgetGuard
 OpenConnect.Metering.IBudgetGuard.Release(OpenConnect.Metering.BudgetReservation! reservation) -> void
 OpenConnect.Metering.IBudgetGuard.Settle(OpenConnect.Metering.BudgetReservation! reservation, decimal? actualCost) -> void
@@ -29,9 +38,24 @@ OpenConnect.Metering.InMemoryBudgetGuard.Release(OpenConnect.Metering.BudgetRese
 OpenConnect.Metering.InMemoryBudgetGuard.Settle(OpenConnect.Metering.BudgetReservation! reservation, decimal? actualCost) -> void
 OpenConnect.Metering.InMemoryBudgetGuard.Spent(string! scopeKey) -> decimal
 OpenConnect.Metering.InMemoryBudgetGuard.TryReserve(string! scopeKey, decimal estimatedAmount) -> OpenConnect.Metering.BudgetReservation?
+OpenConnect.Metering.InMemoryPriceCatalog
+OpenConnect.Metering.InMemoryPriceCatalog.Find(string! provider, string! model) -> OpenConnect.Metering.ModelPrice?
+OpenConnect.Metering.InMemoryPriceCatalog.InMemoryPriceCatalog() -> void
+OpenConnect.Metering.InMemoryPriceCatalog.InMemoryPriceCatalog(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<(string! Provider, string! Model), OpenConnect.Metering.ModelPrice!>>! prices) -> void
+OpenConnect.Metering.InMemoryPriceCatalog.SetPrice(string! provider, string! model, OpenConnect.Metering.ModelPrice! price) -> void
 OpenConnect.Metering.InMemoryUsageLedger
 OpenConnect.Metering.InMemoryUsageLedger.AppendAsync(OpenConnect.Metering.ModelUsageEvent! usage, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Metering.InMemoryUsageLedger.GetByTenant(OpenConnect.Abstractions.TenantId tenantId) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Metering.ModelUsageEvent!>!
 OpenConnect.Metering.InMemoryUsageLedger.InMemoryUsageLedger() -> void
+OpenConnect.Metering.MeteringOptions
+OpenConnect.Metering.MeteringOptions.AddPrice(string! provider, string! model, OpenConnect.Metering.ModelPrice! price) -> OpenConnect.Metering.MeteringOptions!
+OpenConnect.Metering.MeteringOptions.BudgetLimits.get -> System.Collections.Generic.Dictionary<string!, decimal>!
+OpenConnect.Metering.MeteringOptions.MeteringOptions() -> void
+OpenConnect.Metering.MeteringOptions.MissingCostPolicy.get -> OpenConnect.Metering.MissingCostPolicy
+OpenConnect.Metering.MeteringOptions.MissingCostPolicy.set -> void
+OpenConnect.Metering.MeteringOptions.Prices.get -> System.Collections.Generic.Dictionary<(string! Provider, string! Model), OpenConnect.Metering.ModelPrice!>!
+OpenConnect.Metering.MeteringOptions.SetTenantBudget(OpenConnect.Abstractions.TenantId tenantId, decimal limit, string? scope = null) -> OpenConnect.Metering.MeteringOptions!
+OpenConnect.Metering.MeteringServiceCollectionExtensions
 OpenConnect.Metering.MissingCostPolicy
 OpenConnect.Metering.MissingCostPolicy.Deny = 0 -> OpenConnect.Metering.MissingCostPolicy
 OpenConnect.Metering.MissingCostPolicy.TreatAsReserved = 1 -> OpenConnect.Metering.MissingCostPolicy
@@ -68,6 +92,8 @@ OpenConnect.Metering.ModelUsageEvent.Provenance.get -> OpenConnect.Metering.Usag
 OpenConnect.Metering.ModelUsageEvent.Provenance.init -> void
 OpenConnect.Metering.ModelUsageEvent.Provider.get -> string!
 OpenConnect.Metering.ModelUsageEvent.Provider.init -> void
+OpenConnect.Metering.ModelUsageEvent.TenantId.get -> OpenConnect.Abstractions.TenantId?
+OpenConnect.Metering.ModelUsageEvent.TenantId.init -> void
 OpenConnect.Metering.ModelUsageEvent.Usage.get -> OpenConnect.Metering.NormalizedUsage!
 OpenConnect.Metering.ModelUsageEvent.Usage.init -> void
 OpenConnect.Metering.ModelUsageEvent.Validate() -> OpenConnect.Metering.ModelUsageEvent!
@@ -100,6 +126,7 @@ OpenConnect.Metering.UsageQuantity.Validate() -> OpenConnect.Metering.UsageQuant
 OpenConnect.Metering.UsageUnit
 OpenConnect.Metering.UsageUnit.Requests = 1 -> OpenConnect.Metering.UsageUnit
 OpenConnect.Metering.UsageUnit.Tokens = 0 -> OpenConnect.Metering.UsageUnit
+const OpenConnect.Metering.BudgetExceededException.DefaultErrorCode = "budget_exceeded" -> string!
 override OpenConnect.Metering.BudgetReservation.Equals(object? obj) -> bool
 override OpenConnect.Metering.BudgetReservation.GetHashCode() -> int
 override OpenConnect.Metering.BudgetReservation.ToString() -> string!
@@ -117,6 +144,8 @@ override OpenConnect.Metering.UsageQuantity.GetHashCode() -> int
 override OpenConnect.Metering.UsageQuantity.ToString() -> string!
 static OpenConnect.Metering.BudgetReservation.operator !=(OpenConnect.Metering.BudgetReservation? left, OpenConnect.Metering.BudgetReservation? right) -> bool
 static OpenConnect.Metering.BudgetReservation.operator ==(OpenConnect.Metering.BudgetReservation? left, OpenConnect.Metering.BudgetReservation? right) -> bool
+static OpenConnect.Metering.BudgetScope.ForTenant(OpenConnect.Abstractions.TenantId tenantId, string? scope = null) -> string!
+static OpenConnect.Metering.MeteringServiceCollectionExtensions.AddOpenConnectMetering(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Metering.MeteringOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Metering.ModelPrice.operator !=(OpenConnect.Metering.ModelPrice? left, OpenConnect.Metering.ModelPrice? right) -> bool
 static OpenConnect.Metering.ModelPrice.operator ==(OpenConnect.Metering.ModelPrice? left, OpenConnect.Metering.ModelPrice? right) -> bool
 static OpenConnect.Metering.ModelUsageEvent.operator !=(OpenConnect.Metering.ModelUsageEvent? left, OpenConnect.Metering.ModelUsageEvent? right) -> bool

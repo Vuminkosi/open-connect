@@ -8,7 +8,10 @@ namespace OpenConnect.Hosting.AspNetCore;
 /// <summary>A process-local, bounded event journal for session replay.</summary>
 public sealed class InMemoryEventJournal : IEventJournal
 {
-    private const int EventLimit = 1000;
+    internal const int DefaultEventLimit = 1000;
+    private const int EventLimit = DefaultEventLimit;
+    internal const int MaxRetainedCompletedState = 256;
+    private static readonly TimeSpan DefaultCompletedStateGracePeriod = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions ClientInteractionJsonOptions = OpenConnectHttpJson.CreateOptions();
     private readonly ConcurrentDictionary<Ulid, SessionEvents> _sessions = new();
     private readonly HashSet<Ulid> _claims = new();
@@ -16,6 +19,23 @@ public sealed class InMemoryEventJournal : IEventJournal
     private readonly Dictionary<string, BoundConnection> _boundConnections = new(StringComparer.Ordinal);
     private readonly Dictionary<(Ulid Session, string Correlation), PendingInteraction> _pendingInteractions = new();
     private readonly HashSet<string> _usedConnectionIds = new(StringComparer.Ordinal);
+    private readonly Queue<(string ConnectionId, DateTimeOffset DisconnectedAt)> _disconnectedConnectionIds = new();
+    private readonly TimeProvider _timeProvider;
+    private readonly TimeSpan _completedStateGracePeriod;
+
+    public InMemoryEventJournal() : this(null, null) { }
+
+    internal InMemoryEventJournal(TimeProvider? timeProvider, TimeSpan? completedStateGracePeriod = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _completedStateGracePeriod = completedStateGracePeriod is { } grace && grace >= TimeSpan.Zero
+            ? grace
+            : DefaultCompletedStateGracePeriod;
+    }
+
+    internal int UsedConnectionIdCount { get { lock (_bindingGate) return _usedConnectionIds.Count; } }
+    internal int PendingInteractionCount { get { lock (_bindingGate) return _pendingInteractions.Count; } }
+    internal int SessionQueueCount => _sessions.Count;
 
     // These APIs form the connection-bound LiveUI state primitive. All decisions that
     // depend on both connection and pending-interaction state share one lock.
@@ -24,6 +44,7 @@ public sealed class InMemoryEventJournal : IEventJournal
     {
         lock (_bindingGate)
         {
+            PruneCompletedStateLocked(_timeProvider.GetUtcNow());
             var connectionId = Ulid.NewUlid().ToString();
             while (!_usedConnectionIds.Add(connectionId))
                 connectionId = Ulid.NewUlid().ToString();
@@ -49,6 +70,7 @@ public sealed class InMemoryEventJournal : IEventJournal
     {
         lock (_bindingGate)
         {
+            PruneCompletedStateLocked(_timeProvider.GetUtcNow());
             var matches = _boundConnections.Values.Where(connection =>
                 connection.SessionId == sessionId && connection.TenantId == tenantId &&
                 connection.PrincipalId == principalId &&
@@ -70,6 +92,7 @@ public sealed class InMemoryEventJournal : IEventJournal
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
         lock (_bindingGate)
         {
+            PruneCompletedStateLocked(_timeProvider.GetUtcNow());
             if (!_boundConnections.TryGetValue(connectionId, out var connection))
                 return false;
             var key = (connection.SessionId.Value, correlationId);
@@ -84,11 +107,13 @@ public sealed class InMemoryEventJournal : IEventJournal
     {
         lock (_bindingGate)
         {
+            var now = _timeProvider.GetUtcNow();
             var key = (sessionId.Value, correlationId);
             if (!_pendingInteractions.TryGetValue(key, out var pending) || pending.Completed)
                 return false;
 
-            _pendingInteractions[key] = pending with { Completed = true };
+            _pendingInteractions[key] = pending with { Completed = true, CompletedAt = now };
+            PruneCompletedStateLocked(now);
             return true;
         }
     }
@@ -148,8 +173,35 @@ public sealed class InMemoryEventJournal : IEventJournal
             var result = events.TryAppendClientInteractionResponse(response,
                 new EventRecord(sessionId, 0, ClientInteractionEventTypes.Response, eventData), EventLimit);
             if (result == ClientInteractionResponseAppendResult.Accepted)
-                _pendingInteractions[key] = pending with { Completed = true };
+            {
+                var now = _timeProvider.GetUtcNow();
+                _pendingInteractions[key] = pending with { Completed = true, CompletedAt = now };
+                PruneCompletedStateLocked(now);
+            }
             return result;
+        }
+    }
+
+    internal void RemoveSession(SessionId sessionId)
+    {
+        _sessions.TryRemove(sessionId.Value, out _);
+        lock (_bindingGate)
+        {
+            _claims.Remove(sessionId.Value);
+            var connectionIds = _boundConnections.Values
+                .Where(c => c.SessionId == sessionId)
+                .Select(c => c.ConnectionId)
+                .ToArray();
+            foreach (var connectionId in connectionIds)
+            {
+                _boundConnections.Remove(connectionId);
+                _usedConnectionIds.Remove(connectionId);
+            }
+            var pendingKeys = _pendingInteractions.Keys
+                .Where(k => k.Session == sessionId.Value)
+                .ToArray();
+            foreach (var key in pendingKeys)
+                _pendingInteractions.Remove(key);
         }
     }
 
@@ -159,16 +211,59 @@ public sealed class InMemoryEventJournal : IEventJournal
         {
             if (!_boundConnections.TryGetValue(connection.ConnectionId, out var active) || active != connection)
                 return;
+            var now = _timeProvider.GetUtcNow();
             _boundConnections.Remove(connection.ConnectionId);
+            _disconnectedConnectionIds.Enqueue((connection.ConnectionId, now));
             foreach (var key in _pendingInteractions
                          .Where(pair => pair.Value.Connection.ConnectionId == connection.ConnectionId && !pair.Value.Completed)
                          .Select(pair => pair.Key).ToArray())
-                _pendingInteractions[key] = _pendingInteractions[key] with { Completed = true, Disconnected = true };
+                _pendingInteractions[key] = _pendingInteractions[key] with { Completed = true, Disconnected = true, CompletedAt = now };
+            PruneCompletedStateLocked(now);
+        }
+    }
+
+    private void PruneCompletedStateLocked(DateTimeOffset now)
+    {
+        while (_disconnectedConnectionIds.Count > 0)
+        {
+            var (connId, disconnectedAt) = _disconnectedConnectionIds.Peek();
+            var expired = (now - disconnectedAt) >= _completedStateGracePeriod;
+            var overCap = _disconnectedConnectionIds.Count > MaxRetainedCompletedState;
+            if (!expired && !overCap)
+                break;
+            _disconnectedConnectionIds.Dequeue();
+            if (!_boundConnections.ContainsKey(connId))
+                _usedConnectionIds.Remove(connId);
+        }
+
+        List<((Ulid Session, string Correlation) Key, DateTimeOffset CompletedAt)>? retainedCompleted = null;
+        foreach (var pair in _pendingInteractions.ToArray())
+        {
+            if (!pair.Value.Completed)
+                continue;
+            var completedAt = pair.Value.CompletedAt ?? now;
+            if ((now - completedAt) >= _completedStateGracePeriod)
+            {
+                _pendingInteractions.Remove(pair.Key);
+            }
+            else
+            {
+                retainedCompleted ??= new List<((Ulid, string), DateTimeOffset)>();
+                retainedCompleted.Add((pair.Key, completedAt));
+            }
+        }
+
+        if (retainedCompleted is { Count: > MaxRetainedCompletedState })
+        {
+            retainedCompleted.Sort((a, b) => a.CompletedAt.CompareTo(b.CompletedAt));
+            var toRemove = retainedCompleted.Count - MaxRetainedCompletedState;
+            for (var i = 0; i < toRemove; i++)
+                _pendingInteractions.Remove(retainedCompleted[i].Key);
         }
     }
 
     internal sealed record BoundConnection(string ConnectionId, SessionId SessionId, TenantId TenantId, PrincipalId PrincipalId);
-    private sealed record PendingInteraction(BoundConnection Connection, bool Completed = false, bool Disconnected = false);
+    private sealed record PendingInteraction(BoundConnection Connection, bool Completed = false, bool Disconnected = false, DateTimeOffset? CompletedAt = null);
 
     internal sealed class BoundConnectionRegistration(InMemoryEventJournal journal, BoundConnection connection) : IDisposable
     {
@@ -252,6 +347,15 @@ public sealed class InMemoryEventJournal : IEventJournal
             : Array.Empty<EventRecord>();
     }
 
+    internal EventReplayWindow GetEventWindow(SessionId sessionId, long afterSequence)
+    {
+        if (afterSequence < 0)
+            throw new ArgumentOutOfRangeException(nameof(afterSequence));
+        return _sessions.TryGetValue(sessionId.Value, out var events)
+            ? events.GetWindowAfter(afterSequence)
+            : new EventReplayWindow(Array.Empty<EventRecord>(), 0, false);
+    }
+
     internal ClientInteractionResponseAppendResult TryAppendClientInteractionResponse(
         SessionId sessionId,
         ClientInteractionResponse response,
@@ -265,6 +369,8 @@ public sealed class InMemoryEventJournal : IEventJournal
             new EventRecord(sessionId, 0, ClientInteractionEventTypes.Response, eventData),
             EventLimit);
     }
+
+    internal readonly record struct EventReplayWindow(IReadOnlyList<EventRecord> Events, long OldestAvailableSequence, bool HasReplayGap);
 
     private sealed class SessionEvents
     {
@@ -288,6 +394,19 @@ public sealed class InMemoryEventJournal : IEventJournal
         {
             lock (_gate)
                 return _events.Where(item => item.Sequence > sequence).ToArray();
+        }
+
+        public EventReplayWindow GetWindowAfter(long sequence)
+        {
+            lock (_gate)
+            {
+                if (_events.Count == 0)
+                    return new EventReplayWindow(Array.Empty<EventRecord>(), 0, false);
+                var oldest = _events.Peek().Sequence;
+                var hasGap = oldest > 1 && sequence < oldest - 1;
+                var items = _events.Where(item => item.Sequence > sequence).ToArray();
+                return new EventReplayWindow(items, oldest, hasGap);
+            }
         }
 
         public ClientInteractionResponseAppendResult TryAppendClientInteractionResponse(
