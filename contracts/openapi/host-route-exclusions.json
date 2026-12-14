@@ -4,6 +4,7 @@
   { "method": "GET", "path": "/health/ready", "reason": "Deployment readiness probe, not a core SDK operation." },
   { "method": "GET", "path": "/voice/status", "reason": "Optional voice host status; independent of the core SDK HTTP contract." },
   { "method": "POST", "path": "/voice/audio", "reason": "Optional voice host operation; no core SDK HTTP method." },
+  { "method": "UPGRADE", "path": "/sessions/{id}/events/stream", "reason": "Session event WebSocket handshake authenticated by one-time ticket or existing credentials, not an OpenAPI HTTP operation." },
   { "method": "UPGRADE", "path": "/voice/realtime/{sessionId}", "reason": "Realtime voice WebSocket handshake, not an OpenAPI HTTP operation." },
   { "method": "UPGRADE", "path": "/messaging/realtime", "reason": "Realtime messaging WebSocket handshake authenticated by one-time ticket, not an OpenAPI HTTP operation." },
   { "method": "GET", "path": "/navigator/status", "reason": "Optional Navigator deployment status; no core SDK HTTP method." },

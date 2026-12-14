@@ -68,12 +68,45 @@ passed to `onEvent` unchanged as before. Unlike the .NET client, which skips rec
 it cannot deserialize, the TypeScript client reports unrecognized frames to `onError`.
 
 ```ts
+const controller = new AbortController();
 client.subscribeEvents("<session-ulid>", {
   onRegistered: ({ connectionId }) => console.log("connected", connectionId),
   onEvent: console.log,
+  onClose: ({ code, reason, wasClean }) => console.log("closed", code, reason, wasClean),
   onError: console.error,
+  signal: controller.signal,
 });
 ```
+
+### Live stream authentication & termination
+
+- **Bearer-token auth:** When `token` is configured on `OpenConnectClient`, `subscribeEvents`
+  exchanges it for a short-lived single-use ticket via `POST /sessions/{id}/events/ticket`
+  and connects with `?ticket=<ticket>` so long-lived bearer tokens never appear in WebSocket URLs.
+  When `token` is omitted (e.g. cookie-authenticated browser sessions), the socket opens directly.
+- **Close semantics:** Every WebSocket `close` event is delivered to `onClose` with
+  `{ code, reason, wasClean }` (with `reason` bounded to 123 characters). Non-normal server
+  closes (`code !== 1000`) also invoke `onError` with an `OpenConnectError` exposing `closeCode`
+  (`code: "unauthorized"` for policy violation `1008`, `code: "stream_closed"` otherwise).
+  Calling the returned `unsubscribe()` function or aborting `signal` closes the stream without
+  triggering `onError`.
+
+### Cancellation & timeouts
+
+All HTTP methods accept an optional trailing `{ signal?: AbortSignal }` argument, and
+`OpenConnectClientOptions.timeoutMs` sets a default per-request deadline:
+
+```ts
+const client = new OpenConnectClient({
+  baseUrl: "https://host/openconnect/v1",
+  timeoutMs: 10_000,
+});
+const ac = new AbortController();
+const task = await client.getTask("<task-ulid>", { signal: ac.signal });
+```
+
+Aborting a signal rejects with `OpenConnectError` (`code: "request_aborted"`, `retryable: false`).
+Exceeding `timeoutMs` rejects with `OpenConnectError` (`code: "request_timeout"`, `retryable: true`).
 
 ## Messaging realtime
 
@@ -109,6 +142,9 @@ kebab-case lifecycle `state`; the IDs are canonical ULIDs. The former `input` an
 `agentId` fields and `taskId` response member did not match the host. Migrate callers
 to `message` and `id`; task submission does not currently select an agent by ID.
 
-Errors are thrown as `OpenConnectError` with kebab-case `code`
-(`task_not_found`, `unauthorized`, `conflict`, `rate_limited`, …),
-numeric `status`, and `retryable` for 429/5xx.
+Errors are thrown as `OpenConnectError` with `snake_case` `code`
+(`task_not_found`, `session_not_found`, `unauthorized`, `forbidden`, `privacy_blocked`,
+`tool_not_allowed`, `approval_required`, `capability_unavailable`, `conflict`,
+`rate_limited`, `request_aborted`, `request_timeout`, `stream_closed`, …),
+numeric `status`, and `retryable` for 429/5xx/timeouts. Consumers with exhaustive
+`switch` statements on `OpenConnectErrorCode` should include a `default` branch.

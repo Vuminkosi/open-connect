@@ -3,25 +3,34 @@ import type {
   ReadyHostCapability,
   CreateTaskRequest,
   OpenConnectErrorCode,
+  RequestOptions,
+  SessionCloseEvent,
   SessionEvent,
+  SessionEventTicket,
   SessionRegistration,
   TaskRecord,
 } from "./types.js";
 
 /**
  * Typed error raised for non-2xx OpenConnect HTTP responses and for
- * client-side transport failures. `code` is always kebab-case.
+ * client-side transport failures. `code` is always snake_case.
  */
 export class OpenConnectError extends Error {
   readonly code: OpenConnectErrorCode;
   readonly status: number;
   readonly correlationId?: string;
   readonly retryable: boolean;
+  readonly closeCode?: number;
 
   constructor(
     code: OpenConnectErrorCode,
     message: string,
-    options?: { status?: number; correlationId?: string; retryable?: boolean },
+    options?: {
+      status?: number;
+      correlationId?: string;
+      retryable?: boolean;
+      closeCode?: number;
+    },
   ) {
     super(message);
     this.name = "OpenConnectError";
@@ -31,6 +40,9 @@ export class OpenConnectError extends Error {
       this.correlationId = options.correlationId;
     }
     this.retryable = options?.retryable ?? false;
+    if (options?.closeCode !== undefined) {
+      this.closeCode = options.closeCode;
+    }
   }
 }
 
@@ -97,6 +109,8 @@ export interface OpenConnectClientOptions {
   eventUrl?: string;
   /** Bearer token sent as `Authorization: Bearer <token>` when set. */
   token?: string;
+  /** Default per-request deadline in milliseconds. Unset means no client-side timeout. */
+  timeoutMs?: number;
   /** Override for tests / custom transports. Defaults to globalThis.fetch. */
   fetchImpl?: FetchImpl;
   /** Override for tests. Defaults to globalThis.WebSocket. */
@@ -118,6 +132,11 @@ const LEGACY_PROBLEM_SLUG = "legacy-event-without-canonical-identity";
 /** All-zeros UUID-D: the string equivalent of an empty session id. */
 const EMPTY_UUID_D = "00000000-0000-0000-0000-000000000000";
 
+/** RFC 6455 close reason maximum length in characters/bytes. */
+const MAX_CLOSE_REASON_LENGTH = 123;
+
+const TICKET_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 function statusToCode(
   status: number,
   bodyCode?: string,
@@ -128,6 +147,7 @@ function statusToCode(
       "task_not_found",
       "session_not_found",
       "unauthorized",
+      "forbidden",
       "tool_not_allowed",
       "approval_required",
       "capability_unavailable",
@@ -137,6 +157,9 @@ function statusToCode(
       "rate_limited",
       "legacy_event_without_identity",
       "unprocessable_entity",
+      "request_aborted",
+      "request_timeout",
+      "stream_closed",
     ];
     if ((known as string[]).includes(bodyCode)) return bodyCode as OpenConnectErrorCode;
   }
@@ -146,6 +169,8 @@ function statusToCode(
   switch (status) {
     case 401:
       return "unauthorized";
+    case 403:
+      return "forbidden";
     case 404:
       return options?.path?.startsWith("/sessions/") === true
         ? "session_not_found"
@@ -156,6 +181,8 @@ function statusToCode(
       return "unprocessable_entity";
     case 429:
       return "rate_limited";
+    case 503:
+      return "capability_unavailable";
     default:
       return "invalid_request";
   }
@@ -178,6 +205,21 @@ function assertEventCursor(sessionId: string, afterSequence: number): void {
   }
 }
 
+function normalizeCloseEvent(ev: unknown): SessionCloseEvent {
+  if (isRecord(ev)) {
+    const rawCode = ev["code"];
+    const code = typeof rawCode === "number" && Number.isInteger(rawCode) ? rawCode : 1005;
+    const rawReason = typeof ev["reason"] === "string" ? ev["reason"] : "";
+    const reason =
+      rawReason.length > MAX_CLOSE_REASON_LENGTH
+        ? rawReason.slice(0, MAX_CLOSE_REASON_LENGTH)
+        : rawReason;
+    const wasClean = typeof ev["wasClean"] === "boolean" ? ev["wasClean"] : code === 1000;
+    return { code, reason, wasClean };
+  }
+  return { code: 1005, reason: "", wasClean: false };
+}
+
 /**
  * Fetch-based SDK for the OpenConnect v1 HTTP contract.
  * Speaks only HTTP/WebSocket; it never exposes NATS to consumers.
@@ -186,6 +228,7 @@ export class OpenConnectClient {
   private readonly baseUrl: string;
   private readonly eventUrl?: string;
   private readonly token?: string;
+  private readonly timeoutMs?: number;
   private readonly fetchImpl: FetchImpl;
   private readonly websocketImpl?: WebSocketFactory;
   private readonly defaultHeaders: Record<string, string>;
@@ -200,6 +243,12 @@ export class OpenConnectClient {
       this.eventUrl = options.eventUrl.trim().replace(/\/+$/, "");
     }
     if (options.token !== undefined) this.token = options.token;
+    if (options.timeoutMs !== undefined) {
+      if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
+        throw new OpenConnectError("invalid_request", "timeoutMs must be a positive number.");
+      }
+      this.timeoutMs = options.timeoutMs;
+    }
     const configuredFetch = options.fetchImpl ?? (globalThis.fetch as FetchImpl | undefined);
     if (configuredFetch === undefined) {
       throw new OpenConnectError(
@@ -222,7 +271,11 @@ export class OpenConnectClient {
   }
 
   /** POST /tasks — accept a task. `idempotencyKey` defaults to `clientTaskId`. */
-  async createTask(input: CreateTaskInput, idempotencyKey?: string): Promise<TaskRecord> {
+  async createTask(
+    input: CreateTaskInput,
+    idempotencyKey?: string,
+    options?: RequestOptions,
+  ): Promise<TaskRecord> {
     const legacy = input as CreateTaskInput & { input?: unknown; agentId?: unknown };
     if (legacy.input !== undefined || legacy.agentId !== undefined) {
       throw new OpenConnectError("invalid_request", "Use message instead of input; task submission does not select an agentId.");
@@ -230,47 +283,59 @@ export class OpenConnectClient {
     const body: CreateTaskRequest = { clientTaskId: input.clientTaskId };
     if (input.message !== undefined) body.message = input.message;
     if (input.sessionId !== undefined) body.sessionId = input.sessionId;
-    return this.request<TaskRecord>("/tasks", {
-      method: "POST",
-      headers: { [IDEMPOTENCY_HEADER]: idempotencyKey ?? input.clientTaskId },
-      body: JSON.stringify(body),
-    });
+    return this.request<TaskRecord>(
+      "/tasks",
+      {
+        method: "POST",
+        headers: { [IDEMPOTENCY_HEADER]: idempotencyKey ?? input.clientTaskId },
+        body: JSON.stringify(body),
+      },
+      options,
+    );
   }
 
   /** GET /tasks/{taskId} — fetch a task record. */
-  async getTask(taskId: string): Promise<TaskRecord> {
-    return this.request<TaskRecord>(`/tasks/${encodeURIComponent(taskId)}`);
+  async getTask(taskId: string, options?: RequestOptions): Promise<TaskRecord> {
+    return this.request<TaskRecord>(`/tasks/${encodeURIComponent(taskId)}`, undefined, options);
   }
 
   /** POST /tasks/{taskId}/cancel — request task cancellation. */
-  async cancelTask(taskId: string): Promise<TaskRecord> {
-    return this.request<TaskRecord>(`/tasks/${encodeURIComponent(taskId)}/cancel`, {
-      method: "POST",
-    });
+  async cancelTask(taskId: string, options?: RequestOptions): Promise<TaskRecord> {
+    return this.request<TaskRecord>(
+      `/tasks/${encodeURIComponent(taskId)}/cancel`,
+      { method: "POST" },
+      options,
+    );
   }
 
   /** GET /capabilities — list advertised capabilities. */
-  async listCapabilities(): Promise<Capability[]> {
-    return this.request<Capability[]>("/capabilities");
+  async listCapabilities(options?: RequestOptions): Promise<Capability[]> {
+    return this.request<Capability[]>("/capabilities", undefined, options);
   }
 
   /** Lists ready host capabilities across all registry kinds. */
-  async listReadyHostCapabilities(): Promise<ReadyHostCapability[]> {
-    return this.request<ReadyHostCapability[]>("/capabilities/ready");
+  async listReadyHostCapabilities(options?: RequestOptions): Promise<ReadyHostCapability[]> {
+    return this.request<ReadyHostCapability[]>("/capabilities/ready", undefined, options);
   }
 
   /** GET /sessions/{sessionId}/events?afterSequence=n — replay events. */
-  async replayEvents(sessionId: string, afterSequence = 0): Promise<SessionEvent[]> {
+  async replayEvents(
+    sessionId: string,
+    afterSequence = 0,
+    options?: RequestOptions,
+  ): Promise<SessionEvent[]> {
     assertEventCursor(sessionId, afterSequence);
     const path =
       `/sessions/${encodeURIComponent(sessionId)}/events` +
       `?afterSequence=${encodeURIComponent(String(afterSequence))}`;
-    return this.request<SessionEvent[]>(path);
+    return this.request<SessionEvent[]>(path, undefined, options);
   }
 
   /**
    * Subscribe to live session events over WebSocket.
-   * Resolves with an unsubscribe function. Requires a WebSocket implementation.
+   * When a bearer `token` is configured, obtains a short-lived single-use ticket via
+   * `POST /sessions/{id}/events/ticket` so the long-lived token never appears in URLs.
+   * Returns an unsubscribe function that closes the socket without triggering `onError`.
    */
   subscribeEvents(
     sessionId: string,
@@ -279,7 +344,10 @@ export class OpenConnectClient {
       /** Called once with the server's `registered` control frame. Never delivered to onEvent. */
       onRegistered?: (registration: SessionRegistration) => void;
       onError?: (error: OpenConnectError) => void;
+      /** Called on every WebSocket close with code, length-bounded reason, and clean flag. */
+      onClose?: (event: SessionCloseEvent) => void;
       afterSequence?: number;
+      signal?: AbortSignal;
     },
   ): () => void {
     const after = handlers.afterSequence ?? 0;
@@ -290,51 +358,160 @@ export class OpenConnectClient {
         "No WebSocket implementation available. Provide options.websocketImpl.",
       );
     }
+    if (handlers.signal?.aborted === true) {
+      return () => {};
+    }
+
     const rawWsBase = (this.eventUrl ?? this.baseUrl).replace(/^http/, "ws").replace(/\/+$/, "");
     const baseWithoutEvents = rawWsBase.endsWith("/events")
       ? rawWsBase.slice(0, -"/events".length)
       : rawWsBase;
-    const url =
+    const baseStreamUrl =
       `${baseWithoutEvents}/sessions/${encodeURIComponent(sessionId)}/events` +
       `?afterSequence=${encodeURIComponent(String(after))}`;
-    const socket = this.websocketImpl(url, "openconnect.v1");
-    const onMessage = (ev: unknown): void => {
-      try {
-        const raw =
-          typeof ev === "object" && ev !== null && "data" in ev
-            ? String((ev as { data: unknown }).data)
-            : String(ev);
-        const frame: unknown = JSON.parse(raw);
-        if (isRegisteredFrame(frame)) {
-          if (typeof frame["connectionId"] !== "string" || typeof frame["sessionId"] !== "string") {
-            throw new OpenConnectError("invalid_request", "Malformed registered frame.");
-          }
-          handlers.onRegistered?.({
-            connectionId: frame["connectionId"],
-            sessionId: frame["sessionId"],
-          });
-        } else if (isSessionEventShape(frame)) {
-          handlers.onEvent(frame as unknown as SessionEvent);
-        } else {
-          throw new OpenConnectError("invalid_request", "Unexpected frame on session event stream.");
-        }
-      } catch (error) {
-        handlers.onError?.(
-          error instanceof OpenConnectError
-            ? error
-            : new OpenConnectError("invalid_request", "Failed to parse session event."),
-        );
+
+    let closedByClient = false;
+    let socket: EventSocket | undefined;
+    const ticketAbort = this.token !== undefined ? new AbortController() : undefined;
+
+    const onAbort = (): void => {
+      unsubscribe();
+    };
+    if (handlers.signal !== undefined) {
+      handlers.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const cleanupSignal = (): void => {
+      if (handlers.signal !== undefined) {
+        handlers.signal.removeEventListener("abort", onAbort);
       }
     };
-    const onError = (): void => {
-      handlers.onError?.(new OpenConnectError("invalid_request", "Session event stream error."));
+
+    const unsubscribe = (): void => {
+      if (closedByClient) return;
+      closedByClient = true;
+      cleanupSignal();
+      ticketAbort?.abort();
+      socket?.close();
     };
-    socket.addEventListener("message", onMessage);
-    socket.addEventListener("error", onError);
-    return () => socket.close();
+
+    const attachSocket = (url: string): void => {
+      if (closedByClient || this.websocketImpl === undefined) return;
+      socket = this.websocketImpl(url, "openconnect.v1");
+      const onMessage = (ev: unknown): void => {
+        try {
+          const raw =
+            typeof ev === "object" && ev !== null && "data" in ev
+              ? String((ev as { data: unknown }).data)
+              : String(ev);
+          const frame: unknown = JSON.parse(raw);
+          if (isRegisteredFrame(frame)) {
+            if (typeof frame["connectionId"] !== "string" || typeof frame["sessionId"] !== "string") {
+              throw new OpenConnectError("invalid_request", "Malformed registered frame.");
+            }
+            handlers.onRegistered?.({
+              connectionId: frame["connectionId"],
+              sessionId: frame["sessionId"],
+            });
+          } else if (isSessionEventShape(frame)) {
+            handlers.onEvent(frame as unknown as SessionEvent);
+          } else {
+            throw new OpenConnectError("invalid_request", "Unexpected frame on session event stream.");
+          }
+        } catch (error) {
+          handlers.onError?.(
+            error instanceof OpenConnectError
+              ? error
+              : new OpenConnectError("invalid_request", "Failed to parse session event."),
+          );
+        }
+      };
+      const onError = (): void => {
+        if (closedByClient) return;
+        const code: OpenConnectErrorCode =
+          this.token === undefined ? "unauthorized" : "invalid_request";
+        const message =
+          this.token === undefined
+            ? "Session event stream error; credentials may be missing or rejected."
+            : "Session event stream error.";
+        handlers.onError?.(new OpenConnectError(code, message));
+      };
+      const onClose = (ev: unknown): void => {
+        cleanupSignal();
+        const closeEvent = normalizeCloseEvent(ev);
+        handlers.onClose?.(closeEvent);
+        if (closedByClient || closeEvent.code === 1000) return;
+        const isAuthClose = closeEvent.code === 1008;
+        const errorCode: OpenConnectErrorCode = isAuthClose ? "unauthorized" : "stream_closed";
+        const message =
+          closeEvent.reason.length > 0
+            ? closeEvent.reason
+            : `Session event stream closed with code ${String(closeEvent.code)}.`;
+        handlers.onError?.(
+          new OpenConnectError(errorCode, message, {
+            closeCode: closeEvent.code,
+            retryable: !isAuthClose,
+          }),
+        );
+      };
+      socket.addEventListener("message", onMessage);
+      socket.addEventListener("error", onError);
+      socket.addEventListener("close", onClose);
+    };
+
+    if (this.token !== undefined) {
+      const ticketPath = `/sessions/${encodeURIComponent(sessionId)}/events/ticket`;
+      void this.request<SessionEventTicket>(
+        ticketPath,
+        { method: "POST" },
+        ticketAbort === undefined ? undefined : { signal: ticketAbort.signal },
+      )
+        .then((ticketResponse) => {
+          if (closedByClient) return;
+          if (
+            !isRecord(ticketResponse) ||
+            typeof ticketResponse["ticket"] !== "string" ||
+            !TICKET_RE.test(ticketResponse["ticket"]) ||
+            typeof ticketResponse["expiresAt"] !== "string" ||
+            !(Date.parse(ticketResponse["expiresAt"]) > Date.now())
+          ) {
+            handlers.onError?.(
+              new OpenConnectError("unauthorized", "Session event ticket response was invalid or expired."),
+            );
+            return;
+          }
+          const streamUrl =
+            `${baseWithoutEvents}/sessions/${encodeURIComponent(sessionId)}/events/stream` +
+            `?afterSequence=${encodeURIComponent(String(after))}` +
+            `&ticket=${encodeURIComponent(ticketResponse["ticket"])}`;
+          attachSocket(streamUrl);
+        })
+        .catch((error: unknown) => {
+          if (closedByClient) return;
+          cleanupSignal();
+          handlers.onError?.(
+            error instanceof OpenConnectError
+              ? error
+              : new OpenConnectError("unauthorized", "Failed to obtain session event ticket."),
+          );
+        });
+    } else {
+      attachSocket(baseStreamUrl);
+    }
+
+    return unsubscribe;
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  private async request<T>(
+    path: string,
+    init?: RequestInit,
+    requestOptions?: RequestOptions,
+  ): Promise<T> {
+    const userSignal = requestOptions?.signal;
+    if (userSignal?.aborted === true) {
+      throw new OpenConnectError("request_aborted", "Request was aborted.", { retryable: false });
+    }
+
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...this.defaultHeaders,
@@ -343,31 +520,83 @@ export class OpenConnectClient {
     if (init?.body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token !== undefined) headers["Authorization"] = `Bearer ${this.token}`;
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(`${this.baseUrl}${path}`, { ...init, headers });
-    } catch {
-      throw new OpenConnectError("invalid_request", "Network request failed.", {
-        retryable: true,
-      });
+    const needsController = userSignal !== undefined || this.timeoutMs !== undefined;
+    let controller: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    let userAborted = false;
+    let onUserAbort: (() => void) | undefined;
+
+    if (needsController) {
+      controller = new AbortController();
+      if (userSignal !== undefined) {
+        onUserAbort = () => {
+          userAborted = true;
+          controller?.abort();
+        };
+        userSignal.addEventListener("abort", onUserAbort, { once: true });
+      }
+      if (this.timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller?.abort();
+        }, this.timeoutMs);
+      }
     }
-    if (!response.ok) {
-      throw await this.toError(response, path);
-    }
-    if (response.status === 204) return undefined as T;
+
+    const fetchInit: RequestInit =
+      controller !== undefined
+        ? { ...init, headers, signal: controller.signal }
+        : { ...init, headers };
+
     try {
-      return (await response.json()) as T;
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}${path}`, fetchInit);
+      } catch {
+        if (timedOut) {
+          throw new OpenConnectError("request_timeout", "Request timed out.", { retryable: true });
+        }
+        if (userAborted) {
+          throw new OpenConnectError("request_aborted", "Request was aborted.", {
+            retryable: false,
+          });
+        }
         throw new OpenConnectError("invalid_request", "Network request failed.", {
           retryable: true,
         });
       }
-      throw new OpenConnectError(
-        "invalid_request",
-        "Response body was not valid JSON.",
-        { status: response.status, retryable: false },
-      );
+      if (!response.ok) {
+        throw await this.toError(response, path);
+      }
+      if (response.status === 204) return undefined as T;
+      try {
+        return (await response.json()) as T;
+      } catch (error) {
+        if (timedOut) {
+          throw new OpenConnectError("request_timeout", "Request timed out.", { retryable: true });
+        }
+        if (userAborted) {
+          throw new OpenConnectError("request_aborted", "Request was aborted.", {
+            retryable: false,
+          });
+        }
+        if (error instanceof Error && error.name === "AbortError") {
+          throw new OpenConnectError("invalid_request", "Network request failed.", {
+            retryable: true,
+          });
+        }
+        throw new OpenConnectError(
+          "invalid_request",
+          "Response body was not valid JSON.",
+          { status: response.status, retryable: false },
+        );
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (userSignal !== undefined && onUserAbort !== undefined) {
+        userSignal.removeEventListener("abort", onUserAbort);
+      }
     }
   }
 
