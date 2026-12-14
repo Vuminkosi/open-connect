@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using System.Text.Json.Serialization;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Messaging;
 
@@ -17,7 +19,14 @@ public sealed record MessagingWebSocketTicket(
     PrincipalId PrincipalId,
     DeviceId? DeviceId,
     string? AllowedOrigin,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc)
+{
+    /// <summary>Expiry of the credential that authorized this ticket, when applicable.</summary>
+    public DateTimeOffset? CredentialExpiresAtUtc { get; init; }
+    /// <summary>The server-side identity bound to this ticket, when continuous authorization is required.</summary>
+    [JsonIgnore]
+    public ClaimsPrincipal? AuthorizationPrincipal { get; init; }
+}
 
 /// <summary>Short-lived single-use voice admission credential issued upon call acceptance.</summary>
 public sealed record MessagingVoiceAdmission(
@@ -30,6 +39,40 @@ public sealed record MessagingVoiceAdmission(
 public sealed record MessagingAttachmentDownload(
     AttachmentRecord Metadata,
     ReadOnlyMemory<byte> EncryptedBytes);
+
+/// <summary>Actor-bound reservation metadata for an initiated encrypted attachment upload.</summary>
+public sealed record MessagingAttachmentReservation(
+    TenantId TenantId,
+    string ApplicationId,
+    AttachmentId AttachmentId,
+    ConversationId ConversationId,
+    PrincipalId PrincipalId,
+    DeviceId? DeviceId,
+    DateTimeOffset ExpiresAtUtc);
+
+/// <summary>Tracks authenticated actor ownership of reserved attachments between init and completion.</summary>
+public interface IMessagingAttachmentReservationStore
+{
+    ValueTask SaveAsync(
+        MessagingAttachmentReservation reservation,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<MessagingAttachmentReservation?> GetAsync(
+        TenantId tenantId,
+        AttachmentId attachmentId,
+        CancellationToken cancellationToken = default);
+
+    ValueTask RemoveAsync(
+        TenantId tenantId,
+        AttachmentId attachmentId,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Enforces bounded rate limits on single-use public key package consumption.</summary>
+public interface IMessagingKeyPackageRateLimiter
+{
+    bool TryConsume(TenantId tenantId, PrincipalId principalId);
+}
 
 /// <summary>Durable store seam for publishing and consuming single-use device key packages.</summary>
 public interface IMessagingKeyPackageStore
@@ -94,6 +137,15 @@ public interface IMessagingEventReplayStore
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>Replays authorized events using independent per-conversation sequence positions.</summary>
+public interface IMessagingCompositeEventReplayStore
+{
+    /// <summary>Returns events in per-conversation sequence order after the supplied positions.</summary>
+    ValueTask<IReadOnlyList<MessagingEventEnvelope>> ReplayAsync(
+        TenantId tenantId, string applicationId, PrincipalId principalId, DeviceId? deviceId,
+        IReadOnlyDictionary<string, long> positions, int limit, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Store seam for device push notification registrations (stores protected token handles only).</summary>
 public interface IMessagingPushRegistrationStore
 {
@@ -130,6 +182,28 @@ public interface IMessagingWebSocketTicketService
         string ticket,
         string? requestOrigin,
         CancellationToken cancellationToken = default);
+}
+
+/// <summary>Issues WebSocket tickets that retain the authorizing credential's expiry.</summary>
+public interface IMessagingBoundWebSocketTicketService : IMessagingWebSocketTicketService
+{
+    /// <summary>Issues a single-use ticket bound to credential expiry.</summary>
+    ValueTask<MessagingWebSocketTicket> IssueBoundAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        DeviceId? deviceId, string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Issues tickets retaining the authenticated identity for continuous authorization.</summary>
+public interface IMessagingAuthenticatedWebSocketTicketService : IMessagingBoundWebSocketTicketService
+{
+    ValueTask<MessagingWebSocketTicket> IssueAuthenticatedAsync(TenantId tenantId, string applicationId, PrincipalId principalId,
+        DeviceId? deviceId, string? allowedOrigin, DateTimeOffset? credentialExpiresAtUtc, ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>Revalidates a realtime connection's authenticated identity against current authorization state.</summary>
+public interface IMessagingRealtimeCredentialValidator
+{
+    ValueTask<bool> IsAuthorizedAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Manages user/device-scoped realtime WebSocket connections with bounded queues and immediate revocation teardown.</summary>

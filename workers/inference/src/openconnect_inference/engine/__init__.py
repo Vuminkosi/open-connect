@@ -21,10 +21,13 @@ def advertised_capabilities(
     enable_tools: bool,
     enable_structured_output: bool,
     enable_embeddings: bool,
+    fake_engine: bool = True,
 ) -> list[str]:
     """Return exactly the capabilities this engine instance can serve."""
     # Keep the configuration signature compatible while rejecting unsupported
     # operations until an adapter actually implements their request and result contracts.
+    if not fake_engine:
+        return ["chat"]
     return list(BASE_CAPABILITIES)
 
 

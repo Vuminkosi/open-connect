@@ -123,3 +123,48 @@ def test_settlement_requires_bounded_success(monkeypatch, make_client, status, b
     assert create().settle(RESERVATION, CLAIM, 3, 2) is expected
     connection.request.assert_called_once()
     connection.close.assert_called_once()
+
+
+def test_settlement_retries_lost_response_with_identical_usage(monkeypatch, make_client):
+    create, _ = make_client
+    first, second = MagicMock(), MagicMock()
+    first.getresponse.side_effect = OSError("connection lost after commit")
+    response = MagicMock(status=200)
+    response.getheader.return_value = None
+    response.read.return_value = b'{"status":"already_completed"}'
+    second.getresponse.return_value = response
+    factory = MagicMock(side_effect=[first, second])
+    monkeypatch.setattr("openconnect_inference.cloud_consumption.http.client.HTTPSConnection", factory)
+    assert create().settle(RESERVATION, CLAIM, 3, 2) is True
+    assert first.request.call_args == second.request.call_args
+    first.close.assert_called_once()
+    second.close.assert_called_once()
+
+
+def test_settlement_transport_retry_is_bounded(monkeypatch, make_client):
+    create, _ = make_client
+    connections = [MagicMock(), MagicMock()]
+    for connection in connections:
+        connection.getresponse.side_effect = OSError("unavailable")
+    factory = MagicMock(side_effect=connections)
+    monkeypatch.setattr("openconnect_inference.cloud_consumption.http.client.HTTPSConnection", factory)
+    assert create().settle(RESERVATION, CLAIM, 3, 2) is False
+    assert factory.call_count == 2
+    for connection in connections:
+        connection.close.assert_called_once()
+
+
+def test_usage_observation_retries_idempotently_with_distinct_endpoint(monkeypatch, make_client):
+    create, _ = make_client
+    first, second = MagicMock(), MagicMock()
+    first.getresponse.side_effect = OSError("lost response")
+    response = MagicMock(status=200)
+    response.getheader.return_value = None
+    response.read.return_value = b'{"status":"already_observed"}'
+    second.getresponse.return_value = response
+    monkeypatch.setattr("openconnect_inference.cloud_consumption.http.client.HTTPSConnection", MagicMock(side_effect=[first, second]))
+    assert create().observe(RESERVATION, CLAIM, 3, 2) is True
+    assert first.request.call_args == second.request.call_args
+    assert first.request.call_args.args[1].endswith("/observation")
+    first.close.assert_called_once()
+    second.close.assert_called_once()

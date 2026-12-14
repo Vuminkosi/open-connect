@@ -49,14 +49,41 @@ function parseBearer(request) {
     return match ? match[1] : null;
 }
 
-function buildCapabilityStatus({ classificationProbe, classificationExecution, inferenceExecution, liveUIExecution, analyticsExecution, voiceExecution, knowledgeEmbeddingExecution }) {
+const applicationApiRoutes = new Map([
+    ['security.inspect', '/openconnect/v1/security/inspect'],
+    ['speech.transcribe', '/openconnect/v1/voice/transcribe'],
+    ['voice.realtime', '/openconnect/v1/voice/realtime'],
+    ['outbox.publish', '/openconnect/v1/messaging'],
+]);
+
+async function buildCapabilityStatus({ authorization, classificationProbe, classificationExecution, inferenceExecution, liveUIExecution, analyticsExecution, voiceExecution, knowledgeEmbeddingExecution }, signal, traceparent) {
     const enabled = new Set();
-    if (inferenceExecution) enabled.add('inference.chat');
-    if (liveUIExecution) enabled.add('inference.liveui');
-    if (classificationExecution && classificationProbe) enabled.add('classification.classify');
-    if (voiceExecution) enabled.add('voice.synthesize');
-    if (analyticsExecution) enabled.add('analytics.analyze');
-    if (knowledgeEmbeddingExecution) enabled.add('knowledge.embed');
+    const ready = async check => {
+        if (signal.aborted) return false;
+        let onAbort;
+        try {
+            const canceled = new Promise(resolve => { onAbort = () => resolve(false); signal.addEventListener('abort', onAbort, { once: true }); });
+            return await Promise.race([Promise.resolve().then(check), canceled]) === true && !signal.aborted;
+        } catch { return false; }
+        finally { if (onAbort) signal.removeEventListener('abort', onAbort); }
+    };
+    const controlReady = await ready(() => authorization.isReady(signal, traceparent));
+    if (controlReady) {
+        const checks = [
+            ['inference.chat', () => inferenceExecution && Promise.all([
+                inferenceExecution.probe.probe(signal, traceparent), inferenceExecution.tokenizer.ready(signal),
+            ]).then(values => values.every(value => value === true))],
+            ['inference.liveui', () => liveUIExecution && liveUIExecution.probe.probe(signal, traceparent)],
+            ['classification.classify', () => classificationExecution && classificationProbe &&
+                classificationProbe.probe(signal, traceparent, true, classificationExecution.deploymentId).then(value => value?.ready === true)],
+            ['voice.synthesize', () => voiceExecution && Promise.all([
+                voiceExecution.probe.probe(signal, traceparent), voiceExecution.outputScreen.isReady(signal, traceparent),
+            ]).then(values => values.every(value => value === true))],
+            ['analytics.analyze', () => analyticsExecution && analyticsExecution.probe.probe(signal, traceparent)],
+            ['knowledge.embed', () => knowledgeEmbeddingExecution && knowledgeEmbeddingExecution.probe.probe(signal, traceparent)],
+        ];
+        await Promise.all(checks.map(async ([id, check]) => { if (await ready(check)) enabled.add(id); }));
+    }
     return logicalCapabilities.map(id => ({
         id,
         status: enabled.has(id) ? 'available' : 'unavailable',
@@ -143,10 +170,11 @@ export async function handle(request, { authorization, classificationProbe, clas
         try { decision = await authorization.authorize(credential, 'capabilities.read', request.signal, trace.traceparent); }
         catch { return reject('capability_unavailable'); }
         if (decision?.authorized !== true) return reject(decision?.code);
-        const capabilities = buildCapabilityStatus({
-            classificationProbe, classificationExecution, inferenceExecution,
+        const signal = request.signal ? AbortSignal.any([request.signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000);
+        const capabilities = await buildCapabilityStatus({
+            authorization, classificationProbe, classificationExecution, inferenceExecution,
             liveUIExecution, analyticsExecution, voiceExecution, knowledgeEmbeddingExecution,
-        });
+        }, signal, trace.traceparent);
         return Response.json({ traceId: trace.traceId, capabilities }, { headers: { 'cache-control': 'no-store', 'x-trace-id': trace.traceId } });
     }
     const capability = request.method === 'POST' && !url.search ? routes.get(url.pathname) : undefined;
@@ -228,7 +256,6 @@ export async function handle(request, { authorization, classificationProbe, clas
         try {
             if (!await inferenceExecution.probe.probe(request.signal, trace.traceparent)) return reject('capability_unavailable');
             const outcome = await withInferenceRequest(request, async (value, body) => {
-                if (value.input.stream) return reject('capability_unavailable');
                 const remaining = Date.parse(value.expiresAt) - Date.now();
                 if (remaining <= 0) return reject('upstream_timeout');
                 const deadline = AbortSignal.timeout(remaining);
@@ -240,8 +267,12 @@ export async function handle(request, { authorization, classificationProbe, clas
                 if (signal.aborted) return reject('capability_unavailable');
                 if (result.status !== 'completed') return reject(result.status);
                 return Response.json({ schemaVersion: 'openconnect.cloud.inference.result/v1', requestId: value.requestId,
-                    modelId: value.modelId, traceId: trace.traceId, output: result.result.output, usage: result.result.usage },
-                { headers: { 'cache-control': 'no-store', 'x-trace-id': trace.traceId } });
+                    modelId: value.modelId, traceId: trace.traceId, output: result.result.output, usage: result.result.usage,
+                    ...(result.result.toolCalls ? { toolCalls: result.result.toolCalls } : {}) },
+                { headers: { 'cache-control': 'no-store', 'x-trace-id': trace.traceId,
+                    ...(result.result.finishReason ? { 'x-openconnect-finish-reason': result.result.finishReason } : {}),
+                    ...(result.result.executedProvider ? { 'x-openconnect-executed-provider': result.result.executedProvider,
+                        'x-openconnect-fallback-used': String(result.result.fallbackUsed) } : {}) } });
             });
             return outcome instanceof Response ? outcome : reject(outcome.code);
         } catch { return reject('capability_unavailable'); }
@@ -306,8 +337,11 @@ export async function handle(request, { authorization, classificationProbe, clas
         }
         catch { /* Readiness errors never enable execution or expose diagnostics. */ }
     }
-    // Other capabilities remain unavailable until their execution paths are connected.
-    return reject('capability_unavailable');
+    // Stateful/application-API capabilities fail closed on the Node capability gateway with routing guidance.
+    const unavailable = reject('capability_unavailable');
+    const appEndpoint = applicationApiRoutes.get(capability);
+    if (appEndpoint) unavailable.headers.set('x-openconnect-application-endpoint', appEndpoint);
+    return unavailable;
 }
 
 export default { fetch: handle };

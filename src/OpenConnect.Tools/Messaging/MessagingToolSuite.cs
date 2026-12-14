@@ -180,7 +180,7 @@ public sealed class MessagingToolSuite
         await EnsureAuthorizedAsync(actor, MessagingPermission.Discover, null, null, cancellationToken).ConfigureAwait(false);
 
         var resolved = await _recipientResolver.ResolveHumanAsync(ctx.TenantId, ctx.ApplicationId, principalId, cancellationToken).ConfigureAwait(false);
-        if (resolved is null || resolved.Kind != ParticipantKind.Human || resolved.TenantId != ctx.TenantId)
+        if (!IsResolvedHuman(resolved, ctx, principalId))
         {
             return JsonSerializer.SerializeToElement(new
             {
@@ -192,7 +192,7 @@ public sealed class MessagingToolSuite
         return JsonSerializer.SerializeToElement(new
         {
             resolved = true,
-            principal_id = resolved.PrincipalId!.Value.Value.ToString(),
+            principal_id = principalId.Value.ToString(),
             participant_kind = "human"
         });
     }
@@ -204,7 +204,7 @@ public sealed class MessagingToolSuite
         var text = RequireBoundedString(arguments, "text", _options.MaxMessageLength);
         var clientOperationId = RequireBoundedString(arguments, "client_operation_id", 128);
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.Send, conversationId, null, cancellationToken).ConfigureAwait(false);
 
@@ -230,7 +230,7 @@ public sealed class MessagingToolSuite
         var text = RequireBoundedString(arguments, "text", _options.MaxMessageLength);
         var clientOperationId = RequireBoundedString(arguments, "client_operation_id", 128);
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         EnsureActiveHumanMember(conversation, recipientPrincipalId);
 
         var actor = BuildAgentActor(ctx);
@@ -277,7 +277,7 @@ public sealed class MessagingToolSuite
         var ctx = RequireContext(MessagingPermission.Receive);
         var conversationId = RequireConversationId(arguments, "conversation_id");
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.Receive, conversationId, null, cancellationToken).ConfigureAwait(false);
 
@@ -310,7 +310,7 @@ public sealed class MessagingToolSuite
         if (arguments.TryGetProperty("limit", out var limitProp) && limitProp.TryGetInt32(out var requestedLimit))
             limit = Math.Clamp(requestedLimit, 1, _options.MaxHistoryLimit);
 
-        _ = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        _ = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.Receive, conversationId, null, cancellationToken).ConfigureAwait(false);
 
@@ -349,7 +349,7 @@ public sealed class MessagingToolSuite
         if (arguments.TryGetProperty("max_attempts", out var attemptsProp) && attemptsProp.TryGetInt32(out var requestedAttempts))
             maxAttempts = Math.Clamp(requestedAttempts, 1, _options.MaxFollowUpAttempts);
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         EnsureActiveHumanMember(conversation, recipientPrincipalId);
 
         if (_followUpCoordinator is null)
@@ -401,7 +401,7 @@ public sealed class MessagingToolSuite
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.FollowUp, null, null, cancellationToken).ConfigureAwait(false);
 
-        var cancelled = await _followUpCoordinator.CancelFollowUpAsync(ctx.TenantId, new FollowUpId(followUpUlid), cancellationToken).ConfigureAwait(false);
+        var cancelled = await _followUpCoordinator.CancelFollowUpForActorAsync(actor, new FollowUpId(followUpUlid), cancellationToken).ConfigureAwait(false);
         return JsonSerializer.SerializeToElement(new
         {
             followup_id = cancelled.FollowUpId.Value.ToString(),
@@ -420,7 +420,7 @@ public sealed class MessagingToolSuite
         if (!arguments.TryGetProperty("duration_seconds", out var durProp) || !durProp.TryGetInt32(out var durationSeconds) || durationSeconds <= 0 || durationSeconds > 600)
             throw new ToolValidationException("duration_seconds must be between 1 and 600.");
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.Attachment, conversationId, null, cancellationToken).ConfigureAwait(false);
 
@@ -447,7 +447,7 @@ public sealed class MessagingToolSuite
         var ctx = RequireContext(MessagingPermission.Call);
         var conversationId = RequireConversationId(arguments, "conversation_id");
 
-        _ = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        _ = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var actor = BuildAgentActor(ctx);
         await EnsureAuthorizedAsync(actor, MessagingPermission.Call, conversationId, null, cancellationToken).ConfigureAwait(false);
 
@@ -496,7 +496,7 @@ public sealed class MessagingToolSuite
         if (parametersJson.Length > 4096)
             throw new ToolValidationException("parameters_json exceeds maximum length.");
 
-        var conversation = await RequireHumanInclusiveConversationAsync(ctx.TenantId, conversationId, ctx.AgentId, cancellationToken).ConfigureAwait(false);
+        var conversation = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         EnsureActiveHumanMember(conversation, targetHuman);
 
         var actor = BuildAgentActor(ctx);
@@ -548,8 +548,9 @@ public sealed class MessagingToolSuite
         if (severity is not ("low" or "normal" or "high" or "critical"))
             throw new ToolValidationException("severity must be one of: low, normal, high, critical.");
 
+        _ = await RequireHumanInclusiveConversationAsync(ctx, conversationId, cancellationToken).ConfigureAwait(false);
         var resolvedHuman = await _recipientResolver.ResolveHumanAsync(ctx.TenantId, ctx.ApplicationId, targetHuman, cancellationToken).ConfigureAwait(false);
-        if (resolvedHuman is null || resolvedHuman.Kind != ParticipantKind.Human || resolvedHuman.TenantId != ctx.TenantId)
+        if (!IsResolvedHuman(resolvedHuman, ctx, targetHuman))
             throw new ToolAuthorizationException(ErrorCodes.Unauthorized);
 
         var actor = BuildAgentActor(ctx);
@@ -582,7 +583,8 @@ public sealed class MessagingToolSuite
         {
             // If ToolBroker also pushed SecurityToolExecutionContextScope, reconcile strictly to prevent spoofing.
             if (secCtx is not null &&
-                (msgCtx.TenantId != secCtx.TenantId || msgCtx.AgentId != secCtx.AgentId || msgCtx.TaskId != secCtx.TaskId))
+                (msgCtx.TenantId != secCtx.TenantId || msgCtx.PrincipalId != secCtx.PrincipalId ||
+                 msgCtx.AgentId != secCtx.AgentId || msgCtx.TaskId != secCtx.TaskId))
             {
                 throw new ToolAuthorizationException(ErrorCodes.Unauthorized);
             }
@@ -612,13 +614,13 @@ public sealed class MessagingToolSuite
     }
 
     private async ValueTask<ConversationRecord> RequireHumanInclusiveConversationAsync(
-        TenantId tenantId,
+        MessagingToolExecutionContext context,
         ConversationId conversationId,
-        AgentId agentId,
         CancellationToken cancellationToken)
     {
-        var conversation = await _conversationStore.GetConversationAsync(tenantId, conversationId, cancellationToken).ConfigureAwait(false);
-        if (conversation is null || conversation.TenantId != tenantId)
+        var conversation = await _conversationStore.GetConversationAsync(context.TenantId, conversationId, cancellationToken).ConfigureAwait(false);
+        if (conversation is null || conversation.TenantId != context.TenantId ||
+            !string.Equals(conversation.ApplicationId, context.ApplicationId, StringComparison.Ordinal))
             throw new ToolAuthorizationException(ErrorCodes.ConversationNotFound);
 
         if (conversation.State != ConversationState.Active)
@@ -631,7 +633,7 @@ public sealed class MessagingToolSuite
         if (!hasActiveHuman)
             throw new ToolAuthorizationException(ErrorCodes.HumanParticipantRequired);
 
-        var agentIsActiveMember = conversation.Participants.Any(p => p.Kind == ParticipantKind.Agent && p.AgentId == agentId && p.Status == ParticipantStatus.Active);
+        var agentIsActiveMember = conversation.Participants.Any(p => p.Kind == ParticipantKind.Agent && p.AgentId == context.AgentId && p.Status == ParticipantStatus.Active);
         if (!agentIsActiveMember)
             throw new ToolAuthorizationException(ErrorCodes.Unauthorized);
 
@@ -686,6 +688,10 @@ public sealed class MessagingToolSuite
 
     private static MessagingActor BuildAgentActor(MessagingToolExecutionContext ctx) =>
         new(ctx.TenantId, ctx.ApplicationId, ParticipantKind.Agent, null, ctx.AgentId, ctx.AgentDeviceId);
+
+    private static bool IsResolvedHuman(MessagingActor? actor, MessagingToolExecutionContext context, PrincipalId principalId) =>
+        actor is not null && actor.Kind == ParticipantKind.Human && actor.TenantId == context.TenantId &&
+        string.Equals(actor.ApplicationId, context.ApplicationId, StringComparison.Ordinal) && actor.PrincipalId == principalId;
 
     private static ConversationId RequireConversationId(JsonElement arguments, string property)
     {

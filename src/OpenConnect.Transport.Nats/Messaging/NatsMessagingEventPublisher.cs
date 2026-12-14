@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using OpenConnect.Abstractions.Messaging;
 
@@ -31,13 +32,16 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         "secret"
     };
 
+    private static readonly JsonSerializerOptions JsonOptions = OpenConnectMessagingJson.CreateOptions();
+    private static readonly TimeSpan DedupRetention = TimeSpan.FromHours(1);
     private readonly IJetStreamPublisher _publisher;
+    private readonly INatsCorePublisher? _livePublisher;
     private readonly int _maxEventBytes;
     private readonly int _dedupCapacity;
     private readonly string? _liveGatewayId;
     private readonly object _dedupLock = new();
-    private readonly HashSet<string> _seenEventIds = new(StringComparer.Ordinal);
-    private readonly Queue<string> _seenOrder = new();
+    private readonly Dictionary<string, (byte[] Digest, DateTimeOffset? Expires)> _seenEventIds = new(StringComparer.Ordinal);
+    private readonly Queue<(string Key, DateTimeOffset Expires)> _seenOrder = new();
     private readonly Dictionary<string, TaskCompletionSource<bool>> _inFlight = new(StringComparer.Ordinal);
 
     public NatsMessagingEventPublisher(
@@ -58,6 +62,32 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         _maxEventBytes = maxEventBytes;
         _dedupCapacity = dedupCapacity;
         _liveGatewayId = liveGatewayId;
+    }
+
+    /// <summary>Creates a publisher with separate durable and live transports and default limits.</summary>
+    public NatsMessagingEventPublisher(IJetStreamPublisher publisher, INatsCorePublisher livePublisher)
+        : this(publisher, livePublisher, 64 * 1024, 4096, null)
+    {
+    }
+
+    /// <summary>Creates a publisher with a default live gateway and separate durable and live transports.</summary>
+    public NatsMessagingEventPublisher(IJetStreamPublisher publisher, INatsCorePublisher livePublisher, string liveGatewayId)
+        : this(publisher, livePublisher, 64 * 1024, 4096, liveGatewayId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(liveGatewayId);
+    }
+
+    /// <summary>Creates a publisher with a separate Core NATS transport for ephemeral live events.</summary>
+    private NatsMessagingEventPublisher(
+        IJetStreamPublisher publisher,
+        INatsCorePublisher livePublisher,
+        int maxEventBytes,
+        int dedupCapacity,
+        string? liveGatewayId)
+        : this(publisher, maxEventBytes, dedupCapacity, liveGatewayId)
+    {
+        ArgumentNullException.ThrowIfNull(livePublisher);
+        _livePublisher = livePublisher;
     }
 
     public async ValueTask<bool> DispatchAsync(
@@ -103,76 +133,107 @@ public sealed class NatsMessagingEventPublisher : IMessagingEventDispatcher
         CancellationToken cancellationToken)
     {
         MessagingNatsSubjects.ValidateSubject(subject);
+        var isLive = subject.StartsWith(MessagingNatsSubjects.LiveSubjectPrefix + ".", StringComparison.Ordinal);
+        if (isLive && _livePublisher is null)
+            throw new InvalidOperationException("Core NATS live publication is not configured.");
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope);
-        if (bytes.Length > _maxEventBytes)
-            throw new ArgumentOutOfRangeException(nameof(envelope), $"Serialized event exceeds maximum size of {_maxEventBytes} bytes.");
-
-        var messageId = BuildMessageId(envelope);
-
-        while (true)
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions);
+        try
         {
-            Task<bool>? inFlight = null;
-            TaskCompletionSource<bool>? owned = null;
+            if (bytes.Length > _maxEventBytes)
+                throw new ArgumentOutOfRangeException(nameof(envelope), $"Serialized event exceeds maximum size of {_maxEventBytes} bytes.");
 
-            lock (_dedupLock)
+            var messageId = BuildMessageId(envelope);
+            var dedupKey = isLive ? $"{subject}:{envelope.EventId}" : messageId;
+            var digest = SHA256.HashData(bytes);
+
+            while (true)
             {
-                if (_seenEventIds.Contains(messageId))
-                    return false;
+                Task<bool>? inFlight = null;
+                TaskCompletionSource<bool>? owned = null;
 
-                if (_inFlight.TryGetValue(messageId, out var existing))
+                lock (_dedupLock)
                 {
-                    inFlight = existing.Task;
+                    TrimExpired();
+                    if (_seenEventIds.TryGetValue(dedupKey, out var existing))
+                    {
+                        if (!CryptographicOperations.FixedTimeEquals(existing.Digest, digest))
+                            throw new InvalidOperationException("Messaging event identifier is bound to different content.");
+                        if (existing.Expires is not null)
+                            return false;
+                        inFlight = _inFlight[dedupKey].Task;
+                    }
+                    else
+                    {
+                        if (_seenEventIds.Count >= _dedupCapacity)
+                            throw new InvalidOperationException("Messaging event deduplication capacity is exhausted.");
+                        owned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        _seenEventIds.Add(dedupKey, (digest, null));
+                        _inFlight[dedupKey] = owned;
+                    }
                 }
-                else
+
+                if (owned is null)
                 {
-                    owned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _inFlight[messageId] = owned;
+                    // A concurrent duplicate waits for the first attempt. It reports "already published"
+                    // only after that attempt succeeded; otherwise it retries the publish itself.
+                    if (await inFlight!.WaitAsync(cancellationToken).ConfigureAwait(false))
+                        return false;
+                    continue;
                 }
-            }
 
-            if (owned is null)
-            {
-                // A concurrent duplicate waits for the first attempt. It reports "already published"
-                // only after that attempt succeeded; otherwise it retries the publish itself.
-                if (await inFlight!.WaitAsync(cancellationToken).ConfigureAwait(false))
-                    return false;
-                continue;
-            }
+                try
+                {
+                    if (isLive)
+                        await _livePublisher!.PublishAsync(subject, bytes, cancellationToken).ConfigureAwait(false);
+                    else
+                        await _publisher.PublishAsync(subject, bytes, messageId, cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    CompleteInFlight(dedupKey, digest, owned, published: false);
+                    throw;
+                }
 
-            try
-            {
-                await _publisher.PublishAsync(subject, bytes, messageId, cancellationToken).ConfigureAwait(false);
+                CompleteInFlight(dedupKey, digest, owned, published: true);
+                return true;
             }
-            catch
-            {
-                CompleteInFlight(messageId, owned, published: false);
-                throw;
-            }
-
-            CompleteInFlight(messageId, owned, published: true);
-            return true;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
         }
     }
 
-    private void CompleteInFlight(string messageId, TaskCompletionSource<bool> attempt, bool published)
+    private void CompleteInFlight(string dedupKey, byte[] digest, TaskCompletionSource<bool> attempt, bool published)
     {
         lock (_dedupLock)
         {
-            _inFlight.Remove(messageId);
-
-            if (published && _seenEventIds.Add(messageId))
+            _inFlight.Remove(dedupKey);
+            if (published)
             {
-                _seenOrder.Enqueue(messageId);
-                while (_seenOrder.Count > _dedupCapacity)
-                {
-                    var oldest = _seenOrder.Dequeue();
-                    _seenEventIds.Remove(oldest);
-                }
+                var expires = DateTimeOffset.UtcNow + DedupRetention;
+                _seenEventIds[dedupKey] = (digest, expires);
+                _seenOrder.Enqueue((dedupKey, expires));
+            }
+            else
+            {
+                _seenEventIds.Remove(dedupKey);
             }
         }
 
         attempt.TrySetResult(published);
+    }
+
+    private void TrimExpired()
+    {
+        var now = DateTimeOffset.UtcNow;
+        while (_seenOrder.TryPeek(out var entry) && entry.Expires <= now)
+        {
+            _seenOrder.Dequeue();
+            if (_seenEventIds.TryGetValue(entry.Key, out var current) && current.Expires == entry.Expires)
+                _seenEventIds.Remove(entry.Key);
+        }
     }
 
     /// <summary>

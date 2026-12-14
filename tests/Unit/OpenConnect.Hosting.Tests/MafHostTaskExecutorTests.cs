@@ -6,8 +6,8 @@ using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
 using OpenConnect.Agents.Execution;
-using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.Hosting.AspNetCore;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using OpenConnect.LiveUI.Agents;
 using OpenConnect.LiveUI.Hosting;
 using OpenConnect.Privacy;
@@ -100,6 +100,18 @@ public sealed class MafHostTaskExecutorTests
     }
 
     [Fact]
+    public async Task RevocationDuringModelCallPreventsLiveUiToolEffect()
+    {
+        var revoked = false;
+        var fixture = new Fixture { UseLiveUI = true, ClientCall = _ => revoked = true };
+        fixture.Revocation = () => revoked;
+        var factory = new LiveUIHostTaskAgentExecutionFactory(fixture, fixture.Broker);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new MafHostTaskExecutor(factory).ExecuteAsync(fixture.Input, default));
+        Assert.Null(fixture.Broker.Request);
+    }
+
+    [Fact]
     public async Task Publishes_completed_response_to_owning_task_session()
     {
         var fixture = new Fixture { UseLiveUI = true };
@@ -148,6 +160,148 @@ public sealed class MafHostTaskExecutorTests
         await scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>().ExecuteAsync(fixture.Input, default);
 
         Assert.Equal("reply", Assert.Single(sessions.GetEvents(session.Id.Value, 0), item => item.Type == "message").Data);
+    }
+
+    [Fact]
+    public async Task Registered_executor_restores_only_the_durable_owned_session()
+    {
+        var fixture = new Fixture();
+        var sessions = new InMemorySessionStore();
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var durable = new OpenConnect.Abstractions.Persistence.SessionRecord(
+            fixture.Input.SessionId, fixture.Input.TenantId, fixture.Input.PrincipalId, 1)
+        { CreatedAt = createdAt };
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
+        services.AddSingleton(sessions);
+        services.AddSingleton<ISessionStore>(new FixedSessionStore(durable));
+        services.AddMafHostTaskExecutor();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        await scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>().ExecuteAsync(fixture.Input, default);
+
+        Assert.Equal(createdAt, sessions.Get(fixture.Input.SessionId.Value)!.CreatedAt);
+        Assert.Equal("reply", Assert.Single(sessions.GetEvents(fixture.Input.SessionId.Value, 0), item => item.Type == "message").Data);
+    }
+
+    [Fact]
+    public async Task Registered_executor_rejects_mismatched_durable_session()
+    {
+        var fixture = new Fixture();
+        var sessions = new InMemorySessionStore();
+        var durable = new OpenConnect.Abstractions.Persistence.SessionRecord(fixture.Input.SessionId,
+            fixture.Input.TenantId, new PrincipalId(Ulid.NewUlid()), 1)
+        { CreatedAt = DateTimeOffset.UtcNow };
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
+        services.AddSingleton(sessions);
+        services.AddSingleton<ISessionStore>(new FixedSessionStore(durable));
+        services.AddMafHostTaskExecutor();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>().ExecuteAsync(fixture.Input, default));
+        Assert.Null(sessions.Get(fixture.Input.SessionId.Value));
+        Assert.Equal(0, fixture.Client.Calls);
+    }
+
+    [Theory]
+    [InlineData(true, "reply", true)]
+    [InlineData(false, "reply", false)]
+    [InlineData(true, "redacted", false)]
+    public async Task Durable_response_requires_matching_privacy_decision(bool allowed, string sanitized, bool succeeds)
+    {
+        var fixture = new Fixture();
+        var sessions = new InMemorySessionStore();
+        var session = sessions.Create(fixture.Input.TenantId, fixture.Input.PrincipalId);
+        fixture.Input = fixture.Input with { SessionId = session.Id };
+        var journal = new CapturingJournal();
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
+        services.AddSingleton(sessions);
+        services.AddSingleton<IEventJournal>(journal);
+        services.AddSingleton<IEgressGate>(new FixedOutputGate(allowed, sanitized));
+        services.AddMafHostTaskExecutor();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var executor = scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>();
+
+        if (succeeds)
+            await executor.ExecuteAsync(fixture.Input, default);
+        else
+            await Assert.ThrowsAsync<PrivacyBlockedException>(() => executor.ExecuteAsync(fixture.Input, default));
+
+        if (succeeds)
+        {
+            var persisted = Assert.Single(journal.Events);
+            using var payload = System.Text.Json.JsonDocument.Parse(persisted.Data);
+            Assert.Equal("message.delta", persisted.Type);
+            Assert.Equal("reply", payload.RootElement.GetProperty("data").GetString());
+            Assert.Equal(fixture.Input.TaskId.Value.ToString(), persisted.TaskId);
+            Assert.Single(sessions.GetEvents(session.Id.Value, 0), item => item.Type == "message");
+        }
+        else
+        {
+            Assert.Empty(journal.Events);
+            Assert.Empty(sessions.GetEvents(session.Id.Value, 0));
+        }
+    }
+
+    [Fact]
+    public async Task Revocation_during_response_screening_prevents_durable_publication()
+    {
+        var revoked = false;
+        var fixture = new Fixture { Revocation = () => revoked };
+        var sessions = new InMemorySessionStore();
+        var session = sessions.Create(fixture.Input.TenantId, fixture.Input.PrincipalId);
+        fixture.Input = fixture.Input with { SessionId = session.Id };
+        var journal = new CapturingJournal();
+        var services = new ServiceCollection();
+        services.AddSingleton<IHostTaskAgentExecutionFactory>(fixture);
+        services.AddSingleton(sessions);
+        services.AddSingleton<IEventJournal>(journal);
+        services.AddSingleton<IEgressGate>(new FixedOutputGate(true, "reply", () => revoked = true));
+        services.AddMafHostTaskExecutor();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            scope.ServiceProvider.GetRequiredService<IHostTaskExecutor>().ExecuteAsync(fixture.Input, default));
+        Assert.Empty(journal.Events);
+        Assert.Empty(sessions.GetEvents(session.Id.Value, 0));
+    }
+
+    private sealed class FixedOutputGate(bool allowed, string sanitized, Action? onEvaluation = null) : IEgressGate
+    {
+        public ValueTask<EgressDecision> EvaluateAsync(string content, EgressContext context, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(EgressDestination.Output, context.Destination);
+            onEvaluation?.Invoke();
+            return ValueTask.FromResult(new EgressDecision(allowed, sanitized, [],
+                allowed ? SecurityPolicyAction.Allow : SecurityPolicyAction.Block, "fixture"));
+        }
+    }
+
+    private sealed class CapturingJournal : IEventJournal, IConditionalTaskEventJournal
+    {
+        public List<EventRecord> Events { get; } = [];
+        public Task<long> AppendAsync(EventRecord item, CancellationToken cancellationToken = default)
+        { Events.Add(item); return Task.FromResult(1L); }
+        public async Task<bool> AppendIfRunningAsync(EventRecord item, TenantId tenantId, PrincipalId principalId, CancellationToken cancellationToken = default)
+        { await AppendAsync(item, cancellationToken); return true; }
+        public async IAsyncEnumerable<EventRecord> ReplayAsync(SessionId sessionId, long afterSequence = 0,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        { await Task.Yield(); yield break; }
+    }
+
+    private sealed class FixedSessionStore(OpenConnect.Abstractions.Persistence.SessionRecord session) : ISessionStore
+    {
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord?> GetAsync(SessionId sessionId, TenantId tenantId,
+            PrincipalId principalId, CancellationToken ct = default) => Task.FromResult<OpenConnect.Abstractions.Persistence.SessionRecord?>(session);
+        public Task<OpenConnect.Abstractions.Persistence.SessionRecord> UpsertAsync(
+            OpenConnect.Abstractions.Persistence.SessionRecord record, CancellationToken ct = default) => Task.FromResult(record);
     }
 
     [Fact]
@@ -335,7 +489,11 @@ public sealed class MafHostTaskExecutorTests
         public ChatClientMetadata Metadata { get; } = new("host-executor-test");
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested(); Calls++; LastOptions = options; OnCall?.Invoke(cancellationToken); cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            LastOptions = options;
+            OnCall?.Invoke(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (UseLiveUI && Calls == 1)
             {
                 var function = Assert.IsAssignableFrom<AIFunction>(options!.Tools!.Single(tool => tool.Name == "liveui_get_current_page"));

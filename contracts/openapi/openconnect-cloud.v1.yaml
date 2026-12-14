@@ -87,6 +87,12 @@ paths:
       responses:
         '200':
           description: Chat inference completed, output passed egress screening, and usage was recorded.
+          headers:
+            X-OpenConnect-Finish-Reason:
+              description: Optional provider finish reason; length indicates output reached the token limit. Absence means unknown.
+              schema:
+                type: string
+                enum: [stop, length]
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InferenceChatResponse' }

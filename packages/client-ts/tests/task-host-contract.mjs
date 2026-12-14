@@ -11,10 +11,16 @@ const ajv = new Ajv2020({ strict: false });
 function validator(schema) {
   return ajv.compile({ ...schema, components: specification.components });
 }
+function resolveResponse(response) {
+  if (response && typeof response.$ref === 'string' && response.$ref.startsWith('#/components/responses/')) {
+    return specification.components.responses[response.$ref.slice('#/components/responses/'.length)];
+  }
+  return response;
+}
 const schemas = {
-  202: validator(specification.paths['/tasks'].post.responses['202'].content['application/json'].schema),
-  404: validator(specification.paths['/tasks/{id}'].get.responses['404'].content['application/problem+json'].schema),
-  409: validator(specification.paths['/tasks'].post.responses['409'].content['application/problem+json'].schema),
+  202: validator(resolveResponse(specification.paths['/tasks'].post.responses['202']).content['application/json'].schema),
+  404: validator(resolveResponse(specification.paths['/tasks/{id}'].get.responses['404']).content['application/problem+json'].schema),
+  409: validator(resolveResponse(specification.paths['/tasks'].post.responses['409']).content['application/problem+json'].schema),
 };
 const fixture = JSON.parse(await fs.readFile(new URL('./fixtures/task-record.json', import.meta.url), 'utf8'));
 assert.equal(schemas[202](fixture), true, JSON.stringify(schemas[202].errors));

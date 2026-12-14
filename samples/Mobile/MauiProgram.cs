@@ -7,6 +7,10 @@ using OpenConnect.Samples.Mobile.Services.NativeCalling;
 using OpenConnect.Samples.Mobile.Services.Notifications;
 using OpenConnect.Samples.Mobile.Services.QrScanner;
 using OpenConnect.Samples.Mobile.Services.SecureStorage;
+using OpenConnect.Samples.Mobile.Services.Workspace;
+#if ANDROID
+using OpenConnect.Samples.Mobile.Platforms.Android;
+#endif
 
 namespace OpenConnect.Samples.Mobile;
 
@@ -35,11 +39,20 @@ public static class MauiProgram
         // so the SDK's TryAddSingleton uses MAUI SecureStorage rather than in-memory storage.
         builder.Services.AddSingleton<IMessagingProfileStorage, MauiSecureProfileStorage>();
         builder.Services.AddSingleton<IEncryptedProfileCache, MauiEncryptedProfileCache>();
+        builder.Services.AddSingleton<IMobileDeviceIdentityService, MauiDeviceIdentityService>();
         builder.Services.AddOpenConnectMessagingClient();
 
         // Mobile platform adapters (no hardcoded company, gateway, or Firebase secrets).
         builder.Services.AddSingleton<IMobileQrScannerService, MobileQrScannerService>();
+        builder.Services.AddSingleton<IMobileEnrollmentService, MobileEnrollmentService>();
+        builder.Services.AddSingleton<IMobileWorkspaceService, MobileWorkspaceService>();
         builder.Services.AddSingleton<IMobileNotificationService, MobileNotificationService>();
+
+#if ANDROID
+        builder.Services.AddSingleton<INativeVoiceAudioAdapter, AndroidNativeVoiceAudioAdapter>();
+#else
+        builder.Services.AddSingleton<INativeVoiceAudioAdapter, FallbackNativeVoiceAudioAdapter>();
+#endif
         builder.Services.AddSingleton<IMobileCallingService, MobileCallingService>();
 
         return builder.Build();
