@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Persistence;
-using OpenConnect.Transport.Nats;
+using OpenConnect.Persistence.EFCore.Outbox;
 
 namespace OpenConnect.WorkerHosts.Outbox;
 
@@ -44,10 +44,12 @@ public sealed class OutboxDispatcherService(
             if (!acquired)
                 throw new InvalidOperationException("outbox_duplicate_supervisor: the dispatcher lease is already held; refusing to start a second dispatcher.");
             var current = await leases.GetAsync(OutboxWorkerOptions.SupervisorResourceKey, tenant, stoppingToken).ConfigureAwait(false);
-            fencing = current?.FencingVersion ?? 1;
+            if (current is null || current.Owner != _instanceId || current.ExpiresAt <= DateTimeOffset.UtcNow)
+                throw new InvalidOperationException("outbox_supervisor_lease_unavailable: the acquired dispatcher lease could not be verified.");
+            fencing = current.FencingVersion;
         }
 
-        logger.LogInformation("Outbox dispatcher started (instance {InstanceId}, fencing {FencingVersion}, subject {Subject}).", _instanceId, fencing, config.Subject);
+        logger.LogInformation("Outbox dispatcher started (instance {InstanceId}, fencing {FencingVersion}).", _instanceId, fencing);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -62,8 +64,8 @@ public sealed class OutboxDispatcherService(
 
             try
             {
-                var relay = provider.GetRequiredService<OutboxRelay>();
-                var delivered = await relay.RelayOnceAsync(config.Subject, config.BatchSize, Guid.NewGuid(), stoppingToken).ConfigureAwait(false);
+                var dispatcher = provider.GetRequiredService<IClaimedOutboxDispatcher>();
+                var delivered = await dispatcher.DispatchAsync(_instanceId, config.BatchSize, config.SupervisorLeaseDuration, 10, stoppingToken).ConfigureAwait(false);
                 if (delivered > 0)
                     logger.LogInformation("Outbox relay delivered {Delivered} entries.", delivered);
             }
@@ -84,6 +86,9 @@ public sealed class OutboxDispatcherService(
     /// <inheritdoc />
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        if (ExecuteTask is { IsCompleted: false })
+            return; // The lease must expire naturally if dispatch has not actually stopped.
         try
         {
             using var scope = scopes.CreateScope();
@@ -96,6 +101,5 @@ public sealed class OutboxDispatcherService(
         {
             logger.LogWarning(ex, "Outbox dispatcher lease release failed for instance {InstanceId}; the lease expires on its own.", _instanceId);
         }
-        await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 }

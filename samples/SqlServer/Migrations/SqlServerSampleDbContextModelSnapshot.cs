@@ -148,6 +148,11 @@ namespace OpenConnect.Samples.SqlServer.Migrations
                     b.Property<Guid>("SessionId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(26)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(26)");
+
                     b.Property<string>("TenantScope")
                         .IsRequired()
                         .HasMaxLength(128)
