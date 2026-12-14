@@ -50,7 +50,10 @@ public sealed record PromptInjectionGuardOptions(
 /// the response has been inspected, including text split across updates of the same message.
 /// Function arguments are materialized as JSON-compatible values. String results remain strings; other
 /// structured results are forwarded as sanitized JSON values rather than their original CLR instances.
-/// Unsupported content, including binary media, is rejected unless handled by a separate authorized modality path.
+/// Only text, text reasoning, function call and function result content are screened. Any other content
+/// (for example <see cref="DataContent"/> or <see cref="UriContent"/> media, or unknown <see cref="AIContent"/>
+/// subtypes) bound for <see cref="EgressDestination.ExternalModel"/> is denied with <c>privacy_blocked</c>
+/// before the inner client is called, including for streaming.
 /// Optional prompt-injection inspection evaluates untrusted user and tool/retrieved content before model invocation,
 /// enforcing host-determined policy actions and emitting content-free security evidence.
 /// Service resolution and disposal delegate to the inner client via <see cref="DelegatingChatClient"/>.</remarks>
@@ -285,6 +288,12 @@ public sealed class FirewallGuardedChatClient : DelegatingChatClient
         foreach (var message in messages)
         {
             ArgumentNullException.ThrowIfNull(message);
+            // Fail closed on media and unrecognized content before any other processing. No local
+            // redaction verification is available to this client, so DataContent, UriContent and unknown
+            // AIContent subtypes cannot be proven safe for external model egress.
+            if (context.Destination == EgressDestination.ExternalModel && message.Contents.Any(content => !IsScreenedContent(content)))
+                throw FailClosed();
+
             await DemandSafeIdentifierAsync(message.MessageId, context, cancellationToken).ConfigureAwait(false);
             await DemandSafeIdentifierAsync(message.AuthorName, context, cancellationToken).ConfigureAwait(false);
             var safeText = string.IsNullOrEmpty(message.Text) ? null :
@@ -331,6 +340,19 @@ public sealed class FirewallGuardedChatClient : DelegatingChatClient
                     }
                     catch (JsonException) { throw FailClosed(); }
                 }
+                else if (content is TextReasoningContent reasoning)
+                {
+                    var safeReasoning = string.IsNullOrEmpty(reasoning.Text)
+                        ? reasoning.Text
+                        : await SanitizeAsync(reasoning.Text, context, cancellationToken).ConfigureAwait(false);
+                    contents.Add(new TextReasoningContent(safeReasoning)
+                    {
+                        ProtectedData = reasoning.ProtectedData,
+                        AdditionalProperties = reasoning.AdditionalProperties is null
+                            ? null
+                            : new AdditionalPropertiesDictionary(reasoning.AdditionalProperties)
+                    });
+                }
                 else if (destination == EgressDestination.Output && content is FunctionCallContent emptyCall && emptyCall.Arguments is null)
                 {
                     await DemandSafeIdentifierAsync(emptyCall.CallId, context, cancellationToken).ConfigureAwait(false);
@@ -354,6 +376,9 @@ public sealed class FirewallGuardedChatClient : DelegatingChatClient
 
         return guarded;
     }
+
+    private static bool IsScreenedContent(AIContent content) =>
+        content is TextContent or FunctionCallContent or FunctionResultContent or TextReasoningContent;
 
     private static UsageDetails SafeUsage(UsageDetails usage) => new()
     {
