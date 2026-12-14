@@ -24,14 +24,51 @@ from openconnect_worker_common.transport.task_commit import TaskOutcome, TaskRes
 def test_subject_builders() -> None:
     assert task_subject("security-scan") == "openconnect.v1.tasks.security-scan"
     assert result_subject("task-1") == "openconnect.v1.results.task-1"
+    assert sanitize_token("worker_2") == "worker_2"
+    max_len_token = "a" * 128
+    assert sanitize_token(max_len_token) == max_len_token
+    assert task_subject(max_len_token) == f"openconnect.v1.tasks.{max_len_token}"
+    assert result_subject(max_len_token) == f"openconnect.v1.results.{max_len_token}"
 
 
-def test_subject_builders_reject_wildcards() -> None:
-    for bad in ("a b", "a.b", "a*b", "a>b", ""):
-        with pytest.raises(ValueError):
-            task_subject(bad)
-        with pytest.raises(ValueError):
-            sanitize_token(bad)
+@pytest.mark.parametrize(
+    "bad_token",
+    [
+        "",
+        "a b",
+        "a.b",
+        "a*b",
+        "a>b",
+        "task-1\n",
+        "task\n1",
+        "task-1\r",
+        "task\r1",
+        "task\t1",
+        "a\x00b",
+        "a\x01b",
+        "a\x0bb",
+        "a\x1fb",
+        "a\x7fb",
+        "a/b",
+        "a:b",
+        "tâsk",
+        "task_é",
+        "タスク",
+        "a" * 129,
+    ],
+)
+def test_subject_validators_reject_invalid_tokens(bad_token: str) -> None:
+    """All three helpers share the same strict ASCII allow-list (parity with .NET MessagingNatsSubjects)."""
+    with pytest.raises(ValueError):
+        sanitize_token(bad_token)
+    with pytest.raises(ValueError):
+        task_subject(bad_token)
+    with pytest.raises(ValueError):
+        result_subject(bad_token)
+    with pytest.raises(ValueError):
+        private_subject(bad_token, "worker-1")
+    with pytest.raises(ValueError):
+        private_subject("task-1", bad_token)
 
 
 def test_nats_settings_validation() -> None:

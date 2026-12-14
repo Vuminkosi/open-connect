@@ -8,11 +8,20 @@ namespace OpenConnect.Tools;
 public sealed record ToolRegistration(ToolDescriptor Descriptor, string JsonSchema, Func<JsonElement, CancellationToken, ValueTask<JsonElement>> InvokeAsync, bool RequiresApproval = false);
 
 /// <summary>Thread-safe tool registry; discovery is always intersected with host policy.</summary>
-public sealed class ToolCatalog(ToolAuthorizationService authorization) : IToolCatalog
+public sealed class ToolCatalog(ToolAuthorizationService authorization) : IToolCatalog, IToolDiscovery
 {
     private readonly ConcurrentDictionary<ToolId, ToolRegistration> _tools = new();
     private readonly ConcurrentDictionary<AgentId, ConcurrentDictionary<ToolId, byte>> _agentAllowLists = new();
 
+    /// <summary>
+    /// Registers an executable tool and allowlists it for the exact set of agents in <paramref name="allowedAgents"/>.
+    /// </summary>
+    /// <remarks>
+    /// Shared tools are supported: any agent listed in <paramref name="allowedAgents"/> may discover and invoke
+    /// the tool (subject to <see cref="IToolAccessPolicy"/>, schema validation, and per-agent <see cref="ToolApproval"/>).
+    /// <see cref="ToolDescriptor.AgentId"/> identifies the declaring owner only and is not implicitly allowlisted;
+    /// omitting the owner from <paramref name="allowedAgents"/> denies the owner access (fail-closed).
+    /// </remarks>
     public void Register(ToolRegistration registration, IEnumerable<AgentId> allowedAgents)
     {
         ArgumentNullException.ThrowIfNull(registration);
@@ -42,10 +51,20 @@ public sealed class ToolCatalog(ToolAuthorizationService authorization) : IToolC
 
     public ToolDescriptor? Get(ToolId toolId) => _tools.TryGetValue(toolId, out var tool) ? tool.Descriptor : null;
 
-    // This compatibility method returns only the configured agent allowlist, never unfiltered global tools.
-    public IReadOnlyList<ToolDescriptor> GetForAgent(AgentId agentId) => _tools.Values
-        .Where(t => t.Descriptor.AgentId == agentId && _agentAllowLists.TryGetValue(agentId, out var list) && list.ContainsKey(t.Descriptor.Id))
-        .Select(t => t.Descriptor).OrderBy(t => t.Id.Value, StringComparer.Ordinal).ToArray();
+    /// <summary>
+    /// Returns all tools explicitly allowlisted for <paramref name="agentId"/> via <see cref="Register"/>,
+    /// including shared tools whose <see cref="ToolDescriptor.AgentId"/> names another declaring owner.
+    /// </summary>
+    public IReadOnlyList<ToolDescriptor> GetForAgent(AgentId agentId)
+    {
+        if (!_agentAllowLists.TryGetValue(agentId, out var list))
+            return Array.Empty<ToolDescriptor>();
+        return _tools.Values
+            .Where(t => list.ContainsKey(t.Descriptor.Id))
+            .Select(t => t.Descriptor)
+            .OrderBy(t => t.Id.Value, StringComparer.Ordinal)
+            .ToArray();
+    }
 
     public IReadOnlyList<ToolDescriptor> GetAuthorized(AgentId agentId, PrincipalId principal, TenantId tenant) =>
         Array.Empty<ToolDescriptor>(); // Fail closed: this legacy contract omits TaskId and async policy evaluation.
@@ -65,11 +84,8 @@ public sealed class ToolCatalog(ToolAuthorizationService authorization) : IToolC
 
     internal bool TryGetRegistration(ToolId id, out ToolRegistration registration) => _tools.TryGetValue(id, out registration!);
 
-    internal static void ValidateSchema(string schema)
-    {
-        using var document = JsonDocument.Parse(schema);
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("type", out var type) || type.GetString() != "object")
-            throw new ArgumentException("Tool argument schema must describe an object.", nameof(schema));
-    }
+    internal bool IsAllowedForAgent(AgentId agentId, ToolId toolId) =>
+        _agentAllowLists.TryGetValue(agentId, out var list) && list.ContainsKey(toolId);
+
+    internal static void ValidateSchema(string schema) => ToolSchemaValidator.ValidateSchema(schema);
 }

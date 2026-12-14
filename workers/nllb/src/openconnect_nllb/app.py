@@ -31,6 +31,7 @@ from openconnect_nllb.engine import (
     LanguageUnsupportedError,
     LicenseDeniedError,
     ModelUnavailableError,
+    OutputTooLongError,
     RealEngine,
 )
 from openconnect_nllb.decoder import DecoderInputError, DecoderUnavailable, OfflineNllbDecoder
@@ -147,7 +148,9 @@ def authenticate(authorization: Annotated[str | None, Header()] = None) -> None:
     if (
         not authorization
         or not authorization.startswith("Bearer ")
-        or not hmac.compare_digest(supplied, token)
+        or not hmac.compare_digest(
+            supplied.encode("utf-8", "surrogatepass"), token.encode("utf-8", "surrogatepass")
+        )
     ):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
 
@@ -250,6 +253,19 @@ def run_translation(request: ExecuteRequest) -> ExecuteResponse:
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             content={"schemaVersion": "openconnect.v1", "taskId": request.taskId,
                      "status": "failed", "error": {"code": "input_too_long", "message": "input exceeds worker limit"}},
+        )  # type: ignore[return-value]
+    except OutputTooLongError:
+        return JSONResponse(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            content={
+                "schemaVersion": "openconnect.v1",
+                "taskId": request.taskId,
+                "status": "failed",
+                "error": {
+                    "code": "output_too_long",
+                    "message": "translation output exceeds worker limit",
+                },
+            },
         )  # type: ignore[return-value]
     except LicenseDeniedError:
         return JSONResponse(

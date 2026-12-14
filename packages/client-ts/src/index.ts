@@ -9,6 +9,7 @@ export type {
   OpenConnectErrorCode,
   OpenConnectSchemaVersion,
   SessionEvent,
+  SessionRegistration,
   TaskRecord,
   TaskState,
 } from "./types.js";
@@ -35,3 +36,4 @@ export type {
   VadFallbackMode,
   VadFrameResult,
 } from "./vad.js";
+export * from "./messaging/index.js";

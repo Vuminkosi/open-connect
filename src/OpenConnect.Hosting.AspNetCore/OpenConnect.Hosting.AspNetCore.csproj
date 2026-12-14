@@ -8,12 +8,22 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OpenConnect.Docs.AssistantHost" />
+    <InternalsVisibleTo Include="OpenConnect.Docs.AssistantHost.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <ProjectReference Include="../OpenConnect.Core/OpenConnect.Core.csproj" />
     <ProjectReference Include="../OpenConnect.Agents/OpenConnect.Agents.csproj" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Voice/Models/silero_vad_16k_op15.onnx" LogicalName="OpenConnect.Hosting.AspNetCore.Voice.Models.silero_vad_16k_op15.onnx" />
+    <Content Include="Voice/Models/silero_vad_16k_op15.onnx"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Link="Voice/Models/silero_vad_16k_op15.onnx" />
   </ItemGroup>
 </Project>

@@ -22,6 +22,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.engine = None
     app.state.ready = False
+    app.state.model_identity = None
     app.state.startup_task = None
     app.state.executor = ThreadPoolExecutor(max_workers=settings.max_concurrent, thread_name_prefix="liveui-inference")
     app.state.slots = asyncio.Semaphore(settings.max_concurrent + settings.queue_capacity)
@@ -45,6 +46,7 @@ async def initialize_model(app: FastAPI) -> None:
         app.state.engine = await asyncio.get_running_loop().run_in_executor(
             app.state.executor, load_model, settings, model_path
         )
+        app.state.model_identity = (settings.model_id, settings.model_revision, "sha256:" + settings.model_sha256)
         app.state.ready = True
     except asyncio.CancelledError:
         raise
@@ -85,7 +87,10 @@ async def generate_plan(payload: PlanRequest, request: Request, authorization: s
         not settings.bearer_token
         or authorization is None
         or not authorization.startswith("Bearer ")
-        or not secrets.compare_digest(authorization[7:], settings.bearer_token)
+        or not secrets.compare_digest(
+            authorization[7:].encode("utf-8", "surrogatepass"),
+            settings.bearer_token.encode("utf-8", "surrogatepass"),
+        )
     ):
         raise HTTPException(status_code=401, detail="unauthorized")
     if not request.app.state.ready or request.app.state.engine is None:

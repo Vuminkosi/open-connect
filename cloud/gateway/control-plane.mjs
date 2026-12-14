@@ -551,15 +551,17 @@ export function createCloudAuthorizationClient({ origin, ca, certificate, privat
                 } catch { finish(rejected()); }
             });
         },
-        inspectInference(credential, requestId, messages, fingerprintKeyId, fingerprint, signal, traceparent) {
+        inspectInference(credential, requestId, messages, fingerprintKeyId, fingerprint, signal, traceparent, modelId) {
             const rejected = () => ({ allowed: false, code: 'capability_unavailable' });
             if (typeof credential !== 'string' || !/^[^\s,]{1,160}$/.test(credential) || !validId(requestId) ||
                 !Array.isArray(messages) || messages.length < 1 || messages.length > 64 || signal?.aborted ||
                 !/^[A-Za-z0-9_-]{1,64}$/.test(fingerprintKeyId ?? '') || typeof fingerprint !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(fingerprint) ||
+                (modelId !== undefined && (typeof modelId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(modelId))) ||
                 messages.some(item => !item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).some(key => !['role', 'content'].includes(key)) ||
                     !['system', 'user', 'assistant', 'tool'].includes(item.role) || typeof item.content !== 'string' || item.content.length > 32768) ||
                 messages.reduce((total, item) => total + item.content.length, 0) < 1 || messages.reduce((total, item) => total + item.content.length, 0) > 65536) return Promise.resolve(rejected());
-            const body = Buffer.from(JSON.stringify({ messages: messages.map(item => ({ role: item.role, content: item.content })) }), 'utf8');
+            const body = Buffer.from(JSON.stringify({ messages: messages.map(item => ({ role: item.role, content: item.content })),
+                ...(modelId === undefined ? {} : { modelId }) }), 'utf8');
             if (body.length > 131072) { body.fill(0); return Promise.resolve(rejected()); }
             return new Promise(resolve => {
                 let finished = false;
