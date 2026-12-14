@@ -27,14 +27,14 @@ public sealed class PrivacyTokenMigrationSqlServerTests
     {
         await using var fixture = await Fixture.CreateAsync();
         await using var db = fixture.Context();
-        var previous = PreviousMigration(db);
+        var (previous, target) = PrivacyTokenMigrations(db);
         await db.GetService<IMigrator>().MigrateAsync(previous);
         var old = PrivacyTokenMigrationTests.Binding(1);
         var newer = PrivacyTokenMigrationTests.Binding(2);
         db.AddRange(old, newer);
         await db.SaveChangesAsync();
 
-        var error = await Assert.ThrowsAsync<SqlException>(() => db.GetService<IMigrator>().MigrateAsync());
+        var error = await Assert.ThrowsAsync<SqlException>(() => db.GetService<IMigrator>().MigrateAsync(target));
         Assert.Contains(error.Number, new[] { 1505, 2601, 2627 });
 
         db.ChangeTracker.Clear();
@@ -54,12 +54,12 @@ public sealed class PrivacyTokenMigrationSqlServerTests
     {
         await using var fixture = await Fixture.CreateAsync();
         await using var db = fixture.Context();
-        var previous = PreviousMigration(db);
+        var (previous, target) = PrivacyTokenMigrations(db);
         await db.GetService<IMigrator>().MigrateAsync(previous);
         var row = PrivacyTokenMigrationTests.Binding(1);
         db.Add(row);
         await db.SaveChangesAsync();
-        await db.GetService<IMigrator>().MigrateAsync();
+        await db.GetService<IMigrator>().MigrateAsync(target);
         db.Add(PrivacyTokenMigrationTests.Binding(2));
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();
@@ -104,11 +104,12 @@ public sealed class PrivacyTokenMigrationSqlServerTests
         }
     }
 
-    private static string PreviousMigration(HostMsContext db)
+    private static (string Previous, string Target) PrivacyTokenMigrations(HostMsContext db)
     {
         var migrations = db.Database.GetMigrations().ToArray();
-        Assert.EndsWith("_PrivacyTokenScopeUniqueness", migrations[^1]);
-        return migrations[^2];
+        var index = Array.FindIndex(migrations, migration => migration.EndsWith("_PrivacyTokenScopeUniqueness", StringComparison.Ordinal));
+        Assert.True(index > 0, "Expected PrivacyTokenScopeUniqueness migration in HostMsContext.");
+        return (migrations[index - 1], migrations[index]);
     }
 
     private sealed class Fixture(string connectionString) : IAsyncDisposable

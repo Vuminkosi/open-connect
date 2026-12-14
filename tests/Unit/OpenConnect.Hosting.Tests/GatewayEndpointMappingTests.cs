@@ -1,13 +1,13 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Authorization;
-using OpenConnect.Hosting.AspNetCore.Execution;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using OpenConnect.Abstractions;
 using OpenConnect.Agents.Templates;
 using OpenConnect.Core;
+using OpenConnect.Hosting.AspNetCore.Execution;
 using Xunit;
 
 namespace OpenConnect.Hosting.AspNetCore.Tests;
@@ -58,7 +58,8 @@ public class GatewayEndpointMappingTests
         builder.MapOpenConnect();
 
         var contract = FindOpenApiDirectory();
-        var declared = ReadOpenApiOperationIndex(File.ReadLines(Path.Combine(contract, "openconnect.v1.yaml")));
+        var declaredIndex = ReadOpenApiOperationIndex(File.ReadLines(Path.Combine(contract, "openconnect.v1.yaml")));
+        var declared = declaredIndex.Keys.ToHashSet();
         using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(contract, "host-route-exclusions.json")));
         var exclusions = new HashSet<(string Method, string Path)>();
         foreach (var entry in manifest.RootElement.EnumerateArray())
@@ -81,10 +82,17 @@ public class GatewayEndpointMappingTests
             {
                 var operation = (method, path);
                 Assert.True(mapped.Add(operation), "Duplicate mapped host method/path.");
-                if (declared.Contains(operation))
+                if (declaredIndex.TryGetValue(operation, out var requiresBearerAuth))
                 {
-                    Assert.NotEmpty(endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>());
-                    Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+                    if (requiresBearerAuth)
+                    {
+                        Assert.NotEmpty(endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>());
+                        Assert.Null(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+                    }
+                    else
+                    {
+                        Assert.NotNull(endpoint.Metadata.GetMetadata<IAllowAnonymous>());
+                    }
                 }
             }
         }
@@ -109,12 +117,13 @@ public class GatewayEndpointMappingTests
 
     // This is a strict index of this repository's OpenAPI block layout, not a YAML
     // parser. Unsupported path or operation declarations fail rather than being skipped.
-    private static HashSet<(string Method, string Path)> ReadOpenApiOperationIndex(IEnumerable<string> lines)
+    private static Dictionary<(string Method, string Path), bool> ReadOpenApiOperationIndex(IEnumerable<string> lines)
     {
-        var result = new HashSet<(string Method, string Path)>();
+        var result = new Dictionary<(string Method, string Path), bool>();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
         var paths = false;
         string? path = null;
+        (string Method, string Path)? currentOperation = null;
         var hasOperation = false;
         foreach (var line in lines)
         {
@@ -136,18 +145,26 @@ public class GatewayEndpointMappingTests
                 Assert.Matches(@"^  /[^\s:]*:$", line);
                 path = NormalizePath(line[2..^1]);
                 Assert.True(seenPaths.Add(path), "Duplicate OpenAPI path template.");
+                currentOperation = null;
                 hasOperation = false;
             }
             else if (indent == 4)
             {
                 Assert.NotNull(path);
                 Assert.Matches(@"^    (get|put|post|delete|options|head|patch|trace):$", line);
-                Assert.True(result.Add((line[4..^1].ToUpperInvariant(), path)), "Duplicate OpenAPI operation.");
+                var op = (line[4..^1].ToUpperInvariant(), path);
+                Assert.True(result.TryAdd(op, false), "Duplicate OpenAPI operation.");
+                currentOperation = op;
                 hasOperation = true;
             }
             else
             {
                 Assert.True(indent >= 6 && hasOperation, "Unsupported OpenAPI paths block layout.");
+                if (indent == 6 && currentOperation is { } op && line.StartsWith("      security:", StringComparison.Ordinal) &&
+                    line.Contains("bearerAuth", StringComparison.Ordinal))
+                {
+                    result[op] = true;
+                }
             }
         }
         Assert.True(paths && hasOperation, "No complete OpenAPI operation index was found.");
