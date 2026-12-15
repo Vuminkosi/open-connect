@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using OpenConnect.Navigator.Events;
 
 namespace OpenConnect.Navigator.AspNetCore.Outbox;
@@ -14,7 +15,10 @@ public interface INavigatorOutboxWriter
 /// <summary>Small adapter that serializes only the transport-safe committed event DTO.</summary>
 public sealed class NavigatorOutboxWriter(INavigatorOutboxWriter writer)
 {
-    private static readonly JsonSerializerOptions EnvelopeOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions EnvelopeOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 
     public ValueTask WriteAsync(CommittedNavigatorEvent value, CancellationToken cancellationToken = default)
     {
@@ -27,12 +31,13 @@ public sealed class NavigatorOutboxWriter(INavigatorOutboxWriter writer)
             ? eventGuid
             : new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(value.EventId)).AsSpan(0, 16));
         var issuedAt = DateTimeOffset.UtcNow;
+        var kind = $"navigator-{value.Type.Trim().ToLowerInvariant().Replace('.', '-')}";
         var envelope = new
         {
             schemaVersion = "openconnect.v1",
             messageId,
             taskId = value.SessionId,
-            kind = $"navigator.{value.Type}",
+            kind,
             issuedAt,
             expiresAt = issuedAt.AddHours(1),
             // Temporary valid relay lease fields; durable outbox lease fencing is not wired here.

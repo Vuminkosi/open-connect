@@ -94,6 +94,8 @@ OpenConnect.Abstractions.AgentEventSubscriptionOptions.Deconstruct(out string! C
 OpenConnect.Abstractions.AgentEventSubscriptionOptions.Equals(OpenConnect.Abstractions.AgentEventSubscriptionOptions? other) -> bool
 OpenConnect.Abstractions.AgentEventSubscriptionOptions.EventTypes.get -> string![]!
 OpenConnect.Abstractions.AgentEventSubscriptionOptions.EventTypes.init -> void
+OpenConnect.Abstractions.AgentEventSubscriptionOptions.MaxDeliver.get -> int
+OpenConnect.Abstractions.AgentEventSubscriptionOptions.MaxDeliver.init -> void
 OpenConnect.Abstractions.AgentExecutionMode
 OpenConnect.Abstractions.AgentExecutionMode.Interactive = 0 -> OpenConnect.Abstractions.AgentExecutionMode
 OpenConnect.Abstractions.AgentExecutionMode.Operational = 1 -> OpenConnect.Abstractions.AgentExecutionMode

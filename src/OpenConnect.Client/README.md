@@ -30,6 +30,38 @@ absolute HTTPS base address; `CreateTaskAsync` (`IOpenConnectClient.cs:5`) accep
 `CreateTaskRequest` (`IOpenConnectClient.cs:39`). Server side: `MapOpenConnect` in
 `OpenConnect.Hosting.AspNetCore`.
 
+## Gateway client options
+
+When registering with `services.AddOpenConnectClient(o => { ... })`, `OpenConnectClientOptions` supports:
+
+| Option | Behavior |
+| --- | --- |
+| `ApiBaseAddress` | Required absolute HTTPS URI (or HTTP when `AllowInsecureHttp` is `true`) without query or fragment. |
+| `WebSocketAddress` | Optional absolute WSS/HTTPS URI (or WS/HTTP when `AllowInsecureHttp` is `true`) without query or fragment. When set, `SubscribeEventsWebSocketAsync` appends `/sessions/{sessionId}/events?after={afterSequence}` to this address; when `null`, it derives the WebSocket endpoint from `ApiBaseAddress` (or `HttpClient.BaseAddress`). |
+| `Authentication` | `Host` (default) defers authentication to the host's `HttpClient` pipeline. `BearerToken` requires `AccessTokenProvider` and attaches `Authorization: Bearer <token>` on every REST request and same-origin WebSocket handshake. `Cookie` uses HTTP cookies (`Cookies` container when supplied) on REST requests and same-origin WebSocket handshakes. `None` sends unauthenticated requests without attaching `Authorization` headers. |
+| `AccessTokenProvider` | Required when `Authentication` is `ClientAuthenticationMode.BearerToken`. Invoked per REST request and WebSocket handshake (cache/refresh tokens in the provider). Tokens must be non-empty without whitespace or control characters, and are never logged, placed in query strings, or included in exception messages. |
+| `Cookies` | Optional `CookieContainer` used when `Authentication` is `ClientAuthenticationMode.Cookie` for both REST calls and same-origin WebSocket handshakes. |
+| `AllowCrossOriginWebSocketCredentials` | Default `false`. Credentials (`Authorization` / `Cookie`) are sent only to the configured `ApiBaseAddress` origin unless this flag is explicitly enabled for a cross-origin `WebSocketAddress`. |
+| `Reconnect` | `Enabled`, `ResumeFromLastCursor`, `InitialDelay` (default 2s), and `MaxDelay` (default 30s). **Honored by `OpenConnectProvider` in `OpenConnect.Components.Blazor`** (exponential backoff from `InitialDelay` capped at `MaxDelay`). `OpenConnectClient` itself performs single-shot HTTP and WebSocket calls and does not automatically reconnect. |
+
+```csharp
+services.AddOpenConnectClient(o =>
+{
+    o.ApiBaseAddress = new Uri("https://openconnect.example/openconnect/v1/");
+    o.WebSocketAddress = new Uri("wss://openconnect.example/openconnect/v1/");
+    o.Authentication = ClientAuthenticationMode.BearerToken;
+    o.AccessTokenProvider = ct => tokenService.GetAccessTokenAsync(ct);
+});
+```
+
+## WebSocket event stream termination
+
+`SubscribeEventsWebSocketAsync` handles server termination explicitly:
+
+- **Normal close (`WebSocketCloseStatus.NormalClosure` or `Empty`):** The client acknowledges the close frame (`CloseOutputAsync`) before disposing the socket and completes the `IAsyncEnumerable<EventRecord>` normally without throwing.
+- **Non-normal close (for example `PolicyViolation`, `ProtocolError`, `InternalServerError`):** The client acknowledges the close frame before disposing the socket and throws `OpenConnectWebSocketClosedException` exposing `CloseStatus` and a sanitized, length-bounded `CloseStatusDescription` (at most 256 characters).
+- **Abrupt disconnect:** If the transport drops without a close frame or exits the `Open` state unexpectedly, `WebSocketException` is thrown.
+
 ## Error codes
 
 `OpenConnectClientException.ErrorCode` comes from the response's Problem Details body. A body

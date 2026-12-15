@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **BREAKING CHANGE:** `GET /openconnect/v1/messaging/keys/packages` now requires an `IMessagingAuthorizer` allow decision (`MessagingPermission.Initiate`) to consume key packages owned by another principal or an agent, denies device-only lookups, and returns 429 with `Retry-After` past `MessagingHostingOptions.KeyPackageConsumeLimitPerCaller`/`KeyPackageConsumeLimitPerTarget`. Hosts that do not register an `IMessagingAuthorizer` continue to fail closed with 503. Responses carry `Cache-Control: no-store`, and an authorizer fault returns 503 without detail. See ADR-IMSG-004 (#167).
+
 - Fixed secret restoration (#173): `StreamingPlaceholderBuffer` and `TokenRestorationService` now never restore secret-category tokens (`SECRET`, `CREDENTIAL`, `API_KEY`, `PRIVATE_KEY`, `ACCESS_TOKEN`, `PASSWORD`) and fail closed. Added `ISecretAwareTokenVault`, implemented by `TokenVault`. Custom or decorated `ITokenVault` implementations that do not implement it no longer have any token restored; implement `ISecretAwareTokenVault` to restore non-secret tokens again.
 
 - Fixed Navigator `EgressGuard` (#135): it now denies IPv4 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 192.88.99.0/24 and 240.0.0.0/4, and IPv6 NAT64 local-use, Teredo, documentation and IPv4-compatible ranges. IPv4 embedded in NAT64, SIIT (::ffff:0:0:0/96) and 6to4 addresses is evaluated with the IPv4 rules. Public API is unchanged.

@@ -26,7 +26,7 @@ public sealed class RelayBoundaryTests
         Assert.Equal(Guid.Parse(sink.MessageId!), envelope.MessageId);
         Assert.Equal(Guid.Parse(entryId), envelope.MessageId);
         Assert.Equal("session-1", envelope.TaskId);
-        Assert.Equal("navigator.command.completed", envelope.Kind);
+        Assert.Equal("navigator-command-completed", envelope.Kind);
         Assert.Equal($"navigator/session-1/{entryId}", envelope.PayloadRef);
         Assert.False(envelope.PayloadRef.StartsWith('{'));
         Assert.InRange(envelope.PayloadRef.Length, 1, 2048);

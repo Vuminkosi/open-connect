@@ -257,7 +257,7 @@ public sealed class SharedWorkerHarnessTests
           "schemaVersion": "openconnect.v1",
           "messageId": "{{Guid.NewGuid()}}",
           "taskId": "01JCF3G72M9W4P7RVAXB3C9D1E",
-          "kind": "security.scan",
+          "kind": "security-scan",
           "issuedAt": "{{now:O}}",
           "expiresAt": "{{now.AddMinutes(5):O}}",
           "lease": { "leaseId": "{{Guid.NewGuid()}}", "fencingToken": 1 },
@@ -265,7 +265,7 @@ public sealed class SharedWorkerHarnessTests
         }
         """;
         var envelope = WorkerEnvelope.Parse(System.Text.Encoding.UTF8.GetBytes(validEnvelopeJson));
-        envelope.Kind.Should().Be("security.scan");
+        envelope.Kind.Should().Be("security-scan");
     }
 
     [Fact]

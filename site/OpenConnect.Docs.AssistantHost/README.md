@@ -6,6 +6,8 @@ The supported local configuration accepts HTTPS connections from loopback and ke
 
 Apply the application database migrations before starting a host that uses the updated EF event journal. The task-event binding migration adds a nullable task ID; existing events remain unscoped because their original binding cannot be reconstructed. Its rollback does not drop the column. Other applications using the EF mappings must generate and apply their own equivalent migration before updating the persistence package.
 
+The metering migration adds usage ledger, budget account, and budget reservation tables. Apply it before using the updated application model; other applications using the metering mappings need equivalent migrations.
+
 The beta composition reads the tool-capable reasoning provider's API key from the `reasoning-api-key` file in the mounted application key directory. This is separate from the Meta inference-worker key. Supply the file as a deployment secret; do not put its value in the Compose environment file.
 
 To use the local Compose setup, combine the root Compose file, `docker-compose-cloud-local.yml` and `docker-compose-docs-local-host.yml`. Initialize the local TLS volume first. Supply these settings through a protected environment or ignored `.env` file:

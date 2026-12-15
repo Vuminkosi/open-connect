@@ -3,6 +3,7 @@ using Xunit;
 
 namespace OpenConnect.Observability.Tests;
 
+[Collection(ActivityListenerTestCollection.Name)]
 public sealed class TelemetryPrivacyTests
 {
     private static ITelemetryPrivacyFilter Filter(TelemetryPrivacyOptions? options = null)
