@@ -46,6 +46,8 @@ public sealed class PrivacyFirewall : IPrivacyFirewall
 
         if (context.Destination == EgressDestination.Output)
         {
+            if (_options.Mode == FirewallMode.LocalOnly)
+                return ValueTask.FromResult(new EgressDecision(false, null, Array.Empty<EntitySpan>(), SecurityPolicyAction.Block, "remote_egress_forbidden"));
             if (!_options.EnableOutputInspection)
                 return ValueTask.FromResult(new EgressDecision(true, content, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "output_inspection_disabled"));
             return _policyEngine.EvaluateAsync(content, context, _options.Mode, _options.Enabled, cancellationToken);
