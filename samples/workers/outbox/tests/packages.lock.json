@@ -700,13 +700,21 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.persistence.efcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.14, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )",
           "Microsoft.Extensions.Hosting": "[10.0.14, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "openconnect.transport.nats": {

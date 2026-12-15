@@ -225,6 +225,12 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -253,7 +259,8 @@
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.14, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "openconnect.transport.nats": {
@@ -530,6 +537,12 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -558,7 +571,8 @@
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[8.0.11, )",
           "Microsoft.EntityFrameworkCore.Relational": "[8.0.11, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "openconnect.transport.nats": {
@@ -829,6 +843,12 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -857,7 +877,8 @@
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[9.0.22, )",
           "Microsoft.EntityFrameworkCore.Relational": "[9.0.22, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "openconnect.transport.nats": {

@@ -761,6 +761,72 @@ OpenConnect.Persistence.EFCore.Messaging.MessagingRefreshGrantEntity.TokenHashSh
 OpenConnect.Persistence.EFCore.Messaging.MessagingRefreshGrantEntity.Version.get -> long
 OpenConnect.Persistence.EFCore.Messaging.MessagingRefreshGrantEntity.Version.set -> void
 OpenConnect.Persistence.EFCore.Messaging.OpenConnectMessagingPersistenceExtensions
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.BudgetAccountEntity() -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.IsBlocked.get -> bool
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.IsBlocked.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Limit.get -> decimal
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Limit.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Reserved.get -> decimal
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Reserved.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.ScopeKey.get -> string!
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.ScopeKey.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Spent.get -> decimal
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.Spent.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.Amount.get -> decimal
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.Amount.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.BudgetReservationEntity() -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.CreatedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.CreatedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.ReservationId.get -> System.Guid
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.ReservationId.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.ScopeKey.get -> string!
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.ScopeKey.set -> void
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.ConfigureLimit(string! scopeKey, decimal limit) -> void
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.EfBudgetGuard(Microsoft.EntityFrameworkCore.DbContext! db, OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Metering.MissingCostPolicy missingCostPolicy = OpenConnect.Metering.MissingCostPolicy.TreatAsReserved) -> void
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.Release(OpenConnect.Metering.BudgetReservation! reservation) -> void
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.Settle(OpenConnect.Metering.BudgetReservation! reservation, decimal? actualCost) -> void
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.Spent(string! scopeKey) -> decimal
+OpenConnect.Persistence.EFCore.Metering.EfBudgetGuard.TryReserve(string! scopeKey, decimal estimatedAmount) -> OpenConnect.Metering.BudgetReservation?
+OpenConnect.Persistence.EFCore.Metering.EfUsageLedger
+OpenConnect.Persistence.EFCore.Metering.EfUsageLedger.AppendAsync(OpenConnect.Metering.ModelUsageEvent! usage, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+OpenConnect.Persistence.EFCore.Metering.EfUsageLedger.EfUsageLedger(Microsoft.EntityFrameworkCore.DbContext! db) -> void
+OpenConnect.Persistence.EFCore.Metering.EfUsageLedger.ListByTenantAsync(OpenConnect.Abstractions.TenantId tenantId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<OpenConnect.Metering.ModelUsageEvent!>!>!
+OpenConnect.Persistence.EFCore.Metering.OpenConnectMeteringModelBuilderExtensions
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.AttemptId.get -> string!
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.AttemptId.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CacheReadTokens.get -> decimal?
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CacheReadTokens.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CacheWriteTokens.get -> decimal?
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CacheWriteTokens.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Cost.get -> decimal?
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Cost.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CostState.get -> OpenConnect.Metering.CostState
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.CostState.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.EventId.get -> string!
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.EventId.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.InputTokens.get -> decimal?
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.InputTokens.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Model.get -> string!
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Model.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.OutputTokens.get -> decimal?
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.OutputTokens.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Provenance.get -> OpenConnect.Metering.UsageProvenance
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Provenance.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Provider.get -> string!
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.Provider.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.RecordedAtUtc.get -> System.DateTimeOffset
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.RecordedAtUtc.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.TenantId.get -> string!
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.TenantId.set -> void
+OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity.UsageLedgerEntity() -> void
 OpenConnect.Persistence.EFCore.Model.IOpenConnectModelOptionsProvider
 OpenConnect.Persistence.EFCore.Model.IOpenConnectModelOptionsProvider.ModelOptions.get -> OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions!
 OpenConnect.Persistence.EFCore.Model.OpenConnectModelBuilderExtensions
@@ -968,6 +1034,7 @@ static OpenConnect.Persistence.EFCore.Fencing.OpenConnectDatabaseFencingExtensio
 static OpenConnect.Persistence.EFCore.Messaging.MessagingModelBuilderExtensions.ApplyOpenConnectMessagingModel(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder, OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions? options = null) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static OpenConnect.Persistence.EFCore.Messaging.OpenConnectMessagingPersistenceExtensions.AddOpenConnectMessagingPersistence(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Persistence.EFCore.Messaging.OpenConnectMessagingPersistenceExtensions.AddOpenConnectMessagingPersistence<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Persistence.EFCore.Metering.OpenConnectMeteringModelBuilderExtensions.ApplyOpenConnectMeteringModel(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static OpenConnect.Persistence.EFCore.Model.OpenConnectModelBuilderExtensions.ApplyOpenConnectModel(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder, OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions? options = null) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions.Default.get -> OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions!
 static OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions.operator !=(OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions? left, OpenConnect.Persistence.EFCore.Model.OpenConnectModelOptions? right) -> bool

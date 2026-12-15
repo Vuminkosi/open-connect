@@ -1694,6 +1694,119 @@ namespace OpenConnect.Docs.AssistantHost.Migrations.Application
                     b.ToTable("MessagingReplayEvents", "openconnect");
                 });
 
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Metering.BudgetAccountEntity", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ScopeKey")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<bool>("IsBlocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("Limit")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("Reserved")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("Spent")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("TenantId", "ScopeKey");
+
+                    b.ToTable("BudgetAccounts", "openconnect");
+                });
+
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Metering.BudgetReservationEntity", b =>
+                {
+                    b.Property<Guid>("ReservationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ScopeKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("ReservationId");
+
+                    b.HasIndex("TenantId", "ScopeKey");
+
+                    b.ToTable("BudgetReservations", "openconnect");
+                });
+
+            modelBuilder.Entity("OpenConnect.Persistence.EFCore.Metering.UsageLedgerEntity", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AttemptId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<decimal?>("CacheReadTokens")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("CacheWriteTokens")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("Cost")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("CostState")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("InputTokens")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<decimal?>("OutputTokens")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("Provenance")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("EventId");
+
+                    b.HasIndex("TenantId");
+
+                    b.ToTable("UsageLedger", "openconnect");
+                });
+
             modelBuilder.Entity("OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity", b =>
                 {
                     b.HasOne("OpenConnect.Persistence.EFCore.Messaging.MessagingConversationEntity", "Conversation")

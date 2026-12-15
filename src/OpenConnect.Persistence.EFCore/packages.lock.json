@@ -336,6 +336,13 @@
       "openconnect.abstractions": {
         "type": "Project"
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "Microsoft.Extensions.Configuration": {
         "type": "CentralTransitive",
         "requested": "[8.0.0, )",
@@ -717,6 +724,13 @@
       },
       "openconnect.abstractions": {
         "type": "Project"
+      },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[8.0.2, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
       },
       "Microsoft.Extensions.Configuration": {
         "type": "CentralTransitive",
@@ -1100,6 +1114,13 @@
       },
       "openconnect.abstractions": {
         "type": "Project"
+      },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[9.0.22, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
       },
       "Microsoft.Extensions.Configuration": {
         "type": "CentralTransitive",

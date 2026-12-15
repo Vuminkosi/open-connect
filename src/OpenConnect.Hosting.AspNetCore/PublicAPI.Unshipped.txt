@@ -319,7 +319,16 @@ OpenConnect.Hosting.AspNetCore.InMemorySessionStore.Get(OpenConnect.Abstractions
 OpenConnect.Hosting.AspNetCore.InMemorySessionStore.GetEvents(OpenConnect.Abstractions.Ulid id, long afterSequence) -> System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.EventRecord!>!
 OpenConnect.Hosting.AspNetCore.InMemorySessionStore.InMemorySessionStore() -> void
 OpenConnect.Hosting.AspNetCore.InMemorySessionStore.InMemorySessionStore(OpenConnect.Hosting.AspNetCore.InMemoryEventJournal! journal) -> void
+OpenConnect.Hosting.AspNetCore.InMemorySessionStore.InMemorySessionStore(OpenConnect.Hosting.AspNetCore.InMemoryEventJournal! journal, OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions? options, System.TimeProvider? timeProvider = null) -> void
 OpenConnect.Hosting.AspNetCore.InMemorySessionStore.RequestAsync(OpenConnect.Abstractions.SessionId sessionId, OpenConnect.Abstractions.ClientInteractionRequest! request, string! expectedResultKind, System.TimeSpan timeout, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.ClientInteractionResponse?>!
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.InMemorySessionStoreOptions() -> void
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.MaxSessionsPerPrincipal.get -> int
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.MaxSessionsPerPrincipal.set -> void
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.MaxTotalSessions.get -> int
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.MaxTotalSessions.set -> void
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.SessionIdleTtl.get -> System.TimeSpan
+OpenConnect.Hosting.AspNetCore.InMemorySessionStoreOptions.SessionIdleTtl.set -> void
 OpenConnect.Hosting.AspNetCore.InMemorySessionUuidResolver
 OpenConnect.Hosting.AspNetCore.InMemorySessionUuidResolver.InMemorySessionUuidResolver() -> void
 OpenConnect.Hosting.AspNetCore.InMemorySessionUuidResolver.Register(System.Guid sessionUuid, OpenConnect.Abstractions.Ulid sessionUlid) -> void
@@ -531,6 +540,8 @@ OpenConnect.Hosting.AspNetCore.Protection.DataProtectionNativeAgentSessionProtec
 OpenConnect.Hosting.AspNetCore.Protection.DataProtectionNativeAgentSessionProtector.ProtectAsync(OpenConnect.Abstractions.Persistence.NativeAgentSessionBinding! binding, System.ReadOnlyMemory<byte> plaintext, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 OpenConnect.Hosting.AspNetCore.Protection.DataProtectionNativeAgentSessionProtector.UnprotectAsync(OpenConnect.Abstractions.Persistence.NativeAgentSessionBinding! binding, System.ReadOnlyMemory<byte> ciphertext, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
 OpenConnect.Hosting.AspNetCore.Protection.NativeAgentSessionProtectionServiceCollectionExtensions
+OpenConnect.Hosting.AspNetCore.SessionLimitExceededException
+OpenConnect.Hosting.AspNetCore.SessionLimitExceededException.SessionLimitExceededException(string! message) -> void
 OpenConnect.Hosting.AspNetCore.SessionRecord
 OpenConnect.Hosting.AspNetCore.SessionRecord.<Clone>$() -> OpenConnect.Hosting.AspNetCore.SessionRecord!
 OpenConnect.Hosting.AspNetCore.SessionRecord.CreatedAt.get -> System.DateTimeOffset

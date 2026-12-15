@@ -501,6 +501,26 @@ OpenConnect.Agents.Execution.MergedAgentResult.RequiresLeadSynthesis.get -> bool
 OpenConnect.Agents.Execution.MergedAgentResult.RequiresLeadSynthesis.init -> void
 OpenConnect.Agents.Execution.MergedAgentResult.Results.get -> System.Collections.Generic.IReadOnlyList<OpenConnect.Agents.Execution.ChildResult!>!
 OpenConnect.Agents.Execution.MergedAgentResult.Results.init -> void
+OpenConnect.Agents.Execution.MeteredChatClient
+OpenConnect.Agents.Execution.MeteredChatClient.MeteredChatClient(Microsoft.Extensions.AI.IChatClient! innerClient, OpenConnect.Metering.IBudgetGuard! budgetGuard, OpenConnect.Metering.IModelUsageMeter! usageMeter, OpenConnect.Metering.IUsageLedger! usageLedger, OpenConnect.Agents.Execution.MeteredChatClientOptions! options) -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions
+OpenConnect.Agents.Execution.MeteredChatClientOptions.<Clone>$() -> OpenConnect.Agents.Execution.MeteredChatClientOptions!
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Deconstruct(out string! Provider, out string! DefaultModel, out OpenConnect.Abstractions.TenantId TenantId, out decimal EstimatedCostPerCall, out string? Scope) -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.DefaultModel.get -> string!
+OpenConnect.Agents.Execution.MeteredChatClientOptions.DefaultModel.init -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Equals(OpenConnect.Agents.Execution.MeteredChatClientOptions? other) -> bool
+OpenConnect.Agents.Execution.MeteredChatClientOptions.EstimatedCostPerCall.get -> decimal
+OpenConnect.Agents.Execution.MeteredChatClientOptions.EstimatedCostPerCall.init -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.EventIdFactory.get -> System.Func<OpenConnect.Abstractions.Ulid>?
+OpenConnect.Agents.Execution.MeteredChatClientOptions.EventIdFactory.init -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.MeteredChatClientOptions(string! Provider, string! DefaultModel, OpenConnect.Abstractions.TenantId TenantId, decimal EstimatedCostPerCall, string? Scope = null) -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Provider.get -> string!
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Provider.init -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Scope.get -> string?
+OpenConnect.Agents.Execution.MeteredChatClientOptions.Scope.init -> void
+OpenConnect.Agents.Execution.MeteredChatClientOptions.ScopeKey.get -> string!
+OpenConnect.Agents.Execution.MeteredChatClientOptions.TenantId.get -> OpenConnect.Abstractions.TenantId
+OpenConnect.Agents.Execution.MeteredChatClientOptions.TenantId.init -> void
 OpenConnect.Agents.Execution.ModelHistoryOwner
 OpenConnect.Agents.Execution.ModelHistoryOwner.NativeMafSession = 1 -> OpenConnect.Agents.Execution.ModelHistoryOwner
 OpenConnect.Agents.Execution.ModelHistoryOwner.ServiceManaged = 2 -> OpenConnect.Agents.Execution.ModelHistoryOwner
@@ -939,6 +959,11 @@ override OpenConnect.Agents.Execution.MergeAudit.ToString() -> string!
 override OpenConnect.Agents.Execution.MergedAgentResult.Equals(object? obj) -> bool
 override OpenConnect.Agents.Execution.MergedAgentResult.GetHashCode() -> int
 override OpenConnect.Agents.Execution.MergedAgentResult.ToString() -> string!
+override OpenConnect.Agents.Execution.MeteredChatClient.GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage!>! messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.AI.ChatResponse!>!
+override OpenConnect.Agents.Execution.MeteredChatClient.GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage!>! messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate!>!
+override OpenConnect.Agents.Execution.MeteredChatClientOptions.Equals(object? obj) -> bool
+override OpenConnect.Agents.Execution.MeteredChatClientOptions.GetHashCode() -> int
+override OpenConnect.Agents.Execution.MeteredChatClientOptions.ToString() -> string!
 override OpenConnect.Agents.Execution.ModelHistoryProviderPolicy.Equals(object? obj) -> bool
 override OpenConnect.Agents.Execution.ModelHistoryProviderPolicy.GetHashCode() -> int
 override OpenConnect.Agents.Execution.ModelHistoryProviderPolicy.ToString() -> string!
@@ -1042,6 +1067,8 @@ static OpenConnect.Agents.Execution.MergeAudit.operator !=(OpenConnect.Agents.Ex
 static OpenConnect.Agents.Execution.MergeAudit.operator ==(OpenConnect.Agents.Execution.MergeAudit? left, OpenConnect.Agents.Execution.MergeAudit? right) -> bool
 static OpenConnect.Agents.Execution.MergedAgentResult.operator !=(OpenConnect.Agents.Execution.MergedAgentResult? left, OpenConnect.Agents.Execution.MergedAgentResult? right) -> bool
 static OpenConnect.Agents.Execution.MergedAgentResult.operator ==(OpenConnect.Agents.Execution.MergedAgentResult? left, OpenConnect.Agents.Execution.MergedAgentResult? right) -> bool
+static OpenConnect.Agents.Execution.MeteredChatClientOptions.operator !=(OpenConnect.Agents.Execution.MeteredChatClientOptions? left, OpenConnect.Agents.Execution.MeteredChatClientOptions? right) -> bool
+static OpenConnect.Agents.Execution.MeteredChatClientOptions.operator ==(OpenConnect.Agents.Execution.MeteredChatClientOptions? left, OpenConnect.Agents.Execution.MeteredChatClientOptions? right) -> bool
 static OpenConnect.Agents.Execution.ModelHistoryOwnershipValidator.IsNativeMafSession(OpenConnect.Agents.Execution.ModelHistoryProviderPolicy! policy) -> bool
 static OpenConnect.Agents.Execution.ModelHistoryOwnershipValidator.IsServiceManaged(OpenConnect.Agents.Execution.ModelHistoryProviderPolicy! policy) -> bool
 static OpenConnect.Agents.Execution.ModelHistoryOwnershipValidator.Validate(OpenConnect.Agents.Execution.ModelHistoryProviderPolicy! policy) -> void
