@@ -103,6 +103,15 @@ public sealed class ComposerSession
     }
 
     public ComposerNavigatorAction? PendingNavigatorAction { get; private set; }
+    internal long PendingNavigatorActionVersion { get; private set; }
+
+    internal (ComposerNavigatorAction? Action, long Version) GetPendingNavigatorActionSnapshot()
+    {
+        lock (_gate)
+        {
+            return (PendingNavigatorAction, PendingNavigatorActionVersion);
+        }
+    }
 
     public ClientInteractionRequest? PendingClientInteraction { get; private set; }
     public string? PendingClientInteractionCancellationId { get; private set; }
@@ -755,7 +764,13 @@ public sealed class ComposerSession
             if (type.Equals("navigator.action", StringComparison.OrdinalIgnoreCase))
             {
                 try
-                { PendingNavigatorAction = JsonSerializer.Deserialize<ComposerNavigatorAction>(record.Data ?? "{}"); }
+                {
+                    PendingNavigatorAction = JsonSerializer.Deserialize<ComposerNavigatorAction>(record.Data ?? "{}");
+                    if (PendingNavigatorAction is not null)
+                    {
+                        PendingNavigatorActionVersion++;
+                    }
+                }
                 catch (JsonException) { PendingNavigatorAction = null; }
             }
             else if (type.Equals(ClientInteractionEventTypes.Request, StringComparison.Ordinal))

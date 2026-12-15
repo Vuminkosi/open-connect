@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 using Markdig;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using MudBlazor;
 using OpenConnect.Abstractions;
@@ -55,6 +57,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     private bool _sessionCreationFailed;
     private int _inputRenderKey;
     private MudMenu? _settingsMenu;
+    private readonly object _speechSync = new();
     private int _speechCursor;
     private readonly Queue<SpeechSegment> _speechQueue = new();
     private CancellationTokenSource? _speechCts;
@@ -65,7 +68,9 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     private string? _speechDisplayText;
     private string? _speechError;
     private string? _copiedResponse;
-    private string? _lastNavigatorAction;
+    private readonly object _navigatorActionSync = new();
+    private long _appliedNavigatorActionVersion;
+    private long _inFlightNavigatorActionVersion;
     private (string? SessionId, int MessageCount, long Sequence)? _lastSpeechResponseCompleted;
 
     private sealed record SpeechSegment(string Text, int StartCursor, int EndCursor);
@@ -211,6 +216,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private IDialogService DialogService { get; set; } = default!;
+    [Inject] private IServiceProvider? Services { get; set; }
 
     [CascadingParameter] private ComposerSession Session { get; set; } = default!;
 
@@ -557,17 +563,32 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private void OnSessionChanged()
     {
-        if (Session?.PendingNavigatorAction is { } navigatorAction)
-        {
-            var key = $"{navigatorAction.Action}|{navigatorAction.Route}|{navigatorAction.TargetId}";
-            if (!string.Equals(_lastNavigatorAction, key, StringComparison.Ordinal))
-            {
-                _lastNavigatorAction = key;
-                _ = JS.InvokeVoidAsync("ocComposerNavigator.apply", navigatorAction.Action, navigatorAction.Route, navigatorAction.TargetId);
-            }
-        }
         if (Session is not null)
         {
+            var (navigatorAction, navigatorVersion) = Session.GetPendingNavigatorActionSnapshot();
+            if (navigatorAction is null)
+            {
+                lock (_navigatorActionSync)
+                {
+                    _appliedNavigatorActionVersion = 0;
+                    _inFlightNavigatorActionVersion = 0;
+                }
+            }
+            else if (!_disposed)
+            {
+                bool shouldApply;
+                lock (_navigatorActionSync)
+                {
+                    shouldApply = navigatorVersion != _appliedNavigatorActionVersion
+                        && navigatorVersion != _inFlightNavigatorActionVersion;
+                    if (shouldApply)
+                        _inFlightNavigatorActionVersion = navigatorVersion;
+                }
+
+                if (shouldApply)
+                    _ = ApplyNavigatorActionAsync(navigatorAction, navigatorVersion);
+            }
+
             var response = Session.Connection == ComposerConnectionState.Streaming
                 ? Session.StreamingText
                 : Session.Messages.LastOrDefault(message => message.Role == "assistant")?.Text ?? string.Empty;
@@ -582,21 +603,59 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         _ = InvokeAsync(StateHasChanged);
     }
 
+    private async Task ApplyNavigatorActionAsync(ComposerNavigatorAction navigatorAction, long version)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("ocComposerNavigator.apply", navigatorAction.Action, navigatorAction.Route, navigatorAction.TargetId)
+                .ConfigureAwait(false);
+            lock (_navigatorActionSync)
+            {
+                if (_inFlightNavigatorActionVersion == version)
+                    _inFlightNavigatorActionVersion = 0;
+                if (version > _appliedNavigatorActionVersion)
+                    _appliedNavigatorActionVersion = version;
+            }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException or OperationCanceledException)
+        {
+            lock (_navigatorActionSync)
+            {
+                if (_inFlightNavigatorActionVersion == version)
+                    _inFlightNavigatorActionVersion = 0;
+            }
+            Services?.GetService<ILogger<MiniComposer>>()?.LogWarning(
+                ex,
+                "Failed to apply navigator action '{Action}'.",
+                navigatorAction.Action);
+        }
+    }
+
     private void QueueSpeechSegments(string response, bool flush)
     {
-        if (response.Length < _speechCursor)
-            _speechCursor = 0;
-        var start = _speechCursor;
-        while (start < response.Length)
+        bool startWorker;
+        lock (_speechSync)
         {
-            var boundary = FindSpeechBoundary(response, start, flush);
-            if (boundary <= start)
-                break;
-            _speechQueue.Enqueue(new SpeechSegment(response[start..boundary].Trim(), start, boundary));
-            start = boundary;
+            if (_disposed || !_speechOn || _duplexVoiceActive)
+                return;
+            if (response.Length < _speechCursor)
+                _speechCursor = 0;
+            var start = _speechCursor;
+            while (start < response.Length)
+            {
+                var boundary = FindSpeechBoundary(response, start, flush);
+                if (boundary <= start)
+                    break;
+                _speechQueue.Enqueue(new SpeechSegment(response[start..boundary].Trim(), start, boundary));
+                start = boundary;
+            }
+            _speechCursor = start;
+            startWorker = _speechQueue.Count > 0 && !_speechWorkerRunning;
+            if (startWorker)
+                _speechWorkerRunning = true;
         }
-        _speechCursor = start;
-        if (_speechQueue.Count > 0 && !_speechWorkerRunning)
+
+        if (startWorker)
             _ = DrainSpeechQueueAsync();
     }
 
@@ -650,26 +709,47 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task DrainSpeechQueueAsync()
     {
-        _speechWorkerRunning = true;
         try
         {
-            while (_speechOn && !_disposed)
+            while (true)
             {
-                SpeechSegment? segment;
-                lock (_speechQueue)
+                SpeechSegment segment;
+                lock (_speechSync)
                 {
-                    if (_speechQueue.Count == 0)
+                    if (!_speechOn || _disposed || _speechQueue.Count == 0)
+                    {
+                        _speechWorkerRunning = false;
                         break;
+                    }
                     segment = _speechQueue.Dequeue();
                 }
+
                 if (!string.IsNullOrWhiteSpace(segment.Text))
                     await SpeakResponseSegmentAsync(segment).ConfigureAwait(false);
             }
         }
         finally
         {
-            _speechWorkerRunning = false;
-            if (Session is not null)
+            bool shouldRestart;
+            lock (_speechSync)
+            {
+                if (_speechOn && !_disposed && _speechQueue.Count > 0)
+                {
+                    _speechWorkerRunning = true;
+                    shouldRestart = true;
+                }
+                else
+                {
+                    _speechWorkerRunning = false;
+                    shouldRestart = false;
+                }
+            }
+
+            if (shouldRestart)
+            {
+                _ = DrainSpeechQueueAsync();
+            }
+            else if (Session is not null)
             {
                 var response = Session.Connection == ComposerConnectionState.Streaming
                     ? Session.StreamingText
@@ -679,19 +759,43 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         }
     }
 
+    private void CancelActiveSpeech(bool clearQueue, bool resetCursor = false)
+    {
+        lock (_speechSync)
+        {
+            if (clearQueue)
+                _speechQueue.Clear();
+            if (resetCursor)
+                _speechCursor = 0;
+            if (_speechCts is not null)
+            {
+                try
+                { _speechCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
     private async Task SpeakResponseSegmentAsync(SpeechSegment segment)
     {
         var playbackEpoch = 0L;
+        using var cts = new CancellationTokenSource();
+        CancellationToken token;
+        lock (_speechSync)
+        {
+            if (_disposed || !_speechOn)
+                return;
+            _speechCts = cts;
+            token = cts.Token;
+        }
         try
         {
-            _speechCts?.Dispose();
-            _speechCts = new CancellationTokenSource();
             var speechText = StripMarkdown(segment.Text);
             if (string.IsNullOrWhiteSpace(speechText))
                 return;
             var result = await Client.SynthesizeSpeechAsync(
                 new SpeechSynthesisRequest(speechText, "af_heart", "en-US", "pcm", Session.SpeechEpoch),
-                _speechCts.Token).ConfigureAwait(false);
+                token).ConfigureAwait(false);
             playbackEpoch = Session.BeginSpeechPlayback();
             _beingSpokenStart = segment.StartCursor;
             _beingSpokenEnd = segment.EndCursor;
@@ -710,6 +814,7 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
                 JSDisconnectedException or
                 HttpRequestException or
                 TaskCanceledException or
+                OperationCanceledException or
                 NotSupportedException)
         {
             if (!_disposed && _speechOn && ex is not OperationCanceledException)
@@ -721,6 +826,11 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         }
         finally
         {
+            lock (_speechSync)
+            {
+                if (ReferenceEquals(_speechCts, cts))
+                    _speechCts = null;
+            }
             if (playbackEpoch != 0)
                 Session.EndSpeechPlayback(playbackEpoch);
             _beingSpokenStart = -1;
@@ -775,7 +885,12 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
     {
         if (Session is null || Session.Connection == ComposerConnectionState.Streaming || string.IsNullOrEmpty(response))
             return;
-        if (_speechOn && (_speechWorkerRunning || _speechQueue.Count != 0 || _speechCursor < response.Length))
+        bool speechPending;
+        lock (_speechSync)
+        {
+            speechPending = _speechOn && (_speechWorkerRunning || _speechQueue.Count != 0 || _speechCursor < response.Length);
+        }
+        if (speechPending)
             return;
 
         var completion = (Session.SessionId, Session.Messages.Count, Session.LastSequence);
@@ -801,16 +916,33 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
     private async Task ToggleSpeechAsync()
     {
-        _speechOn = !_speechOn;
-        if (!_speechOn)
+        bool speechEnabled;
+        lock (_speechSync)
+        {
+            _speechOn = !_speechOn;
+            speechEnabled = _speechOn;
+            if (!speechEnabled)
+            {
+                _speechQueue.Clear();
+                if (_speechCts is not null)
+                {
+                    try
+                    { _speechCts.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                }
+            }
+            else
+            {
+                _speechCursor = 0;
+            }
+        }
+
+        if (!speechEnabled)
         {
             if (IsDuplexSpeaking)
             {
                 await InterruptContinuousPlaybackAsync().ConfigureAwait(false);
             }
-            _speechCts?.Cancel();
-            lock (_speechQueue)
-                _speechQueue.Clear();
             Session.TriggerBargeIn();
             try
             { await JS.InvokeVoidAsync("ocComposerAudio.stop").ConfigureAwait(false); }
@@ -821,7 +953,6 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
         else
         {
             _speechError = null;
-            _speechCursor = 0;
             _spokenResponseCharacters = 0;
             _beingSpokenStart = -1;
             _beingSpokenEnd = -1;
@@ -1154,14 +1285,11 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
             token.ThrowIfCancellationRequested();
             if (Client is IRealtimeOpenConnectClient)
                 await WaitForConnectionAsync(session, session.SessionId!, token);
-            _speechCursor = 0;
+            CancelActiveSpeech(clearQueue: true, resetCursor: true);
             _spokenResponseCharacters = 0;
             _speechDisplayText = string.Empty;
             _beingSpokenStart = -1;
             _beingSpokenEnd = -1;
-            lock (_speechQueue)
-                _speechQueue.Clear();
-            _speechCts?.Cancel();
             var sessionId = session.SessionId;
             if (!string.Equals(_pendingSubmissionDraft, text, StringComparison.Ordinal) ||
                 !string.Equals(_pendingSubmissionSessionId, sessionId, StringComparison.Ordinal) ||
@@ -1828,17 +1956,16 @@ public partial class MiniComposer : ComponentBase, IAsyncDisposable
 
         _disposed = true;
         Session!.Changed -= OnSessionChanged;
+        CancelActiveSpeech(clearQueue: true);
         try
         {
             _sendCts?.Cancel();
-            _speechCts?.Cancel();
             _planningAckCts?.Cancel();
             _voiceTicketCts?.Cancel();
         }
         catch (ObjectDisposedException) { }
 
         _sendCts?.Dispose();
-        _speechCts?.Dispose();
         _planningAckCts?.Dispose();
 
         if (_duplexVoiceActive || _voiceActive)
