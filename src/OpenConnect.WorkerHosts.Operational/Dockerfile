@@ -6,6 +6,7 @@ COPY Directory.Build.props Directory.Packages.props global.json ./
 COPY build/supported-frameworks.props build/supported-frameworks.props
 COPY src/OpenConnect.Abstractions/ src/OpenConnect.Abstractions/
 COPY src/OpenConnect.Core/ src/OpenConnect.Core/
+COPY src/OpenConnect.Metering/ src/OpenConnect.Metering/
 COPY src/OpenConnect.Navigator/ src/OpenConnect.Navigator/
 COPY src/OpenConnect.Navigator.Operational/ src/OpenConnect.Navigator.Operational/
 COPY src/OpenConnect.Persistence.EFCore/ src/OpenConnect.Persistence.EFCore/

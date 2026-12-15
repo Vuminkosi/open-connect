@@ -9,6 +9,8 @@
 !src/OpenConnect.Abstractions/**
 !src/OpenConnect.Core/
 !src/OpenConnect.Core/**
+!src/OpenConnect.Metering/
+!src/OpenConnect.Metering/**
 !src/OpenConnect.Navigator/
 !src/OpenConnect.Navigator/**
 !src/OpenConnect.Navigator.Operational/

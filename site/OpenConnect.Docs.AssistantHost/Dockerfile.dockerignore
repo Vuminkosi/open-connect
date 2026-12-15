@@ -25,6 +25,8 @@
 !src/OpenConnect.LiveUI.Hosting/**
 !src/OpenConnect.LiveUI.Inference/
 !src/OpenConnect.LiveUI.Inference/**
+!src/OpenConnect.Metering/
+!src/OpenConnect.Metering/**
 !src/OpenConnect.Privacy/
 !src/OpenConnect.Privacy/**
 !src/OpenConnect.Persistence.EFCore/
