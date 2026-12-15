@@ -13,20 +13,127 @@ using OpenConnect.Abstractions;
 using OpenConnect.Abstractions.Speech;
 using OpenConnect.Core.Configuration;
 using OpenConnect.Hosting.AspNetCore.Execution;
+using OpenConnect.Hosting.AspNetCore.Streaming;
 using OpenConnect.Hosting.AspNetCore.Voice;
 
 namespace OpenConnect.Hosting.AspNetCore;
 
+internal sealed class VoiceRealtimeTimeouts
+{
+    public static readonly VoiceRealtimeTimeouts Default = new();
+
+    public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    public TimeSpan MaxSessionDuration { get; init; } = TimeSpan.FromMinutes(15);
+}
+
+internal sealed class BoundedTurnDedupeStore
+{
+    public const int DefaultMaxEntries = 4096;
+    public static readonly TimeSpan DefaultTtl = TimeSpan.FromMinutes(15);
+
+    private readonly int _maxEntries;
+    private readonly TimeSpan _ttl;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, LinkedListNode<(string Key, DateTimeOffset ExpiresAt)>> _entries = new(StringComparer.Ordinal);
+    private readonly LinkedList<(string Key, DateTimeOffset ExpiresAt)> _order = new();
+
+    public BoundedTurnDedupeStore(int maxEntries = DefaultMaxEntries, TimeSpan? ttl = null)
+    {
+        if (maxEntries <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxEntries), "Maximum dedupe entries must be positive.");
+        var effectiveTtl = ttl ?? DefaultTtl;
+        if (effectiveTtl <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(ttl), "Dedupe TTL must be positive.");
+        _maxEntries = maxEntries;
+        _ttl = effectiveTtl;
+    }
+
+    public int MaxEntries => _maxEntries;
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+                return _entries.Count;
+        }
+    }
+
+    public bool TryContains(string key, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            PruneExpiredLocked(now);
+            if (!_entries.TryGetValue(key, out var node))
+                return false;
+            if (node.Value.ExpiresAt <= now)
+            {
+                _order.Remove(node);
+                _entries.Remove(key);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    public void Record(string key, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            PruneExpiredLocked(now);
+            if (_entries.TryGetValue(key, out var existing))
+            {
+                _order.Remove(existing);
+                _entries.Remove(key);
+            }
+            while (_entries.Count >= _maxEntries && _order.First is { } oldest)
+            {
+                _order.RemoveFirst();
+                _entries.Remove(oldest.Value.Key);
+            }
+            var node = _order.AddLast((key, now.Add(_ttl)));
+            _entries[key] = node;
+        }
+    }
+
+    private void PruneExpiredLocked(DateTimeOffset now)
+    {
+        while (_order.First is { } oldest && oldest.Value.ExpiresAt <= now)
+        {
+            _order.RemoveFirst();
+            _entries.Remove(oldest.Value.Key);
+        }
+    }
+}
+
 internal static class VoiceRealtimeWebSocketHandler
 {
+    private const int MaxHandshakeBytes = 4096;
     private const int MaxFrameBytes = 96 * 1024;
     private const long MaxPcmBytes = 32 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly BoundedTurnDedupeStore DefaultTurnDedupeStore = new();
 
     public static async Task HandleAsync(HttpContext context, string sessionId, CancellationToken cancellationToken)
     {
-        if (!context.WebSockets.IsWebSocketRequest || !TryIdentity(context, out var tenant, out var principal) ||
-            !UlidTryParse(sessionId, out var sessionValue))
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var wsOptions = context.RequestServices.GetService<IOptions<SessionWebSocketOptions>>()?.Value
+            ?? new SessionWebSocketOptions();
+        if (!SessionWebSocketHandler.IsOriginAllowed(context, wsOptions, out var originFailure))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            if (!string.IsNullOrEmpty(originFailure))
+                await context.Response.WriteAsync(originFailure, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!TryIdentity(context, out var tenant, out var principal) || !UlidTryParse(sessionId, out var sessionValue))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -78,7 +185,6 @@ internal static class VoiceRealtimeWebSocketHandler
         }
 
         var configuration = context.RequestServices.GetService<IConfiguration>();
-        using var upstream = new ClientWebSocket();
         var workerToken = configuration?["OPENCONNECT_WORKER_TOKEN"];
         var workerEndpoint = configuration?["Workers:Transcription:Endpoint"];
         if (string.IsNullOrWhiteSpace(workerToken) || !TryCreateWorkerUri(workerEndpoint,
@@ -91,11 +197,22 @@ internal static class VoiceRealtimeWebSocketHandler
             return;
         }
 
+        var timeouts = context.RequestServices.GetService<VoiceRealtimeTimeouts>() ?? VoiceRealtimeTimeouts.Default;
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+
+        // Read and validate the browser handshake with a bounded timeout before opening any upstream worker connection.
+        var (handshakeOk, captureId, speechEpoch, connectionId) = await ReceiveAndValidateHandshakeAsync(
+            browser, sessionId, timeouts.HandshakeTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
+        if (!handshakeOk)
+            return;
+
+        using var upstream = new ClientWebSocket();
         upstream.Options.SetRequestHeader("Authorization", $"Bearer {workerToken}");
         try
         {
             using var tls = WorkerWebSocketTls.Configure(upstream, realtimeUri!, configuration);
-            await upstream.ConnectAsync(realtimeUri!, cancellationToken).ConfigureAwait(false);
+            using var connectTimeout = new TimeoutScope(timeouts.HandshakeTimeout, timeProvider, cancellationToken);
+            await upstream.ConnectAsync(realtimeUri!, connectTimeout.Token).ConfigureAwait(false);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -103,17 +220,10 @@ internal static class VoiceRealtimeWebSocketHandler
             return;
         }
 
-        var handshake = await ReceiveTextAsync(browser, cancellationToken).ConfigureAwait(false);
-        if (handshake is null || !TryValidateHandshake(handshake, sessionId, out var captureId, out var speechEpoch, out var connectionId))
-        {
-            await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_handshake", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         // The worker emits the provider session acknowledgement before it starts
-        // consuming audio. Wait for that boundary so queued browser PCM cannot
+        // consuming audio. Wait for that boundary (with a timeout) so queued browser PCM cannot
         // reach Meta before the provider handshake is complete.
-        var workerHandshake = await ReceiveWorkerMessageAsync(upstream, cancellationToken).ConfigureAwait(false);
+        var workerHandshake = await ReceiveWorkerMessageAsync(upstream, timeouts.HandshakeTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
         if (workerHandshake is null)
         {
             await CloseAsync(browser, WebSocketCloseStatus.EndpointUnavailable, "transcription_unavailable", cancellationToken).ConfigureAwait(false);
@@ -123,9 +233,11 @@ internal static class VoiceRealtimeWebSocketHandler
 
         // The worker owns the provider handshake and credentials. The browser handshake is
         // host-owned metadata only and must never be forwarded to Meta.
-        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("OpenConnect.VoiceRealtime");
-        var relayCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.RequestAborted);
-        var browserToWorker = RelayBrowserToWorkerAsync(browser, upstream, captureId, speechEpoch, relayCancellation.Token);
+        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("OpenConnect.VoiceRealtime")
+            ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        using var sessionLifetime = new TimeoutScope(timeouts.MaxSessionDuration, timeProvider, cancellationToken);
+        using var relayCancellation = CancellationTokenSource.CreateLinkedTokenSource(sessionLifetime.Token, context.RequestAborted);
+        var browserToWorker = RelayBrowserToWorkerAsync(browser, upstream, captureId, speechEpoch, timeouts.IdleTimeout, timeProvider, relayCancellation.Token);
         var workerToBrowser = RelayWorkerToBrowserAsync(upstream, browser, context, sessionId, captureId, speechEpoch, tenant, principal, relayCancellation.Token, logger, connectionId);
         await Task.WhenAny(browserToWorker, workerToBrowser).ConfigureAwait(false);
         relayCancellation.Cancel();
@@ -133,7 +245,6 @@ internal static class VoiceRealtimeWebSocketHandler
         { await Task.WhenAll(browserToWorker, workerToBrowser).ConfigureAwait(false); }
         catch (OperationCanceledException) when (relayCancellation.IsCancellationRequested) { }
         catch (Exception exception) { logger.LogWarning("Realtime voice relay stopped with {ExceptionType}.", exception.GetType().Name); }
-        relayCancellation.Dispose();
     }
 
     internal static async Task HandleSdkSpeechToTextAsync(
@@ -145,12 +256,13 @@ internal static class VoiceRealtimeWebSocketHandler
         Ulid principal,
         CancellationToken cancellationToken)
     {
-        var handshake = await ReceiveTextAsync(browser, cancellationToken).ConfigureAwait(false);
-        if (handshake is null || !TryValidateHandshake(handshake, sessionId, out var captureId, out var speechEpoch, out var connectionId))
-        {
-            await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_handshake", cancellationToken).ConfigureAwait(false);
+        var timeouts = context.RequestServices.GetService<VoiceRealtimeTimeouts>() ?? VoiceRealtimeTimeouts.Default;
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+
+        var (handshakeOk, captureId, speechEpoch, connectionId) = await ReceiveAndValidateHandshakeAsync(
+            browser, sessionId, timeouts.HandshakeTimeout, timeProvider, cancellationToken).ConfigureAwait(false);
+        if (!handshakeOk)
             return;
-        }
 
         await SendJsonAsync(browser, new { type = "session", sessionId, source = "sdk-stt" }, cancellationToken).ConfigureAwait(false);
 
@@ -158,11 +270,12 @@ internal static class VoiceRealtimeWebSocketHandler
             ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         var vadDetector = context.RequestServices.GetService<IVoiceActivityDetector>();
         using var vadStream = vadDetector is not null ? new SileroVoiceActivityAudioStream(vadDetector) : null;
-        using var relayCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.RequestAborted);
+        using var sessionLifetime = new TimeoutScope(timeouts.MaxSessionDuration, timeProvider, cancellationToken);
+        using var relayCancellation = CancellationTokenSource.CreateLinkedTokenSource(sessionLifetime.Token, context.RequestAborted);
         using var sendGate = new SemaphoreSlim(1, 1);
         var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 256 * 1024, resumeWriterThreshold: 128 * 1024));
 
-        var pumpTask = PumpBrowserToPipeAsync(browser, pipe.Writer, vadStream, logger, relayCancellation.Token);
+        var pumpTask = PumpBrowserToPipeAsync(browser, pipe.Writer, vadStream, timeouts.IdleTimeout, timeProvider, logger, relayCancellation.Token);
         var transcribeTask = TranscribeViaSdkAsync(
             pipe.Reader.AsStream(),
             realtimeSpeechToText,
@@ -199,6 +312,8 @@ internal static class VoiceRealtimeWebSocketHandler
         WebSocket browser,
         PipeWriter writer,
         SileroVoiceActivityAudioStream? vadStream,
+        TimeSpan idleTimeout,
+        TimeProvider timeProvider,
         ILogger logger,
         CancellationToken token)
     {
@@ -210,7 +325,19 @@ internal static class VoiceRealtimeWebSocketHandler
         {
             while (browser.State == WebSocketState.Open && !token.IsCancellationRequested)
             {
-                var result = await browser.ReceiveAsync(buffer, token).ConfigureAwait(false);
+                WebSocketReceiveResult result;
+                using (var idleScope = new TimeoutScope(idleTimeout, timeProvider, token))
+                {
+                    try
+                    {
+                        result = await browser.ReceiveAsync(buffer, idleScope.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested && idleScope.IsCancellationRequested)
+                    {
+                        await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, "idle_timeout", CancellationToken.None).ConfigureAwait(false);
+                        break;
+                    }
+                }
                 if (result.MessageType == WebSocketMessageType.Close)
                     break;
                 if (result.MessageType == WebSocketMessageType.Binary)
@@ -250,7 +377,9 @@ internal static class VoiceRealtimeWebSocketHandler
                 }
                 else if (result.MessageType == WebSocketMessageType.Text)
                 {
-                    var text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                    var text = await CompleteTextMessageAsync(browser, buffer, result, MaxHandshakeBytes, idleTimeout, timeProvider, token).ConfigureAwait(false);
+                    if (text is null)
+                        break;
                     if (IsEndStreamControl(text))
                         break;
                 }
@@ -402,13 +531,32 @@ internal static class VoiceRealtimeWebSocketHandler
         return true;
     }
 
-    private static async Task RelayBrowserToWorkerAsync(WebSocket browser, WebSocket worker, string captureId, long speechEpoch, CancellationToken token)
+    private static async Task RelayBrowserToWorkerAsync(
+        WebSocket browser,
+        WebSocket worker,
+        string captureId,
+        long speechEpoch,
+        TimeSpan idleTimeout,
+        TimeProvider timeProvider,
+        CancellationToken token)
     {
         var buffer = new byte[MaxFrameBytes];
         long total = 0;
         while (browser.State == WebSocketState.Open && worker.State == WebSocketState.Open && !token.IsCancellationRequested)
         {
-            var result = await browser.ReceiveAsync(buffer, token).ConfigureAwait(false);
+            WebSocketReceiveResult result;
+            using (var idleScope = new TimeoutScope(idleTimeout, timeProvider, token))
+            {
+                try
+                {
+                    result = await browser.ReceiveAsync(buffer, idleScope.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && idleScope.IsCancellationRequested)
+                {
+                    await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, "idle_timeout", CancellationToken.None).ConfigureAwait(false);
+                    break;
+                }
+            }
             if (result.MessageType == WebSocketMessageType.Close)
                 break;
             if (result.MessageType == WebSocketMessageType.Binary)
@@ -419,7 +567,9 @@ internal static class VoiceRealtimeWebSocketHandler
             }
             else if (result.MessageType == WebSocketMessageType.Text)
             {
-                var text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                var text = await CompleteTextMessageAsync(browser, buffer, result, MaxHandshakeBytes, idleTimeout, timeProvider, token).ConfigureAwait(false);
+                if (text is null)
+                    break;
                 if (IsEndStreamControl(text))
                     await worker.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"endStream\"}"), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
             }
@@ -428,8 +578,9 @@ internal static class VoiceRealtimeWebSocketHandler
 
     internal static async Task RelayWorkerToBrowserAsync(WebSocket worker, WebSocket browser, HttpContext context, string sessionId, string captureId, long speechEpoch, Ulid tenant, Ulid principal, CancellationToken token, ILogger logger, string? connectionId = null)
     {
-        var buffer = new byte[MaxFrameBytes];
         var admissionPolicy = context.RequestServices.GetService<IVoiceTranscriptAdmissionPolicy>();
+        var timeouts = context.RequestServices.GetService<VoiceRealtimeTimeouts>() ?? VoiceRealtimeTimeouts.Default;
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
         string? bestFinalTranscript = null;
         string? accumulatedFinalTranscript = null;
         var admitted = false;
@@ -438,53 +589,86 @@ internal static class VoiceRealtimeWebSocketHandler
         {
             while (worker.State == WebSocketState.Open && browser.State == WebSocketState.Open && !token.IsCancellationRequested)
             {
-                var result = await worker.ReceiveAsync(buffer, token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close)
+                var received = await ReceiveMessageAsync(worker, MaxFrameBytes, timeouts.IdleTimeout, timeProvider, token).ConfigureAwait(false);
+                if (received.Outcome == ReceiveOutcome.Closed)
                 {
-                    logger.LogInformation("Realtime transcription worker closed with status {CloseStatus}.", result.CloseStatus);
+                    logger.LogInformation("Realtime transcription worker closed with status {CloseStatus}.", received.CloseStatus);
                     break;
                 }
-                if (result.MessageType != WebSocketMessageType.Text)
-                    continue;
-                var provider = Encoding.UTF8.GetString(buffer, 0, result.Count);
-                using var document = JsonDocument.Parse(provider);
-                var root = document.RootElement;
-                var type = root.TryGetProperty("type", out var typeValue) ? typeValue.GetString() : null;
-                LogProviderEvent(logger, type);
-                var text = root.TryGetProperty("text", out var textValue) ? textValue.GetString() : root.TryGetProperty("transcript", out var transcript) ? transcript.GetString() : null;
-                var isFinal = root.TryGetProperty("final", out var finalValue) && finalValue.ValueKind == JsonValueKind.True;
-                var speechComplete = string.Equals(type, "speechComplete", StringComparison.OrdinalIgnoreCase);
-                var providerError = string.Equals(type, "error", StringComparison.OrdinalIgnoreCase);
-                providerFailed |= providerError;
-                if (speechComplete && !string.IsNullOrWhiteSpace(text))
-                    isFinal = true;
-                if (string.IsNullOrWhiteSpace(text) && !speechComplete && !providerError)
-                    continue;
-
-                var outgoingText = providerError ? "Voice transcription provider unavailable." : text?.Trim() ?? string.Empty;
-                if (isFinal && !string.IsNullOrWhiteSpace(text))
+                if (received.Outcome == ReceiveOutcome.TimedOut)
                 {
-                    accumulatedFinalTranscript = MergeTranscriptSegment(accumulatedFinalTranscript, text.Trim());
-                    outgoingText = accumulatedFinalTranscript;
-                    if (outgoingText.Length > (bestFinalTranscript?.Length ?? 0))
-                        bestFinalTranscript = outgoingText;
-                    if (!providerFailed && !admitted && admissionPolicy?.ShouldAdmitEarly(outgoingText) == true)
-                        admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch, outgoingText, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
+                    logger.LogWarning("Realtime transcription worker timed out waiting for next frame.");
+                    await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, "idle_timeout", CancellationToken.None).ConfigureAwait(false);
+                    break;
                 }
-
-                if (!providerFailed && !admitted && speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript))
-                    admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch,
-                        bestFinalTranscript, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
-
-                if (speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript) && !admitted)
+                if (received.Outcome == ReceiveOutcome.MessageTooBig)
                 {
-                    providerFailed = true;
-                    await SendJsonAsync(browser, new { type = "error", captureId, speechEpoch, text = "Voice task could not be submitted.", authoritative = false }, token).ConfigureAwait(false);
+                    logger.LogWarning("Realtime transcription worker message exceeded maximum frame size.");
+                    await CloseAsync(browser, WebSocketCloseStatus.MessageTooBig, "provider_message_too_large", CancellationToken.None).ConfigureAwait(false);
+                    break;
+                }
+                if (received.MessageType != WebSocketMessageType.Text || received.Payload is null)
+                    continue;
+
+                var provider = Encoding.UTF8.GetString(received.Payload);
+                JsonDocument document;
+                try
+                {
+                    document = JsonDocument.Parse(provider);
+                }
+                catch (JsonException)
+                {
+                    logger.LogWarning("Realtime transcription provider sent invalid JSON.");
+                    await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_provider_message", CancellationToken.None).ConfigureAwait(false);
                     break;
                 }
 
-                var outgoingType = providerError ? "error" : isFinal ? "transcript-final" : speechComplete ? "speech-complete" : "transcript-partial";
-                await SendJsonAsync(browser, new { type = outgoingType, captureId, speechEpoch, text = outgoingText, authoritative = isFinal }, token).ConfigureAwait(false);
+                using (document)
+                {
+                    var root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                    {
+                        logger.LogWarning("Realtime transcription provider sent non-object JSON payload.");
+                        await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_provider_message", CancellationToken.None).ConfigureAwait(false);
+                        break;
+                    }
+                    var type = root.TryGetProperty("type", out var typeValue) ? typeValue.GetString() : null;
+                    LogProviderEvent(logger, type);
+                    var text = root.TryGetProperty("text", out var textValue) ? textValue.GetString() : root.TryGetProperty("transcript", out var transcript) ? transcript.GetString() : null;
+                    var isFinal = root.TryGetProperty("final", out var finalValue) && finalValue.ValueKind == JsonValueKind.True;
+                    var speechComplete = string.Equals(type, "speechComplete", StringComparison.OrdinalIgnoreCase);
+                    var providerError = string.Equals(type, "error", StringComparison.OrdinalIgnoreCase);
+                    providerFailed |= providerError;
+                    if (speechComplete && !string.IsNullOrWhiteSpace(text))
+                        isFinal = true;
+                    if (string.IsNullOrWhiteSpace(text) && !speechComplete && !providerError)
+                        continue;
+
+                    var outgoingText = providerError ? "Voice transcription provider unavailable." : text?.Trim() ?? string.Empty;
+                    if (isFinal && !string.IsNullOrWhiteSpace(text))
+                    {
+                        accumulatedFinalTranscript = MergeTranscriptSegment(accumulatedFinalTranscript, text.Trim());
+                        outgoingText = accumulatedFinalTranscript;
+                        if (outgoingText.Length > (bestFinalTranscript?.Length ?? 0))
+                            bestFinalTranscript = outgoingText;
+                        if (!providerFailed && !admitted && admissionPolicy?.ShouldAdmitEarly(outgoingText) == true)
+                            admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch, outgoingText, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
+                    }
+
+                    if (!providerFailed && !admitted && speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript))
+                        admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch,
+                            bestFinalTranscript, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
+
+                    if (speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript) && !admitted)
+                    {
+                        providerFailed = true;
+                        await SendJsonAsync(browser, new { type = "error", captureId, speechEpoch, text = "Voice task could not be submitted.", authoritative = false }, token).ConfigureAwait(false);
+                        break;
+                    }
+
+                    var outgoingType = providerError ? "error" : isFinal ? "transcript-final" : speechComplete ? "speech-complete" : "transcript-partial";
+                    await SendJsonAsync(browser, new { type = outgoingType, captureId, speechEpoch, text = outgoingText, authoritative = isFinal }, token).ConfigureAwait(false);
+                }
             }
         }
         catch (WebSocketException)
@@ -506,7 +690,7 @@ internal static class VoiceRealtimeWebSocketHandler
                 string.Equals(type, "speechComplete", StringComparison.OrdinalIgnoreCase) ? "speechComplete" : "other");
     }
 
-    private static async Task<bool> AdmitFinalTranscriptAsync(HttpContext context, string sessionId, string captureId, long speechEpoch, string transcript, Ulid tenant, Ulid principal, CancellationToken token, string? connectionId, IVoiceTranscriptAdmissionPolicy? admissionPolicy = null)
+    internal static async Task<bool> AdmitFinalTranscriptAsync(HttpContext context, string sessionId, string captureId, long speechEpoch, string transcript, Ulid tenant, Ulid principal, CancellationToken token, string? connectionId, IVoiceTranscriptAdmissionPolicy? admissionPolicy = null)
     {
         var dispatcher = context.RequestServices.GetService<IHostTaskExecutionDispatcher>();
         if (dispatcher is null || context.RequestServices.GetService<IHostTaskExecutionAuthorizer>() is null || context.RequestServices.GetService<IHostTaskExecutor>() is null)
@@ -516,6 +700,14 @@ internal static class VoiceRealtimeWebSocketHandler
             context.RequestServices.GetService<InMemorySessionStore>()?.TryClaimSoleConnection(new SessionId(Ulid.Parse(sessionId)));
         if (connectionId is not null && (presence is null || !string.Equals(presence.ConnectionId, connectionId, StringComparison.Ordinal)))
             return false;
+
+        var dedupeStore = context.RequestServices.GetService<BoundedTurnDedupeStore>() ?? DefaultTurnDedupeStore;
+        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        var dedupeKey = $"{tenant}:{principal}:{sessionId}:{captureId}:{speechEpoch}";
+        var now = timeProvider.GetUtcNow();
+        if (dedupeStore.TryContains(dedupeKey, now))
+            return true;
+
         var idempotency = $"voice:{captureId}:{speechEpoch}";
         admissionPolicy ??= context.RequestServices.GetService<IVoiceTranscriptAdmissionPolicy>();
         var taskMessage = admissionPolicy is null ? transcript : admissionPolicy.NormalizeTranscript(transcript);
@@ -527,7 +719,12 @@ internal static class VoiceRealtimeWebSocketHandler
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{taskMessage}\n{sessionId}")));
         var result = await dispatcher.AcceptAsync(request, idempotency, fingerprint,
             new TenantId(tenant), new PrincipalId(principal), token, origin).ConfigureAwait(false);
-        return result.Status == ExecutionAdmissionStatus.Accepted;
+        if (result.Status == ExecutionAdmissionStatus.Accepted)
+        {
+            dedupeStore.Record(dedupeKey, timeProvider.GetUtcNow());
+            return true;
+        }
+        return false;
     }
 
     private static string MergeTranscriptSegment(string? accumulated, string segment)
@@ -584,20 +781,185 @@ internal static class VoiceRealtimeWebSocketHandler
         catch (JsonException) { return false; }
     }
 
-    private static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken token)
+    private static async Task<(bool Ok, string CaptureId, long SpeechEpoch, string? ConnectionId)> ReceiveAndValidateHandshakeAsync(
+        WebSocket browser,
+        string expectedSession,
+        TimeSpan timeout,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
     {
-        var buffer = new byte[4096];
-        var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
-        return result.MessageType == WebSocketMessageType.Text && result.EndOfMessage ? Encoding.UTF8.GetString(buffer, 0, result.Count) : null;
+        var received = await ReceiveMessageAsync(browser, MaxHandshakeBytes, timeout, timeProvider, cancellationToken).ConfigureAwait(false);
+        if (received.Outcome == ReceiveOutcome.TimedOut)
+        {
+            await CloseAsync(browser, WebSocketCloseStatus.PolicyViolation, "handshake_timeout", CancellationToken.None).ConfigureAwait(false);
+            return (false, string.Empty, 0, null);
+        }
+        if (received.Outcome == ReceiveOutcome.MessageTooBig)
+        {
+            await CloseAsync(browser, WebSocketCloseStatus.MessageTooBig, "handshake_too_large", CancellationToken.None).ConfigureAwait(false);
+            return (false, string.Empty, 0, null);
+        }
+        if (received.Outcome != ReceiveOutcome.Ok || received.MessageType != WebSocketMessageType.Text || received.Payload is null)
+        {
+            await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_handshake", cancellationToken).ConfigureAwait(false);
+            return (false, string.Empty, 0, null);
+        }
+
+        var json = Encoding.UTF8.GetString(received.Payload);
+        if (!TryValidateHandshake(json, expectedSession, out var captureId, out var speechEpoch, out var connectionId))
+        {
+            await CloseAsync(browser, WebSocketCloseStatus.InvalidPayloadData, "invalid_handshake", cancellationToken).ConfigureAwait(false);
+            return (false, string.Empty, 0, null);
+        }
+        return (true, captureId, speechEpoch, connectionId);
     }
 
-    private static async Task<(WebSocketMessageType MessageType, byte[] Payload)?> ReceiveWorkerMessageAsync(WebSocket socket, CancellationToken token)
+    private static async Task<(WebSocketMessageType MessageType, byte[] Payload)?> ReceiveWorkerMessageAsync(
+        WebSocket socket,
+        TimeSpan timeout,
+        TimeProvider timeProvider,
+        CancellationToken token)
     {
-        var buffer = new byte[MaxFrameBytes];
-        var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
-        if (result.MessageType is not (WebSocketMessageType.Text or WebSocketMessageType.Binary))
+        var received = await ReceiveMessageAsync(socket, MaxFrameBytes, timeout, timeProvider, token).ConfigureAwait(false);
+        if (received.Outcome != ReceiveOutcome.Ok || received.Payload is null ||
+            received.MessageType is not (WebSocketMessageType.Text or WebSocketMessageType.Binary))
             return null;
-        return (result.MessageType, buffer[..result.Count]);
+        return (received.MessageType, received.Payload);
+    }
+
+    private static async Task<string?> CompleteTextMessageAsync(
+        WebSocket socket,
+        byte[] buffer,
+        WebSocketReceiveResult firstResult,
+        int maxBytes,
+        TimeSpan idleTimeout,
+        TimeProvider timeProvider,
+        CancellationToken token)
+    {
+        if (firstResult.Count > maxBytes)
+        {
+            await CloseAsync(socket, WebSocketCloseStatus.MessageTooBig, "control_message_too_large", CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
+        if (firstResult.EndOfMessage)
+            return Encoding.UTF8.GetString(buffer, 0, firstResult.Count);
+
+        using var ms = new MemoryStream(Math.Min(maxBytes, Math.Max(256, firstResult.Count * 2)));
+        ms.Write(buffer, 0, firstResult.Count);
+        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+        {
+            WebSocketReceiveResult next;
+            using (var idleScope = new TimeoutScope(idleTimeout, timeProvider, token))
+            {
+                try
+                {
+                    next = await socket.ReceiveAsync(buffer, idleScope.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && idleScope.IsCancellationRequested)
+                {
+                    await CloseAsync(socket, WebSocketCloseStatus.PolicyViolation, "idle_timeout", CancellationToken.None).ConfigureAwait(false);
+                    return null;
+                }
+            }
+            if (next.MessageType == WebSocketMessageType.Close)
+                return null;
+            if (ms.Length + next.Count > maxBytes)
+            {
+                await CloseAsync(socket, WebSocketCloseStatus.MessageTooBig, "control_message_too_large", CancellationToken.None).ConfigureAwait(false);
+                return null;
+            }
+            ms.Write(buffer, 0, next.Count);
+            if (next.EndOfMessage)
+                return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+        return null;
+    }
+
+    private static async Task<ReceivedMessage> ReceiveMessageAsync(
+        WebSocket socket,
+        int maxBytes,
+        TimeSpan timeout,
+        TimeProvider timeProvider,
+        CancellationToken token)
+    {
+        var chunk = new byte[maxBytes];
+        MemoryStream? stream = null;
+        WebSocketMessageType? messageType = null;
+        var totalBytes = 0;
+
+        try
+        {
+            using var timeoutScope = new TimeoutScope(timeout, timeProvider, token);
+            while (true)
+            {
+                WebSocketReceiveResult result;
+                try
+                {
+                    result = await socket.ReceiveAsync(chunk, timeoutScope.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && timeoutScope.IsCancellationRequested)
+                {
+                    return new ReceivedMessage(ReceiveOutcome.TimedOut, WebSocketMessageType.Text, null, null);
+                }
+
+                if (result.MessageType == WebSocketMessageType.Close)
+                    return new ReceivedMessage(ReceiveOutcome.Closed, WebSocketMessageType.Close, null, result.CloseStatus);
+
+                messageType ??= result.MessageType;
+                totalBytes += result.Count;
+                if (totalBytes > maxBytes)
+                    return new ReceivedMessage(ReceiveOutcome.MessageTooBig, messageType.Value, null, null);
+
+                if (result.EndOfMessage && stream is null)
+                    return new ReceivedMessage(ReceiveOutcome.Ok, messageType.Value, chunk[..result.Count], null);
+
+                stream ??= new MemoryStream(Math.Min(maxBytes, Math.Max(4096, result.Count * 2)));
+                stream.Write(chunk, 0, result.Count);
+                if (result.EndOfMessage)
+                    return new ReceivedMessage(ReceiveOutcome.Ok, messageType.Value, stream.ToArray(), null);
+            }
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private enum ReceiveOutcome
+    {
+        Ok,
+        Closed,
+        MessageTooBig,
+        TimedOut
+    }
+
+    private readonly record struct ReceivedMessage(
+        ReceiveOutcome Outcome,
+        WebSocketMessageType MessageType,
+        byte[]? Payload,
+        WebSocketCloseStatus? CloseStatus);
+
+    private readonly struct TimeoutScope : IDisposable
+    {
+        private readonly CancellationTokenSource _cts;
+        private readonly CancellationTokenRegistration _registration;
+
+        public TimeoutScope(TimeSpan timeout, TimeProvider timeProvider, CancellationToken outerToken)
+        {
+            _cts = new CancellationTokenSource(timeout, timeProvider);
+            _registration = outerToken.CanBeCanceled
+                ? outerToken.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), _cts)
+                : default;
+        }
+
+        public CancellationToken Token => _cts.Token;
+        public bool IsCancellationRequested => _cts.IsCancellationRequested;
+
+        public void Dispose()
+        {
+            _registration.Dispose();
+            _cts.Dispose();
+        }
     }
 
     private static Task SendJsonAsync(WebSocket socket, object value, CancellationToken token) => socket.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, JsonOptions)), WebSocketMessageType.Text, true, token);
