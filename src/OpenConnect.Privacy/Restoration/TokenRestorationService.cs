@@ -19,7 +19,14 @@ public enum RestorationTarget
 
 /// <summary>Specifies destination policy and allowed field paths for restoration.</summary>
 /// <param name="Target">The destination target.</param>
-/// <param name="AllowedFieldPaths">Allowlisted field names or JSON paths when restoring tool arguments.</param>
+/// <param name="AllowedFieldPaths">
+/// Deny-by-default allowlist of JSON paths when restoring <see cref="RestorationTarget.ToolArguments"/>.
+/// Supports top-level property names (<c>email</c>), dotted nested object paths (<c>recipient.email</c>),
+/// and non-negative array indices (<c>items[0]</c>, <c>recipients[0].email</c>, <c>matrix[0][1]</c>),
+/// with an optional leading <c>$.</c>. Only string leaf values at exact allowlisted paths inside a root JSON object
+/// are restored; non-string values, nested children of non-leaf paths, unlisted siblings, non-object roots, and
+/// malformed JSON are left unchanged.
+/// </param>
 public sealed record RestorationContext(RestorationTarget Target, IReadOnlySet<string>? AllowedFieldPaths = null);
 
 /// <summary>Enforces authorized path-specific restoration of tokenized entities.</summary>
@@ -111,21 +118,130 @@ public sealed class TokenRestorationService(ITokenVault vault) : ITokenRestorati
             var node = JsonNode.Parse(json);
             if (node is JsonObject obj)
             {
-                foreach (var property in obj.ToArray())
+                foreach (var path in allowedFields)
                 {
-                    if (allowedFields.Contains(property.Key) && property.Value is JsonValue val && val.TryGetValue<string>(out var strVal))
-                    {
-                        var restored = await RestoreTokensInTextAsync(strVal, scope, cancellationToken).ConfigureAwait(false);
-                        obj[property.Key] = restored;
-                    }
+                    if (!TryParsePath(path, out var segments))
+                        continue;
+
+                    await RestorePathAsync(obj, segments, scope, cancellationToken).ConfigureAwait(false);
                 }
                 return obj.ToJsonString();
             }
         }
         catch (JsonException)
         {
-            // If not JSON, leave unchanged
+            // If not JSON, leave unchanged (fail closed)
         }
         return json;
     }
+
+    private async ValueTask RestorePathAsync(JsonObject root, List<PathSegment> segments, PrivacyScope scope, CancellationToken cancellationToken)
+    {
+        JsonNode? current = root;
+        for (var i = 0; i < segments.Count - 1; i++)
+        {
+            var segment = segments[i];
+            if (segment.PropertyName is not null)
+            {
+                if (current is not JsonObject obj || !obj.TryGetPropertyValue(segment.PropertyName, out current))
+                    return;
+            }
+            else
+            {
+                if (current is not JsonArray arr || segment.ArrayIndex < 0 || segment.ArrayIndex >= arr.Count)
+                    return;
+                current = arr[segment.ArrayIndex];
+            }
+        }
+
+        var leaf = segments[^1];
+        if (leaf.PropertyName is not null)
+        {
+            if (current is JsonObject obj &&
+                obj.TryGetPropertyValue(leaf.PropertyName, out var leafNode) &&
+                leafNode is JsonValue val &&
+                val.TryGetValue<string>(out var strVal))
+            {
+                var restored = await RestoreTokensInTextAsync(strVal, scope, cancellationToken).ConfigureAwait(false);
+                obj[leaf.PropertyName] = restored;
+            }
+        }
+        else
+        {
+            if (current is JsonArray arr &&
+                leaf.ArrayIndex >= 0 &&
+                leaf.ArrayIndex < arr.Count &&
+                arr[leaf.ArrayIndex] is JsonValue val &&
+                val.TryGetValue<string>(out var strVal))
+            {
+                var restored = await RestoreTokensInTextAsync(strVal, scope, cancellationToken).ConfigureAwait(false);
+                arr[leaf.ArrayIndex] = restored;
+            }
+        }
+    }
+
+    private static bool TryParsePath(string? path, out List<PathSegment> segments)
+    {
+        segments = [];
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        var span = path.AsSpan();
+        if (span.StartsWith("$.", StringComparison.Ordinal))
+            span = span[2..];
+
+        if (span.IsEmpty)
+            return false;
+
+        var pos = 0;
+        var expectSegment = true;
+        while (pos < span.Length)
+        {
+            if (span[pos] == '.')
+            {
+                if (expectSegment || pos == span.Length - 1)
+                    return false;
+                pos++;
+                expectSegment = true;
+                continue;
+            }
+
+            if (span[pos] == '[')
+            {
+                if (segments.Count == 0)
+                    return false;
+                var close = span[pos..].IndexOf(']');
+                if (close <= 1)
+                    return false;
+                var indexSpan = span.Slice(pos + 1, close - 1);
+                if (!int.TryParse(indexSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index) || index < 0)
+                    return false;
+                segments.Add(new PathSegment(null, index));
+                pos += close + 1;
+                expectSegment = false;
+                continue;
+            }
+
+            if (!expectSegment)
+                return false;
+
+            var start = pos;
+            while (pos < span.Length && span[pos] is not ('.' or '[' or ']'))
+                pos++;
+
+            if (pos == start || (pos < span.Length && span[pos] == ']'))
+                return false;
+
+            var name = span.Slice(start, pos - start).ToString();
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+
+            segments.Add(new PathSegment(name, -1));
+            expectSegment = false;
+        }
+
+        return !expectSegment && segments.Count > 0;
+    }
+
+    private readonly record struct PathSegment(string? PropertyName, int ArrayIndex);
 }

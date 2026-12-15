@@ -945,6 +945,42 @@ public sealed class MafFirewallGuardedChatClientTests
         Assert.Equal(3, singleGate.Evaluations);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnableOutputInspection_TogglesSecretMaskingInModelResponseAndStreamingUpdates(bool enableOutputInspection)
+    {
+        const string syntheticSecret = "sk-testsecret1234567890abcdef";
+        var detector = new RulesSecurityDetector();
+        var engine = new PolicyEngine(detector);
+        var firewall = new PrivacyFirewall(
+            Microsoft.Extensions.Options.Options.Create(new PrivacyOptions { EnableOutputInspection = enableOutputInspection }),
+            engine);
+        var gate = new EgressGate(firewall);
+
+        var inner = new TestChatClient
+        {
+            Output = $"Leaked token: {syntheticSecret}",
+            StreamChunks = ["Leaked token: sk-testsecret", "1234567890abcdef"]
+        };
+        var guarded = new FirewallGuardedChatClient(inner, gate, Provider);
+
+        var response = await guarded.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")]);
+        if (enableOutputInspection)
+            Assert.DoesNotContain(syntheticSecret, response.Text, StringComparison.Ordinal);
+        else
+            Assert.Contains(syntheticSecret, response.Text, StringComparison.Ordinal);
+
+        var streamed = new System.Text.StringBuilder();
+        await foreach (var update in guarded.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hello")]))
+            streamed.Append(update.Text);
+
+        if (enableOutputInspection)
+            Assert.DoesNotContain(syntheticSecret, streamed.ToString(), StringComparison.Ordinal);
+        else
+            Assert.Contains(syntheticSecret, streamed.ToString(), StringComparison.Ordinal);
+    }
+
     private static EgressDecision Allow(string sanitized) =>
         new(true, sanitized, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "test-allow");
 

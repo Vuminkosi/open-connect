@@ -27,14 +27,38 @@ public sealed class PrivacyFirewall : IPrivacyFirewall
         _policyEngine = policyEngine;
         if (_options.DefaultTokenTtl <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options), "Token TTL must be positive.");
+        if (_options.MaxVaultEntries <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "Maximum vault entries must be positive.");
     }
 
     /// <inheritdoc />
     public bool Enabled => _options.Enabled && _options.Mode != FirewallMode.Disabled;
 
     /// <inheritdoc />
-    public ValueTask<EgressDecision> EvaluateAsync(string content, EgressContext context, CancellationToken cancellationToken = default) =>
-        _policyEngine.EvaluateAsync(content, context, _options.Mode, _options.Enabled, cancellationToken);
+    public ValueTask<EgressDecision> EvaluateAsync(string content, EgressContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(context);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!_options.Enabled || _options.Mode == FirewallMode.Disabled)
+            return ValueTask.FromResult(new EgressDecision(true, content, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "privacy_enforcement_disabled"));
+
+        if (context.Destination == EgressDestination.Output)
+        {
+            if (!_options.EnableOutputInspection)
+                return ValueTask.FromResult(new EgressDecision(true, content, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "output_inspection_disabled"));
+            return _policyEngine.EvaluateAsync(content, context, _options.Mode, _options.Enabled, cancellationToken);
+        }
+
+        if (_options.Mode == FirewallMode.LocalOnly && context.Destination != EgressDestination.Worker)
+            return ValueTask.FromResult(new EgressDecision(false, null, Array.Empty<EntitySpan>(), SecurityPolicyAction.Block, "remote_egress_forbidden"));
+
+        if (!_options.RequireEgressValidation)
+            return ValueTask.FromResult(new EgressDecision(true, content, Array.Empty<EntitySpan>(), SecurityPolicyAction.Allow, "egress_validation_disabled"));
+
+        return _policyEngine.EvaluateAsync(content, context, _options.Mode, _options.Enabled, cancellationToken);
+    }
 }
 
 /// <summary>Registers and configures the single host privacy firewall without duplicating instances.</summary>
@@ -51,7 +75,11 @@ public static class PrivacyServiceCollectionExtensions
             services.Configure(configure);
         services.AddOptions<ContributorModeAuthorizationOptions>();
 
-        services.TryAddSingleton<ITokenVault>(_ => new TokenVault(RandomNumberGenerator.GetBytes(32)));
+        services.TryAddSingleton<ITokenVault>(sp =>
+        {
+            var options = sp.GetService<IOptions<PrivacyOptions>>()?.Value ?? new PrivacyOptions();
+            return new TokenVault(RandomNumberGenerator.GetBytes(32), sp.GetService<TimeProvider>(), options.MaxVaultEntries, sweepInterval: null);
+        });
         services.TryAddSingleton<TokenGenerator>();
         services.TryAddSingleton<PolicyEngine>(sp => new PolicyEngine(sp.GetService<ISecurityDetector>()));
         services.TryAddSingleton<IContributorModeAuthorizer, ContributorModeAuthorizer>();
@@ -69,10 +97,14 @@ public static class PrivacyServiceCollectionExtensions
     public static IServiceCollection AddOpenConnectRulesDetector(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddSingleton<ISecurityDetector>(sp => new RulesSecurityDetector(
-            sp.GetService<ITokenVault>(),
-            customRules: null,
-            tokenTtl: (sp.GetService<IOptions<PrivacyOptions>>()?.Value ?? new PrivacyOptions()).DefaultTokenTtl));
+        services.TryAddSingleton<ISecurityDetector>(sp =>
+        {
+            var options = sp.GetService<IOptions<PrivacyOptions>>()?.Value ?? new PrivacyOptions();
+            return new RulesSecurityDetector(
+                options.EnableTokenization ? sp.GetService<ITokenVault>() : null,
+                customRules: null,
+                tokenTtl: options.DefaultTokenTtl);
+        });
         return services;
     }
 
@@ -148,16 +180,24 @@ public static class PrivacyServiceCollectionExtensions
                 var client = sp.GetService<ISecurityWorkerClient>();
                 if (client is null)
                     return FailClosedUnavailableSecurityDetector.Instance;
+                var privacyOptions = sp.GetService<IOptions<PrivacyOptions>>()?.Value ?? new PrivacyOptions();
                 return new Worker.SecurityWorkerDetector(
                     client,
                     detectorList,
                     requiredSet,
-                    vault: sp.GetService<ITokenVault>());
+                    vault: privacyOptions.EnableTokenization ? sp.GetService<ITokenVault>() : null);
             }));
         }
         else if (textDetectors.Count > 0)
         {
-            services.TryAddSingleton<ISecurityDetector>(sp => new RulesSecurityDetector(sp.GetService<ITokenVault>()));
+            services.TryAddSingleton<ISecurityDetector>(sp =>
+            {
+                var privacyOptions = sp.GetService<IOptions<PrivacyOptions>>()?.Value ?? new PrivacyOptions();
+                return new RulesSecurityDetector(
+                    privacyOptions.EnableTokenization ? sp.GetService<ITokenVault>() : null,
+                    customRules: null,
+                    tokenTtl: privacyOptions.DefaultTokenTtl);
+            });
         }
 
         return services;

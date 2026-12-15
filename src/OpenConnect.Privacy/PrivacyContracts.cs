@@ -148,20 +148,28 @@ public interface ISecretAwareTokenVault : ITokenVault
     bool IsSecretToken(string token, PrivacyScope scope);
 }
 
-/// <summary>Configures privacy enforcement and token lifetime defaults.</summary>
+/// <summary>Configures privacy enforcement, tokenization, output inspection, and token vault limits.</summary>
 public sealed class PrivacyOptions
 {
     /// <summary>Gets or sets whether privacy enforcement is enabled. Defaults to <see langword="true"/>.</summary>
     public bool Enabled { get; set; } = true;
-    /// <summary>Gets or sets the firewall enforcement mode.</summary>
+    /// <summary>
+    /// Gets or sets the firewall enforcement mode.
+    /// <see cref="FirewallMode.StrictLocal"/> runs local detection and sanitizes external egress;
+    /// <see cref="FirewallMode.LocalOnly"/> blocks all non-worker destinations;
+    /// <see cref="FirewallMode.PolicyControlled"/> applies local text detection and sanitization like <see cref="FirewallMode.StrictLocal"/> while permitting explicit tenant-authorized policies such as Contributor-mode media egress;
+    /// <see cref="FirewallMode.Disabled"/> disables firewall enforcement.
+    /// </summary>
     public FirewallMode Mode { get; set; } = FirewallMode.StrictLocal;
     /// <summary>Gets or sets the lifetime of vault tokens created by the registered rules detector. Must be positive; defaults to 30 minutes.</summary>
     public TimeSpan DefaultTokenTtl { get; set; } = TimeSpan.FromMinutes(30);
-    /// <summary>Gets or sets whether outbound egress validation is required.</summary>
+    /// <summary>Gets or sets the maximum number of concurrent entries held by the default in-memory <see cref="Tokenization.TokenVault"/> before failing closed. Must be positive; defaults to <see cref="Tokenization.TokenVault.DefaultMaxEntries"/>.</summary>
+    public int MaxVaultEntries { get; set; } = Tokenization.TokenVault.DefaultMaxEntries;
+    /// <summary>Gets or sets whether outbound egress validation (non-output destinations) is enforced by <see cref="PrivacyFirewall"/>. Defaults to <see langword="true"/>.</summary>
     public bool RequireEgressValidation { get; set; } = true;
-    /// <summary>Gets or sets whether sensitive spans are tokenized through the encrypted vault.</summary>
+    /// <summary>Gets or sets whether sensitive spans detected by host-registered detectors are tokenized through <see cref="ITokenVault"/> (when <see langword="true"/>) or redacted with static placeholders without vault storage (when <see langword="false"/>). Defaults to <see langword="true"/>.</summary>
     public bool EnableTokenization { get; set; } = true;
-    /// <summary>Gets or sets whether model/tool outputs are inspected before emission.</summary>
+    /// <summary>Gets or sets whether content targeting <see cref="EgressDestination.Output"/> (such as guarded model responses and streaming updates) is inspected by <see cref="PrivacyFirewall"/> before emission. Defaults to <see langword="true"/>.</summary>
     public bool EnableOutputInspection { get; set; } = true;
     /// <summary>Gets or sets the legacy global Contributor-mode flag; individual tenants still require explicit authorization.</summary>
     public bool ContributorModeAuthorized { get; set; } = false;

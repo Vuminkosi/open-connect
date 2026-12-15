@@ -48,6 +48,14 @@ OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode
 OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode.None = 0 -> OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode
 OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode.ValidateModel = 1 -> OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode
 OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode.ValidateSchemaAndVersion = 2 -> OpenConnect.Persistence.EFCore.Configuration.OpenConnectSchemaValidationMode
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.BatchSize.get -> int
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.BatchSize.set -> void
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.Interval.get -> System.TimeSpan
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.Interval.set -> void
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.MaxBatchesPerSweep.get -> int
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.MaxBatchesPerSweep.set -> void
+OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions.PrivacyTokenPurgeOptions() -> void
 OpenConnect.Persistence.EFCore.Context.OpenConnectDbContext
 OpenConnect.Persistence.EFCore.Context.OpenConnectDbContext.MessagingAttachments.get -> Microsoft.EntityFrameworkCore.DbSet<OpenConnect.Persistence.EFCore.Messaging.MessagingAttachmentEntity!>!
 OpenConnect.Persistence.EFCore.Context.OpenConnectDbContext.MessagingCalls.get -> Microsoft.EntityFrameworkCore.DbSet<OpenConnect.Persistence.EFCore.Messaging.MessagingCallEntity!>!
@@ -966,6 +974,9 @@ OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.SafeSummary.get -
 OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.SafeSummary.init -> void
 OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.Status.get -> OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptStatus
 OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.Status.init -> void
+OpenConnect.Persistence.EFCore.Stores.EfPrivacyTokenPurgeService<TContext>
+OpenConnect.Persistence.EFCore.Stores.EfPrivacyTokenPurgeService<TContext>.EfPrivacyTokenPurgeService(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Microsoft.Extensions.Options.IOptions<OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions!>! options, Microsoft.Extensions.Logging.ILogger<OpenConnect.Persistence.EFCore.Stores.EfPrivacyTokenPurgeService<TContext!>!>! logger, System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Persistence.EFCore.Stores.EfPrivacyTokenPurgeService<TContext>.PurgeOnceAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
 OpenConnect.Persistence.EFCore.Stores.EfSessionUuidMappingStore<TContext>
 OpenConnect.Persistence.EFCore.Stores.EfSessionUuidMappingStore<TContext>.EfSessionUuidMappingStore(TContext! context) -> void
 OpenConnect.Persistence.EFCore.Stores.EfSessionUuidMappingStore<TContext>.ResolveAsync(System.Guid publicId, OpenConnect.Abstractions.TenantId tenantId, OpenConnect.Abstractions.PrincipalId principalId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<OpenConnect.Abstractions.SessionId?>!
@@ -1023,6 +1034,7 @@ override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.Equals(o
 override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.GetHashCode() -> int
 override OpenConnect.Persistence.EFCore.Stores.EfOperationalReceiptView.ToString() -> string!
 static OpenConnect.Persistence.EFCore.DependencyInjection.OpenConnectEfServiceCollectionExtensions.AddOpenConnectEntityFramework<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Persistence.EFCore.Configuration.OpenConnectEfOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static OpenConnect.Persistence.EFCore.DependencyInjection.OpenConnectEfServiceCollectionExtensions.AddOpenConnectPrivacyTokenPurge<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<OpenConnect.Persistence.EFCore.Configuration.PrivacyTokenPurgeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Persistence.EFCore.Documents.DocumentModelBuilderExtensions.ConfigureOpenConnectDocuments(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static OpenConnect.Persistence.EFCore.Documents.DocumentPersistenceServiceCollectionExtensions.AddOpenConnectDocumentPersistence<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence.operator !=(OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? left, OpenConnect.Persistence.EFCore.Fencing.DatabaseFencingEvidence? right) -> bool
