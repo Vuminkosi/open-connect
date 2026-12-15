@@ -109,6 +109,40 @@ internal static class SessionWebSocketHandler
     internal const string AuthorizationRevokedDescription = "authorization revoked";
     internal const string AuthorizationCheckFailedDescription = "authorization check failed";
 
+    internal static bool IsOriginAllowed(HttpContext context, SessionWebSocketOptions options, out string? failureMessage)
+    {
+        failureMessage = null;
+        if (options.AllowedOrigins.Count == 0)
+            return true;
+
+        var origin = context.Request.Headers["Origin"].ToString();
+        if (string.IsNullOrEmpty(origin))
+        {
+            if (!options.AllowMissingOrigin)
+            {
+                failureMessage = "Missing Origin header.";
+                return false;
+            }
+            return true;
+        }
+
+        if (Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+        {
+            foreach (var allowed in options.AllowedOrigins)
+            {
+                if (Uri.TryCreate(allowed, UriKind.Absolute, out var allowedUri) &&
+                    string.Equals(originUri.Scheme, allowedUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(originUri.Authority, allowedUri.Authority, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        failureMessage = "Forbidden origin.";
+        return false;
+    }
+
     /// <summary>
     /// Handles an incoming WebSocket request for session events streaming.
     /// </summary>
@@ -133,45 +167,11 @@ internal static class SessionWebSocketHandler
                       ?? new SessionWebSocketOptions();
 
         // 1. Origin verification
-        if (options.AllowedOrigins.Count > 0)
+        if (!IsOriginAllowed(context, options, out var originFailure))
         {
-            var origin = context.Request.Headers["Origin"].ToString();
-            if (string.IsNullOrEmpty(origin))
-            {
-                if (!options.AllowMissingOrigin)
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await context.Response.WriteAsync("Missing Origin header.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-            }
-            else
-            {
-                var originUri = Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ? parsedOrigin : null;
-                var originAllowed = false;
-                if (originUri is not null)
-                {
-                    foreach (var allowed in options.AllowedOrigins)
-                    {
-                        if (Uri.TryCreate(allowed, UriKind.Absolute, out var allowedUri))
-                        {
-                            if (string.Equals(originUri.Scheme, allowedUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
-                                string.Equals(originUri.Authority, allowedUri.Authority, StringComparison.OrdinalIgnoreCase))
-                            {
-                                originAllowed = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!originAllowed)
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await context.Response.WriteAsync("Forbidden origin.", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-            }
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsync(originFailure!, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
         // 2. Authentication claims
