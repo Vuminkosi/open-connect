@@ -1,10 +1,34 @@
+using System.Net;
+
 namespace OpenConnect.Client;
 
+/// <summary>
+/// Controls how <see cref="OpenConnectClient"/> authenticates REST requests and realtime WebSocket handshakes.
+/// </summary>
 public enum ClientAuthenticationMode
 {
+    /// <summary>
+    /// Defers authentication to the hosting application's <see cref="HttpClient"/> pipeline
+    /// (for example <c>ConfigureHttpClient</c>, custom delegating handlers, or ambient host credentials).
+    /// </summary>
     Host = 0,
+
+    /// <summary>
+    /// Calls <see cref="OpenConnectClientOptions.AccessTokenProvider"/> on each REST request and
+    /// same-origin WebSocket handshake and attaches <c>Authorization: Bearer &lt;token&gt;</c>.
+    /// </summary>
     BearerToken = 1,
+
+    /// <summary>
+    /// Uses HTTP cookies (<see cref="OpenConnectClientOptions.Cookies"/> when supplied) for REST requests
+    /// and same-origin WebSocket handshakes. Does not attach <c>Authorization: Bearer</c>.
+    /// </summary>
     Cookie = 2,
+
+    /// <summary>
+    /// Sends unauthenticated requests without invoking <see cref="OpenConnectClientOptions.AccessTokenProvider"/>
+    /// or attaching <c>Authorization</c> headers.
+    /// </summary>
     None = 3,
 }
 
@@ -23,20 +47,77 @@ public enum VadEngine
     WebRtcFast = 2,
 }
 
+/// <summary>
+/// Automatic reconnect settings honored by <c>OpenConnectProvider</c> in <c>OpenConnect.Components.Blazor</c>.
+/// <see cref="OpenConnectClient"/> itself performs single-shot HTTP and WebSocket calls and does not
+/// automatically reconnect.
+/// </summary>
 public sealed class OpenConnectClientReconnectOptions
 {
+    /// <summary>
+    /// Enables automatic reconnect in <c>OpenConnectProvider</c> (<c>OpenConnect.Components.Blazor</c>).
+    /// </summary>
     public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Resumes from the last received event cursor when <c>OpenConnectProvider</c> reconnects.
+    /// </summary>
     public bool ResumeFromLastCursor { get; set; } = true;
+
+    /// <summary>
+    /// Initial backoff delay before the first reconnect attempt in <c>OpenConnectProvider</c>.
+    /// </summary>
     public TimeSpan InitialDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Maximum backoff delay between reconnect attempts in <c>OpenConnectProvider</c>.
+    /// </summary>
     public TimeSpan MaxDelay { get; set; } = TimeSpan.FromSeconds(30);
 }
 
 public sealed class OpenConnectClientOptions
 {
+    /// <summary>Absolute HTTPS (or HTTP when <see cref="AllowInsecureHttp"/> is true) base address for REST calls.</summary>
     public Uri? ApiBaseAddress { get; set; }
+
+    /// <summary>
+    /// Optional absolute WSS/HTTPS (or WS/HTTP when <see cref="AllowInsecureHttp"/> is true) base address for
+    /// realtime WebSocket endpoints. When null, <see cref="OpenConnectClient"/> derives the WebSocket endpoint
+    /// from <see cref="ApiBaseAddress"/> (or <see cref="HttpClient.BaseAddress"/>).
+    /// </summary>
     public Uri? WebSocketAddress { get; set; }
+
+    /// <summary>
+    /// Authentication mode applied by <see cref="OpenConnectClient"/> to REST requests and WebSocket handshakes.
+    /// </summary>
     public ClientAuthenticationMode Authentication { get; set; } = ClientAuthenticationMode.Host;
+
+    /// <summary>
+    /// Async bearer token provider required when <see cref="Authentication"/> is
+    /// <see cref="ClientAuthenticationMode.BearerToken"/>. Called per request and WebSocket handshake;
+    /// implementations should cache and refresh tokens themselves. Tokens are never logged, placed in
+    /// query strings, or included in exception messages.
+    /// </summary>
+    public Func<CancellationToken, ValueTask<string>>? AccessTokenProvider { get; set; }
+
+    /// <summary>
+    /// Optional <see cref="CookieContainer"/> used when <see cref="Authentication"/> is
+    /// <see cref="ClientAuthenticationMode.Cookie"/> for REST requests and same-origin WebSocket handshakes.
+    /// </summary>
+    public CookieContainer? Cookies { get; set; }
+
+    /// <summary>
+    /// When true, allows credentials (such as bearer tokens or cookies) to be sent to a configured
+    /// <see cref="WebSocketAddress"/> whose origin differs from <see cref="ApiBaseAddress"/>. Defaults to false.
+    /// </summary>
+    public bool AllowCrossOriginWebSocketCredentials { get; set; }
+
+    /// <summary>
+    /// Reconnect settings honored by <c>OpenConnectProvider</c> in <c>OpenConnect.Components.Blazor</c>.
+    /// <see cref="OpenConnectClient"/> does not automatically reconnect.
+    /// </summary>
     public OpenConnectClientReconnectOptions Reconnect { get; } = new();
+
     public bool AllowInsecureHttp { get; set; }
     public IDictionary<string, string> WebSocketHeaders { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -66,6 +147,11 @@ public sealed class OpenConnectClientOptions
         if (!Enum.IsDefined(Authentication))
         {
             throw new ArgumentOutOfRangeException(nameof(Authentication), "Authentication mode is not valid.");
+        }
+
+        if (Authentication == ClientAuthenticationMode.BearerToken && AccessTokenProvider is null)
+        {
+            throw new ArgumentException("BearerToken authentication requires an AccessTokenProvider.", nameof(AccessTokenProvider));
         }
 
         if (Reconnect.InitialDelay <= TimeSpan.Zero || Reconnect.MaxDelay < Reconnect.InitialDelay)

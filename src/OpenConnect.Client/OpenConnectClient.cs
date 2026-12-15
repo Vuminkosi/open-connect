@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ namespace OpenConnect.Client;
 
 public sealed partial class OpenConnectClient : IOpenConnectClient
 {
+    private const int MaxBearerTokenLength = 8192;
     private static readonly ActivitySource ActivitySource = new("OpenConnect.Client");
     private static readonly JsonSerializerOptions JsonOptions = OpenConnectHttpJson.CreateOptions();
     private static readonly JsonSerializerOptions EventJsonOptions = new(JsonSerializerDefaults.Web);
@@ -31,7 +33,7 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
         using var activity = ActivitySource.StartActivity("openconnect.task.create", ActivityKind.Client);
         using var message = new HttpRequestMessage(HttpMethod.Post, "tasks") { Content = JsonContent.Create(new { clientTaskId = request.ClientTaskId, message = request.Message, sessionId = request.SessionId }, options: JsonOptions) };
         message.Headers.TryAddWithoutValidation("Idempotency-Key", request.IdempotencyKey);
-        using var response = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        using var response = await SendHttpAsync(message, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<TaskRecord>(response, cancellationToken).ConfigureAwait(false);
     }
@@ -52,7 +54,7 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
             Content = JsonContent.Create(new { clientTaskId = request.ClientTaskId, message = request.Message, sessionId = request.SessionId, clientConnectionId = request.ClientConnectionId }, options: JsonOptions)
         };
         message.Headers.TryAddWithoutValidation("Idempotency-Key", request.IdempotencyKey);
-        using var response = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        using var response = await SendHttpAsync(message, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<TaskRecord>(response, cancellationToken).ConfigureAwait(false);
     }
@@ -60,7 +62,11 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
     public Task<TaskRecord> GetTaskAsync(TaskId taskId, CancellationToken cancellationToken = default) => SendAsync<TaskRecord>(HttpMethod.Get, $"tasks/{taskId.Value}", cancellationToken);
     public async Task<SessionRecord> CreateSessionAsync(CancellationToken cancellationToken = default)
     {
-        using var response = await _httpClient.PostAsJsonAsync("sessions", new { name = "OpenConnect composer" }, JsonOptions, cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "sessions")
+        {
+            Content = JsonContent.Create(new { name = "OpenConnect composer" }, options: JsonOptions)
+        };
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<SessionRecord>(response, cancellationToken).ConfigureAwait(false);
     }
@@ -80,7 +86,7 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
         {
             Content = JsonContent.Create(response, options: JsonOptions)
         };
-        using var httpResponse = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var httpResponse = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(httpResponse, cancellationToken).ConfigureAwait(false);
     }
     public async Task<IReadOnlyList<CapabilityDescriptor>> GetCapabilitiesAsync(CancellationToken cancellationToken = default) => await SendAsync<List<CapabilityDescriptor>>(HttpMethod.Get, "capabilities", cancellationToken).ConfigureAwait(false);
@@ -93,7 +99,11 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 2000)
             throw new ArgumentException("Speech text must contain 1-2000 characters.", nameof(request));
-        using var response = await _httpClient.PostAsJsonAsync("speech/synthesize", request, JsonOptions, cancellationToken).ConfigureAwait(false);
+        using var message = new HttpRequestMessage(HttpMethod.Post, "speech/synthesize")
+        {
+            Content = JsonContent.Create(request, options: JsonOptions)
+        };
+        using var response = await SendHttpAsync(message, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<SpeechSynthesisResult>(response, cancellationToken).ConfigureAwait(false);
     }
@@ -112,7 +122,8 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
         if (afterSequence < 0)
             throw new ArgumentOutOfRangeException(nameof(afterSequence));
         using var activity = ActivitySource.StartActivity("openconnect.events.subscribe", ActivityKind.Client);
-        using var response = await _httpClient.GetAsync($"sessions/{sessionId.Value}/events?after={afterSequence.ToString(CultureInfo.InvariantCulture)}", cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"sessions/{sessionId.Value}/events?after={afterSequence.ToString(CultureInfo.InvariantCulture)}");
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         var events = await response.Content.ReadFromJsonAsync<List<EventRecord>>(JsonOptions, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("The OpenConnect service returned an empty response.");
@@ -144,7 +155,8 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
         if (afterSequence < 0)
             throw new ArgumentOutOfRangeException(nameof(afterSequence));
         using var activity = ActivitySource.StartActivity("openconnect.events.replay", ActivityKind.Client);
-        using var response = await _httpClient.GetAsync($"sessions/{sessionId:D}/events?afterSequence={afterSequence.ToString(CultureInfo.InvariantCulture)}", cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"sessions/{sessionId:D}/events?afterSequence={afterSequence.ToString(CultureInfo.InvariantCulture)}");
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         if ((int)response.StatusCode == 422)
         {
             var code = await ReadUnprocessableCodeAsync(response, cancellationToken).ConfigureAwait(false);
@@ -175,10 +187,91 @@ public sealed partial class OpenConnectClient : IOpenConnectClient
     {
         using var activity = ActivitySource.StartActivity("openconnect.http", ActivityKind.Client);
         using var request = new HttpRequestMessage(method, path);
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<T>(response, cancellationToken).ConfigureAwait(false);
     }
+
+    private async Task<HttpResponseMessage> SendHttpAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        await ApplyAuthenticationAsync(request, cancellationToken).ConfigureAwait(false);
+        return await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask ApplyAuthenticationAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (_options is null)
+            return;
+
+        switch (_options.Authentication)
+        {
+            case ClientAuthenticationMode.BearerToken:
+                var allowedOrigin = _options.ApiBaseAddress ?? _httpClient.BaseAddress;
+                var resolvedUri = ResolveRequestUri(request.RequestUri, _httpClient.BaseAddress ?? _options.ApiBaseAddress);
+                if (allowedOrigin is not null && resolvedUri is not null && IsSameOrigin(resolvedUri, allowedOrigin))
+                {
+                    var token = await ResolveBearerTokenAsync(cancellationToken).ConfigureAwait(false);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                }
+                break;
+
+            case ClientAuthenticationMode.None:
+                request.Headers.Authorization = null;
+                break;
+
+            case ClientAuthenticationMode.Cookie:
+            case ClientAuthenticationMode.Host:
+            default:
+                break;
+        }
+    }
+
+    private async ValueTask<string> ResolveBearerTokenAsync(CancellationToken cancellationToken)
+    {
+        var provider = _options?.AccessTokenProvider
+            ?? throw new InvalidOperationException("BearerToken authentication requires an AccessTokenProvider.");
+        var token = await provider(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token) || token.Length > MaxBearerTokenLength)
+            throw new InvalidOperationException("The configured access token provider returned an invalid bearer token.");
+
+        for (var i = 0; i < token.Length; i++)
+        {
+            var ch = token[i];
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch))
+                throw new InvalidOperationException("The configured access token provider returned an invalid bearer token.");
+        }
+
+        return token;
+    }
+
+    private static Uri? ResolveRequestUri(Uri? requestUri, Uri? baseAddress)
+    {
+        if (requestUri is null)
+            return baseAddress;
+        if (requestUri.IsAbsoluteUri)
+            return requestUri;
+        return baseAddress is not null ? new Uri(baseAddress, requestUri) : null;
+    }
+
+    private static bool IsSameOrigin(Uri candidate, Uri allowed) =>
+        string.Equals(candidate.Host, allowed.Host, StringComparison.OrdinalIgnoreCase)
+        && GetEffectivePort(candidate) == GetEffectivePort(allowed)
+        && IsSecureScheme(candidate.Scheme) == IsSecureScheme(allowed.Scheme);
+
+    private static int GetEffectivePort(Uri uri) =>
+        !uri.IsDefaultPort
+            ? uri.Port
+            : uri.Scheme.ToLowerInvariant() switch
+            {
+                "https" or "wss" => 443,
+                "http" or "ws" => 80,
+                _ => uri.Port
+            };
+
+    private static bool IsSecureScheme(string scheme) =>
+        string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "wss", StringComparison.OrdinalIgnoreCase);
+
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken token) => await response.Content.ReadFromJsonAsync<T>(JsonOptions, token).ConfigureAwait(false) ?? throw new InvalidDataException("The OpenConnect service returned an empty response.");
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken token)
     {

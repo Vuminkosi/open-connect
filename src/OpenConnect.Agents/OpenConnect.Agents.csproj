@@ -15,6 +15,7 @@
     <PackageReference Include="Microsoft.Agents.AI.Workflows" />
     <PackageReference Include="Microsoft.Agents.AI.Workflows.Declarative.Mcp" />
     <ProjectReference Include="../OpenConnect.Abstractions/OpenConnect.Abstractions.csproj" />
+    <ProjectReference Include="../OpenConnect.Metering/OpenConnect.Metering.csproj" />
     <ProjectReference Include="../OpenConnect.Privacy/OpenConnect.Privacy.csproj" />
     <PackageReference Include="Microsoft.Agents.AI" />
     <PackageReference Include="System.Text.Json" Condition="'$(TargetFramework)' != 'net10.0'" />

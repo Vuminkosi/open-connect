@@ -457,7 +457,19 @@ public static class EndpointRouteBuilderExtensions
     {
         if (!TryIdentity(context, out var tenant, out var principal))
             return IdentityError();
-        var session = store.Create(new TenantId(tenant), new PrincipalId(principal));
+        SessionRecord session;
+        try
+        {
+            session = store.Create(new TenantId(tenant), new PrincipalId(principal));
+        }
+        catch (SessionLimitExceededException ex)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status429TooManyRequests,
+                title: "Session limit exceeded.",
+                detail: ex.Message,
+                type: "https://openconnect.dev/problems/rate_limited");
+        }
         return IdentifierJson(session, StatusCodes.Status201Created, $"/openconnect/v1/sessions/{session.Id.Value}");
     }
 
@@ -471,7 +483,19 @@ public static class EndpointRouteBuilderExtensions
     {
         if (!TryIdentity(context, out var tenant, out var principal))
             return IdentityError();
-        var session = store.Create(new TenantId(tenant), new PrincipalId(principal));
+        SessionRecord session;
+        try
+        {
+            session = store.Create(new TenantId(tenant), new PrincipalId(principal));
+        }
+        catch (SessionLimitExceededException ex)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status429TooManyRequests,
+                title: "Session limit exceeded.",
+                detail: ex.Message,
+                type: "https://openconnect.dev/problems/rate_limited");
+        }
 
         var mapping = context.RequestServices.GetService<ISessionUuidMappingStore>();
         var durableSessions = context.RequestServices.GetService<ISessionStore>();
@@ -637,7 +661,9 @@ public static class EndpointRouteBuilderExtensions
             var session = store.Get(value);
             if (session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != principal)
                 return Results.Problem(statusCode: 404, title: "Session not found.");
-            return Results.Ok(store.GetEvents(value, after ?? 0));
+            var ulidWindow = store.GetEventWindow(value, after ?? 0);
+            ApplyReplayWindowHeaders(context.Response, ulidWindow);
+            return Results.Ok(ulidWindow.Events);
         }
 
         // UUID public identity path (contract EVENT-V1-PUBLIC): the route UUID is the
@@ -655,7 +681,9 @@ public static class EndpointRouteBuilderExtensions
         if (mappedSession is null || mappedSession.TenantId.Value != uuidTenant || mappedSession.PrincipalId.Value != uuidPrincipal)
             return Results.Problem(statusCode: 404, title: "Session not found.");
 
-        var records = store.GetEvents(mapped, after ?? 0);
+        var window = store.GetEventWindow(mapped, after ?? 0);
+        ApplyReplayWindowHeaders(context.Response, window);
+        var records = window.Events;
         var canonical = new List<CanonicalAgentEvent>(records.Count);
         foreach (var record in records)
         {
@@ -702,7 +730,9 @@ public static class EndpointRouteBuilderExtensions
             var session = store.Get(value);
             if (session is null || session.TenantId.Value != tenant || session.PrincipalId.Value != principal)
                 return Results.Problem(statusCode: 404, title: "Session not found.");
-            return Results.Ok(store.GetEvents(value, after ?? 0));
+            var ulidWindow = store.GetEventWindow(value, after ?? 0);
+            ApplyReplayWindowHeaders(context.Response, ulidWindow);
+            return Results.Ok(ulidWindow.Events);
         }
 
         // UUID public identity path (contract EVENT-V1-PUBLIC): the route UUID is the
@@ -737,7 +767,9 @@ public static class EndpointRouteBuilderExtensions
         if (mappedSession is null || mappedSession.TenantId.Value != uuidTenant || mappedSession.PrincipalId.Value != uuidPrincipal)
             return Results.Problem(statusCode: 404, title: "Session not found.");
 
-        var records = store.GetEvents(mapped.Value, after ?? 0);
+        var window = store.GetEventWindow(mapped.Value, after ?? 0);
+        ApplyReplayWindowHeaders(context.Response, window);
+        var records = window.Events;
         var canonical = new List<CanonicalAgentEvent>(records.Count);
         foreach (var record in records)
         {
@@ -752,6 +784,15 @@ public static class EndpointRouteBuilderExtensions
         }
 
         return Results.Json(canonical, CanonicalJsonOptions);
+    }
+
+    private static void ApplyReplayWindowHeaders(HttpResponse response, InMemoryEventJournal.EventReplayWindow window)
+    {
+        response.Headers["X-OpenConnect-Retention-Limit"] = InMemoryEventJournal.DefaultEventLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (window.OldestAvailableSequence > 0)
+            response.Headers["X-OpenConnect-Oldest-Sequence"] = window.OldestAvailableSequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (window.HasReplayGap)
+            response.Headers["X-OpenConnect-Replay-Gap"] = "true";
     }
 
     internal static async Task<IResult> HandleGetSessionEventsFromRequestAsync(string id, HttpContext context, InMemorySessionStore store, CancellationToken cancellationToken = default)
@@ -1059,35 +1100,128 @@ public sealed class InMemoryTaskStore : ITaskLifecycleStore
 
 }
 
+/// <summary>Configurable retention and capacity limits for <see cref="InMemorySessionStore"/>.</summary>
+public sealed class InMemorySessionStoreOptions
+{
+    /// <summary>Maximum active sessions retained per (tenant, principal) pair. Defaults to 100.</summary>
+    public int MaxSessionsPerPrincipal { get; set; } = 100;
+
+    /// <summary>Maximum total active sessions retained across the host. Defaults to 10,000.</summary>
+    public int MaxTotalSessions { get; set; } = 10_000;
+
+    /// <summary>Idle time-to-live after which untouched sessions and their journal state are evicted. Defaults to 24 hours; zero or negative disables idle expiry.</summary>
+    public TimeSpan SessionIdleTtl { get; set; } = TimeSpan.FromHours(24);
+}
+
+/// <summary>Thrown when creating a session would exceed configured <see cref="InMemorySessionStoreOptions"/> limits.</summary>
+public sealed class SessionLimitExceededException : InvalidOperationException
+{
+    public SessionLimitExceededException(string message) : base(message) { }
+}
+
 /// <summary>Process-local session and bounded event store.</summary>
 public sealed class InMemorySessionStore : IClientInteractionBroker
 {
     private const int EventLimit = 1000;
     private static readonly JsonSerializerOptions InteractionJsonOptions = OpenConnectHttpJson.CreateOptions();
     private readonly ConcurrentDictionary<Ulid, SessionRecord> _sessions = new();
+    private readonly ConcurrentDictionary<Ulid, DateTimeOffset> _lastAccessed = new();
+    private readonly object _createGate = new();
     private readonly InMemoryEventJournal _journal;
+    private readonly InMemorySessionStoreOptions _options;
+    private readonly TimeProvider _timeProvider;
 
-    public InMemorySessionStore() : this(new InMemoryEventJournal()) { }
+    public InMemorySessionStore() : this(new InMemoryEventJournal(), null, null) { }
 
-    public InMemorySessionStore(InMemoryEventJournal journal) => _journal = journal ?? throw new ArgumentNullException(nameof(journal));
+    public InMemorySessionStore(InMemoryEventJournal journal) : this(journal, null, null) { }
+
+    public InMemorySessionStore(InMemoryEventJournal journal, InMemorySessionStoreOptions? options, TimeProvider? timeProvider = null)
+    {
+        _journal = journal ?? throw new ArgumentNullException(nameof(journal));
+        _options = options ?? new InMemorySessionStoreOptions();
+        if (_options.MaxSessionsPerPrincipal < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxSessionsPerPrincipal must be positive.");
+        if (_options.MaxTotalSessions < 1)
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxTotalSessions must be positive.");
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
     public SessionRecord Create(TenantId tenant, PrincipalId principal)
     {
-        var session = new SessionRecord(new SessionId(Ulid.NewUlid()), tenant, principal, DateTimeOffset.UtcNow);
-        _sessions[session.Id.Value] = session;
+        lock (_createGate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            EvictExpiredSessionsLocked(now);
+
+            if (_sessions.Count >= _options.MaxTotalSessions)
+                throw new SessionLimitExceededException($"Host session limit ({_options.MaxTotalSessions}) exceeded.");
+
+            var principalCount = _sessions.Values.Count(s => s.TenantId == tenant && s.PrincipalId == principal);
+            if (principalCount >= _options.MaxSessionsPerPrincipal)
+                throw new SessionLimitExceededException($"Per-principal session limit ({_options.MaxSessionsPerPrincipal}) exceeded.");
+
+            var session = new SessionRecord(new SessionId(Ulid.NewUlid()), tenant, principal, now);
+            _sessions[session.Id.Value] = session;
+            _lastAccessed[session.Id.Value] = now;
+            return session;
+        }
+    }
+
+    public SessionRecord? Get(Ulid id)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+            return null;
+        var now = _timeProvider.GetUtcNow();
+        if (IsExpired(id, session.CreatedAt, now))
+        {
+            Remove(id);
+            return null;
+        }
+        _lastAccessed[id] = now;
         return session;
     }
-    public SessionRecord? Get(Ulid id) => _sessions.GetValueOrDefault(id);
+
     internal bool TryRestore(OpenConnect.Abstractions.Persistence.SessionRecord record)
     {
         if (record.CreatedAt is not { } createdAt || createdAt == default)
             return false;
         var restored = new SessionRecord(record.Id, record.TenantId, record.PrincipalId, createdAt);
         var current = _sessions.GetOrAdd(record.Id.Value, restored);
+        _lastAccessed.TryAdd(record.Id.Value, _timeProvider.GetUtcNow());
         return current.TenantId == record.TenantId && current.PrincipalId == record.PrincipalId;
     }
+
     internal int Count => _sessions.Count;
-    internal bool Remove(Ulid id) => _sessions.TryRemove(id, out _);
+
+    internal bool Remove(Ulid id)
+    {
+        var removed = _sessions.TryRemove(id, out _);
+        _lastAccessed.TryRemove(id, out _);
+        _journal.RemoveSession(new SessionId(id));
+        return removed;
+    }
+
+    private bool IsExpired(Ulid id, DateTimeOffset createdAt, DateTimeOffset now)
+    {
+        if (_options.SessionIdleTtl <= TimeSpan.Zero)
+            return false;
+        var last = _lastAccessed.TryGetValue(id, out var touched) ? touched : createdAt;
+        return (now - last) >= _options.SessionIdleTtl;
+    }
+
+    private void EvictExpiredSessionsLocked(DateTimeOffset now)
+    {
+        if (_options.SessionIdleTtl <= TimeSpan.Zero)
+            return;
+        foreach (var pair in _sessions)
+        {
+            if (IsExpired(pair.Key, pair.Value.CreatedAt, now))
+                Remove(pair.Key);
+        }
+    }
+
     public IReadOnlyList<EventRecord> GetEvents(Ulid id, long afterSequence) => _journal.GetEvents(new SessionId(id), afterSequence);
+    internal InMemoryEventJournal.EventReplayWindow GetEventWindow(Ulid id, long afterSequence) => _journal.GetEventWindow(new SessionId(id), afterSequence);
     internal int GetConnectionCount(SessionId id) => _journal.GetConnectionCount(id);
     internal InMemoryEventJournal.BoundConnectionRegistration? RegisterBoundConnection(SessionRecord session) =>
         _journal.TryRegisterBoundConnection(session.Id, session.TenantId, session.PrincipalId);

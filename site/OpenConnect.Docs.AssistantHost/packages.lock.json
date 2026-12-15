@@ -585,6 +585,7 @@
           "Microsoft.Agents.AI.Workflows": "[1.28.0, )",
           "Microsoft.Agents.AI.Workflows.Declarative.Mcp": "[1.28.0, )",
           "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )",
           "OpenConnect.Privacy": "[1.0.0, )"
         }
       },
@@ -640,12 +641,19 @@
           "OpenConnect.LiveUI": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.persistence.efcore": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.14, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "openconnect.privacy": {

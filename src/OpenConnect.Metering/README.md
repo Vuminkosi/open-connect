@@ -14,23 +14,24 @@ Ships `net8.0`, `net9.0`, and `net10.0` assets; `net10.0` is the default for new
 ## How to use
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+using OpenConnect.Abstractions;
+using OpenConnect.Agents.Execution;
 using OpenConnect.Metering;
 
-IBudgetGuard guard = new InMemoryBudgetGuard(new Dictionary<string, decimal>
-{
-    ["support"] = 25.00m,
-});
+var tenant = new TenantId(Ulid.NewUlid());
+services.AddOpenConnectMetering(o => o
+    .AddPrice("openai", "gpt-4o-mini", new ModelPrice(0.15m, 0.60m))
+    .SetTenantBudget(tenant, limit: 25.00m, scope: "support"));
 
-BudgetReservation? reservation = guard.TryReserve("support", estimatedAmount: 1.50m);
-if (reservation is not null)
-{
-    guard.Settle(reservation, actualCost: 1.25m);
-}
+// Decorate after FirewallGuardedChatClient so egress screening runs before budget reservation:
+var metered = new MeteredChatClient(guardedClient, guard, meter, ledger,
+    new MeteredChatClientOptions("openai", "gpt-4o-mini", tenant, EstimatedCostPerCall: 0.05m, Scope: "support"));
 ```
 
-`InMemoryBudgetGuard` (`Budget.cs:32`) enforces process-local hard limits;
-`TryReserve` (`Budget.cs:12`) returns `null` instead of overspending (fail closed).
-Durable multi-node enforcement requires a persistence adapter.
+`InMemoryBudgetGuard` and `InMemoryUsageLedger` enforce process-local limits;
+`OpenConnect.Persistence.EFCore` provides `EfBudgetGuard` and `EfUsageLedger`
+(via `modelBuilder.ApplyOpenConnectMeteringModel()`) for durable, tenant-scoped persistence.
 
 ## License
 

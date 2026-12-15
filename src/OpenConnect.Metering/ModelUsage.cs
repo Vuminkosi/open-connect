@@ -34,6 +34,9 @@ public sealed record NormalizedUsage(UsageQuantity Quantity)
 public sealed record ModelUsageEvent(Ulid EventId, Ulid AttemptId, string Provider, string Model,
     NormalizedUsage Usage, decimal? Cost, CostState CostState, UsageProvenance Provenance)
 {
+    /// <summary>Optional tenant scope for multi-tenant isolation. Usage records never contain prompt or completion content.</summary>
+    public TenantId? TenantId { get; init; }
+
     public ModelUsageEvent Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(Provider);
@@ -69,6 +72,10 @@ public sealed class InMemoryUsageLedger : IUsageLedger
             return ValueTask.FromResult(false);
         throw new InvalidOperationException("An event with this identifier already exists with different content.");
     }
+
+    /// <summary>Returns usage events belonging exclusively to the specified tenant.</summary>
+    public IReadOnlyList<ModelUsageEvent> GetByTenant(TenantId tenantId) =>
+        _events.Values.Where(e => e.TenantId == tenantId).ToArray();
 }
 public interface IPriceCatalog
 {

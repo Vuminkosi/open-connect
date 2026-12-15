@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OpenConnect.Persistence.EFCore.Messaging;
+using OpenConnect.Persistence.EFCore.Metering;
 using OpenConnect.Persistence.EFCore.Model;
 
 namespace OpenConnect.Persistence.EFCore.Context;
@@ -25,6 +26,7 @@ public sealed class OpenConnectDbContext(DbContextOptions<OpenConnectDbContext> 
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyOpenConnectModel();
         modelBuilder.ApplyOpenConnectMessagingModel();
+        modelBuilder.ApplyOpenConnectMeteringModel();
         modelBuilder.Entity<IdentityRevocationEntity>(entity =>
         {
             entity.ToTable("IdentityRevocations", "openconnect");

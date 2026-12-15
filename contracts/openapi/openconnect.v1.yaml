@@ -144,6 +144,10 @@ paths:
         and advances the stream cursor past `<seq>`. Reconnecting with `afterSequence` before `<seq>` deterministically re-emits
         the error frame; reconnecting with `afterSequence=<seq>` resumes with subsequent canonical events. The legacy ULID
         WebSocket route is unchanged.
+        The default in-memory event journal retains the most recent 1,000 events per session. HTTP responses include
+        X-OpenConnect-Retention-Limit and X-OpenConnect-Oldest-Sequence headers and set X-OpenConnect-Replay-Gap: true when the
+        requested cursor precedes the retained window. WebSocket streams include oldestAvailableSequence and replayGap in the
+        initial registered control frame and emit a replay_gap control frame before replayed events when a gap occurred.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -520,10 +524,25 @@ paths:
     get:
       operationId: consumeDeviceKeyPackage
       summary: Fetch and consume a single-use public device key package
+      description: >-
+        State-changing despite using GET; the method is retained for backward compatibility
+        (see docs/adr/ADR-IMSG-004-key-package-consumption-authorization.md). Consuming packages
+        owned by another principal or by an agent requires an allow decision from the host's
+        IMessagingAuthorizer (MessagingPermission.Initiate with the owner as target); the call is
+        denied when no authorizer is registered. Device-only lookups are denied. Consumption is
+        limited per caller and per target; every attempt counts against the caller limit.
+        Responses must not be cached.
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: Key package consumed }
+        '400': { description: Invalid or missing principalId, agentId, or deviceId }
+        '403': { description: Caller is not authorized to consume key packages for the target }
         '404': { description: No key package available }
+        '503': { description: Authorization could not be evaluated or the key package store is unavailable }
+        '429':
+          description: Key package consumption quota exceeded
+          headers:
+            Retry-After: { description: Seconds until the quota window resets, schema: { type: integer, minimum: 1 } }
   /messaging/attachments/init:
     post:
       operationId: initEncryptedAttachment

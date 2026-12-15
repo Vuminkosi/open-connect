@@ -321,14 +321,18 @@ public sealed class ProductionHostG2Tests
             .Options;
         using var db = new OpenConnectDbContext(options);
         var migrations = db.Database.GetMigrations().ToArray();
-        Assert.Equal(7, migrations.Length);
+        Assert.Equal(8, migrations.Length);
         Assert.Contains("20261130222044_BindMessagingAttachmentReservation", migrations);
         Assert.Contains("20261130235535_AddMessagingReplayJournal", migrations);
         Assert.Contains("20261201013444_AddMessagingReplayAudience", migrations);
         Assert.Contains("20261201024831_MarkReplayJournalCoverage", migrations);
+        Assert.Contains("20261214091323_AddMetering", migrations);
         Assert.False(db.Database.HasPendingModelChanges());
         var sql = db.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("CREATE TABLE openconnect.\"Events\"", sql);
+        Assert.Contains("CREATE TABLE openconnect.\"UsageLedger\"", sql);
+        Assert.Contains("CREATE TABLE openconnect.\"BudgetAccounts\"", sql);
+        Assert.Contains("CREATE TABLE openconnect.\"BudgetReservations\"", sql);
         Assert.Contains("\"ReservationPrincipalId\"", sql);
         Assert.Contains("__EFMigrationsHistory", sql);
     }

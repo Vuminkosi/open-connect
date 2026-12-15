@@ -308,6 +308,13 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -323,7 +330,8 @@
           "Microsoft.EntityFrameworkCore": "[10.0.14, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )",
           "Microsoft.Extensions.Hosting": "[10.0.14, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {
@@ -718,6 +726,13 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[8.0.2, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -733,7 +748,8 @@
           "Microsoft.EntityFrameworkCore": "[8.0.11, )",
           "Microsoft.EntityFrameworkCore.Relational": "[8.0.11, )",
           "Microsoft.Extensions.Hosting": "[8.0.1, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {
@@ -1125,6 +1141,13 @@
           "OpenConnect.Abstractions": "[1.0.0, )"
         }
       },
+      "openconnect.metering": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[9.0.22, )",
+          "OpenConnect.Abstractions": "[1.0.0, )"
+        }
+      },
       "openconnect.navigator": {
         "type": "Project",
         "dependencies": {
@@ -1140,7 +1163,8 @@
           "Microsoft.EntityFrameworkCore": "[9.0.22, )",
           "Microsoft.EntityFrameworkCore.Relational": "[9.0.22, )",
           "Microsoft.Extensions.Hosting": "[9.0.22, )",
-          "OpenConnect.Abstractions": "[1.0.0, )"
+          "OpenConnect.Abstractions": "[1.0.0, )",
+          "OpenConnect.Metering": "[1.0.0, )"
         }
       },
       "Microsoft.EntityFrameworkCore.Relational": {

@@ -5,6 +5,7 @@ using Xunit;
 
 namespace OpenConnect.Observability.Tests;
 
+[Collection(ActivityListenerTestCollection.Name)]
 public sealed class SafeActivityListenerTests
 {
     [Fact]
