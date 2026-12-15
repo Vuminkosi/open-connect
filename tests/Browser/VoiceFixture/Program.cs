@@ -63,7 +63,7 @@ app.MapGet("/_fixture/ready", async () =>
     catch (HttpRequestException) { return Results.StatusCode(503); }
     catch (TaskCanceledException) { return Results.StatusCode(503); }
 });
-app.Map("/internal/v1/realtime", async context =>
+async Task HandleRealtimeAsync(HttpContext context)
 {
     if (!context.WebSockets.IsWebSocketRequest || context.Request.Headers.Authorization != "Bearer " + workerToken)
     {
@@ -138,7 +138,9 @@ app.Map("/internal/v1/realtime", async context =>
     }
     catch (OperationCanceledException) { state.Errors.Enqueue("transcription timeout"); }
     catch (WebSocketException) { state.Errors.Enqueue("unexpected transcription disconnect"); }
-});
+}
+app.Map("/internal/v1/realtime", HandleRealtimeAsync);
+app.Map("/internal/v1/realtime/local", HandleRealtimeAsync);
 app.MapPost("/v1/chat/completions", async (HttpContext context) =>
 {
     if (context.Request.Headers.Authorization != "Bearer synthetic-local-key") return Results.StatusCode(403);

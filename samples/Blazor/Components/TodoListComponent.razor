@@ -411,7 +411,29 @@
     {
         _loading = true;
         StateHasChanged();
-        _items = await Store.GetAllAsync();
+        var localItems = await Store.GetAllAsync();
+        if (Services.GetService<ITenantTodoStore>() is { } tenantStore
+            && Services.GetService<TodoDevelopmentPersonaState>()?.Current is { } persona)
+        {
+            var tenantItems = await tenantStore.GetAllAsync(persona.TenantId);
+            var merged = new List<TodoItem>(localItems.Count + tenantItems.Count);
+            var seen = new HashSet<Guid>();
+            foreach (var item in tenantItems)
+            {
+                if (seen.Add(item.Id))
+                    merged.Add(item);
+            }
+            foreach (var item in localItems)
+            {
+                if (seen.Add(item.Id))
+                    merged.Add(item);
+            }
+            _items = merged;
+        }
+        else
+        {
+            _items = localItems;
+        }
         _loading = false;
         StateHasChanged();
     }
