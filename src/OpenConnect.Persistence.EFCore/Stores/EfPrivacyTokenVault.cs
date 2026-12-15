@@ -91,10 +91,38 @@ internal sealed class EfPrivacyTokenVault<TContext>(TContext context, TimeProvid
         && row.SessionId == sessionId
         && string.Equals(row.TokenId, tokenId, StringComparison.Ordinal);
 
+    internal const int DefaultPurgeBatchSize = 500;
+
     public async Task DeleteExpiredAsync(DateTimeOffset nowUtc, CancellationToken ct = default)
     {
-        var rows = await context.Set<PrivacyTokenEntity>().Where(x => x.ExpiresUtc <= nowUtc.UtcDateTime).Take(500).ToListAsync(ct).ConfigureAwait(false);
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var deleted = await DeleteExpiredBatchAsync(nowUtc, DefaultPurgeBatchSize, ct).ConfigureAwait(false);
+            if (deleted < DefaultPurgeBatchSize)
+                break;
+        }
+    }
+
+    internal async Task<int> DeleteExpiredBatchAsync(DateTimeOffset nowUtc, int batchSize, CancellationToken ct = default)
+    {
+        if (batchSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(batchSize), "Batch size must be positive.");
+        ct.ThrowIfCancellationRequested();
+
+        var cutoffUtc = nowUtc.UtcDateTime;
+        var rows = await context.Set<PrivacyTokenEntity>()
+            .Where(x => x.ExpiresUtc <= cutoffUtc)
+            .OrderBy(x => x.ExpiresUtc)
+            .ThenBy(x => x.Id)
+            .Take(batchSize)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        if (rows.Count == 0)
+            return 0;
+
         context.RemoveRange(rows);
         await context.SaveChangesAsync(ct).ConfigureAwait(false);
+        return rows.Count;
     }
 }

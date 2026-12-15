@@ -58,4 +58,20 @@ public static class OpenConnectEfServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, Health.EfStartupValidator<TContext>>());
         return services;
     }
+
+    /// <summary>
+    /// Registers the opt-in hosted service that periodically purges expired privacy token rows
+    /// (<c>ExpiresUtc &lt;= nowUtc</c>) from <typeparamref name="TContext"/> in bounded batches.
+    /// </summary>
+    public static IServiceCollection AddOpenConnectPrivacyTokenPurge<TContext>(
+        this IServiceCollection services,
+        Action<PrivacyTokenPurgeOptions>? configure = null) where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PrivacyTokenPurgeOptions>, PrivacyTokenPurgeOptionsValidator>());
+        services.AddOptions<PrivacyTokenPurgeOptions>().Configure(configure ?? (_ => { })).ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, EfPrivacyTokenPurgeService<TContext>>());
+        services.TryAddSingleton(sp => sp.GetServices<IHostedService>().OfType<EfPrivacyTokenPurgeService<TContext>>().First());
+        return services;
+    }
 }

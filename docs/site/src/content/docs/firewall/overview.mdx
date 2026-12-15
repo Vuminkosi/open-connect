@@ -8,7 +8,8 @@ The privacy firewall (`IPrivacyFirewall` / `PrivacyFirewall`) sits between agent
 Verified components at baseline:
 
 - `PrivacyFirewall` + `PolicyEngine` in `src/OpenConnect.Privacy`
-- `EgressGate` (`IEgressGate`) enforcing firewall checks before provider calls
+- `EgressGate` (`IEgressGate`) enforcing firewall checks before provider calls and on guarded model outputs (`FirewallGuardedChatClient`)
+- `TokenVault` (default in-memory AES-GCM vault with automatic `TimeProvider` expiry eviction and a bounded `MaxVaultEntries` cap) and opt-in `DurableTokenVault` + `AddOpenConnectPrivacyTokenPurge<TContext>` for relational persistence
 - `PrivacyWarningConfiguration` post-configuration hook in Core
 
 Detectors are independent: `Rules` on by default (CPU, minimal overhead); `GlinerPii`, `DebertaInjection`, `Qwen3Guard`, `PaddleOcr`, `YuNet` off unless configured. Disabled means no model load and no capability advertisement.

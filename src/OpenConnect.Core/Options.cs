@@ -58,13 +58,30 @@ public sealed class AgentRegistryOptions
     public SessionTurnConcurrency Concurrency { get; set; } = SessionTurnConcurrency.Serialize;
 }
 
+/// <summary>Configures privacy firewall enforcement, detectors, and security policies.</summary>
 public sealed class PrivacyOptions
 {
+    /// <summary>Gets or sets whether privacy enforcement is enabled. Defaults to <see langword="true"/>.</summary>
     public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// Gets or sets the firewall enforcement mode.
+    /// <see cref="FirewallMode.StrictLocal"/> runs local detection and sanitizes external egress;
+    /// <see cref="FirewallMode.LocalOnly"/> blocks non-worker destinations;
+    /// <see cref="FirewallMode.PolicyControlled"/> applies local text detection and sanitization like <see cref="FirewallMode.StrictLocal"/> while permitting explicit tenant-authorized policies such as Contributor-mode media egress;
+    /// <see cref="FirewallMode.Disabled"/> disables firewall enforcement.
+    /// </summary>
     public FirewallMode Mode { get; set; } = FirewallMode.StrictLocal;
+    /// <summary>
+    /// Gets or sets the configured failure action when a required detector is unavailable or fails.
+    /// The host privacy policy engine currently always fails closed (<see cref="FirewallFailureAction.Deny"/>);
+    /// <see cref="FirewallFailureAction.LocalOnlyIfVerified"/> is validated and reserved for future local-model fallback routing and currently fails closed identically to <see cref="FirewallFailureAction.Deny"/>.
+    /// </summary>
     public FirewallFailureAction OnFailure { get; set; } = FirewallFailureAction.Deny;
+    /// <summary>Gets or sets whether outbound egress validation (non-output destinations) is enforced. Defaults to <see langword="true"/>.</summary>
     public bool RequireEgressValidation { get; set; } = true;
+    /// <summary>Gets or sets whether detected spans are tokenized through the host token vault (when <see langword="true"/>) or redacted with static placeholders (when <see langword="false"/>). Defaults to <see langword="true"/>.</summary>
     public bool EnableTokenization { get; set; } = true;
+    /// <summary>Gets or sets whether content targeting <c>Output</c> (such as guarded model responses and streaming updates) is inspected before emission. Defaults to <see langword="true"/>.</summary>
     public bool EnableOutputInspection { get; set; } = true;
     public DetectorOptions Rules { get; } = new() { Enabled = true };
     public DetectorOptions GlinerPii { get; } = new();

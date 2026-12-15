@@ -224,6 +224,8 @@ OpenConnect.Privacy.PrivacyOptions.EnableTokenization.get -> bool
 OpenConnect.Privacy.PrivacyOptions.EnableTokenization.set -> void
 OpenConnect.Privacy.PrivacyOptions.Enabled.get -> bool
 OpenConnect.Privacy.PrivacyOptions.Enabled.set -> void
+OpenConnect.Privacy.PrivacyOptions.MaxVaultEntries.get -> int
+OpenConnect.Privacy.PrivacyOptions.MaxVaultEntries.set -> void
 OpenConnect.Privacy.PrivacyOptions.Mode.get -> OpenConnect.Abstractions.FirewallMode
 OpenConnect.Privacy.PrivacyOptions.Mode.set -> void
 OpenConnect.Privacy.PrivacyOptions.PrivacyOptions() -> void
@@ -290,11 +292,14 @@ OpenConnect.Privacy.Tokenization.TokenGenerator
 OpenConnect.Privacy.Tokenization.TokenGenerator.CreateAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
 OpenConnect.Privacy.Tokenization.TokenGenerator.TokenGenerator(OpenConnect.Privacy.ITokenVault! vault) -> void
 OpenConnect.Privacy.Tokenization.TokenVault
+OpenConnect.Privacy.Tokenization.TokenVault.Count.get -> int
 OpenConnect.Privacy.Tokenization.TokenVault.Dispose() -> void
 OpenConnect.Privacy.Tokenization.TokenVault.IsSecretToken(string! token, OpenConnect.Privacy.PrivacyScope! scope) -> bool
+OpenConnect.Privacy.Tokenization.TokenVault.MaxEntries.get -> int
+OpenConnect.Privacy.Tokenization.TokenVault.PurgeExpired() -> int
 OpenConnect.Privacy.Tokenization.TokenVault.ResolveAsync(string! token, OpenConnect.Privacy.PrivacyScope! scope, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string?>
 OpenConnect.Privacy.Tokenization.TokenVault.StoreAsync(string! value, string! entityType, OpenConnect.Privacy.PrivacyScope! scope, System.TimeSpan ttl, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
-OpenConnect.Privacy.Tokenization.TokenVault.TokenVault(byte[]! key, System.TimeProvider? timeProvider = null) -> void
+OpenConnect.Privacy.Tokenization.TokenVault.TokenVault(byte[]! key, System.TimeProvider? timeProvider = null, int maxEntries = 100000, System.TimeSpan? sweepInterval = null) -> void
 OpenConnect.Privacy.Worker.HttpSecurityWorkerClient
 OpenConnect.Privacy.Worker.HttpSecurityWorkerClient.Dispose() -> void
 OpenConnect.Privacy.Worker.HttpSecurityWorkerClient.GetCapabilitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<OpenConnect.Abstractions.SecurityCapabilitiesSnapshot!>
@@ -388,6 +393,7 @@ const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceModelId =
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultProviderId = "meta-model-api" -> string!
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionModelId = "muse-voice-transcribe-1.0" -> string!
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionRealtimeEndpoint = "wss://api.meta.ai/v1/asr/realtime" -> string!
+const OpenConnect.Privacy.Tokenization.TokenVault.DefaultMaxEntries = 100000 -> int
 override OpenConnect.Privacy.DetectorResult.Equals(object? obj) -> bool
 override OpenConnect.Privacy.DetectorResult.GetHashCode() -> int
 override OpenConnect.Privacy.DetectorResult.ToString() -> string!
@@ -480,5 +486,6 @@ static OpenConnect.Privacy.Worker.UnicodeScalarOffsetConverter.TryValidateTextFi
 static OpenConnect.Privacy.Worker.UnicodeScalarOffsetConverter.ValidateImageFindings(OpenConnect.Abstractions.SecurityImageDimensions? dimensions, System.Collections.Generic.IReadOnlyList<OpenConnect.Abstractions.SecurityFinding!>! findings) -> bool
 static OpenConnect.Privacy.Worker.Utf16TextSpan.operator !=(OpenConnect.Privacy.Worker.Utf16TextSpan left, OpenConnect.Privacy.Worker.Utf16TextSpan right) -> bool
 static OpenConnect.Privacy.Worker.Utf16TextSpan.operator ==(OpenConnect.Privacy.Worker.Utf16TextSpan left, OpenConnect.Privacy.Worker.Utf16TextSpan right) -> bool
+static readonly OpenConnect.Privacy.Tokenization.TokenVault.DefaultSweepInterval -> System.TimeSpan
 ~override OpenConnect.Privacy.Worker.Utf16TextSpan.Equals(object obj) -> bool
 ~override OpenConnect.Privacy.Worker.Utf16TextSpan.ToString() -> string

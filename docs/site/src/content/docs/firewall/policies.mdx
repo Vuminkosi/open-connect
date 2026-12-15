@@ -3,9 +3,12 @@ title: Firewall Policies
 description: Policy enforcement, audit events, and fail-closed semantics.
 ---
 
-- **Enforcement points:** request pipeline, egress gate, and agent tool authorization.
-- **Decisions:** allow, redact-and-continue (tokenization/vault mapping server-side only), deny.
-- **Fail-closed triggers:** missing detector, authorization failure, schema validation failure, expired authorization.
+- **Enforcement points:** request pipeline, egress gate, guarded chat client requests and outputs (`FirewallGuardedChatClient`), and agent tool authorization.
+- **Decisions:** allow, redact-and-continue (tokenization/vault mapping server-side only when `EnableTokenization` is `true`, or static placeholders without vault storage when `false`), deny.
+- **Privacy options:** `RequireEgressValidation` (default `true`) controls outbound non-output egress checks; `EnableOutputInspection` (default `true`) controls `EgressDestination.Output` inspection (including guarded model responses and streaming updates); `EnableTokenization` (default `true`) controls vault-backed tokenization vs. static redaction; `DefaultTokenTtl` (default 30m) and `MaxVaultEntries` (default `100,000`) bound in-memory vault retention.
+- **Modes and failure action:** `StrictLocal` runs local detection and sanitizes external egress; `LocalOnly` blocks all non-worker egress; `PolicyControlled` applies the same local text detection and sanitization as `StrictLocal` while allowing explicit tenant-authorized policies (such as Contributor-mode media egress); `Disabled` turns off firewall enforcement. `OnFailure` always fails closed (`Deny`) in `PolicyEngine` on detector unavailability or error (`LocalOnlyIfVerified` is reserved and currently fails closed identically to `Deny`).
+- **Token restoration:** `TokenRestorationService` is deny-by-default for `ToolArguments` and supports top-level property names (`email`), dotted nested paths (`recipient.email`), and array index paths (`items[0]`, `recipients[0].email`, optional leading `$.`) for string leaves inside a root JSON object. Non-string leaves, unlisted siblings, non-object roots, and malformed JSON are left unchanged; secret-category tokens are never restored.
+- **Fail-closed triggers:** missing detector, vault capacity exceeded, authorization failure, schema validation failure, expired authorization.
 - **Audit:** every decision emits an audit event without sensitive payload data.
 - **Public sessions:** never expose vault restoration or administrative agent controls.
 
