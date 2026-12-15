@@ -48,6 +48,16 @@ public static class OpenConnectClientServiceCollectionExtensions
 
         var normalizedBaseAddress = new Uri(options.ApiBaseAddress!.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
         var builder = services.AddHttpClient<IOpenConnectClient, OpenConnectClient>(client => client.BaseAddress = normalizedBaseAddress);
+        if (options.Authentication == ClientAuthenticationMode.Cookie && options.Cookies is not null)
+        {
+            var cookies = options.Cookies;
+            builder.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                UseCookies = true,
+                CookieContainer = cookies
+            });
+        }
+
         services.TryAddTransient<IRealtimeVoiceClient>(sp =>
             sp.GetRequiredService<IOpenConnectClient>() as IRealtimeVoiceClient
             ?? throw new InvalidOperationException("The registered IOpenConnectClient does not implement IRealtimeVoiceClient."));

@@ -151,6 +151,9 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
         var clientOptions = ServiceProvider.GetService<OpenConnectClientOptions>();
         var reconnectEnabled = clientOptions?.Reconnect.Enabled ?? true;
         var resumeFromLastCursor = clientOptions?.Reconnect.ResumeFromLastCursor ?? true;
+        var initialDelay = clientOptions?.Reconnect.InitialDelay ?? TimeSpan.FromSeconds(2);
+        var maxDelay = clientOptions?.Reconnect.MaxDelay ?? TimeSpan.FromSeconds(30);
+        var timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
 
         Session.MarkConnecting();
         var failures = 0;
@@ -190,10 +193,10 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
                             activeConnectionId = null;
                             failures = 0;
                             await InvokeAsync(StateHasChanged);
-                            await Task.Delay(PollInterval, token).ConfigureAwait(false);
+                            await Task.Delay(PollInterval, timeProvider, token).ConfigureAwait(false);
                             continue;
                         }
-                        catch (WebSocketException)
+                        catch (Exception ex) when (ex is WebSocketException or OpenConnectWebSocketClosedException)
                         {
                             // A socket that had registered can reconnect after a transient drop.
                             // An endpoint that never registered falls back to HTTP snapshots.
@@ -221,7 +224,7 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
 
                     failures = 0;
                     await InvokeAsync(StateHasChanged);
-                    await Task.Delay(PollInterval, token).ConfigureAwait(false);
+                    await Task.Delay(PollInterval, timeProvider, token).ConfigureAwait(false);
                 }
                 catch (OpenConnectClientException ex) when (ex.StatusCodeValue == 404 && !token.IsCancellationRequested)
                 {
@@ -230,7 +233,7 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
                     Session.MarkIdle();
                     failures = 0;
                     await InvokeAsync(StateHasChanged);
-                    await Task.Delay(PollInterval, token).ConfigureAwait(false);
+                    await Task.Delay(PollInterval, timeProvider, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -253,10 +256,10 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
                         ? "Connection interrupted. Retrying…"
                         : $"Connection interrupted (attempt {failures}). Retrying…");
                     await InvokeAsync(StateHasChanged);
-                    var backoff = TimeSpan.FromSeconds(Math.Min(5 + (failures * 2), 30));
+                    var backoff = ComputeReconnectDelay(failures, initialDelay, maxDelay);
                     try
                     {
-                        await Task.Delay(backoff, token).ConfigureAwait(false);
+                        await Task.Delay(backoff, timeProvider, token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -270,6 +273,25 @@ public partial class OpenConnectProvider : ComponentBase, IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
+    }
+
+    internal static TimeSpan ComputeReconnectDelay(int failures, TimeSpan initialDelay, TimeSpan maxDelay)
+    {
+        var effectiveInitial = initialDelay > TimeSpan.Zero ? initialDelay : TimeSpan.FromSeconds(2);
+        var effectiveMax = maxDelay >= effectiveInitial ? maxDelay : effectiveInitial;
+        if (failures <= 1)
+        {
+            return effectiveInitial;
+        }
+
+        var shift = Math.Min(failures - 1, 30);
+        var multiplier = 1L << shift;
+        if (effectiveInitial.Ticks > effectiveMax.Ticks / multiplier)
+        {
+            return effectiveMax;
+        }
+
+        return TimeSpan.FromTicks(effectiveInitial.Ticks * multiplier);
     }
 
     private void OnSessionChanged()

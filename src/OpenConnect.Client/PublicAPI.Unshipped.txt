@@ -1160,12 +1160,18 @@ OpenConnect.Client.OpenConnectClientException.ErrorCode.get -> string?
 OpenConnect.Client.OpenConnectClientException.OpenConnectClientException(int statusCode, string? errorCode, string! message) -> void
 OpenConnect.Client.OpenConnectClientException.StatusCodeValue.get -> int
 OpenConnect.Client.OpenConnectClientOptions
+OpenConnect.Client.OpenConnectClientOptions.AccessTokenProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
+OpenConnect.Client.OpenConnectClientOptions.AccessTokenProvider.set -> void
+OpenConnect.Client.OpenConnectClientOptions.AllowCrossOriginWebSocketCredentials.get -> bool
+OpenConnect.Client.OpenConnectClientOptions.AllowCrossOriginWebSocketCredentials.set -> void
 OpenConnect.Client.OpenConnectClientOptions.AllowInsecureHttp.get -> bool
 OpenConnect.Client.OpenConnectClientOptions.AllowInsecureHttp.set -> void
 OpenConnect.Client.OpenConnectClientOptions.ApiBaseAddress.get -> System.Uri?
 OpenConnect.Client.OpenConnectClientOptions.ApiBaseAddress.set -> void
 OpenConnect.Client.OpenConnectClientOptions.Authentication.get -> OpenConnect.Client.ClientAuthenticationMode
 OpenConnect.Client.OpenConnectClientOptions.Authentication.set -> void
+OpenConnect.Client.OpenConnectClientOptions.Cookies.get -> System.Net.CookieContainer?
+OpenConnect.Client.OpenConnectClientOptions.Cookies.set -> void
 OpenConnect.Client.OpenConnectClientOptions.OpenConnectClientOptions() -> void
 OpenConnect.Client.OpenConnectClientOptions.Reconnect.get -> OpenConnect.Client.OpenConnectClientReconnectOptions!
 OpenConnect.Client.OpenConnectClientOptions.Validate() -> void
@@ -1183,6 +1189,10 @@ OpenConnect.Client.OpenConnectClientReconnectOptions.OpenConnectClientReconnectO
 OpenConnect.Client.OpenConnectClientReconnectOptions.ResumeFromLastCursor.get -> bool
 OpenConnect.Client.OpenConnectClientReconnectOptions.ResumeFromLastCursor.set -> void
 OpenConnect.Client.OpenConnectClientServiceCollectionExtensions
+OpenConnect.Client.OpenConnectWebSocketClosedException
+OpenConnect.Client.OpenConnectWebSocketClosedException.CloseStatus.get -> System.Net.WebSockets.WebSocketCloseStatus
+OpenConnect.Client.OpenConnectWebSocketClosedException.CloseStatusDescription.get -> string?
+OpenConnect.Client.OpenConnectWebSocketClosedException.OpenConnectWebSocketClosedException(System.Net.WebSockets.WebSocketCloseStatus closeStatus, string? closeStatusDescription) -> void
 OpenConnect.Client.RealtimeVoiceSession
 OpenConnect.Client.RealtimeVoiceSession.AcknowledgePlaybackAsync(OpenConnect.Abstractions.Speech.VoicePlaybackReceipt! receipt, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 OpenConnect.Client.RealtimeVoiceSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -1329,6 +1339,7 @@ const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.ExpectedType =
 const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.MaxPayloadBytes = 4096 -> int
 const OpenConnect.Client.Messaging.MessagingQrEnrollmentValidator.SupportedVersion = 1 -> int
 const OpenConnect.Client.Messaging.MessagingRealtimeConnectionService.SubProtocol = "openconnect.messaging.v1" -> string!
+const OpenConnect.Client.OpenConnectWebSocketClosedException.MaxCloseDescriptionLength = 256 -> int
 const OpenConnect.Client.RealtimeVoiceSession.SubProtocol = "openconnect.voice.v2" -> string!
 override OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.Equals(object? obj) -> bool
 override OpenConnect.Client.Cloud.CloudAnalyticsAnomaly.GetHashCode() -> int
