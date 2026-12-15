@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using NATS.Client.Core;
 
 namespace OpenConnect.WorkerHosts.Outbox;
 
@@ -50,6 +51,30 @@ public sealed class OutboxWorkerOptions
     /// <summary>Gets or sets the NATS server URL used for JetStream publishes.</summary>
     public string NatsUrl { get; set; } = "nats://localhost:4222";
 
+    /// <summary>Gets or sets the optional NATS username. Must be paired with <see cref="NatsPassword"/>. Never logged.</summary>
+    public string? NatsUsername { get; set; }
+
+    /// <summary>Gets or sets the optional NATS password. Must be paired with <see cref="NatsUsername"/>. Never logged.</summary>
+    public string? NatsPassword { get; set; }
+
+    /// <summary>Gets or sets the optional NATS authentication token. Mutually exclusive with username/password and <see cref="NatsCredsFile"/>. Never logged.</summary>
+    public string? NatsToken { get; set; }
+
+    /// <summary>Gets or sets the optional path to a NATS credentials (<c>.creds</c>) file. Mutually exclusive with username/password and <see cref="NatsToken"/>. Never logged.</summary>
+    public string? NatsCredsFile { get; set; }
+
+    /// <summary>Gets or sets the NATS TLS mode. Defaults to <see cref="TlsMode.Auto"/> with certificate validation enabled.</summary>
+    public TlsMode NatsTlsMode { get; set; } = TlsMode.Auto;
+
+    /// <summary>Gets or sets the optional path to a PEM-encoded CA certificate used to verify the NATS server certificate.</summary>
+    public string? NatsTlsCaFile { get; set; }
+
+    /// <summary>Gets or sets the optional path to a PEM-encoded client certificate for mTLS. Must be paired with <see cref="NatsTlsKeyFile"/>.</summary>
+    public string? NatsTlsCertFile { get; set; }
+
+    /// <summary>Gets or sets the optional path to a PEM-encoded client private key for mTLS. Must be paired with <see cref="NatsTlsCertFile"/>.</summary>
+    public string? NatsTlsKeyFile { get; set; }
+
     /// <summary>Gets or sets the JetStream subject envelopes are published to.</summary>
     public string Subject { get; set; } = "oc.v1.notifications.inapp";
 }
@@ -82,10 +107,48 @@ public sealed class OutboxWorkerOptionsValidator : IValidateOptions<OutboxWorker
             failures.Add("outbox_max_attempts_invalid: MaxAttempts must be between 1 and 100.");
         if (options.BatchSize is < 1 or > 1000)
             failures.Add("outbox_batch_invalid: BatchSize must be between 1 and 1000.");
-        if (string.IsNullOrWhiteSpace(options.NatsUrl) || !Uri.TryCreate(options.NatsUrl, UriKind.Absolute, out _))
-            failures.Add("outbox_nats_url_invalid: NatsUrl must be an absolute NATS server URL.");
+        ValidateNatsOptions(options, failures);
         if (string.IsNullOrWhiteSpace(options.Subject))
             failures.Add("outbox_subject_missing: a JetStream publish subject is required.");
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    internal static void ValidateNatsOptions(OutboxWorkerOptions options, List<string> failures)
+    {
+        Uri? natsUri = null;
+        if (string.IsNullOrWhiteSpace(options.NatsUrl) || !Uri.TryCreate(options.NatsUrl, UriKind.Absolute, out natsUri))
+            failures.Add("outbox_nats_url_invalid: NatsUrl must be an absolute NATS server URL.");
+
+        var hasUsername = !string.IsNullOrWhiteSpace(options.NatsUsername);
+        var hasPassword = !string.IsNullOrWhiteSpace(options.NatsPassword);
+        var hasUserPass = hasUsername || hasPassword;
+        var hasToken = !string.IsNullOrWhiteSpace(options.NatsToken);
+        var hasCredsFile = !string.IsNullOrWhiteSpace(options.NatsCredsFile);
+
+        if (hasUsername != hasPassword)
+            failures.Add("outbox_nats_auth_incomplete: NatsUsername and NatsPassword must both be configured together.");
+
+        var configuredAuthMethods = (hasUserPass ? 1 : 0) + (hasToken ? 1 : 0) + (hasCredsFile ? 1 : 0);
+        if (configuredAuthMethods > 1)
+            failures.Add("outbox_nats_auth_conflict: Configure at most one NATS authentication method (NatsUsername/NatsPassword, NatsToken, or NatsCredsFile).");
+
+        if (configuredAuthMethods > 0 && natsUri is not null && !string.IsNullOrEmpty(natsUri.UserInfo))
+            failures.Add("outbox_nats_auth_conflict: NATS credentials cannot be configured in both NatsUrl userinfo and WorkerHosts:Outbox auth options.");
+
+        if (!Enum.IsDefined(options.NatsTlsMode))
+            failures.Add("outbox_nats_tls_mode_invalid: NatsTlsMode must be one of Auto, Prefer, Require, Implicit, or Disable.");
+
+        var hasCaFile = !string.IsNullOrWhiteSpace(options.NatsTlsCaFile);
+        var hasCertFile = !string.IsNullOrWhiteSpace(options.NatsTlsCertFile);
+        var hasKeyFile = !string.IsNullOrWhiteSpace(options.NatsTlsKeyFile);
+
+        if (hasCertFile != hasKeyFile)
+            failures.Add("outbox_nats_tls_client_cert_incomplete: NatsTlsCertFile and NatsTlsKeyFile must both be configured together.");
+
+        if (options.NatsTlsMode == TlsMode.Disable && (hasCaFile || hasCertFile || hasKeyFile))
+            failures.Add("outbox_nats_tls_conflict: NatsTlsMode=Disable cannot be combined with TLS certificate options.");
+
+        if (options.NatsTlsMode == TlsMode.Disable && natsUri is not null && string.Equals(natsUri.Scheme, "tls", StringComparison.OrdinalIgnoreCase))
+            failures.Add("outbox_nats_tls_conflict: NatsTlsMode=Disable cannot be combined with a tls:// NatsUrl.");
     }
 }

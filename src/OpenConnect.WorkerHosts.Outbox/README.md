@@ -60,6 +60,14 @@ and any replay require an explicit operator action outside this host.
 | `BatchSize` | `50` | 1–1000. |
 | `MaxAttempts` | `5` | 1–100. Failed attempts back off exponentially (2–256 seconds); reaching the limit quarantines the row. |
 | `NatsUrl` | `nats://localhost:4222` | Absolute NATS server URL (publisher env). |
+| `NatsUsername` | — | Optional NATS username. Must be paired with `NatsPassword`. Never logged. |
+| `NatsPassword` | — | Optional NATS password. Must be paired with `NatsUsername`. Mutually exclusive with `NatsToken`, `NatsCredsFile`, and URL userinfo. Never logged. |
+| `NatsToken` | — | Optional NATS auth token. Mutually exclusive with username/password, `NatsCredsFile`, and URL userinfo. Never logged. |
+| `NatsCredsFile` | — | Optional path to a NATS `.creds` file. Mutually exclusive with username/password, `NatsToken`, and URL userinfo. Never logged. |
+| `NatsTlsMode` | `Auto` | NATS TLS mode: `Auto`, `Prefer`, `Require`, `Implicit`, or `Disable`. Certificate validation is always enabled (`InsecureSkipVerify=false`). |
+| `NatsTlsCaFile` | — | Optional PEM-encoded CA certificate path for verifying the NATS server certificate. Cannot be combined with `NatsTlsMode=Disable`. |
+| `NatsTlsCertFile` | — | Optional PEM-encoded client certificate path for mTLS. Must be paired with `NatsTlsKeyFile` and cannot be combined with `NatsTlsMode=Disable`. |
+| `NatsTlsKeyFile` | — | Optional PEM-encoded client private key path for mTLS. Must be paired with `NatsTlsCertFile` and cannot be combined with `NatsTlsMode=Disable`. |
 | `Subject` | `oc.v1.notifications.inapp` | JetStream publish subject (publisher env). |
 
 EF uses schema `openconnect` with `Manual` migrations and model validation on
@@ -74,6 +82,27 @@ $env:WorkerHosts__Outbox__ConnectionString="Host=localhost;Port=5874;Database=op
 $env:WorkerHosts__Outbox__NatsUrl="nats://localhost:4332"
 dotnet run --project src/OpenConnect.WorkerHosts.Outbox
 ```
+
+### Pairing with `infra/compose.yml` (authenticated NATS)
+
+`infra/compose.yml` starts NATS using `infra/nats.template.conf`, which requires
+`NATS_APP_USER` and `NATS_APP_PASSWORD` from `infra/.env`. Supply those values
+through `WorkerHosts:Outbox` environment variables (or secret-store-backed
+configuration) rather than embedding credentials in `NatsUrl`:
+
+```powershell
+$env:WorkerHosts__Outbox__TenantUlid="<26-char ULID>"
+$env:WorkerHosts__Outbox__ConnectionString="Host=localhost;Port=5874;Database=openconnect;Username=openconnect;Password=..."
+$env:WorkerHosts__Outbox__NatsUrl="nats://localhost:4332"
+$env:WorkerHosts__Outbox__NatsUsername="<NATS_APP_USER>"
+$env:WorkerHosts__Outbox__NatsPassword="<NATS_APP_PASSWORD>"
+dotnet run --project src/OpenConnect.WorkerHosts.Outbox
+```
+
+For TLS-enabled NATS deployments, set `WorkerHosts__Outbox__NatsTlsMode=Require`
+(or `Implicit`, or use a `tls://` URL) and optionally configure
+`WorkerHosts__Outbox__NatsTlsCaFile` (plus `NatsTlsCertFile` and `NatsTlsKeyFile`
+for mTLS). Server certificate verification is always enforced.
 
 Or `docker compose -f src/OpenConnect.WorkerHosts.Outbox/compose.yaml up --build`.
 

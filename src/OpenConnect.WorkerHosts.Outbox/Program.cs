@@ -57,8 +57,8 @@ builder.Services.AddOpenConnectEntityFramework<OpenConnectDbContext>(ef =>
     ef.ValidateSchema = OpenConnectSchemaValidationMode.ValidateModel;
 });
 
-var natsUrl = builder.Configuration.GetValue<string>($"{OutboxWorkerOptions.SectionName}:NatsUrl") ?? "nats://localhost:4222";
-builder.Services.AddSingleton(_ => new NatsJetStreamPublisher(natsUrl, "openconnect-outbox-host"));
+builder.Services.AddSingleton(services =>
+    new NatsJetStreamPublisher(services.GetRequiredService<IOptions<OutboxWorkerOptions>>().Value, "openconnect-outbox-host"));
 builder.Services.AddSingleton<IJetStreamPublisher>(services => services.GetRequiredService<NatsJetStreamPublisher>());
 builder.Services.AddSingleton(services => new NatsPublisher(services.GetRequiredService<IJetStreamPublisher>()));
 builder.Services.AddSingleton<ICommittedOutboxPublisher, CommittedOutboxPublisher>();
