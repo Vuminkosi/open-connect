@@ -82,10 +82,24 @@ public sealed class LocalAcceptanceGuardTests
         const string path = "/internal/openconnect/todos";
         Assert.Equal(403, await Invoke(guard, path: path, authorization: $"Bearer {guard}"));
         Assert.Equal(403, await Invoke(guard, path: path, guard: todoToken, authorization: $"Bearer {todoToken}"));
+        string? downstreamTodoAuth = null;
         Assert.Equal(204, await Invoke(guard, path: path, method: "POST", origin: null,
-            guard: guard, authorization: $"Bearer {todoToken}"));
+            guard: guard, authorization: $"Bearer {todoToken}",
+            onNext: ctx => downstreamTodoAuth = ctx.Request.Headers.Authorization.ToString()));
+        Assert.Equal($"Bearer {todoToken}", downstreamTodoAuth);
         Assert.Equal(403, await Invoke(guard, guard: guard));
         // The downstream Todo endpoint, not this middleware, validates its bearer and tenant.
+    }
+
+    [Fact]
+    public async Task Guard_bearer_is_stripped_before_downstream_authentication()
+    {
+        var guard = Secret();
+        string? downstreamAuth = "unchanged";
+        Assert.Equal(204, await Invoke(guard, path: "/openconnect/v1/sessions", method: "POST", origin: null,
+            authorization: $"Bearer {guard}",
+            onNext: ctx => downstreamAuth = ctx.Request.Headers.Authorization.ToString()));
+        Assert.Equal(string.Empty, downstreamAuth);
     }
 
     private static string Secret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
@@ -96,7 +110,7 @@ public sealed class LocalAcceptanceGuardTests
         StringValues? authorization = null, StringValues? guard = null,
         IPAddress? local = null, IPAddress? remote = null, string host = Host,
         StringValues? hostValues = null, StringValues? originValues = null,
-        string? address = "http://127.0.0.1:42123")
+        string? address = "http://127.0.0.1:42123", Action<HttpContext>? onNext = null)
     {
         var features = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
         var addresses = new ServerAddressesFeature();
@@ -104,7 +118,12 @@ public sealed class LocalAcceptanceGuardTests
             addresses.Addresses.Add(address);
         features.Set<IServerAddressesFeature>(addresses);
         var server = new StubServer(features);
-        RequestDelegate next = context => { context.Response.StatusCode = 204; return Task.CompletedTask; };
+        RequestDelegate next = context =>
+        {
+            onNext?.Invoke(context);
+            context.Response.StatusCode = 204;
+            return Task.CompletedTask;
+        };
         var constructor = typeof(LocalAcceptanceGuard).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
         var instance = constructor.Invoke([next, Origin, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Host },
             SHA256.HashData(Encoding.ASCII.GetBytes(secret)), server]);

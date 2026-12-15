@@ -121,6 +121,9 @@ internal sealed class LocalAcceptanceGuard
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
+            // Strip the local-acceptance guard bearer before downstream authentication so it is
+            // never mistaken for a user or mobile device JWT.
+            context.Request.Headers.Remove("Authorization");
         }
 
         var hasOrigin = context.Request.Headers.ContainsKey("Origin");

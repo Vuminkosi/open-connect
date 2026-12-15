@@ -113,12 +113,21 @@ if (gatewayOptions.Mode == TodoGatewayMode.SameHostGateway)
     builder.Services.AddTodoOperationalAgents();
     builder.Services.AddMetaTodoIntegration(builder.Configuration);
     RegisterSameHostLiveUIWorker(builder.Services, builder.Configuration);
+    var localAcceptanceGuardBearer = builder.Environment.IsDevelopment()
+        && builder.Configuration.GetValue<bool>("OpenConnect:LocalAcceptance:Enabled")
+        ? builder.Configuration["OpenConnect:LocalAcceptance:ServiceBearer"]
+        : null;
     builder.Services.AddOpenConnectClient(options =>
     {
         options.AllowInsecureHttp = true;
         options.ApiBaseAddress = new Uri(gatewayOptions.SameHostBaseUrl.TrimEnd('/') + "/openconnect/v1/");
         options.WebSocketHeaders["X-OpenConnect-Test-Tenant"] = gatewayOptions.TenantId;
         options.WebSocketHeaders["X-OpenConnect-Test-Principal"] = gatewayOptions.PrincipalId;
+        if (!string.IsNullOrWhiteSpace(localAcceptanceGuardBearer))
+        {
+            options.Authentication = ClientAuthenticationMode.BearerToken;
+            options.AccessTokenProvider = _ => ValueTask.FromResult(localAcceptanceGuardBearer);
+        }
     });
 }
 else

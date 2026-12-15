@@ -429,6 +429,7 @@ internal static class VoiceRealtimeWebSocketHandler
     internal static async Task RelayWorkerToBrowserAsync(WebSocket worker, WebSocket browser, HttpContext context, string sessionId, string captureId, long speechEpoch, Ulid tenant, Ulid principal, CancellationToken token, ILogger logger, string? connectionId = null)
     {
         var buffer = new byte[MaxFrameBytes];
+        var admissionPolicy = context.RequestServices.GetService<IVoiceTranscriptAdmissionPolicy>();
         string? bestFinalTranscript = null;
         string? accumulatedFinalTranscript = null;
         var admitted = false;
@@ -467,11 +468,13 @@ internal static class VoiceRealtimeWebSocketHandler
                     outgoingText = accumulatedFinalTranscript;
                     if (outgoingText.Length > (bestFinalTranscript?.Length ?? 0))
                         bestFinalTranscript = outgoingText;
+                    if (!providerFailed && !admitted && admissionPolicy?.ShouldAdmitEarly(outgoingText) == true)
+                        admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch, outgoingText, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
                 }
 
                 if (!providerFailed && !admitted && speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript))
                     admitted = await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch,
-                        bestFinalTranscript, tenant, principal, token, connectionId).ConfigureAwait(false);
+                        bestFinalTranscript, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
 
                 if (speechComplete && !string.IsNullOrWhiteSpace(bestFinalTranscript) && !admitted)
                 {
@@ -491,7 +494,7 @@ internal static class VoiceRealtimeWebSocketHandler
         }
 
         if (!providerFailed && !token.IsCancellationRequested && !admitted && !string.IsNullOrWhiteSpace(bestFinalTranscript))
-            await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch, bestFinalTranscript, tenant, principal, token, connectionId).ConfigureAwait(false);
+            await AdmitFinalTranscriptAsync(context, sessionId, captureId, speechEpoch, bestFinalTranscript, tenant, principal, token, connectionId, admissionPolicy).ConfigureAwait(false);
     }
 
     internal static void LogProviderEvent(ILogger logger, string? type)
@@ -503,7 +506,7 @@ internal static class VoiceRealtimeWebSocketHandler
                 string.Equals(type, "speechComplete", StringComparison.OrdinalIgnoreCase) ? "speechComplete" : "other");
     }
 
-    private static async Task<bool> AdmitFinalTranscriptAsync(HttpContext context, string sessionId, string captureId, long speechEpoch, string transcript, Ulid tenant, Ulid principal, CancellationToken token, string? connectionId)
+    private static async Task<bool> AdmitFinalTranscriptAsync(HttpContext context, string sessionId, string captureId, long speechEpoch, string transcript, Ulid tenant, Ulid principal, CancellationToken token, string? connectionId, IVoiceTranscriptAdmissionPolicy? admissionPolicy = null)
     {
         var dispatcher = context.RequestServices.GetService<IHostTaskExecutionDispatcher>();
         if (dispatcher is null || context.RequestServices.GetService<IHostTaskExecutionAuthorizer>() is null || context.RequestServices.GetService<IHostTaskExecutor>() is null)
@@ -514,12 +517,14 @@ internal static class VoiceRealtimeWebSocketHandler
         if (connectionId is not null && (presence is null || !string.Equals(presence.ConnectionId, connectionId, StringComparison.Ordinal)))
             return false;
         var idempotency = $"voice:{captureId}:{speechEpoch}";
-        var request = new TaskRequest(idempotency, transcript, sessionId)
+        admissionPolicy ??= context.RequestServices.GetService<IVoiceTranscriptAdmissionPolicy>();
+        var taskMessage = admissionPolicy is null ? transcript : admissionPolicy.NormalizeTranscript(transcript);
+        var request = new TaskRequest(idempotency, taskMessage, sessionId)
         {
             BoundConnectionId = presence?.ConnectionId,
             BoundAuthorization = HostTaskAuthorizationCapture.Capture(context.User, new TenantId(tenant), new PrincipalId(principal))
         };
-        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{transcript}\n{sessionId}")));
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{(int)origin}\n{request.ClientTaskId}\n{taskMessage}\n{sessionId}")));
         var result = await dispatcher.AcceptAsync(request, idempotency, fingerprint,
             new TenantId(tenant), new PrincipalId(principal), token, origin).ConfigureAwait(false);
         return result.Status == ExecutionAdmissionStatus.Accepted;
