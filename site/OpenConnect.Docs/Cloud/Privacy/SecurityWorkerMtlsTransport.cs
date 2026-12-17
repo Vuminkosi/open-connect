@@ -38,24 +38,26 @@ internal sealed class SecurityWorkerMtlsTransport : IDisposable
             throw;
         }
 
-        Handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            UseProxy = false,
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            SslOptions = new SslClientAuthenticationOptions
-            {
-                ClientCertificates = new X509CertificateCollection { _clientCertificate },
-                LocalCertificateSelectionCallback = (_, _, _, _, _) => _clientCertificate,
-                RemoteCertificateValidationCallback = (_, certificate, peerChain, errors) => ValidateServer(certificate, errors, peerChain),
-            },
-        };
+        Handler = CreateHandler();
     }
 
     internal SocketsHttpHandler Handler { get; }
+
+    internal SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        UseProxy = false,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        SslOptions = new SslClientAuthenticationOptions
+        {
+            ClientCertificates = new X509CertificateCollection { _clientCertificate },
+            LocalCertificateSelectionCallback = (_, _, _, _, _) => _clientCertificate,
+            RemoteCertificateValidationCallback = (_, certificate, peerChain, errors) => ValidateServer(certificate, errors, peerChain),
+        },
+    };
 
     internal bool ValidateServer(X509Certificate? certificate, SslPolicyErrors errors, X509Chain? peerChain = null)
     {

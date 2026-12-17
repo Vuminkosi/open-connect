@@ -67,7 +67,6 @@ builder.Services.AddRateLimiter(options =>
             AutoReplenishment = true
         }));
 });
-builder.Services.AddHttpClient("openconnect-kokoro", client => client.Timeout = TimeSpan.FromSeconds(60));
 VoiceReadinessRegistration.AddVoiceReadiness(builder.Services, builder.Configuration);
 builder.Services.Configure<OpenConnectVoiceOptions>(options =>
 {
