@@ -62,7 +62,7 @@ test('Meta tokenizer defaults to muse-spark-1.3 when CLOUD_INFERENCE_MODEL_ID is
 test('release contributor contract supports gateway admission without a local model', async () => {
     const path = fileURLToPath(new URL('../../infra/beta/meta-provider-contract.json', import.meta.url));
     const digest = 'sha256:' + createHash('sha256').update(readFileSync(path)).digest('hex');
-    assert.equal(digest, 'sha256:e1506b61c2f061955539d8af0e45e85150ac8ec63069ce2f82e2808a59b63ffc');
+    assert.equal(digest, 'sha256:c9b9f961ee625c2aad588f7ae937064c37f2054b2f57847c8e898c12f08c9b6c');
     const tokenizer = inferenceTokenizerFromEnvironment({
         CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
         CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1', CLOUD_INFERENCE_MODEL_ID: 'muse-spark-1.3',

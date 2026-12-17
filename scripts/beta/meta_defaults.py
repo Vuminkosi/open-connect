@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 
-CONTRACT_SHA256 = "e1506b61c2f061955539d8af0e45e85150ac8ec63069ce2f82e2808a59b63ffc"
+CONTRACT_SHA256 = "c9b9f961ee625c2aad588f7ae937064c37f2054b2f57847c8e898c12f08c9b6c"
 CONTRACT_REVISION = "provider-managed-unversioned"
 MODEL = "muse-spark-1.3"
 KOKORO_MODEL = "hexgrad/Kokoro-82M"
