@@ -124,9 +124,7 @@ public static class DocumentationAssistant
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantHostAccessSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
                         provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
-                    services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
-                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
-                        Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
+                    services.AddScoped<IOpenConnectClient>(provider => CreateTokenAuthenticatedClient(provider, gateway!));
                     services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
                     services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
@@ -141,9 +139,7 @@ public static class DocumentationAssistant
                     services.AddScoped<IDocumentationAssistantTokenSource>(provider => provider.GetRequiredService<DocumentationAssistantGrantSession>());
                     services.AddScoped(provider => new DocumentationAssistantGatewayTransport(
                         provider.GetRequiredService<IHttpMessageHandlerFactory>(), provider.GetRequiredService<IDocumentationAssistantTokenSource>(), gateway!, allowInsecureHttp));
-                    services.AddScoped<IOpenConnectClient>(provider => new OpenConnectClient(
-                        provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client,
-                        Options.Create(provider.GetRequiredService<OpenConnectClientOptions>())));
+                    services.AddScoped<IOpenConnectClient>(provider => CreateTokenAuthenticatedClient(provider, gateway!));
                     services.AddScoped(provider => new GatewayWorkerLiveUIInferenceProvider(
                         provider.GetRequiredService<DocumentationAssistantGatewayTransport>().Client));
                     services.AddScoped<ILiveUIInferenceProvider>(provider => provider.GetRequiredService<GatewayWorkerLiveUIInferenceProvider>());
@@ -179,6 +175,28 @@ public static class DocumentationAssistant
         services.AddDocumentationKnowledgeDemo(configuration, environment);
         services.AddDocumentationAnalyticsDemo(configuration, environment);
         return services;
+    }
+
+    private static OpenConnectClient CreateTokenAuthenticatedClient(IServiceProvider provider, Uri gateway)
+    {
+        var baseOptions = provider.GetRequiredService<OpenConnectClientOptions>();
+        var tokenSource = provider.GetRequiredService<IDocumentationAssistantTokenSource>();
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IOpenConnectClient));
+        client.BaseAddress = gateway;
+        var options = new OpenConnectClientOptions
+        {
+            ApiBaseAddress = baseOptions.ApiBaseAddress,
+            WebSocketAddress = baseOptions.WebSocketAddress,
+            AllowInsecureHttp = baseOptions.AllowInsecureHttp,
+            AllowCrossOriginWebSocketCredentials = baseOptions.AllowCrossOriginWebSocketCredentials,
+            Authentication = ClientAuthenticationMode.BearerToken,
+            AccessTokenProvider = cancellationToken => new ValueTask<string>(tokenSource.GetTokenAsync(cancellationToken)),
+        };
+        options.Reconnect.Enabled = baseOptions.Reconnect.Enabled;
+        options.Reconnect.ResumeFromLastCursor = baseOptions.Reconnect.ResumeFromLastCursor;
+        options.Reconnect.InitialDelay = baseOptions.Reconnect.InitialDelay;
+        options.Reconnect.MaxDelay = baseOptions.Reconnect.MaxDelay;
+        return new OpenConnectClient(client, Options.Create(options));
     }
 
     private static HttpClient CreateVisitorClient(IServiceProvider provider)
