@@ -49,18 +49,26 @@ class PostgresBootstrapTests(unittest.TestCase):
                     postgres.publish(state, output, username, password)
             self.assertEqual("existing", json.loads((state / "postgres-identity.json").read_bytes())["username"])
 
-    def test_lost_state_or_changed_export_never_regenerates(self):
+    def test_stale_export_reconciles_and_existing_data_adopts_valid_export(self):
         with tempfile.TemporaryDirectory() as directory:
-            state, output = Path(directory) / "state", Path(directory) / "output"
-            postgres.publish(state, output, "openconnect")
+            root = Path(directory)
+            state, output, data = root / "state", root / "output", root / "data"
+            data.mkdir()
+            postgres.publish(state, output, "openconnect", data_root=data)
+            secret = (output / "password").read_bytes()
             target = output / "password"
             target.write_bytes(b"unexpected")
-            with self.assertRaisesRegex(ValueError, "postgres_credential_conflict"):
-                postgres.publish(state, output, "openconnect")
+            postgres.publish(state, output, "openconnect", data_root=data)
+            self.assertEqual(secret, target.read_bytes())
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "postgres_state_missing"):
-                postgres.publish(state, output, "openconnect")
-            self.assertFalse(state.exists())
+            postgres.publish(state, output, "openconnect", data_root=data)
+            regenerated = target.read_bytes()
+            self.assertNotEqual(secret, regenerated)
+            (data / "PG_VERSION").write_text("16", encoding="ascii")
+            shutil.rmtree(state)
+            postgres.publish(state, output, "openconnect", data_root=data)
+            self.assertEqual(regenerated, target.read_bytes())
+            self.assertTrue(json.loads((state / "postgres-identity.json").read_bytes())["existingData"])
 
     def test_existing_database_requires_legacy_credential_before_selection(self):
         with tempfile.TemporaryDirectory() as directory:

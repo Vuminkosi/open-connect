@@ -37,8 +37,10 @@ class AppIdentityTests(unittest.TestCase):
             self.assertEqual(key, (output / "identity-signing-key").read_bytes())
             self.assertEqual(replay, (replay_output / "value").read_bytes())
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "app_identity_state_missing"):
-                app.publish(state, output, legacy, replay_output)
+            postgres.publish(state, Path(directory) / "postgres", "openconnect", data_root=Path(directory) / "data")
+            app.publish(state, output, legacy, replay_output)
+            self.assertNotEqual(key, (output / "identity-signing-key").read_bytes())
+            self.assertNotEqual(replay, (replay_output / "value").read_bytes())
 
     def test_replay_key_recovers_export_but_never_regenerates_lost_state(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,8 +70,8 @@ class AppIdentityTests(unittest.TestCase):
             app.publish(state, output, legacy, replay_output)
             self.assertEqual(value, (output / "identity-signing-key").read_bytes())
             (output / "identity-signing-key").write_bytes(b"altered")
-            with self.assertRaisesRegex(ValueError, "app_identity_conflict"):
-                app.publish(state, output, legacy, replay_output)
+            app.publish(state, output, legacy, replay_output)
+            self.assertEqual(value, (output / "identity-signing-key").read_bytes())
 
 
 if __name__ == "__main__":

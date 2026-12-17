@@ -23,7 +23,7 @@ def _validate(name: str, value: str) -> None:
         raise ValueError("worker_secret_invalid")
 
 
-def _write(target: Path, value: bytes, mode: int, group: int) -> None:
+def _write(target: Path, value: bytes, mode: int, group: int, *, replace: bool = False) -> None:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".worker-secret-", delete=False) as stream:
@@ -33,7 +33,11 @@ def _write(target: Path, value: bytes, mode: int, group: int) -> None:
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, target)
+        if replace:
+            os.replace(temporary, target)
+            temporary = None
+        else:
+            os.link(temporary, target)
         _sync_directory(target.parent)
     finally:
         if temporary is not None:
@@ -51,7 +55,7 @@ def publish(state_root: Path, exports: Path, legacy: dict[str, str] | None = Non
     if any(not path.is_dir() or path.is_symlink() for path in outputs.values()):
         raise ValueError("worker_secret_volume_missing")
     selection = state_root / "worker-secrets.json"
-    if (selection.exists() or selection.is_symlink() or any((p / "value").exists() or (p / "value").is_symlink() for p in outputs.values())) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("worker_secret_state_missing")
     initialize(state_root)
     for path in outputs.values():
@@ -80,8 +84,6 @@ def publish(state_root: Path, exports: Path, legacy: dict[str, str] | None = Non
                 if supplied and (supplied.lower() if name == "signing-key" else supplied) != value:
                     raise ValueError("worker_secret_conflict")
         else:
-            if any((path / "value").exists() for path in outputs.values()):
-                raise ValueError("worker_secret_state_missing")
             secrets = {}
             for name in ROLES:
                 source = {"worker-token": "worker-token", "scan-token": "scanner-token", "signing-key": "worker-signing-key"}[name]
@@ -100,11 +102,12 @@ def publish(state_root: Path, exports: Path, legacy: dict[str, str] | None = Non
             value = secrets[name].encode("ascii")
             if target.exists():
                 info = target.stat()
-                if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                        info.st_mode & 0o777 != 0o440 or info.st_size > 1024 or target.read_bytes() != value):
+                if not target.is_file():
                     raise ValueError("worker_secret_conflict")
-            else:
-                _write(target, value, 0o440, 10001)
+                if (info.st_uid == 0 and info.st_gid == 10001 and
+                        info.st_mode & 0o777 == 0o440 and info.st_size <= 1024 and target.read_bytes() == value):
+                    continue
+            _write(target, value, 0o440, 10001, replace=True)
 
 
 if __name__ == "__main__":

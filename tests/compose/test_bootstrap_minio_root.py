@@ -90,8 +90,16 @@ class MinioRootBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "minio_identity_conflict"):
                 bootstrap.publish(state, output, data, "other-user", "other-password")
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "minio_state_missing"):
-                bootstrap.publish(state, output, data)
+            bootstrap.publish(state, output, data)
+            healed_user = (output / "access-key").read_bytes()
+            healed_password = (output / "secret-key").read_bytes()
+            self.assertNotEqual(user, healed_user)
+            self.assertNotEqual(password, healed_password)
+            (data / ".minio.sys").mkdir()
+            shutil.rmtree(state)
+            bootstrap.publish(state, output, data)
+            self.assertEqual(healed_user, (output / "access-key").read_bytes())
+            self.assertEqual(healed_password, (output / "secret-key").read_bytes())
 
     def test_existing_data_requires_complete_legacy_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -115,9 +123,10 @@ class MinioRootBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "minio_credential_invalid"):
                 bootstrap.publish(state, output, data, "invalid=user", "existing-password")
             bootstrap.publish(state, output, data)
+            expected_secret = (output / "secret-key").read_bytes()
             (output / "secret-key").write_bytes(b"changed")
-            with self.assertRaisesRegex(ValueError, "minio_credential_conflict"):
-                bootstrap.publish(state, output, data)
+            bootstrap.publish(state, output, data)
+            self.assertEqual(expected_secret, (output / "secret-key").read_bytes())
 
 
 if __name__ == "__main__":

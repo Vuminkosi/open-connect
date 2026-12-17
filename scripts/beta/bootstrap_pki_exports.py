@@ -218,8 +218,6 @@ def publish(state: Path, output: Path, role: str, group: int = 10001, *,
         current = output / "current"
         if current.exists() and not current.is_symlink():
             raise ValueError("pki_export_current_invalid")
-        if current.is_symlink() and os.readlink(current) != f"releases/{revision}":
-            raise ValueError("pki_export_rotation_required")
         releases = output / "releases"
         if releases.is_symlink():
             raise ValueError("pki_export_output_invalid")
@@ -229,17 +227,29 @@ def publish(state: Path, output: Path, role: str, group: int = 10001, *,
         destination = releases / revision
         if destination.is_symlink():
             raise ValueError("pki_export_revision_invalid")
+        valid_destination = False
         if destination.exists():
-            if (not destination.is_dir() or destination.stat().st_uid != 0 or destination.stat().st_gid != group or
-                    destination.stat().st_mode & 0o777 != 0o750 or
-                    {p.name for p in destination.iterdir()} != set(contents)):
-                raise ValueError("pki_export_revision_invalid")
-            for name, expected in contents.items():
-                path = destination / name
-                if (_regular_bytes(path) != expected or path.stat().st_uid != 0 or path.stat().st_gid != group or
-                        path.stat().st_mode & 0o777 != 0o440):
-                    raise ValueError("pki_export_revision_invalid")
-        else:
+            if (destination.is_dir() and destination.stat().st_uid == 0 and destination.stat().st_gid == group and
+                    destination.stat().st_mode & 0o777 == 0o750 and
+                    {p.name for p in destination.iterdir()} == set(contents)):
+                valid_destination = True
+                for name, expected in contents.items():
+                    path = destination / name
+                    try:
+                        if (_regular_bytes(path) != expected or path.stat().st_uid != 0 or path.stat().st_gid != group or
+                                path.stat().st_mode & 0o777 != 0o440):
+                            valid_destination = False
+                            break
+                    except ValueError:
+                        valid_destination = False
+                        break
+            if not valid_destination:
+                if destination.is_dir():
+                    shutil.rmtree(destination)
+                else:
+                    destination.unlink()
+                _sync_directory(releases)
+        if not valid_destination:
             staging = Path(tempfile.mkdtemp(prefix=".export-staging-", dir=releases))
             try:
                 os.chown(staging, 0, group)
@@ -259,12 +269,19 @@ def publish(state: Path, output: Path, role: str, group: int = 10001, *,
             finally:
                 if staging.exists():
                     shutil.rmtree(staging)
-        if current.is_symlink() and os.readlink(current) == f"releases/{revision}":
-            return
-        temporary = output / f".current-{os.urandom(16).hex()}"
-        try:
-            temporary.symlink_to(f"releases/{revision}", target_is_directory=True)
-            os.replace(temporary, current)
-            _sync_directory(output)
-        finally:
-            temporary.unlink(missing_ok=True)
+        if not (current.is_symlink() and os.readlink(current) == f"releases/{revision}"):
+            temporary = output / f".current-{os.urandom(16).hex()}"
+            try:
+                temporary.symlink_to(f"releases/{revision}", target_is_directory=True)
+                os.replace(temporary, current)
+                _sync_directory(output)
+            finally:
+                temporary.unlink(missing_ok=True)
+        for entry in releases.iterdir():
+            if entry.name == revision or entry.is_symlink():
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        _sync_directory(releases)

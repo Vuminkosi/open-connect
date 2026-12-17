@@ -25,33 +25,34 @@ def publish(state_root: Path, output: Path, group: int = 10001) -> None:
         raise ValueError("meta_token_lock_invalid")
     with _lock(lock):
         target = output / "proxy-token"
-        if (target.exists() or target.is_symlink()) and not (state_root / "state").is_dir():
-            raise ValueError("meta_token_state_missing")
+        if target.is_symlink():
+            raise ValueError("meta_token_mismatch")
         initialize(state_root)
         secret = (state_root / "state" / "secrets" / "meta-proxy-token").read_bytes()
         if not re.fullmatch(rb"[A-Za-z0-9_-]{43}", secret):
             raise ValueError("meta_token_invalid")
-        if target.exists() or target.is_symlink():
-            if target.is_symlink() or not target.is_file() or target.read_bytes() != secret:
+        if target.exists():
+            if not target.is_file():
                 raise ValueError("meta_token_mismatch")
-            if (target.stat().st_uid != 0 or target.stat().st_gid != group or
-                    target.stat().st_mode & 0o777 != 0o440):
-                raise ValueError("meta_token_permissions_invalid")
-        else:
+            info = target.stat()
+            if (info.st_uid == 0 and info.st_gid == group and
+                    info.st_mode & 0o777 == 0o440 and target.read_bytes() == secret):
+                return
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=output, prefix=".token-staging-", delete=False) as stream:
+                temporary = Path(stream.name)
+                os.fchmod(stream.fileno(), 0o440)
+                os.fchown(stream.fileno(), 0, group)
+                stream.write(secret)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
             temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=output, prefix=".token-staging-", delete=False) as stream:
-                    temporary = Path(stream.name)
-                    os.fchmod(stream.fileno(), 0o440)
-                    os.fchown(stream.fileno(), 0, group)
-                    stream.write(secret)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.link(temporary, target)
-                _sync_directory(output)
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
+            _sync_directory(output)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

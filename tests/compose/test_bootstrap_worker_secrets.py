@@ -29,9 +29,15 @@ class WorkerSecretsTests(unittest.TestCase):
             self.assertEqual(0o440, (exports / "signing-key/value").stat().st_mode & 0o777)
             bootstrap.publish(state, exports)
             self.assertEqual(values, {name: (exports / name / "value").read_bytes() for name in bootstrap.ROLES})
+            (exports / "worker-token/value").write_bytes(b"stale-value")
+            bootstrap.publish(state, exports)
+            self.assertEqual(values["worker-token"], (exports / "worker-token/value").read_bytes())
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "worker_secret_state_missing"):
-                bootstrap.publish(state, exports)
+            bootstrap.publish(state, exports)
+            healed = {name: (exports / name / "value").read_bytes() for name in bootstrap.ROLES}
+            self.assertNotEqual(values, healed)
+            self.assertEqual(64, len(healed["signing-key"]))
+            self.assertEqual(0o440, (exports / "signing-key/value").stat().st_mode & 0o777)
 
     def test_legacy_credentials_are_adopted_once_and_never_replaced(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -24,7 +24,7 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
         raise ValueError("postgres_path_invalid")
     target = output / "password"
     selection = state_root / "postgres-identity.json"
-    if (target.exists() or target.is_symlink() or selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("postgres_state_missing")
     initialize(state_root)
     output.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -52,17 +52,26 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
             if identity["username"] != username or (legacy_password and identity["password"] != legacy_password):
                 raise ValueError("postgres_identity_conflict")
         else:
-            if target.exists():
-                raise ValueError("postgres_state_missing")
             existing_data = True
             if data_root is not None:
                 if (not data_root.is_absolute() or any(p.is_symlink() for p in (data_root, *data_root.parents)) or
                         not data_root.is_dir()):
                     raise ValueError("postgres_data_invalid")
                 existing_data = any(data_root.iterdir())
-                if not legacy_password and existing_data:
+            adopted_password = ""
+            if not legacy_password and existing_data:
+                if target.exists() and target.is_file():
+                    info = target.stat()
+                    if (info.st_uid == 0 and info.st_gid == group and
+                            info.st_mode & 0o777 == 0o440 and 1 <= info.st_size <= 4096):
+                        try:
+                            adopted_password = target.read_text(encoding="utf-8")
+                            _validate(username, adopted_password)
+                        except (UnicodeDecodeError, ValueError):
+                            adopted_password = ""
+                if not adopted_password and data_root is not None:
                     raise ValueError("postgres_existing_credential_required")
-            password = legacy_password or (state_root / "state/secrets/postgres-password").read_text(encoding="ascii")
+            password = legacy_password or adopted_password or (state_root / "state/secrets/postgres-password").read_text(encoding="ascii")
             _validate(username, password)
             identity = {"username": username, "password": password, "existingData": existing_data}
             temporary = None
@@ -81,12 +90,11 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
         secret = identity["password"].encode("utf-8")
         if target.exists():
             info = target.stat()
-            if (not target.is_file() or info.st_uid != 0 or info.st_gid != group or
-                    info.st_mode & 0o777 != 0o440 or info.st_size > 4096):
+            if not target.is_file():
                 raise ValueError("postgres_permissions_invalid")
-            if target.read_bytes() != secret:
-                raise ValueError("postgres_credential_conflict")
-            return
+            if (info.st_uid == 0 and info.st_gid == group and
+                    info.st_mode & 0o777 == 0o440 and info.st_size <= 4096 and target.read_bytes() == secret):
+                return
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=output, prefix=".postgres-secret-", delete=False) as stream:
@@ -96,7 +104,8 @@ def publish(state_root: Path, output: Path, username: str, legacy_password: str 
                 stream.write(secret)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.link(temporary, target)
+            os.replace(temporary, target)
+            temporary = None
             _sync_directory(output)
         finally:
             if temporary is not None:

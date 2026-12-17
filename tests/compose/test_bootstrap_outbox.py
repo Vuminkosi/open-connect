@@ -54,11 +54,12 @@ class BootstrapOutboxTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outbox_legacy_identity_required"):
             outbox.publish(self.root, self.output)
 
-    def test_rejects_tampered_export(self):
+    def test_reconciles_drifted_export(self):
         outbox.publish(self.root, self.output)
+        expected = (self.output / "tenant-ulid").read_text()
         (self.output / "tenant-ulid").write_text("01ARZ3NDEKTSV4RRFFQ69G5FAV")
-        with self.assertRaisesRegex(ValueError, "outbox_identity_conflict"):
-            outbox.publish(self.root, self.output)
+        outbox.publish(self.root, self.output)
+        self.assertEqual(expected, (self.output / "tenant-ulid").read_text())
 
 
 if __name__ == "__main__":

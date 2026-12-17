@@ -65,8 +65,7 @@ def publish(state_root: Path, exports: Path, legacy: tuple[Path, Path, Path], ac
     selection = state_root / "cloud-secrets.json"
     targets = {"gateway": {"fingerprint-keys.json": "keyring", "inference-worker-token": "inference", "liveui-worker-token": "liveui"},
                "inference": {"worker-token": "inference"}, "liveui": {"worker-token": "liveui"}}
-    existing_exports = any((outputs[role] / name).exists() or (outputs[role] / name).is_symlink() for role, files in targets.items() for name in files)
-    if (selection.exists() or selection.is_symlink() or existing_exports) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("cloud_secret_state_missing")
     initialize(state_root)
     for path in outputs.values():
@@ -90,8 +89,6 @@ def publish(state_root: Path, exports: Path, legacy: tuple[Path, Path, Path], ac
             if secrets["active"] != active:
                 raise ValueError("cloud_secret_rotation_required")
         else:
-            if existing_exports:
-                raise ValueError("cloud_secret_state_missing")
             provided = [path.is_dir() for path in legacy]
             identity = state_root / "postgres-identity.json"
             if (identity.is_symlink() or not identity.is_file() or identity.stat().st_uid != 0 or
@@ -134,11 +131,12 @@ def publish(state_root: Path, exports: Path, legacy: tuple[Path, Path, Path], ac
                 expected = secrets[key].encode("ascii")
                 if target.exists():
                     info = target.stat()
-                    if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                            info.st_mode & 0o777 != 0o440 or info.st_size > 4096 or target.read_bytes() != expected):
+                    if not target.is_file():
                         raise ValueError("cloud_secret_conflict")
-                else:
-                    _write(target, expected, 0o440, 10001)
+                    if (info.st_uid == 0 and info.st_gid == 10001 and
+                            info.st_mode & 0o777 == 0o440 and info.st_size <= 4096 and target.read_bytes() == expected):
+                        continue
+                _write(target, expected, 0o440, 10001, replace=True)
 
 
 if __name__ == "__main__":

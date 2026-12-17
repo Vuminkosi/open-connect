@@ -40,14 +40,17 @@ class CloudSecretsTests(unittest.TestCase):
             cloud.publish(state, exports, legacy, "v1")
             self.assertEqual(inference, (exports / "inference/worker-token").read_bytes())
             (exports / "inference/worker-token").write_bytes(b"changed")
-            with self.assertRaisesRegex(ValueError, "cloud_secret_conflict"):
-                cloud.publish(state, exports, legacy, "v1")
-            self.assertEqual(b"changed", (exports / "inference/worker-token").read_bytes())
+            cloud.publish(state, exports, legacy, "v1")
+            self.assertEqual(inference, (exports / "inference/worker-token").read_bytes())
             with self.assertRaisesRegex(ValueError, "cloud_secret_rotation_required"):
                 cloud.publish(state, exports, legacy, "v2")
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "cloud_secret_state_missing"):
-                cloud.publish(state, exports, legacy, "v1")
+            data = Path(directory) / "data"
+            postgres.publish(state, Path(directory) / "postgres-output", "openconnect", data_root=data)
+            cloud.publish(state, exports, legacy, "v1")
+            healed = (exports / "inference/worker-token").read_bytes()
+            self.assertNotEqual(inference, healed)
+            self.assertEqual(healed, (exports / "gateway/inference-worker-token").read_bytes())
 
     def test_existing_install_requires_and_adopts_consistent_legacy_files(self):
         with tempfile.TemporaryDirectory() as directory:

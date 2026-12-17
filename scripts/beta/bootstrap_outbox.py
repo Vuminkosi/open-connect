@@ -29,15 +29,18 @@ def _encode(value: str) -> str:
     return "".join(reversed(result))
 
 
-def _publish_file(path: Path, data: bytes, mode: int) -> None:
+def _publish_file(path: Path, data: bytes, mode: int, *, replace: bool = False) -> None:
     if path.is_symlink():
         raise ValueError("outbox_identity_invalid")
     if path.exists():
         info = path.stat()
-        if (not path.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != mode or
-                info.st_size != len(data) or path.read_bytes() != data):
+        if not path.is_file():
             raise ValueError("outbox_identity_conflict")
-        return
+        if (info.st_uid == 0 and info.st_mode & 0o777 == mode and
+                info.st_size == len(data) and path.read_bytes() == data):
+            return
+        if not replace:
+            raise ValueError("outbox_identity_conflict")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".outbox-staging-", delete=False) as stream:
@@ -46,7 +49,11 @@ def _publish_file(path: Path, data: bytes, mode: int) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, path)
+        if replace:
+            os.replace(temporary, path)
+            temporary = None
+        else:
+            os.link(temporary, path)
         _sync_directory(path.parent)
     finally:
         if temporary is not None:
@@ -62,7 +69,7 @@ def publish(root: Path, output: Path, override: str = "") -> None:
     selected = root / "outbox-supervisor-ulid"
     marker = root / ".outbox-identity-initialized"
     exported = output / "tenant-ulid"
-    if (selected.exists() or selected.is_symlink() or exported.exists() or exported.is_symlink()) and not (root / "state").is_dir():
+    if (selected.exists() or selected.is_symlink()) and not (root / "state").is_dir():
         raise ValueError("outbox_state_missing")
     initialize(root)
     output.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -82,7 +89,7 @@ def publish(root: Path, output: Path, override: str = "") -> None:
             if not _valid(value) or (override and override != value):
                 raise ValueError("outbox_identity_conflict")
         else:
-            if exported.exists() or marker.exists():
+            if marker.exists():
                 raise ValueError("outbox_state_missing")
             database_path = root / "postgres-identity.json"
             if (database_path.is_symlink() or not database_path.is_file() or
@@ -99,7 +106,7 @@ def publish(root: Path, output: Path, override: str = "") -> None:
             value = override or _encode(identity["supervisor-tenant"])
             _publish_file(selected, value.encode("ascii"), 0o600)
         _publish_file(marker, b"openconnect-outbox-identity-v1\n", 0o600)
-        _publish_file(exported, value.encode("ascii"), 0o644)
+        _publish_file(exported, value.encode("ascii"), 0o644, replace=True)
 
 
 if __name__ == "__main__":

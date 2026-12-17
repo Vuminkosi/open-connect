@@ -16,7 +16,7 @@ def publish(state_root: Path, output: Path, legacy_directory: Path, replay_outpu
         raise ValueError("app_identity_path_invalid")
     target = output / "identity-signing-key"
     selection = state_root / "app-identity-signing-key"
-    if (selection.exists() or selection.is_symlink() or target.exists() or target.is_symlink()) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("app_identity_state_missing")
     initialize(state_root)
     output.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -42,8 +42,6 @@ def publish(state_root: Path, output: Path, legacy_directory: Path, replay_outpu
                 raise ValueError("app_identity_state_invalid")
             key = selection.read_bytes()
         else:
-            if target.exists():
-                raise ValueError("app_identity_state_missing")
             database = state_root / "postgres-identity.json"
             if (database.is_symlink() or not database.is_file() or database.stat().st_uid != 0 or
                     database.stat().st_mode & 0o777 != 0o600 or database.stat().st_size > 8192):
@@ -65,11 +63,15 @@ def publish(state_root: Path, output: Path, legacy_directory: Path, replay_outpu
         _validate(key)
         if target.exists():
             info = target.stat()
-            if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                    info.st_mode & 0o777 != 0o440 or info.st_size > 4096 or target.read_bytes() != key):
+            if not target.is_file():
                 raise ValueError("app_identity_conflict")
+            if (info.st_uid == 0 and info.st_gid == 10001 and
+                    info.st_mode & 0o777 == 0o440 and info.st_size <= 4096 and target.read_bytes() == key):
+                pass
+            else:
+                _write(target, key, 0o440, 10001, replace=True)
         else:
-            _write(target, key, 0o440, 10001)
+            _write(target, key, 0o440, 10001, replace=True)
         _publish_replay_key(state_root, replay_output)
 
 
@@ -87,8 +89,6 @@ def _publish_replay_key(state_root: Path, output: Path) -> None:
         if not selection.exists():
             raise ValueError("app_identity_replay_state_missing")
     if not selection.exists():
-        if target.exists():
-            raise ValueError("app_identity_replay_state_missing")
         _write(selection, secrets.token_urlsafe(32).encode("ascii"), 0o600, 0)
     info = selection.stat()
     if (not selection.is_file() or info.st_uid != 0 or info.st_mode & 0o777 != 0o600 or
@@ -101,11 +101,12 @@ def _publish_replay_key(state_root: Path, output: Path) -> None:
         _write(marker, b"openconnect-replay-cursor-v1\n", 0o600, 0)
     if target.exists():
         info = target.stat()
-        if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                info.st_mode & 0o777 != 0o440 or info.st_size != 43 or target.read_bytes() != key):
+        if not target.is_file():
             raise ValueError("app_identity_replay_conflict")
-    else:
-        _write(target, key, 0o440, 10001)
+        if (info.st_uid == 0 and info.st_gid == 10001 and
+                info.st_mode & 0o777 == 0o440 and info.st_size == 43 and target.read_bytes() == key):
+            return
+    _write(target, key, 0o440, 10001, replace=True)
 
 
 def _validate(value: bytes) -> None:

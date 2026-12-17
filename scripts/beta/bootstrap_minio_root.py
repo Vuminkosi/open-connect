@@ -12,7 +12,7 @@ from bootstrap_state import _lock, _sync_directory, initialize
 TOKEN = re.compile(r"[-A-Za-z0-9._~!@#%+=:]{3,128}")
 
 
-def _write(target: Path, value: bytes, mode: int, group: int) -> None:
+def _write(target: Path, value: bytes, mode: int, group: int, *, replace: bool = False) -> None:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".minio-staging-", delete=False) as stream:
@@ -22,7 +22,11 @@ def _write(target: Path, value: bytes, mode: int, group: int) -> None:
             stream.write(value)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, target)
+        if replace:
+            os.replace(temporary, target)
+            temporary = None
+        else:
+            os.link(temporary, target)
         _sync_directory(target.parent)
     finally:
         if temporary is not None:
@@ -40,7 +44,7 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
         raise ValueError("minio_data_invalid")
     selection = state_root / f"minio-{role}-identity.json"
     targets = (output / "access-key", output / "secret-key")
-    if (selection.exists() or selection.is_symlink() or any(t.exists() or t.is_symlink() for t in targets)) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("minio_state_missing")
     initialize(state_root)
     output.mkdir(mode=0o750, parents=True, exist_ok=True)
@@ -83,10 +87,23 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
             if role != "root" and len(identity["password"]) > 40:
                 raise ValueError("minio_app_secret_length_invalid")
         else:
-            if any(t.exists() for t in targets):
-                raise ValueError("minio_state_missing")
-            if bool(legacy_user) != bool(legacy_password) or (role == "root" and any(data_root.iterdir()) and not legacy_user):
+            if bool(legacy_user) != bool(legacy_password):
                 raise ValueError("minio_existing_credentials_required")
+            if role == "root" and any(data_root.iterdir()) and not legacy_user:
+                if all(t.exists() and t.is_file() for t in targets):
+                    infos = [t.stat() for t in targets]
+                    if all(info.st_uid == 0 and info.st_gid == 10001 and info.st_mode & 0o777 == 0o440 and info.st_size <= 128 for info in infos):
+                        try:
+                            adopted_user = targets[0].read_text(encoding="ascii")
+                            adopted_password = targets[1].read_text(encoding="ascii")
+                            if (TOKEN.fullmatch(adopted_user) and "=" not in adopted_user and
+                                    TOKEN.fullmatch(adopted_password) and len(adopted_password) >= 8 and
+                                    adopted_user != adopted_password):
+                                legacy_user, legacy_password = adopted_user, adopted_password
+                        except UnicodeDecodeError:
+                            pass
+                if not legacy_user:
+                    raise ValueError("minio_existing_credentials_required")
             deployment = json.loads((state_root / "state/identity.json").read_bytes())["deployment"].replace("-", "")
             prefix = {"root": "oc", "app": "oa", "attachment": "ob"}[role]
             user = legacy_user or prefix + deployment[:18]
@@ -108,13 +125,15 @@ def publish(state_root: Path, output: Path, data_root: Path, legacy_user: str = 
         if role == "attachment" and not attachment_marker.exists():
             _write(attachment_marker, b"openconnect-minio-attachment-v1\n", 0o600, 0)
         for target, value in zip(targets, (identity["user"], identity["password"])):
+            expected = value.encode("ascii")
             if target.exists():
                 info = target.stat()
-                if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                        info.st_mode & 0o777 != 0o440 or info.st_size > 128 or target.read_bytes() != value.encode("ascii")):
+                if not target.is_file():
                     raise ValueError("minio_credential_conflict")
-            else:
-                _write(target, value.encode("ascii"), 0o440, 10001)
+                if (info.st_uid == 0 and info.st_gid == 10001 and
+                        info.st_mode & 0o777 == 0o440 and info.st_size <= 128 and target.read_bytes() == expected):
+                    continue
+            _write(target, expected, 0o440, 10001, replace=True)
 
 
 if __name__ == "__main__":

@@ -140,7 +140,7 @@ class BootstrapPkiExportTests(unittest.TestCase):
                 _, status = os.waitpid(child, 0)
                 self.assertEqual(0 if allowed else 1, os.waitstatus_to_exitcode(status), uid)
 
-    def test_corruption_and_uncoordinated_rotation_fail_closed(self):
+    def test_stale_rotation_and_corrupted_export_self_heal_atomically(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             pki.initialize(root / "first")
@@ -148,14 +148,22 @@ class BootstrapPkiExportTests(unittest.TestCase):
             output = root / "output"
             exports.publish(root / "first/state", output, "inference")
             active = os.readlink(output / "current")
-            with self.assertRaisesRegex(ValueError, "pki_export_rotation_required"):
-                exports.publish(root / "second/state", output, "inference")
-            self.assertEqual(active, os.readlink(output / "current"))
+            exports.publish(root / "second/state", output, "inference")
+            rotated = os.readlink(output / "current")
+            self.assertNotEqual(active, rotated)
+            self.assertEqual(
+                (root / "second/state/identities/inference-server/tls.crt").read_bytes(),
+                (output / "current/server.crt").read_bytes(),
+            )
+            self.assertEqual({Path(rotated).name}, {p.name for p in (output / "releases").iterdir()})
             target = output / "current/server.crt"
             target.write_bytes(b"corrupted")
-            with self.assertRaisesRegex(ValueError, "pki_export_revision_invalid"):
-                exports.publish(root / "first/state", output, "inference")
-            self.assertEqual(active, os.readlink(output / "current"))
+            exports.publish(root / "second/state", output, "inference")
+            self.assertEqual(rotated, os.readlink(output / "current"))
+            self.assertEqual(
+                (root / "second/state/identities/inference-server/tls.crt").read_bytes(),
+                (output / "current/server.crt").read_bytes(),
+            )
 
     def test_interrupted_export_does_not_publish_partial_release(self):
         with tempfile.TemporaryDirectory() as directory:

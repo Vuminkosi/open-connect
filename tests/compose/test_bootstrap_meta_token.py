@@ -35,31 +35,38 @@ class BootstrapMetaTokenTests(unittest.TestCase):
             bootstrap.publish(state, output)
             self.assertEqual(token, (output / "proxy-token").read_bytes())
 
-    def test_corrupt_token_fails_closed_without_replacing_it(self):
+    def test_corrupt_or_drifted_token_self_heals_from_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, output = Path(directory) / "state", Path(directory) / "output"
+            bootstrap.publish(state, output)
+            expected = (output / "proxy-token").read_bytes()
+            token = output / "proxy-token"
+            token.write_bytes(b"corrupted")
+            token.chmod(0o644)
+            bootstrap.publish(state, output)
+            self.assertEqual(expected, token.read_bytes())
+            self.assertEqual(0o440, token.stat().st_mode & 0o777)
+
+    def test_lost_state_reinitializes_and_reconciles_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state, output = Path(directory) / "state", Path(directory) / "output"
+            bootstrap.publish(state, output)
+            first = (output / "proxy-token").read_bytes()
+            shutil.rmtree(state)
+            bootstrap.publish(state, output)
+            self.assertTrue((state / "state").is_dir())
+            healed = (output / "proxy-token").read_bytes()
+            self.assertNotEqual(first, healed)
+            self.assertEqual(healed, (state / "state/secrets/meta-proxy-token").read_bytes())
+
+    def test_symlink_token_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             state, output = Path(directory) / "state", Path(directory) / "output"
             bootstrap.publish(state, output)
             token = output / "proxy-token"
-            token.write_bytes(b"corrupted")
+            token.unlink()
+            token.symlink_to("/etc/hosts")
             with self.assertRaisesRegex(ValueError, "meta_token_mismatch"):
-                bootstrap.publish(state, output)
-            self.assertEqual(b"corrupted", token.read_bytes())
-
-    def test_lost_state_is_not_regenerated(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state, output = Path(directory) / "state", Path(directory) / "output"
-            bootstrap.publish(state, output)
-            shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "meta_token_state_missing"):
-                bootstrap.publish(state, output)
-            self.assertFalse(state.exists())
-
-    def test_insecure_token_permissions_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state, output = Path(directory) / "state", Path(directory) / "output"
-            bootstrap.publish(state, output)
-            (output / "proxy-token").chmod(0o644)
-            with self.assertRaisesRegex(ValueError, "meta_token_permissions_invalid"):
                 bootstrap.publish(state, output)
 
 

@@ -27,8 +27,15 @@ class NatsBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "nats_identity_conflict"):
                 nats.publish(*args, app_password="changed")
             shutil.rmtree(state)
-            with self.assertRaisesRegex(ValueError, "nats_state_missing"):
-                nats.publish(*args)
+            nats.publish(*args)
+            healed_app, healed_admin = (app / "password").read_bytes(), (admin / "password").read_bytes()
+            self.assertNotEqual(app_secret, healed_app)
+            self.assertNotEqual(admin_secret, healed_admin)
+            (data / "jetstream").mkdir()
+            shutil.rmtree(state)
+            nats.publish(*args)
+            self.assertEqual(healed_app, (app / "password").read_bytes())
+            self.assertEqual(healed_admin, (admin / "password").read_bytes())
 
     def test_existing_data_requires_both_legacy_credentials(self):
         with tempfile.TemporaryDirectory() as directory:

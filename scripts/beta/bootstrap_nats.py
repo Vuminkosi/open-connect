@@ -21,7 +21,7 @@ def publish(state_root: Path, app_output: Path, boot_output: Path, data_root: Pa
         raise ValueError("nats_identity_invalid")
     selection = state_root / "nats-identity.json"
     targets = (app_output / "password", boot_output / "password")
-    if (selection.exists() or selection.is_symlink() or any(t.exists() or t.is_symlink() for t in targets)) and not (state_root / "state").is_dir():
+    if (selection.exists() or selection.is_symlink()) and not (state_root / "state").is_dir():
         raise ValueError("nats_state_missing")
     initialize(state_root)
     for output in (app_output, boot_output):
@@ -53,10 +53,27 @@ def publish(state_root: Path, app_output: Path, boot_output: Path, data_root: Pa
                     boot_password and identity["boot_password"] != boot_password):
                 raise ValueError("nats_identity_conflict")
         else:
-            if any(t.exists() for t in targets):
-                raise ValueError("nats_state_missing")
-            if any(data_root.iterdir()) and (not app_password or not boot_password):
-                raise ValueError("nats_existing_credentials_required")
+            if any(data_root.iterdir()):
+                if not app_password and targets[0].exists() and targets[0].is_file():
+                    info = targets[0].stat()
+                    if info.st_uid == 0 and info.st_gid == 10001 and info.st_mode & 0o777 == 0o440 and info.st_size <= 128:
+                        try:
+                            candidate = targets[0].read_text(encoding="ascii")
+                            if PASSWORD.fullmatch(candidate):
+                                app_password = candidate
+                        except UnicodeDecodeError:
+                            pass
+                if not boot_password and targets[1].exists() and targets[1].is_file():
+                    info = targets[1].stat()
+                    if info.st_uid == 0 and info.st_gid == 10001 and info.st_mode & 0o777 == 0o440 and info.st_size <= 128:
+                        try:
+                            candidate = targets[1].read_text(encoding="ascii")
+                            if PASSWORD.fullmatch(candidate):
+                                boot_password = candidate
+                        except UnicodeDecodeError:
+                            pass
+                if not app_password or not boot_password:
+                    raise ValueError("nats_existing_credentials_required")
             app_password = app_password or (state_root / "state/secrets/nats-app-password").read_text(encoding="ascii")
             boot_password = boot_password or (state_root / "state/secrets/nats-bootstrap-password").read_text(encoding="ascii")
             if not PASSWORD.fullmatch(app_password) or not PASSWORD.fullmatch(boot_password) or app_password == boot_password:
@@ -64,16 +81,18 @@ def publish(state_root: Path, app_output: Path, boot_output: Path, data_root: Pa
             identity = {"app_user": app_user, "boot_user": boot_user, "app_password": app_password, "boot_password": boot_password}
             _write(selection, json.dumps(identity, separators=(",", ":")).encode("ascii"), 0o600, 0)
         for target, value in zip(targets, (identity["app_password"], identity["boot_password"])):
+            expected = value.encode("ascii")
             if target.exists():
                 info = target.stat()
-                if (not target.is_file() or info.st_uid != 0 or info.st_gid != 10001 or
-                        info.st_mode & 0o777 != 0o440 or info.st_size > 128 or target.read_bytes() != value.encode("ascii")):
+                if not target.is_file():
                     raise ValueError("nats_credential_conflict")
-            else:
-                _write(target, value.encode("ascii"), 0o440, 10001)
+                if (info.st_uid == 0 and info.st_gid == 10001 and
+                        info.st_mode & 0o777 == 0o440 and info.st_size <= 128 and target.read_bytes() == expected):
+                    continue
+            _write(target, expected, 0o440, 10001, replace=True)
 
 
-def _write(target: Path, content: bytes, mode: int, group: int) -> None:
+def _write(target: Path, content: bytes, mode: int, group: int, *, replace: bool = False) -> None:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".nats-staging-", delete=False) as stream:
@@ -83,7 +102,11 @@ def _write(target: Path, content: bytes, mode: int, group: int) -> None:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, target)
+        if replace:
+            os.replace(temporary, target)
+            temporary = None
+        else:
+            os.link(temporary, target)
         _sync_directory(target.parent)
     finally:
         if temporary is not None:
