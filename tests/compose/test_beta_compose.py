@@ -537,7 +537,9 @@ class BetaComposeTopologyTests(unittest.TestCase):
         self.assertTrue(next(m for m in application["volumes"] if m["target"] == "/run/openconnect-app-identity")["read_only"])
         self.assertNotIn("OpenConnect__Assistant__Model__ApiKeyFile", application["environment"])
         self.assertNotIn("OPENCONNECT_META_PROXY_TOKEN_FILE", application["environment"])
-        self.assertEqual({"beta-private"}, set(application["networks"]))
+        self.assertEqual({"beta-private", "beta-dev-loopback"}, set(application["networks"]))
+        loopback_net = json.loads(result.stdout)["networks"]["beta-dev-loopback"]
+        self.assertEqual("false", str(loopback_net.get("driver_opts", {}).get("com.docker.network.bridge.enable_ip_masquerade")))
         self.assertFalse(any(m["target"] in {"/run/openconnect-meta-api", "/run/openconnect-meta-token"} for m in application["volumes"]))
 
     def test_production_cloud_secrets_use_generated_volumes_and_optional_imports(self) -> None:
@@ -1714,9 +1716,22 @@ class BetaComposeTopologyTests(unittest.TestCase):
             for name, svc in self.all_config["services"].items()
             if svc.get("ports")
         }
-        self.assertEqual({"edge", "acme-http"}, set(published), published)
+        self.assertEqual(
+            {"edge", "acme-http", "documentation-site", "application-gateway", "cloud-gateway"},
+            set(published),
+            published,
+        )
         self.assertEqual({"443"}, {str(port["published"]) for port in published["edge"]})
         self.assertEqual({"80"}, {str(port["published"]) for port in published["acme-http"]})
+        expected_loopback = {
+            "documentation-site": {"8443", "8080"},
+            "application-gateway": {"8098"},
+            "cloud-gateway": {"8091"},
+        }
+        for name, expected_ports in expected_loopback.items():
+            self.assertEqual(expected_ports, {str(port["published"]) for port in published[name]}, name)
+            for port in published[name]:
+                self.assertEqual("127.0.0.1", port.get("host_ip"), f"{name} direct port must stay loopback-only")
         for name, ports in published.items():
             for port in ports:
                 self.assertEqual("tcp", port["protocol"], name)

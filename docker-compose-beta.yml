@@ -1272,6 +1272,9 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+    ports:
+      - "127.0.0.1:${OC_BETA_DOCS_HTTPS_PORT:-8443}:8443"
+      - "127.0.0.1:${OC_BETA_DOCS_HTTP_PORT:-8080}:8080"
     networks:
       - beta-private
       - beta-egress
@@ -1393,8 +1396,11 @@ services:
         condition: service_healthy
       cloud-gateway:
         condition: service_healthy
+    ports:
+      - "127.0.0.1:${OC_BETA_APP_GATEWAY_PORT:-8098}:8098"
     networks:
       - beta-private
+      - beta-dev-loopback
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8098/health/ready >/dev/null || exit 1"]
       interval: 15s
@@ -1444,8 +1450,11 @@ services:
         condition: service_healthy
       worker-tls:
         condition: service_healthy
+    ports:
+      - "127.0.0.1:${OC_BETA_CLOUD_GATEWAY_PORT:-8091}:8091"
     networks:
       - beta-private
+      - beta-dev-loopback
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/cloud/v1/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s
@@ -2296,6 +2305,10 @@ networks:
     driver: bridge
   beta-init-egress:
     driver: bridge
+  beta-dev-loopback:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 
 # =============================================================================
 # Persistent Named Volumes
