@@ -33,4 +33,14 @@ if [ "$mode" = refresh ]; then
     sleep 43200
     exec /usr/bin/freshclam --quiet --no-dns --daemon --foreground --checks=2 --config-file="$config"
 fi
-exec /usr/bin/freshclam --quiet --no-dns --config-file="$config"
+db_dir=/var/lib/clamav
+status=0
+/usr/bin/freshclam --quiet --no-dns --config-file="$config" || status=$?
+if [ "$status" -ne 0 ]; then
+    if { [ -s "$db_dir/main.cvd" ] || [ -s "$db_dir/main.cld" ]; } &&
+       { [ -s "$db_dir/daily.cvd" ] || [ -s "$db_dir/daily.cld" ]; }; then
+        echo 'clamav_update_deferred_using_cached_database' >&2
+        exit 0
+    fi
+    exit "$status"
+fi

@@ -51,6 +51,31 @@ class FreshclamEntrypointTests(unittest.TestCase):
             self.assertIn("clamav_proxy_token_invalid", result.stderr)
             self.assertNotIn("bad token sentinel", result.stdout + result.stderr)
 
+    def test_transient_update_failure_uses_cached_database_but_fails_closed_when_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            token_file = root / "token"
+            token_file.write_text("synthetic-token-" + "b" * 32, encoding="ascii")
+            db_dir = root / "clamav-db"
+            db_dir.mkdir()
+            command = root / "freshclam"
+            command.write_text("#!/bin/sh\nexit 11\n", encoding="ascii")
+            command.chmod(0o755)
+            script = SCRIPT.read_text(encoding="utf-8").replace(
+                "/run/openconnect-meta-token/proxy-token", str(token_file)).replace(
+                "/tmp/freshclam.XXXXXXXX", str(root / "freshclam.XXXXXXXX")).replace(
+                "/usr/bin/freshclam", str(command)).replace(
+                "db_dir=/var/lib/clamav", f"db_dir={db_dir}")
+            empty = subprocess.run(["sh", "-c", script, "entrypoint", "initialize"],
+                                   capture_output=True, text=True, timeout=10)
+            self.assertEqual(11, empty.returncode)
+            (db_dir / "main.cvd").write_bytes(b"main-db")
+            (db_dir / "daily.cvd").write_bytes(b"daily-db")
+            cached = subprocess.run(["sh", "-c", script, "entrypoint", "initialize"],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(0, cached.returncode, cached.stderr)
+            self.assertIn("clamav_update_deferred_using_cached_database", cached.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
