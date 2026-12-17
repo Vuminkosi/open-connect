@@ -36,7 +36,7 @@ FROM node:24-bookworm-slim AS node
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS runtime
 RUN sed -i 's|http://archive.ubuntu.com/ubuntu/|https://azure.archive.ubuntu.com/ubuntu/|g; s|http://security.ubuntu.com/ubuntu/|https://azure.archive.ubuntu.com/ubuntu/|g' /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update --error-on=any -o Acquire::Retries=3 -o Acquire::https::Timeout=15 \
-    && apt-get install -y --no-install-recommends curl libgomp1 openssl certbot=2.9.0-1 -o Acquire::Retries=3 -o Acquire::https::Timeout=15 \
+    && apt-get install -y --no-install-recommends curl libgomp1 openssl 'certbot=2.9.0-1*' -o Acquire::Retries=3 -o Acquire::https::Timeout=15 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/app/.aspnet/DataProtection-Keys \
     && chown -R app:app /home/app/.aspnet
