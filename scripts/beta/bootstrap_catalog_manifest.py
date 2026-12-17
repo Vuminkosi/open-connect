@@ -69,7 +69,7 @@ def build(environment: dict[str, str], bindings: dict[str, str]) -> bytes:
     region = _required(environment, "OC_BETA_REGION", REGION)
     inference_model = _required(environment, "CLOUD_INFERENCE_MODEL_ID", MODEL)
     inference_contract = _required(environment, "CLOUD_INFERENCE_CONTRACT_VERSION", CONTRACT)
-    meta_models = {"muse-spark-1.3", "muse-spark-1.3-contributor"}
+    meta_models = {"muse-spark-1.3", "muse-spark-1.3"}
     if (inference_model in meta_models) != (inference_contract == "meta-contract-v1"):
         raise ValueError("catalog_configuration_invalid")
     models = (

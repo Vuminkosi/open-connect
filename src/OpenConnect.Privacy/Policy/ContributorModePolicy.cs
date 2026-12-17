@@ -7,7 +7,7 @@ namespace OpenConnect.Privacy.Policy;
 public static class ContributorModeModels
 {
     /// <summary>Default Meta Contributor-mode reasoning model identifier.</summary>
-    public const string DefaultInferenceModelId = "muse-spark-1.3-contributor";
+    public const string DefaultInferenceModelId = "muse-spark-1.3";
 
     /// <summary>Default Meta Contributor-mode reasoning HTTPS API base endpoint.</summary>
     public const string DefaultInferenceEndpoint = "https://api.meta.ai/v1";

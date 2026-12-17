@@ -52,7 +52,7 @@ public sealed class CloudProviderFailoverTelemetryTests : BunitContext
                 return JsonResponse("""
                 {
                   "primary_provider": "meta-model-api",
-                  "model_id": "muse-spark-1.3-contributor",
+                  "model_id": "muse-spark-1.3",
                   "circuit_state": "closed",
                   "total_requests": 100,
                   "failed_requests": 2,
@@ -100,7 +100,7 @@ public sealed class CloudProviderFailoverTelemetryTests : BunitContext
         var inference = Assert.Single(snapshot.Workers, w => w.WorkerId == "inference");
         Assert.Equal("healthy", inference.Status);
         Assert.Equal("closed", inference.CircuitState);
-        Assert.Equal("muse-spark-1.3-contributor", inference.ActiveModelId);
+        Assert.Equal("muse-spark-1.3", inference.ActiveModelId);
 
         var transcription = Assert.Single(snapshot.Workers, w => w.WorkerId == "transcription");
         Assert.Equal("degraded", transcription.Status);
@@ -143,7 +143,7 @@ public sealed class CloudProviderFailoverTelemetryTests : BunitContext
         var handler = new StubHandler(_ => JsonResponse("""
         {
           "primaryProvider": "meta-model-api",
-          "modelId": "muse-spark-1.3-contributor",
+          "modelId": "muse-spark-1.3",
           "circuitState": "closed",
           "totalRequests": 40,
           "failedRequests": 1,
@@ -161,7 +161,7 @@ public sealed class CloudProviderFailoverTelemetryTests : BunitContext
         component.WaitForAssertion(() =>
         {
             Assert.Contains("Provider failover", component.Markup);
-            Assert.Contains("muse-spark-1.3-contributor", component.Markup);
+            Assert.Contains("muse-spark-1.3", component.Markup);
             Assert.Contains("meta-model-api: 39", component.Markup);
             Assert.Contains("Closed", component.Markup);
             Assert.Contains("Not configured", component.Markup);

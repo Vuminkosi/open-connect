@@ -389,7 +389,7 @@ OpenConnect.Privacy.Worker.Utf16TextSpan.Start.init -> void
 OpenConnect.Privacy.Worker.Utf16TextSpan.Utf16TextSpan() -> void
 OpenConnect.Privacy.Worker.Utf16TextSpan.Utf16TextSpan(int Start, int Length, int ScalarStart, int ScalarLength) -> void
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceEndpoint = "https://api.meta.ai/v1" -> string!
-const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceModelId = "muse-spark-1.3-contributor" -> string!
+const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultInferenceModelId = "muse-spark-1.3" -> string!
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultProviderId = "meta-model-api" -> string!
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionModelId = "muse-voice-transcribe-1.0" -> string!
 const OpenConnect.Privacy.Policy.ContributorModeModels.DefaultTranscriptionRealtimeEndpoint = "wss://api.meta.ai/v1/asr/realtime" -> string!

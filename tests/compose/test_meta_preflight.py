@@ -104,14 +104,14 @@ def test_meta_contributor_contract_must_match_approved_model(tmp_path):
     token = tmp_path / "token"
     contract.write_text(json.dumps({"schemaVersion": "openconnect.cloud.meta-contract/v1",
                                    "provider": "meta-model-api", "origin": "https://api.meta.ai/v1",
-                                   "modelId": "muse-spark-1.3-contributor", "modelRevision": "rev",
+                                   "modelId": "muse-spark-1.3", "modelRevision": "rev",
                                    "contextWindow": 1048576}), encoding="utf-8")
     key.write_bytes(b"example-valid-secret")
     token.write_bytes(b"x" * 32)
     digest = "sha256:" + hashlib.sha256(contract.read_bytes()).hexdigest()
     args = [str(contract), str(key), str(token), "rev", digest]
-    validator.validate(*args, "muse-spark-1.3-contributor")
-    result = subprocess.run([sys.executable, str(SCRIPT), *args, "muse-spark-1.3-contributor"],
+    validator.validate(*args, "muse-spark-1.3")
+    result = subprocess.run([sys.executable, str(SCRIPT), *args, "muse-spark-1.3"],
                             capture_output=True, text=True)
     assert result.returncode == 0
     assert "example-valid-secret" not in result.stdout + result.stderr

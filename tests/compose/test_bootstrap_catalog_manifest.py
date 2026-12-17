@@ -18,7 +18,7 @@ def bindings():
 def environment():
     values = {
         "OC_BETA_REGION": "eu",
-        "CLOUD_INFERENCE_MODEL_ID": "muse-spark-1.3-contributor",
+        "CLOUD_INFERENCE_MODEL_ID": "muse-spark-1.3",
         "CLOUD_INFERENCE_CONTRACT_VERSION": "meta-contract-v1",
         "CLOUD_LIVEUI_CONTRACT_VERSION": "liveui-v1",
         "CLOUD_LIVEUI_MODEL_ID": "example/model",

@@ -46,9 +46,9 @@ test('Meta uses its conservative local quote without a GGUF file', async () => {
         CLOUD_INFERENCE_MODEL_DIGEST: 'sha256:' + createHash('sha256').update(malicious).digest('hex') }, () => malicious));
 });
 
-test('Meta tokenizer defaults to muse-spark-1.3-contributor when CLOUD_INFERENCE_MODEL_ID is omitted', async () => {
+test('Meta tokenizer defaults to muse-spark-1.3 when CLOUD_INFERENCE_MODEL_ID is omitted', async () => {
     const manifest = Buffer.from(JSON.stringify({ schemaVersion: 'openconnect.cloud.meta-contract/v1', provider: 'meta-model-api',
-        origin: 'https://api.meta.ai/v1', modelId: 'muse-spark-1.3-contributor', modelRevision: 'contract-revision', contextWindow: 1048576 }));
+        origin: 'https://api.meta.ai/v1', modelId: 'muse-spark-1.3', modelRevision: 'contract-revision', contextWindow: 1048576 }));
     const meta = { CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
         CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1',
         CLOUD_INFERENCE_MODEL_REVISION: 'contract-revision',
@@ -65,7 +65,7 @@ test('release contributor contract supports gateway admission without a local mo
     assert.equal(digest, 'sha256:e1506b61c2f061955539d8af0e45e85150ac8ec63069ce2f82e2808a59b63ffc');
     const tokenizer = inferenceTokenizerFromEnvironment({
         CLOUD_INFERENCE_TOKENIZER_ENABLED: 'true', CLOUD_INFERENCE_PROVIDER: 'meta-model-api',
-        CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1', CLOUD_INFERENCE_MODEL_ID: 'muse-spark-1.3-contributor',
+        CLOUD_INFERENCE_CONTRACT_VERSION: 'meta-contract-v1', CLOUD_INFERENCE_MODEL_ID: 'muse-spark-1.3',
         CLOUD_INFERENCE_MODEL_REVISION: 'provider-managed-unversioned', CLOUD_INFERENCE_MODEL_DIGEST: digest,
         CLOUD_INFERENCE_META_CONTRACT_FILE: path,
     });

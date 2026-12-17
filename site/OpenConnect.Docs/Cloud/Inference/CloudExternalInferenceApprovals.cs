@@ -17,7 +17,7 @@ public sealed class CloudExternalInferenceApprovals(IDbContextFactory<CloudContr
 {
     public const string MetaProvider = "meta-model-api";
     public const string MetaModel = "muse-spark-1.3";
-    public const string MetaContributorModel = "muse-spark-1.3-contributor";
+    public const string MetaContributorModel = "muse-spark-1.3";
     public const string MetaContract = "meta-contract-v1";
 
     public static bool IsMetaModel([NotNullWhen(true)] string? modelId) => modelId is MetaModel or MetaContributorModel;

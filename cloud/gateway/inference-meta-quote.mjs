@@ -4,9 +4,9 @@ import { parseInferenceInput } from './inference-admission.mjs';
 
 // The whole documented context window is reserved as an input upper bound.
 // This is deliberately conservative and can require a large tenant quota.
-export const DEFAULT_META_MODEL_ID = 'muse-spark-1.3-contributor';
+export const DEFAULT_META_MODEL_ID = 'muse-spark-1.3';
 const supportedModels = new Map([
-    ['muse-spark-1.3-contributor', 1048576],
+    ['muse-spark-1.3', 1048576],
     ['muse-spark-1.3', 1048576],
 ]);
 const guid = /^(?!00000000-0000-0000-0000-000000000000)[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;

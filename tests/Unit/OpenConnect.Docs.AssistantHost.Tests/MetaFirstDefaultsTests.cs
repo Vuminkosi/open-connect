@@ -21,7 +21,7 @@ public sealed class MetaFirstDefaultsTests
     {
         var config = new ConfigurationBuilder().Build();
         var resolved = ProductionHostRegistration.ResolveReasoningModelConfig(config);
-        Assert.Equal("muse-spark-1.3-contributor", resolved.ModelId);
+        Assert.Equal("muse-spark-1.3", resolved.ModelId);
         Assert.Equal(new Uri("https://api.meta.ai/v1"), resolved.Endpoint);
     }
 
@@ -32,13 +32,13 @@ public sealed class MetaFirstDefaultsTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["OpenConnect:ApiUrl"] = "https://api.meta.ai/v1",
-                ["OpenConnect:ReasoningModel"] = "muse-spark-1.3-contributor",
+                ["OpenConnect:ReasoningModel"] = "muse-spark-1.3",
                 ["OpenConnect:ApiKey"] = "meta-alias-key-1234567890"
             })
             .Build();
 
         var resolved = ProductionHostRegistration.ResolveReasoningModelConfig(config);
-        Assert.Equal("muse-spark-1.3-contributor", resolved.ModelId);
+        Assert.Equal("muse-spark-1.3", resolved.ModelId);
         Assert.Equal(new Uri("https://api.meta.ai/v1"), resolved.Endpoint);
     }
 
@@ -54,7 +54,7 @@ public sealed class MetaFirstDefaultsTests
         Assert.Equal(new Uri("https://api.meta.ai/v1/asr/transcribe"), defaults.BatchTranscriptionEndpoint);
         Assert.Equal("en", defaults.Language);
         Assert.Equal("ENDPOINTING", defaults.AsrMode);
-        Assert.Equal("muse-spark-1.3-contributor", defaults.ReasoningModelId);
+        Assert.Equal("muse-spark-1.3", defaults.ReasoningModelId);
 
         var separatedConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -126,12 +126,12 @@ public sealed class MetaFirstDefaultsTests
             using var app = builder.Build();
 
             var reasoning = app.Services.GetRequiredService<MetaReasoningModelConfig>();
-            Assert.Equal("muse-spark-1.3-contributor", reasoning.ModelId);
+            Assert.Equal("muse-spark-1.3", reasoning.ModelId);
             Assert.Equal(new Uri("https://api.meta.ai/v1"), reasoning.Endpoint);
 
             var voicePipeline = app.Services.GetRequiredService<MetaVoicePipelineConfig>();
             Assert.Equal("muse-voice-transcribe-1.0", voicePipeline.RealtimeTranscriptionModelId);
-            Assert.Equal("muse-spark-1.3-contributor", voicePipeline.ReasoningModelId);
+            Assert.Equal("muse-spark-1.3", voicePipeline.ReasoningModelId);
 
             var voiceOptions = app.Services.GetRequiredService<IOptions<OpenConnectVoiceOptions>>().Value;
             Assert.True(voiceOptions.EnableLiveTranscription);

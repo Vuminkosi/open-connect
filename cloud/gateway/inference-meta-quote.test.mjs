@@ -70,14 +70,14 @@ test('inference admission reserves the Meta context bound before dispatch', asyn
     } finally { quote.dispose(); keyring.dispose(); }
 });
 
-test('Meta quote defaults to muse-spark-1.3-contributor and admits contributor requests', async () => {
-    assert.equal(DEFAULT_META_MODEL_ID, 'muse-spark-1.3-contributor');
+test('Meta quote defaults to muse-spark-1.3 and admits contributor requests', async () => {
+    assert.equal(DEFAULT_META_MODEL_ID, 'muse-spark-1.3');
     const quote = createMetaContextBoundQuote({ modelRevision, modelDigest });
-    const contributorRequest = { ...request, modelId: 'muse-spark-1.3-contributor' };
+    const contributorRequest = { ...request, modelId: 'muse-spark-1.3' };
     const payload = Buffer.from(JSON.stringify(contributorRequest));
     try {
         assert.deepEqual(await quote.quote({ payload, key, deployment }), {
-            requestId: contributorRequest.requestId, modelId: 'muse-spark-1.3-contributor',
+            requestId: contributorRequest.requestId, modelId: 'muse-spark-1.3',
             maxOutputTokens: 20, inputTokenUpperBound: 1048576,
             workerPayloadFingerprint: createHmac('sha256', key).update(payload).digest('base64'),
         });

@@ -2,7 +2,7 @@
 
 Meta-first defaults:
 - Default provider: ``meta-model-api``
-- Default model: ``muse-spark-1.3-contributor`` (also accepts ``muse-spark-1.3``)
+- Default model: ``muse-spark-1.3`` (also accepts ``muse-spark-1.3``)
 - Default origin: ``https://api.meta.ai/v1``
 - Local GGUF fallback is DISABLED by default (``OPENCONNECT_CLOUD_LOCAL_FALLBACK_ENABLED=false``)
   so Meta-only startups never download or load GGUF models.
@@ -25,9 +25,9 @@ from openconnect_inference.cloud_meta_runtime import MetaRuntime
 from openconnect_inference.provider_failover import FailoverRuntime
 
 DEFAULT_CLOUD_INFERENCE_PROVIDER = "meta-model-api"
-DEFAULT_CLOUD_META_MODEL_ID = "muse-spark-1.3-contributor"
+DEFAULT_CLOUD_META_MODEL_ID = "muse-spark-1.3"
 DEFAULT_CLOUD_META_ORIGIN = "https://api.meta.ai/v1"
-APPROVED_META_MODELS = frozenset({"muse-spark-1.3-contributor", "muse-spark-1.3"})
+APPROVED_META_MODELS = frozenset({"muse-spark-1.3", "muse-spark-1.3"})
 
 
 def _read_secret_file(raw_path: str, max_bytes: int) -> str | None:

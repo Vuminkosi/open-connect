@@ -218,17 +218,17 @@ def test_model_mapping_and_precedence(monkeypatch) -> None:
 
 
 def test_contributor_gate_exact_approval() -> None:
-    assert contributor_gate_blocks("muse-spark-1.3-contributor", {}) is True
+    assert contributor_gate_blocks("muse-spark-1.3", {}) is True
     assert (
         contributor_gate_blocks(
-            "Muse-Spark-1.3-Contributor", {"OC_CONTRIBUTOR_DATA_USE_APPROVED": "1"}
+            "muse-spark-1.3", {"OC_CONTRIBUTOR_DATA_USE_APPROVED": "1"}
         )
         is False
     )
     # Approval must be exactly "1": truthy lookalikes do not approve.
     for value in ("0", "yes", "true", "True", " 1 ", "", "2"):
         env = {} if value == "" else {"OC_CONTRIBUTOR_DATA_USE_APPROVED": value}
-        assert contributor_gate_blocks("muse-spark-1.3-contributor", env) is True
+        assert contributor_gate_blocks("muse-spark-1.3", env) is True
     assert contributor_approved({"OC_CONTRIBUTOR_DATA_USE_APPROVED": "1"}) is True
     # Non-contributor tiers never trigger the gate.
     assert contributor_gate_blocks("muse-spark-1.3", {}) is False
@@ -246,7 +246,7 @@ def test_explicit_contributor_model_fails_startup_without_exact_approval(monkeyp
     _hermetic(monkeypatch)
     monkeypatch.setenv("INFERENCE_CLOUD_API_KEY", "k")
     monkeypatch.setenv("OC_INFERENCE_API_BASE_URL", "")
-    monkeypatch.setenv("OC_INFERENCE_MODEL", "muse-spark-1.3-contributor")
+    monkeypatch.setenv("OC_INFERENCE_MODEL", "muse-spark-1.3")
     monkeypatch.delenv("OC_CONTRIBUTOR_DATA_USE_APPROVED", raising=False)
     with pytest.raises(ContributorApprovalError):
         Settings.from_environment()
@@ -256,9 +256,9 @@ def test_contributor_gate_passes_with_approval(monkeypatch) -> None:
     _hermetic(monkeypatch)
     monkeypatch.setenv("INFERENCE_CLOUD_API_KEY", "k")
     monkeypatch.setenv("OC_INFERENCE_API_BASE_URL", "")
-    monkeypatch.setenv("OC_INFERENCE_MODEL", "muse-spark-1.3-contributor")
+    monkeypatch.setenv("OC_INFERENCE_MODEL", "muse-spark-1.3")
     monkeypatch.setenv("OC_CONTRIBUTOR_DATA_USE_APPROVED", "1")
-    assert Settings.from_environment().model_id == "muse-spark-1.3-contributor"
+    assert Settings.from_environment().model_id == "muse-spark-1.3"
 
 
 def test_contributor_gate_non_contributor_needs_no_approval(monkeypatch) -> None:
@@ -272,7 +272,7 @@ def test_contributor_gate_blocks_execute_and_readiness(monkeypatch) -> None:
     monkeypatch.setattr(
         app_module,
         "settings",
-        _settings(model_id="muse-spark-1.3-contributor"),
+        _settings(model_id="muse-spark-1.3"),
     )
     monkeypatch.delenv("OC_CONTRIBUTOR_DATA_USE_APPROVED", raising=False)
     response = _execute()
@@ -287,7 +287,7 @@ def test_contributor_gate_passes_execute_with_approval(monkeypatch) -> None:
     monkeypatch.setattr(
         app_module,
         "settings",
-        _settings(model_id="muse-spark-1.3-contributor"),
+        _settings(model_id="muse-spark-1.3"),
     )
     monkeypatch.setenv("OC_CONTRIBUTOR_DATA_USE_APPROVED", "1")
     assert client.get("/health/ready").status_code == 200

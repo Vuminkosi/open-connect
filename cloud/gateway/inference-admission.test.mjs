@@ -158,18 +158,18 @@ test('tool schema and decoded argument metadata are inspected before a bound pay
     } finally { f.keyring.dispose(); }
 });
 
-test('admits default Meta contributor model muse-spark-1.3-contributor', async () => {
+test('admits default Meta contributor model muse-spark-1.3', async () => {
     const f = fixture();
-    const contributorEnvelope = { ...envelope(), modelId: 'muse-spark-1.3-contributor' };
+    const contributorEnvelope = { ...envelope(), modelId: 'muse-spark-1.3' };
     f.controlPlane.inspectInference = async (_, __, _messages, _keyId, _fingerprint, _signal, _traceparent, modelId) => {
         f.calls.push('privacy');
-        assert.equal(modelId, 'muse-spark-1.3-contributor');
+        assert.equal(modelId, 'muse-spark-1.3');
         return { allowed: true, code: 'allowed' };
     };
     f.controlPlane.reserveInference = async () => { f.calls.push('reserve'); return { status: 'reserved', reservationId: id }; };
     f.controlPlane.claimInference = async (_, _resId, proof) => {
         f.calls.push('claim');
-        assert.equal(proof.modelId, 'muse-spark-1.3-contributor');
+        assert.equal(proof.modelId, 'muse-spark-1.3');
         return { status: 'claimed', claimId: id };
     };
     const quote = async ({ payload, key }) => {
@@ -180,7 +180,7 @@ test('admits default Meta contributor model muse-spark-1.3-contributor', async (
     };
     const dispatch = async ({ modelId, reservedTokens }) => {
         f.calls.push('dispatch');
-        assert.equal(modelId, 'muse-spark-1.3-contributor');
+        assert.equal(modelId, 'muse-spark-1.3');
         assert.equal(reservedTokens, 1048596);
         return { status: 'test_dispatched' };
     };

@@ -49,7 +49,7 @@ def validate(contract_path: str, key_path: str, token_path: str, revision: str, 
         "modelRevision": revision,
         "contextWindow": 1048576,
     }
-    if (model_id not in {"muse-spark-1.3", "muse-spark-1.3-contributor"} or
+    if (model_id not in {"muse-spark-1.3", "muse-spark-1.3"} or
             not isinstance(parsed, dict) or not revision or parsed != expected or
             type(parsed.get("contextWindow")) is not int):
         raise ValueError("invalid contract")

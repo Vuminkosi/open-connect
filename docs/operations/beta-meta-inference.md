@@ -20,7 +20,7 @@ there. No host contract file is mounted, so there is no
   "schemaVersion": "openconnect.cloud.meta-contract/v1",
   "provider": "meta-model-api",
   "origin": "https://api.meta.ai/v1",
-  "modelId": "muse-spark-1.3-contributor",
+  "modelId": "muse-spark-1.3",
   "modelRevision": "provider-managed-unversioned",
   "contextWindow": 1048576
 }
@@ -55,7 +55,7 @@ required beta settings:
 ```dotenv
 OC_BETA_IMAGE_TAG=<locally-built-image-tag>
 OpenConnect__Meta__ApiKey=<meta-api-key>
-CLOUD_INFERENCE_MODEL_ID=muse-spark-1.3-contributor
+CLOUD_INFERENCE_MODEL_ID=muse-spark-1.3
 CLOUD_INFERENCE_MODEL_REVISION=provider-managed-unversioned
 CLOUD_INFERENCE_MODEL_DIGEST=sha256:<model-artifact-digest>
 ```

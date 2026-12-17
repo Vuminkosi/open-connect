@@ -10,9 +10,9 @@ namespace OpenConnect.Privacy.Tests;
 public sealed class ContributorModeAuthorizationTests
 {
     [Theory]
-    [InlineData("meta-model-api", "muse-spark-1.3-contributor")]
+    [InlineData("meta-model-api", "muse-spark-1.3")]
     [InlineData("meta-model-api", "muse-voice-transcribe-1.0")]
-    [InlineData(null, "muse-spark-1.3-contributor")]
+    [InlineData(null, "muse-spark-1.3")]
     [InlineData(null, "muse-voice-transcribe-1.0")]
     [InlineData("cloud-muse", null)]
     public void DefaultOptions_FailClosedForContributorModeTargets(string? providerId, string? modelId)

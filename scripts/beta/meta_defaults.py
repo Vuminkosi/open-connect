@@ -9,7 +9,7 @@ import sys
 
 CONTRACT_SHA256 = "e1506b61c2f061955539d8af0e45e85150ac8ec63069ce2f82e2808a59b63ffc"
 CONTRACT_REVISION = "provider-managed-unversioned"
-MODEL = "muse-spark-1.3-contributor"
+MODEL = "muse-spark-1.3"
 KOKORO_MODEL = "hexgrad/Kokoro-82M"
 KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 KOKORO_DIGEST = "sha256:496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4"

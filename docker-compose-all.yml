@@ -1263,7 +1263,7 @@ services:
       OC_MODEL_CACHE_DIR: /models
       # Forward Cloud Inference credentials from .env to the Python inference worker
       OC_INFERENCE_PROVIDER: ${OpenConnect__ReasoningBackend:-meta-model-api}
-      OC_INFERENCE_MODEL: ${OpenConnect__ReasoningModel:-${OpenConnect__MetaModel:-muse-spark-1.3-contributor}}
+      OC_INFERENCE_MODEL: ${OpenConnect__ReasoningModel:-${OpenConnect__MetaModel:-muse-spark-1.3}}
       OC_INFERENCE_API_BASE_URL: ${OpenConnect__ApiUrl:-${OpenConnect__MetaApiUrl:-https://api.meta.ai/v1}}
       INFERENCE_CLOUD_API_KEY: ${OpenConnect__ApiKey:-${OpenConnect__MetaApiKey:-${OpenConnect__ClaudeApiKey:-}}}
       OC_CONTRIBUTOR_DATA_USE_APPROVED: ${OC_CONTRIBUTOR_DATA_USE_APPROVED:-0}

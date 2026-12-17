@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { parseUniqueJson } from './classification-request.mjs';
 
-const approvedMetaModels = new Set(['muse-spark-1.3-contributor', 'muse-spark-1.3']);
+const approvedMetaModels = new Set(['muse-spark-1.3', 'muse-spark-1.3']);
 
 // Only the opt-in gateway deployment can select a pre-provisioned model.
 export function inferenceTokenizerFromEnvironment(environment, read = readFileSync) {

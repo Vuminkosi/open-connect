@@ -43,7 +43,7 @@ def _payload(**input_overrides) -> dict[str, object]:
     return {
         "schemaVersion": "openconnect.cloud.inference.worker/v1",
         "requestId": str(uuid4()),
-        "modelId": "muse-spark-1.3-contributor",
+        "modelId": "muse-spark-1.3",
         "input": inp,
     }
 
@@ -72,7 +72,7 @@ class _StubClient:
         return {
             "status": "consumed",
             "reservedTokens": self.reserved,
-            "modelId": "muse-spark-1.3-contributor",
+            "modelId": "muse-spark-1.3",
             "modelRevision": "rev-1",
             "modelDigest": "sha256:" + "a" * 64,
         }
@@ -90,7 +90,7 @@ def _meta_runtime() -> MetaRuntime:
     return MetaRuntime(
         origin="https://api.meta.ai/v1",
         api_key="server-secret-key",
-        model_id="muse-spark-1.3-contributor",
+        model_id="muse-spark-1.3",
         model_revision="rev-1",
         model_digest="sha256:" + "a" * 64,
         input_bound=1048576,
@@ -129,9 +129,9 @@ def test_meta_rejects_unsupported_tool_choice_before_claim_consumption(choice):
 
 def test_meta_streaming_sse_deltas_with_cancellation_and_deadline(monkeypatch):
     sse_lines = [
-        b'data: {"model":"muse-spark-1.3-contributor","choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n',
+        b'data: {"model":"muse-spark-1.3","choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n',
         b'\n',
-        b'data: {"model":"muse-spark-1.3-contributor","choices":[{"delta":{"content":"world"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}\n',
+        b'data: {"model":"muse-spark-1.3","choices":[{"delta":{"content":"world"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}\n',
         b'data: [DONE]\n',
     ]
 
@@ -192,7 +192,7 @@ def test_meta_structured_response_and_tool_calling(monkeypatch):
     def fake_post(**kwargs):
         seen_payloads.append(kwargs["payload"])
         return {
-            "model": "muse-spark-1.3-contributor",
+            "model": "muse-spark-1.3",
             "choices": [
                 {
                     "finish_reason": "tool_calls",
@@ -301,7 +301,7 @@ class _MockPrepared:
 
 
 class _MockRuntime:
-    model_id = "muse-spark-1.3-contributor"
+    model_id = "muse-spark-1.3"
     model_revision = "rev-1"
     model_digest = "sha256:" + "a" * 64
 

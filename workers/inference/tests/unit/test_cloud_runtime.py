@@ -28,7 +28,7 @@ def test_release_meta_contract_loads_without_local_model(monkeypatch, tmp_path):
     proxy.write_text("x" * 43, encoding="ascii")
     values = defaults.apply({
         "OPENCONNECT_CLOUD_INFERENCE_PROVIDER": "meta-model-api",
-        "OPENCONNECT_CLOUD_MODEL_ID": "muse-spark-1.3-contributor",
+        "OPENCONNECT_CLOUD_MODEL_ID": "muse-spark-1.3",
         "OPENCONNECT_META_RELEASE_CONTRACT_FILE": str(contract),
     })
     values.update(OPENCONNECT_CLOUD_INFERENCE_ENABLED="true", OPENCONNECT_CLOUD_CONTRACT_VERSION="meta-contract-v1",
@@ -164,7 +164,7 @@ def test_meta_first_default_startup_uses_contributor_model_and_never_loads_gguf(
         "schemaVersion": "openconnect.cloud.meta-contract/v1",
         "provider": "meta-model-api",
         "origin": "https://api.meta.ai/v1",
-        "modelId": "muse-spark-1.3-contributor",
+        "modelId": "muse-spark-1.3",
         "modelRevision": "approved-contributor-contract",
         "contextWindow": 1048576,
     }).encode()
@@ -181,7 +181,7 @@ def test_meta_first_default_startup_uses_contributor_model_and_never_loads_gguf(
 
     runtime = cloud_runtime.load_cloud_runtime()
     assert isinstance(runtime, MetaRuntime)
-    assert runtime.model_id == "muse-spark-1.3-contributor"
+    assert runtime.model_id == "muse-spark-1.3"
     assert runtime._url == "https://api.meta.ai/v1/chat/completions"
     assert runtime._key == "server-secret-key"
     assert gguf_calls == []
@@ -197,7 +197,7 @@ def test_meta_first_default_startup_uses_contributor_model_and_never_loads_gguf(
     # When secret file is absent, OpenConnect__ApiKey / OpenConnect__ApiUrl / OpenConnect__ReasoningModel aliases work.
     monkeypatch.delenv("OPENCONNECT_CLOUD_META_API_KEY_FILE", raising=False)
     monkeypatch.setenv("OpenConnect__ApiUrl", "https://api.meta.ai/v1")
-    monkeypatch.setenv("OpenConnect__ReasoningModel", "muse-spark-1.3-contributor")
+    monkeypatch.setenv("OpenConnect__ReasoningModel", "muse-spark-1.3")
     runtime_alias = cloud_runtime.load_cloud_runtime()
     assert isinstance(runtime_alias, MetaRuntime)
     assert runtime_alias._key == "env-fallback-key"
@@ -209,7 +209,7 @@ def test_meta_runtime_with_explicit_local_gguf_fallback(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCONNECT_CLOUD_INFERENCE_ENABLED", "true")
     monkeypatch.delenv("OPENCONNECT_CLOUD_INFERENCE_PROVIDER", raising=False)
     monkeypatch.setenv("OPENCONNECT_CLOUD_CONTRACT_VERSION", "meta-contract-v1")
-    monkeypatch.setenv("OPENCONNECT_CLOUD_MODEL_ID", "muse-spark-1.3-contributor")
+    monkeypatch.setenv("OPENCONNECT_CLOUD_MODEL_ID", "muse-spark-1.3")
     monkeypatch.setenv("OPENCONNECT_CLOUD_MODEL_REVISION", "rev-1")
     monkeypatch.setenv("OC_WORKER_ENGINE", "real")
     monkeypatch.setenv("OPENCONNECT_FAKE_ENGINE", "0")
@@ -218,7 +218,7 @@ def test_meta_runtime_with_explicit_local_gguf_fallback(monkeypatch, tmp_path):
         "schemaVersion": "openconnect.cloud.meta-contract/v1",
         "provider": "meta-model-api",
         "origin": "https://api.meta.ai/v1",
-        "modelId": "muse-spark-1.3-contributor",
+        "modelId": "muse-spark-1.3",
         "modelRevision": "rev-1",
         "contextWindow": 1048576,
     }).encode()
@@ -241,7 +241,7 @@ def test_meta_runtime_with_explicit_local_gguf_fallback(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCONNECT_CLOUD_MODEL_ARTIFACT_REVIEWED", "true")
 
     class FakeLocalRuntime:
-        model_id = "muse-spark-1.3-contributor"
+        model_id = "muse-spark-1.3"
         model_revision = "rev-1"
         model_digest = "sha256:" + "d" * 64
         closed = False
