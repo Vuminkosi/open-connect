@@ -18,6 +18,7 @@
     <ProjectReference Include="../OpenConnect.LiveUI.Compiler/OpenConnect.LiveUI.Compiler.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Markdig" />
     <None Include="buildTransitive/OpenConnect.LiveUI.Blazor.targets"
           Pack="true"
           PackagePath="buildTransitive/" />
